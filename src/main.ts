@@ -1,0 +1,66 @@
+// Entry point: opens the store, picks the model, serves the app on 127.0.0.1
+// and prints the one-time setup link that signs the browser in.
+import type { Server } from "bun";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createBus } from "./bus.ts";
+import { config } from "./config.ts";
+import { createGuard, guardMigrations } from "./http/guard.ts";
+import { createLive } from "./http/live.ts";
+import { createRoutes } from "./http/routes.ts";
+import { createAnthropicLlm } from "./llm/anthropic.ts";
+import { chooseLlm } from "./llm/choose.ts";
+import { createReplies } from "./loop/reply.ts";
+import { createClock } from "./node/clock.ts";
+import { nodeId } from "./node/identity.ts";
+import { migrate, openDb } from "./store/db.ts";
+import { coreMigrations, newestAt } from "./store/events.ts";
+import index from "./web/index.html";
+
+// The home holds the session table and the setup code, so only the owner may read it.
+mkdirSync(config.home, { recursive: true, mode: 0o700 });
+const db = openDb(join(config.home, "desk.db"));
+migrate(db, [...coreMigrations, ...guardMigrations], join(config.home, "desk.db.backup"));
+
+const node = nodeId(db);
+const clock = createClock(Date.now, newestAt(db) ?? undefined);
+const bus = createBus();
+
+const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.forceFakeLlm);
+console.log(`desk: using the ${mode} model (${reason})`);
+
+const replies = createReplies({ db, node, clock, llm, bus });
+const guard = createGuard({ port: config.port, db });
+const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModels(), defaults: config.defaults };
+const live = createLive(deps);
+
+function getStatus(req: Request, server: Server<unknown>): Response {
+  return guard.check(req, server) ?? Response.json({ llm: mode });
+}
+
+// The "/" bundle is static and holds no data, so it is served without the
+// guard; everything it fetches goes through it.
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: config.port,
+  routes: {
+    ...createRoutes(deps),
+    "/api/live": live.upgrade,
+    "/api/status": { GET: getStatus },
+    "/": index,
+  },
+  websocket: live.websocket,
+  // Bun's dev server answers its own /_bun/ paths before the guard sees them.
+  // `bun run dev` restarts on change, so its hot reload isn't needed.
+  development: false,
+  fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
+});
+
+const setupPath = join(config.home, "setup-code");
+writeFileSync(setupPath, guard.setupCode, { mode: 0o600 });
+// writeFileSync's mode only applies when it creates the file.
+chmodSync(setupPath, 0o600);
+
+const setupUrl = `http://127.0.0.1:${config.port}/setup?code=${guard.setupCode}`;
+console.log(`desk: open ${setupUrl}`);
+if (config.openBrowser) Bun.spawn(["open", setupUrl]);

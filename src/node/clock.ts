@@ -3,9 +3,11 @@
 // sorts after the one before it.
 const MAX_COUNTER = 999_999;
 
-export function createClock(now: () => number = Date.now): { tick(): string } {
-  let lastMs = 0;
-  let counter = 0;
+// `after` is the newest stamp already stored; every tick sorts after it, even
+// if the wall clock was set back while desk was stopped.
+export function createClock(now: () => number = Date.now, after?: string): { tick(): string } {
+  let lastMs = after ? Number(after.slice(0, 13)) : 0;
+  let counter = after ? Number(after.slice(14)) : 0;
 
   function tick(): string {
     const wallMs = now();

@@ -105,6 +105,15 @@ export function threadEvents(db: Database, thread: string): StoredEvent[] {
   return rows.map(toStored);
 }
 
+// The clock stamp of the last appended event, for seeding the clock at start-up.
+// Only this node appends in M1, so the last event by cursor has the newest stamp.
+export function newestAt(db: Database): string | null {
+  const row = db
+    .query<{ at: string }, []>("SELECT json_extract(raw, '$.at') AS at FROM events ORDER BY cursor DESC LIMIT 1")
+    .get();
+  return row?.at ?? null;
+}
+
 export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
   return db
     .query<Omit<ThreadSummary, "running">, []>(

@@ -44,6 +44,17 @@ test("a full counter borrows the next millisecond instead of overflowing", () =>
   expectStrictlyIncreasing([last, clock.tick()]);
 });
 
+test("a seeded clock ticks after the seed even when the wall clock is behind it", () => {
+  const clock = createClock(() => 1000, "0000000005000-000007");
+  expect(clock.tick()).toBe("0000000005000-000008");
+  expect(clock.tick()).toBe("0000000005000-000009");
+});
+
+test("a seeded clock follows the wall clock once it passes the seed", () => {
+  const clock = createClock(() => 9000, "0000000005000-000007");
+  expect(clock.tick()).toBe("0000000009000-000000");
+});
+
 test("the default clock follows Date.now", () => {
   const before = Date.now();
   const ms = Number(createClock().tick().slice(0, 13));

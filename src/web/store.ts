@@ -109,25 +109,21 @@ export function createStore() {
 }
 
 // ---------- React hooks ----------
+// Each snapshot getter doubles as the server snapshot, so the UI can be
+// rendered to a string in tests.
 
 export function useThreads(store: Store): ThreadSummary[] {
-  const threads = useSyncExternalStore(
-    (fn) => store.subscribe("threads", fn),
-    () => store.get().threads,
-  );
+  const snapshot = () => store.get().threads;
+  const threads = useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
   return useMemo(() => [...threads.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [threads]);
 }
 
 export function useThread(store: Store, id: string): StoredEvent[] {
-  return useSyncExternalStore(
-    (fn) => store.subscribe(`thread:${id}`, fn),
-    () => store.get().events.get(id) ?? NO_EVENTS,
-  );
+  const snapshot = () => store.get().events.get(id) ?? NO_EVENTS;
+  return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
 }
 
 export function useLive(store: Store, id: string): LiveReply | undefined {
-  return useSyncExternalStore(
-    (fn) => store.subscribe(`live:${id}`, fn),
-    () => store.get().live.get(id),
-  );
+  const snapshot = () => store.get().live.get(id);
+  return useSyncExternalStore((fn) => store.subscribe(`live:${id}`, fn), snapshot, snapshot);
 }

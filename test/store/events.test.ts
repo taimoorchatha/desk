@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
-import { appendEvent, coreMigrations, eventsAfter, listThreads, threadEvents } from "../../src/store/events.ts";
+import { appendEvent, coreMigrations, eventsAfter, listThreads, newestAt, threadEvents } from "../../src/store/events.ts";
 
 let db: Database;
 const clock = createClock();
@@ -97,4 +97,11 @@ test("a failed append leaves no event and no projection change", () => {
   expect(() => createThread("t1", "Duplicate")).toThrow();
   expect(threadEvents(db, "t1").length).toBe(1);
   expect(listThreads(db).map((t) => t.title)).toEqual(["One"]);
+});
+
+test("newestAt gives the last appended event's stamp, or null for an empty log", () => {
+  expect(newestAt(db)).toBeNull();
+  createThread("t1", "One");
+  const last = appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "a", clientId: "1" } });
+  expect(newestAt(db)).toBe(last.at);
 });

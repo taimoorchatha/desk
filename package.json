@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "author": "Taimoor Chatha",
   "scripts": {
-    "dev": "bun --watch src/main.ts",
+    "dev": "DESK_HOME=.desk-dev DESK_NO_OPEN=1 bun --watch src/main.ts",
+    "start": "bun src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
