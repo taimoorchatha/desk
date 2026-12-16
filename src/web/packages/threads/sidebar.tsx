@@ -1,9 +1,8 @@
 // The thread list: desk's name, New thread, every thread with its marks, a
 // Settings link and desk's version.
-import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import { Logo } from "../../logo.tsx";
 import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
-import { useThreads, type Store } from "../../store.ts";
+import { useThreadLabel, useThreads, type Store } from "../../store.ts";
 import { NewThread } from "./new-thread.tsx";
 
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
@@ -19,7 +18,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       <ul>
         {threads.map((thread) => (
           <li key={thread.id} className={thread.id === active ? "active" : undefined}>
-            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}>{threadLabel(store, thread)}</a>
+            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}><ThreadLabel store={store} id={thread.id} /></a>
             {thread.running && <span className="running" title="Replying" />}
             <Slot name="thread.mark" props={{ thread: thread.id }} />
           </li>
@@ -31,12 +30,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   );
 }
 
-// Threads can't be renamed yet, so an untouched title falls back to the
-// owner's first message. The sidebar re-renders on every event (each one bumps updatedAt),
-// so reading events here stays current.
-function threadLabel(store: Store, thread: ThreadSummary): string {
-  const isOwners = (event: StoredEvent) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
-  const firstMessage = store.get().events.get(thread.id)?.find(isOwners);
-  if (thread.title !== "New thread" || !firstMessage) return thread.title;
-  return (firstMessage.data as EventData["msg.user"]).text.slice(0, 80);
+// Its own component, so each row's label hears only its own thread.
+function ThreadLabel({ store, id }: { store: Store; id: string }) {
+  return useThreadLabel(store, id);
 }

@@ -2,7 +2,7 @@
 // from marked's lexer are mapped to React elements, and React escapes all
 // text. Raw HTML in the source shows up as plain text.
 import { marked, type Token, type Tokens } from "marked";
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./markdown.css";
 
 // A finished reply's text never changes, so it is lexed once, not on every
@@ -11,6 +11,52 @@ export const Markdown = memo(function Markdown(props: { text: string }) {
   const tokens = useMemo(() => marked.lexer(props.text), [props.text]);
   return <div className="markdown">{renderBlocks(tokens)}</div>;
 });
+
+// The reply being written grows a few characters at a time, and lexing it
+// whole on every delta cost more the longer it got. So the blocks before the
+// last two keep their tokens and only the rest is lexed again. Two stay open
+// because a later line can change the block before it, as when "3." turns out
+// to continue the list above. The finished reply replaces this with Markdown,
+// lexed whole, so a slip could only last while the reply streams.
+export function StreamingMarkdown({ text }: { text: string }) {
+  const lexed = useRef<Lexed>({ text: "", tokens: [] });
+  const tokens = useMemo(() => {
+    lexed.current = lexStreaming(lexed.current, text);
+    return lexed.current.tokens;
+  }, [text]);
+  return <div className="markdown">{tokens.map((token, i) => <Block key={i} token={token} />)}</div>;
+}
+
+// A kept block is the same token object, so it doesn't render again.
+const Block = memo(function Block({ token }: { token: Token }) {
+  return renderBlock(token as Tokens.Generic, 0);
+});
+
+export type Lexed = { text: string; tokens: Token[] };
+
+export function lexStreaming(previous: Lexed, text: string): Lexed {
+  // marked does this itself, but the kept tokens' lengths must count the same characters.
+  const source = text.replace(/\r\n?/g, "\n");
+  // marked sometimes adds a newline to a token's raw text when it merges two;
+  // then the lengths no longer say where the open blocks start.
+  const isExtended = source.startsWith(previous.text) && rawLength(previous.tokens) === previous.text.length;
+  if (!isExtended) return { text: source, tokens: marked.lexer(source) };
+
+  let keep = previous.tokens.length;
+  let open = 0;
+  while (keep > 0 && open < 2) {
+    keep -= 1;
+    if (previous.tokens[keep]!.type !== "space") open += 1;
+  }
+  const kept = previous.tokens.slice(0, keep);
+  return { text: source, tokens: [...kept, ...marked.lexer(source.slice(rawLength(kept)))] };
+}
+
+function rawLength(tokens: Token[]): number {
+  let length = 0;
+  for (const token of tokens) length += token.raw.length;
+  return length;
+}
 
 // marked's text tokens still hold entities, meant for an HTML renderer: named
 // ones as written, and a decoded `&#38;` escaped back to `&amp;`. React would

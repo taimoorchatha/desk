@@ -1,19 +1,25 @@
 // One thread's chat: its messages in the order the model saw them, the reply
 // being written, and the composer.
-import { useEffect, useMemo, useRef, type UIEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { conversationOrder } from "../../../loop/request.ts";
-import type { StoredEvent } from "../../../types.ts";
-import { Markdown } from "../../markdown.tsx";
-import { Slot, type ChatPanelProps } from "../../slots.tsx";
-import { useLive, useThread, useThreads } from "../../store.ts";
+import type { EventData, StoredEvent } from "../../../types.ts";
+import { StreamingMarkdown } from "../../markdown.tsx";
+import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
+import { useLive, useRunning, useThread, type Store } from "../../store.ts";
 import { Composer } from "./composer.tsx";
+
+// A long thread renders only its newest events, so each new event costs the
+// same however long the thread is. The reader can ask for more.
+const WINDOW = 200;
 
 // A shell with several chats on screen says which one takes the caret when it appears.
 export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   const events = useThread(store, thread);
-  const running = useThreads(store).some((summary) => summary.id === thread && summary.running);
-  const live = useLive(store, thread);
-  const shown = useMemo(() => displayOrder(events), [events]);
+  const running = useRunning(store, thread);
+  const { shown, index } = useMemo(() => {
+    const shown = displayOrder(events);
+    return { shown, index: timelineIndex(shown) };
+  }, [events]);
   const bottom = useRef<HTMLDivElement>(null);
   // Measured on scroll, before new content arrives, so reading it after a render
   // tells whether the reader was at the bottom rather than whether they still are.
@@ -24,30 +30,112 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   }
   // Braces matter: newer browsers return a Promise from scrollIntoView, and an
   // effect that returns anything but a function crashes React on cleanup.
-  useEffect(() => {
+  const onGrow = useCallback(() => {
     if (!atBottom.current) return;
     bottom.current?.scrollIntoView({ block: "end" });
-  }, [events.length, live?.text]);
+  }, []);
+  useEffect(onGrow, [events.length, onGrow]);
+
+  const [size, setSize] = useState(WINDOW);
+  // While the reader is scrolled up the window keeps its first row, so rows
+  // don't drop off the top under them. At the bottom it slides.
+  const firstShown = useRef<string | null>(null);
+  let start = Math.max(0, shown.length - size);
+  const frozenAt = firstShown.current === null ? undefined : index.position.get(firstShown.current);
+  const isFrozen = !atBottom.current && frozenAt !== undefined;
+  if (isFrozen) start = Math.min(start, frozenAt);
+  firstShown.current = shown[start]?.id ?? null;
+  const thinkingSince = running ? openThinking(shown, index) : null;
 
   return (
     <>
       <Slot name="chat.header" props={{ thread }} />
       <div className="messages" onScroll={onScroll}>
-        {shown.map((event) => (
-          <Slot key={event.id} name="message.renderer" keyedBy={event.type} props={{ event, events: shown, store }} />
+        {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
+        {shown.slice(start).map((event) => (
+          <Row key={event.id} event={event} events={shown} store={store} index={index} />
         ))}
-        {live && (
-          <div className="msg">
-            <Markdown text={live.text} />
-            <span className="caret" />
-            {live.status && <div className="status">{live.status}</div>}
-          </div>
-        )}
+        <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />
         <div ref={bottom} />
       </div>
       <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </>
   );
+}
+
+// A row renders again only when its own props change, so the chat around it
+// can re-render without redrawing the whole history.
+const Row = memo(function Row(props: MessageRendererProps) {
+  return <Slot name="message.renderer" keyedBy={props.event.type} props={props} />;
+});
+
+// The reply being written. It alone hears each streamed token, so a token
+// re-renders this and nothing else in the chat.
+type LiveReplyProps = { store: Store; thread: string; onGrow: () => void; thinkingSince: number | null };
+
+function LiveReply({ store, thread, onGrow, thinkingSince }: LiveReplyProps) {
+  const live = useLive(store, thread);
+  useEffect(onGrow, [live?.text, onGrow]);
+  // A status (a retry's wait, a rate limit) says more than "Thinking", so it wins.
+  const isThinking = thinkingSince !== null && !live?.text && !live?.status;
+  if (isThinking) return <ThinkingLine since={thinkingSince} />;
+  if (!live) return null;
+  return (
+    <div className="msg">
+      <StreamingMarkdown text={live.text} />
+      <span className="caret" />
+      {live.status && <div className="status">{live.status}</div>}
+    </div>
+  );
+}
+
+// So a blank wait before the first word, or between steps, shows that the
+// model is working. It ticks on its own, re-rendering only itself.
+function ThinkingLine({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  return (
+    <div className="msg">
+      <div className="status">Thinking… {seconds}s</div>
+    </div>
+  );
+}
+
+// When the open execution started, in ms, or null if none is open or one of
+// its tool steps is still running (the step shows that itself).
+function openThinking(events: StoredEvent[], index: TimelineIndex): number | null {
+  const open = index.startedOpen.at(-1);
+  if (!open) return null;
+  for (let i = index.position.get(open.id)!; i < events.length; i++) {
+    const event = events[i]!;
+    if (event.type !== "tool.started") continue;
+    const callId = (event.data as EventData["tool.started"]).callId;
+    if (!index.endedByCall.has(callId)) return null;
+  }
+  // An event's time is a clock string that starts with its milliseconds.
+  return parseInt(open.at, 10);
+}
+
+export function timelineIndex(events: StoredEvent[]): TimelineIndex {
+  const index: TimelineIndex = { position: new Map(), endedByCall: new Map(), endedByExecution: new Map(), repliesByExecution: new Map(), startedOpen: [] };
+  const started: StoredEvent[] = [];
+  events.forEach((event, position) => {
+    index.position.set(event.id, position);
+    const data = event.data as { executionId: string; callId: string };
+    if (event.type === "tool.ended" && !index.endedByCall.has(data.callId)) index.endedByCall.set(data.callId, event);
+    if (event.type === "execution.ended" && !index.endedByExecution.has(data.executionId)) index.endedByExecution.set(data.executionId, event);
+    if (event.type === "execution.started") started.push(event);
+    if (event.type !== "msg.assistant") return;
+    const replies = index.repliesByExecution.get(data.executionId) ?? [];
+    replies.push(event);
+    index.repliesByExecution.set(data.executionId, replies);
+  });
+  index.startedOpen = started.filter((event) => !index.endedByExecution.has((event.data as EventData["execution.started"]).executionId));
+  return index;
 }
 
 // Messages appear in the order the model saw them. Any other event follows the

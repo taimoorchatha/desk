@@ -15,7 +15,7 @@ import {
 } from "react";
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
-import { useSynced, useThreads } from "../../store.ts";
+import { useRunning, useSynced, useThreadLabel, type Store } from "../../store.ts";
 import { layoutForKey } from "./keys.ts";
 import {
   activeThread,
@@ -218,7 +218,6 @@ const DRAG_TYPE = "application/x-desk-tab";
 
 function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProperties }) {
   const { store, layout, setLayout } = ctx;
-  const threads = useThreads(store);
   const [dropEdge, setDropEdge] = useState<Edge | null>(null);
   const shown = leaf.tabs[leaf.active]!.thread;
   const isFocused = leaf.id === layout.focused;
@@ -256,27 +255,38 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
     >
       {dropEdge && <div className={`drop-hint ${dropEdge}`} />}
       <div className="tabs" role="tablist" onDragOver={(e) => onDragOver(e, "middle")} onDrop={(e) => onDrop(e, "middle")}>
-        {leaf.tabs.map(({ thread }, index) => {
-          const summary = threads.find((each) => each.id === thread);
-          return (
-            <div
-              key={thread}
-              className={index === leaf.active ? "tab active" : "tab"}
-              draggable
-              onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, thread)}
-            >
-              <button role="tab" aria-selected={index === leaf.active} onClick={() => setLayout((now) => selectThread(now, thread))}>
-                {summary?.title ?? "Loading…"}
-              </button>
-              {summary?.running && <span className="running" title="Replying" />}
-              <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
-            </div>
-          );
-        })}
+        {leaf.tabs.map(({ thread }, index) => (
+          <div
+            key={thread}
+            className={index === leaf.active ? "tab active" : "tab"}
+            draggable
+            onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, thread)}
+          >
+            <TabLabel store={store} thread={thread} selected={index === leaf.active} onSelect={() => setLayout((now) => selectThread(now, thread))} />
+            <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
+          </div>
+        ))}
       </div>
       {/* Only the focused pane's composer takes the caret, so keyboard focus and the focused pane agree. */}
       <Slot key={shown} name="panel" keyedBy="chat" props={{ store, thread: shown, autoFocus: isFocused }} />
     </section>
+  );
+}
+
+type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect: () => void };
+
+// Its own component, so a tab re-renders for its own thread's label and
+// running state, and the pane under it for no thread's events.
+function TabLabel({ store, thread, selected, onSelect }: TabLabelProps) {
+  const label = useThreadLabel(store, thread);
+  const running = useRunning(store, thread);
+  return (
+    <>
+      <button role="tab" aria-selected={selected} onClick={onSelect}>
+        {label ?? "Loading…"}
+      </button>
+      {running && <span className="running" title="Replying" />}
+    </>
   );
 }
 

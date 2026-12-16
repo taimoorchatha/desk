@@ -24,6 +24,9 @@ export type ClientState = {
 export type Store = ReturnType<typeof createStore>;
 
 const NO_EVENTS: StoredEvent[] = [];
+// The title a thread starts with, the server's `defaults.title` in config.ts.
+// Until it is renamed, a thread is labelled by its first message instead.
+export const DEFAULT_TITLE = "New thread";
 // The server holds other chats' messages for 10 s after a typing frame, so a
 // frame every 3 s keeps the hold while the owner types, without one per key.
 export const TYPING_EVERY_MS = 3000;
@@ -236,6 +239,23 @@ export function useThread(store: Store, id: string): StoredEvent[] {
 export function useRunning(store: Store, id: string): boolean {
   const snapshot = () => store.get().threads.get(id)?.running ?? false;
   return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
+}
+
+// What the sidebar and the tabs call a thread; undefined while this browser
+// doesn't know it. A string snapshot of the thread's own key, so other
+// threads' events don't re-render the caller.
+export function useThreadLabel(store: Store, id: string): string | undefined {
+  const snapshot = () => threadLabel(store.get(), id);
+  return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
+}
+
+function threadLabel(state: ClientState, id: string): string | undefined {
+  const title = state.threads.get(id)?.title;
+  if (title !== DEFAULT_TITLE) return title;
+  const isOwners = (event: StoredEvent) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+  const firstMessage = state.events.get(id)?.find(isOwners);
+  if (!firstMessage) return title;
+  return (firstMessage.data as EventData["msg.user"]).text.slice(0, 80);
 }
 
 export function useRestart(store: Store): ClientState["restart"] {

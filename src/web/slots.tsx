@@ -21,7 +21,17 @@ export type DeskPackage = {
 
 // Props of the core slots. `events` is the whole thread in display order, so a
 // renderer can look at its neighbours; `store` lets it hold the composer.
-export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[]; store: Store };
+// `index` answers the common lookups without scanning `events`; a renderer
+// given none scans, so a shell that doesn't build one still works.
+export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[]; store: Store; index?: TimelineIndex };
+// Built once per change of the thread. Each Map keeps the first match, as a scan would.
+export type TimelineIndex = {
+  position: Map<string, number>; // event id: where it is in `events`
+  endedByCall: Map<string, StoredEvent>; // tool call id: its tool.ended
+  endedByExecution: Map<string, StoredEvent>; // execution id: its execution.ended
+  repliesByExecution: Map<string, StoredEvent[]>; // execution id: its msg.assistant events
+  startedOpen: StoredEvent[]; // execution.started events whose execution hasn't ended
+};
 export type ToolRendererProps = { started: EventData["tool.started"]; ended?: EventData["tool.ended"] };
 // Small actions under one event, such as a message or a tool's output: Redact.
 export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };

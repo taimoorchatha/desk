@@ -63,7 +63,9 @@ for (const id of ["threads", "chat-view", "connect", "panes", "chat", "tool-time
     try {
       const text = await pageText();
       expect(text).not.toContain("failed:");
-      const usable = text.includes("New thread") || text.includes("Enter sends");
+      // The New thread button, or a chat's composer hint; this thread is replying.
+      const hasComposer = text.includes("Enter sends") || text.includes("Enter steers");
+      const usable = text.includes("New thread") || hasComposer;
       expect(usable).toBe(true);
     } finally {
       register(pkg);

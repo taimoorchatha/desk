@@ -15,34 +15,34 @@ function continuesRun(event: StoredEvent): boolean {
   return !hasText && data.stopReason !== "refusal";
 }
 
-// The steps that fold into one line with this one; none when an earlier step
-// of the same run draws that line.
-function runFrom(events: StoredEvent[], first: StoredEvent): StoredEvent[] {
-  const index = events.indexOf(first);
-  for (let i = index - 1; i >= 0; i--) {
+// The steps that fold into one line with the step at `at`; none when an
+// earlier step of the same run draws that line.
+function runFrom(events: StoredEvent[], at: number): StoredEvent[] {
+  for (let i = at - 1; i >= 0; i--) {
     if (events[i]!.type === "tool.started") return [];
     if (!continuesRun(events[i]!)) break;
   }
   const run: StoredEvent[] = [];
-  for (const event of events.slice(index)) {
+  for (let i = at; i < events.length; i++) {
+    const event = events[i]!;
     if (event.type === "tool.started") run.push(event);
     else if (!continuesRun(event)) break;
   }
   return run;
 }
 
-function Timeline({ event, events }: MessageRendererProps) {
+function Timeline({ event, events, index }: MessageRendererProps) {
   const [open, setOpen] = useState(false);
-  const run = runFrom(events, event);
+  const run = runFrom(events, index?.position.get(event.id) ?? events.indexOf(event));
   if (run.length === 0) return null;
 
   const steps = run.map((startedEvent) => {
     const data = startedEvent.data as EventData["tool.started"];
-    const endedEvent = events.find((e) => e.type === "tool.ended" && (e.data as EventData["tool.ended"]).callId === data.callId);
+    const endedEvent = index ? index.endedByCall.get(data.callId) : events.find((e) => isEndOfCall(e, data.callId));
     return { started: data, startedEvent, ended: endedEvent?.data as EventData["tool.ended"] | undefined, endedEvent };
   });
   const executionId = steps[0]!.started.executionId;
-  const isRunning = !events.some((e) => e.type === "execution.ended" && (e.data as EventData["execution.ended"]).executionId === executionId);
+  const isRunning = index ? !index.endedByExecution.has(executionId) : !events.some((e) => isEndOfExecution(e, executionId));
   const count = steps.length === 1 ? "1 step" : `${steps.length} steps`;
   // Failed and aborted steps stay in view while the line is folded.
   const shown = open ? steps : steps.filter((step) => step.ended && step.ended.status !== "completed");
@@ -61,6 +61,14 @@ function Timeline({ event, events }: MessageRendererProps) {
       ))}
     </div>
   );
+}
+
+function isEndOfCall(event: StoredEvent, callId: string): boolean {
+  return event.type === "tool.ended" && (event.data as EventData["tool.ended"]).callId === callId;
+}
+
+function isEndOfExecution(event: StoredEvent, executionId: string): boolean {
+  return event.type === "execution.ended" && (event.data as EventData["execution.ended"]).executionId === executionId;
 }
 
 const STATUS_LABEL = { completed: "done", error: "failed", aborted: "aborted" };

@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { formatUsage } from "../../src/web/packages/chat.tsx";
-import { createStore } from "../../src/web/store.ts";
+import { displayOrder, timelineIndex } from "../../src/web/packages/chat-view/chat.tsx";
+import { Slot, type TimelineIndex } from "../../src/web/slots.tsx";
+import { createStore, StoreContext } from "../../src/web/store.ts";
 import type { EventData, StoredEvent } from "../../src/types.ts";
 
 let cursor = 0;
@@ -98,4 +100,38 @@ test("each command says whether it ran sandboxed and with network", () => {
   expect(render(command({ sandboxed: true, network: false }))).toContain('<span class="badge">sandboxed · network off</span>');
   expect(render(command({ sandboxed: false, network: true }))).toContain('<span class="badge danger">unsandboxed · network on</span>');
   expect(render(command({}))).not.toContain('class="badge');
+});
+
+// Each row of a thread, rendered alone, with or without the lookups Chat builds.
+function rows(events: StoredEvent[], index?: TimelineIndex): string[] {
+  const store = createStore();
+  const shown = displayOrder(events);
+  return shown.map((each) =>
+    renderToStaticMarkup(
+      <StoreContext.Provider value={store}>
+        <Slot name="message.renderer" keyedBy={each.type} props={{ event: each, events: shown, store, index }} />
+      </StoreContext.Provider>,
+    ),
+  );
+}
+
+test("the timeline renders the same with the lookup index as by scanning", () => {
+  const queued = event("msg.user", { text: "Later", clientId: "c2", delivery: "queue" });
+  const threads = [threeSteps(), threeSteps("aborted"), threeSteps("completed", false), [...threeSteps("completed", false), queued], command({})];
+  for (const events of threads) {
+    const shown = displayOrder(events);
+    expect(rows(events, timelineIndex(shown))).toEqual(rows(events));
+  }
+});
+
+test("renderers read the index when given one, instead of scanning", () => {
+  const events = [...threeSteps("completed", false), event("msg.user", { text: "Later", clientId: "c2", delivery: "queue" })];
+  const index = timelineIndex(displayOrder(events));
+  // An index that says the reply already ended, though the log doesn't.
+  index.endedByExecution.set("x1", events[0]!);
+  index.startedOpen = [];
+  const html = rows(events, index).join("");
+  expect(html).toContain("Ran 3 steps");
+  expect(html).not.toContain("Queued until the running reply ends");
+  expect(rows(events).join("")).toContain("Queued until the running reply ends");
 });

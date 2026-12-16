@@ -2,9 +2,9 @@
 // and how each reply ended and what it cost.
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { CopyButton, Markdown } from "../markdown.tsx";
-import { definePackage, Slot, type MessageRendererProps } from "../slots.tsx";
+import { definePackage, Slot, type MessageRendererProps, type TimelineIndex } from "../slots.tsx";
 
-function UserMessage({ event, events }: MessageRendererProps) {
+function UserMessage({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.user"];
   // desk's line for a message from elsewhere, such as another chat, isn't
   // the owner's: the package it came from shows it.
@@ -13,7 +13,7 @@ function UserMessage({ event, events }: MessageRendererProps) {
     <>
       <div className="msg user">
         {data.text}
-        {data.delivery === "queue" && isWaiting(event, events) && <div className="notice">Queued until the running reply ends</div>}
+        {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
       </div>
       <Slot name="event.action" props={{ event, events }} />
     </>
@@ -21,7 +21,8 @@ function UserMessage({ event, events }: MessageRendererProps) {
 }
 
 // A queued message waits while an execution that started before it is still open.
-function isWaiting(message: StoredEvent, events: StoredEvent[]): boolean {
+function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineIndex | undefined): boolean {
+  if (index) return index.startedOpen.some((started) => started.cursor < message.cursor);
   const executionOf = (event: StoredEvent) => (event.data as EventData["execution.started"]).executionId;
   const ended = new Set(events.filter((event) => event.type === "execution.ended").map(executionOf));
   return events.some((event) => {
@@ -52,10 +53,11 @@ function Reply({ event, events }: MessageRendererProps) {
 const ENDINGS = { done: "The reply ended early", stopped: "Stopped", failed: "The reply failed", cut: "Cut off when desk restarted" };
 
 // A notice for any reply that ended badly, then what the whole reply cost.
-function ExecutionEnded({ event, events }: MessageRendererProps) {
+function ExecutionEnded({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["execution.ended"];
   const isClean = data.outcome === "done" && data.error === undefined;
-  const replies = events.filter((e) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === data.executionId);
+  const isReplyHere = (e: StoredEvent) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === data.executionId;
+  const replies = index ? (index.repliesByExecution.get(data.executionId) ?? []) : events.filter(isReplyHere);
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   for (const reply of replies) {
     const used = (reply.data as EventData["msg.assistant"]).usage;

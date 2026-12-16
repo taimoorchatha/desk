@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { act, createElement } from "react";
-import { createStore, useRunning, useThread } from "../../src/web/store.ts";
+import { createStore, DEFAULT_TITLE, useRunning, useThread, useThreadLabel } from "../../src/web/store.ts";
 import type { ServerFrame, StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
 
@@ -255,6 +255,30 @@ test("useRunning re-renders for its own thread only", async () => {
 
   expect(page.text()).toBe("running");
   expect(renders).toBe(2);
+  await page.unmount();
+});
+
+test("useThreadLabel names an untitled thread by the owner's first message, and hears only its own thread", async () => {
+  const store = createStore();
+  const untitled = (thread: string) => event(thread, "thread.created", { title: DEFAULT_TITLE, model: "m", effort: "medium", system: "" });
+  replay(store, [untitled("a"), untitled("b"), synced]);
+  let renders = 0;
+  function Label() {
+    renders += 1;
+    return useThreadLabel(store, "a") ?? "unknown";
+  }
+  const page = await mount(createElement(Label));
+  expect(page.text()).toBe(DEFAULT_TITLE);
+
+  await page.update(() => store.apply(event("a", "msg.user", { text: "from a peer", clientId: "p", from: { peer: "x" } })));
+  expect(page.text()).toBe(DEFAULT_TITLE);
+  await page.update(() => store.apply(event("a", "msg.user", { text: "Plan my week", clientId: "c1" })));
+  expect(page.text()).toBe("Plan my week");
+  const before = renders;
+  await page.update(() => replay(store, [event("b", "msg.user", { text: "other", clientId: "c2" }), event("b", "thread.renamed", { title: "B" })]));
+  expect(renders).toBe(before);
+  await page.update(() => store.apply(event("a", "thread.renamed", { title: "Week" })));
+  expect(page.text()).toBe("Week");
   await page.unmount();
 });
 
