@@ -2,7 +2,7 @@
 
 Goal: a person who has never seen desk installs it with one command, connects a model in the browser, and gets a first reply within two minutes. Everything they do is sandboxed (M3). This is the first shareable version.
 
-Comes after M2 and M3. Out of scope: always-on service install (M4), self-editing (M7), plugins (M8), sync (M9), and providers other than Anthropic, which get their own spec.
+Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V, Z and AA; **wave B** S (M3) after Q, and Y after Z, since Y's pickers sit in Z's per-pane composer. X is written last, from the finished behaviour. Out of scope: always-on service install (M4), self-editing for installed copies (M7, the next release), plugins (M8), sync (M9), and providers other than Anthropic, which get their own spec.
 
 ## Packages
 
@@ -42,6 +42,89 @@ Comes after M2 and M3. Out of scope: always-on service install (M4), self-editin
   - `install.sh` against a local HTTP server: the right file, mismatch refusal, an unknown platform.
   - The compiled binary passes G1 to G12 in the UAT run.
 
+### Z: panes and tabs (3 commits; the layout shell as a built-in package)
+
+- **The layout is a tree.** A pane is either a leaf holding tabs or a split of two child panes, horizontal or vertical, with a draggable divider. A tab holds an item: `{kind: "chat", thread}` in v0.1. Later packages add other kinds through the `panel` slot, such as a diff view or a terminal.
+- **One pane is "main".** It follows the URL's thread.
+  - Opening a chat that is already open anywhere focuses that tab.
+  - Otherwise the chat opens as a new tab in the main pane.
+  - Opening a chat never replaces the tab you're working in.
+- **Opening, moving and closing:**
+  - Ctrl or Cmd-click a thread in the sidebar opens it in a new split to the right.
+  - Drag a tab onto a pane's edge to split that way, or onto its middle or tab bar to move it there.
+  - A tab's menu has Split right, Split down and Close.
+  - Closing the last tab of a pane removes the pane.
+- **Everything is per pane:** each pane has its own composer, with Y's pickers, plus its own scroll position, Stop button and steer or queue hint. Keyboard focus follows the pane last clicked.
+- **Keyboard:**
+  - Cmd/Ctrl+\ splits right.
+  - Cmd/Ctrl+W closes the tab.
+  - Cmd/Ctrl+1 to 9 focuses a pane.
+  - Ctrl+Tab cycles the tabs in a pane.
+- **Saved layout.** The tree is saved in `localStorage`, so a reload restores it. Tabs of threads that no longer exist are dropped.
+- **Narrow screens.** Below 700 px the splits collapse into one pane of tabs. The saved tree is kept for wider windows.
+- **One socket for everything.** Every open thread is carried by the browser tab's one WebSocket, as the plan says: subscribe and unsubscribe per thread, and resume from the cursor. Check whether `src/web/socket.ts` and `src/http/live.ts` already do this. If not, add it here, and never open a socket per pane.
+- **It's a package.** The pane shell is a built-in package filling the core's single `shell` slot, so the owner can replace or remove it (docs/spec/ui-packages.md). With it removed, desk falls back to today's single chat view.
+- **Tests (component and store level, offline):**
+  - The tree operations (split, move, close, collapse) keep a valid tree.
+  - Opening an open thread focuses it rather than duplicating it.
+  - Reload restores the layout.
+  - Two panes stream two threads at once over one socket.
+  - Stop in one pane doesn't affect the other.
+- **Golden paths:** G29 to G32 in docs/uat/golden-path.md:
+  - two chats side by side, both replying at once;
+  - a drag to split;
+  - a reload that keeps the layout;
+  - the narrow-screen collapse.
+
+### AA: dev mode that doesn't interrupt you (2 commits)
+
+Self-editing is a core feature. In v0.1 it works when desk runs from a source checkout (`bun run dev`); M7 brings it to installed copies. Today `src/dev.ts` kills and restarts desk on any save under `src/`, which cuts off every running reply and command in every thread. AA fixes the two worst parts:
+
+- **UI edits hot-reload.**
+  - Changes under `src/web/` never restart the server. The page is served with Bun's HMR (`development: {hmr: true}` on the HTML import), so the browser swaps modules in place.
+  - Open threads, panes and composer drafts stay as they are.
+  - Check that Bun 1.4.5's HMR works through desk's Host/Origin/session guard and its CSP, and adjust the CSP only as far as HMR needs in dev mode.
+- **Server edits restart at a safe point.**
+  - **Settle first.** On a change outside `src/web/`, dev.ts waits until no change has arrived for 1 s, so a multi-file save restarts once.
+  - **Then ask desk to drain.** dev.ts sends a local-only drain signal (`SIGUSR2`). The reply coordinator then:
+    - starts no new model request or tool call;
+    - lets running tool calls finish, up to 60 s;
+    - lets a streaming model turn end, up to 60 s;
+    - then exits cleanly.
+    - Anything still running after that is cut, as today. The log resumes owed replies after the restart (G22's path).
+  - The UI shows "desk is restarting after a code change" while it waits, and reconnects from its cursor afterwards.
+- **A broken edit doesn't leave you without desk.**
+  - If the new process exits within 10 s of starting, or doesn't answer `/api/status` in that time, dev.ts prints the error and keeps watching. The next save tries again.
+  - The browser shows "desk failed to start after a code change; fix it and save" in place of a dead page.
+- **Tests:**
+  - A save under `src/web/` doesn't restart the server.
+  - Three saves within 1 s give one restart.
+  - A drain lets a running command finish, and the reply resumes after the restart.
+  - A file that fails to start leaves dev.ts watching and recovers on the next good save.
+  - The drain signal is ignored outside dev mode.
+
+### Y: model and effort under the composer (2 commits)
+
+- **Two pickers beside the send hint:**
+  - **Model:** from `listModels()`, fetched once at start and refreshed by "Check again" on the connect screen. The fake model shows as "fake (canned)".
+  - **Effort:** the levels the chosen model supports. The default is `medium` for `claude-opus-5-5`.
+  - Both are disabled while a reply is running.
+- **New threads** use the pickers' current values. The last values used are remembered in `localStorage` as the default for the next thread.
+- **Changing effort mid-thread** appends `thread.effort_changed {effort}`, which applies from the next reply.
+  - The request builder sends it as the per-message effort system message (beta), so the cached prefix still holds.
+  - Before building, check the exact request shape with the Claude API docs, and that `claude-opus-5-5` accepts it.
+  - If the model doesn't support per-message effort, fall back to the top-level `output_config.effort`. The cache then restarts.
+- **Changing model mid-thread** appends `thread.model_changed {model}`, which applies from the next reply.
+  - Earlier thinking blocks are passed back unchanged, and the API drops those the new model can't read.
+  - The UI says once, in the timeline: "Switched to <model>. This reply re-reads the whole thread without the cache."
+  - Tools and the system prompt stay as pinned at `thread.created`.
+- **Both events are ordinary log events.** The request builder stays pure: the same events give the same bytes. `src/types.ts` gains the two event types.
+- **Tests:**
+  - A thread created with each picker value sends that model and effort.
+  - An effort change keeps request N a prefix of request N+1, apart from the appended system message.
+  - A model change sends the new model, keeps the old thinking blocks, and shows the note once.
+  - The pickers are disabled while a reply runs.
+
 ### Notes from W, as built
 - **The version lives in `package.json`** (0.1.0). W added it, and V reads it. The release job refuses a tag that isn't `v<version>`.
 - **Attestations need a public repo.** GitHub doesn't attest builds in private repositories on Free, Pro or Team plans, so the release job can't run until the repo is public.
@@ -66,7 +149,7 @@ Comes after M2 and M3. Out of scope: always-on service install (M4), self-editin
 - **Running the installed binary on a fresh `DESK_HOME`:**
   - the connect screen appears;
   - a pasted key works;
-  - G1 to G27 pass in Chrome;
+  - G1 to G32 pass in Chrome;
   - `desk doctor` is all green.
 
 Making the repository public is the owner's decision. `install.sh` needs public release downloads, so test it against a local server until then.

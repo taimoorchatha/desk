@@ -25,7 +25,7 @@ When you build a feature, write it as if it were already a package: its own file
 6. **Security:** bind to 127.0.0.1; every HTTP and WebSocket request passes the Host/Origin/session guard; never render model or tool output as HTML.
 
 ## Commands
-- `bun run dev`: run desk with data in `.desk-dev/` (uses `DESK_LLM=fake` if no Anthropic credentials)
+- `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)
 - `bun test`: all tests, offline, on the fake model
 - `bun run typecheck`
 

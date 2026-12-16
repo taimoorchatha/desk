@@ -52,3 +52,12 @@ M2 is done when G1 to G22 pass.
 - **M3, safety:** an approval prompt appears and allow once and allow always behave; a command can't read `~/.ssh`; rewind restores a file.
 - **M4, always on:** use desk from a phone over Tailscale; a "needs you" notification arrives with the laptop closed.
 - **M6 to M9:** fork, side question, sub-agent report, trigger fires, self-edit with rollback, plugin install, a thread on another machine.
+
+## v0.1 panes and tabs (package Z)
+
+| # | Do | Expect |
+|---|----|--------|
+| G29 | Open two chats side by side (Cmd/Ctrl-click the second in the sidebar). Send a message in each, quickly. | Both reply at once, each in its own pane, through one WebSocket (the Network tab shows one). |
+| G30 | Drag a tab onto the bottom edge of its pane, then onto the middle of another pane. | The first drag splits it downward; the second moves it into that pane as a tab. |
+| G31 | Reload the page. | The same panes, tabs and active tab come back. |
+| G32 | Narrow the window below 700 px, then widen it again. | Below 700 px there's one pane of tabs; when widened, the splits come back. |

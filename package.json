@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "author": "Taimoor Chatha",
   "scripts": {
-    "dev": "DESK_HOME=.desk-dev DESK_NO_OPEN=1 bun --env-file=$HOME/.env src/dev.ts",
+    "dev": "DESK_NO_OPEN=1 bun --no-env-file src/dev.ts",
     "start": "bun --env-file=$HOME/.env src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",

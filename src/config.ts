@@ -16,8 +16,25 @@ if (!isMaxTokens) throw new Error(`DESK_MAX_TOKENS must be a positive whole numb
 
 const defaultEffort: Effort = "medium";
 
+// A colon-separated list of paths, like PATH. Unset or empty means none.
+function pathList(value: string | undefined): string[] {
+  const paths = (value ?? "").split(":").filter((path) => path !== "");
+  return paths.map((path) => resolve(expandHome(path)));
+}
+
+// Read when asked rather than at start-up, so tests can point it at a fake home.
+export function userHome(): string {
+  return env.HOME || homedir();
+}
+
 export const config = {
-  home: resolve(env.DESK_HOME ?? join(homedir(), ".desk")),
+  // DESK_HOME and the three sandbox settings must come only from the shell
+  // that launched desk, never a .env file: dev.ts sets each one (empty when
+  // unset), and bun's --env-file never overrides a variable that is set.
+  home: resolve(env.DESK_HOME || join(homedir(), ".desk")),
+  unsandboxed: env.DESK_UNSANDBOXED === "1",
+  hide: pathList(env.DESK_HIDE),
+  readable: pathList(env.DESK_READABLE),
   port,
   forceFakeLlm: env.DESK_LLM === "fake",
   openBrowser: process.platform === "darwin" && env.DESK_NO_OPEN !== "1",
