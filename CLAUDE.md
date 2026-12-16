@@ -26,6 +26,7 @@ When you build a feature, write it as if it were already a package: its own file
 
 ## Commands
 - `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)
+- `bun run dev link`: print a fresh sign-in link for the running dev desk
 - `bun test`: all tests, offline, on the fake model
 - `bun run typecheck`
 

@@ -27,6 +27,22 @@ Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V
 - **Flags win over environment variables,** which win over defaults.
 - **Version:** read from `package.json` at build time and shown in `/api/status` and the UI footer.
 
+### Notes from V, as built
+- **Flags go into the environment before `config` loads.** `config.ts` reads the environment as it loads, so `main.ts` imports nothing that loads it until the command line is read. `--port` and `--workspace` are written into `DESK_PORT` and `DESK_WORKSPACE`, then `config.ts`, the doctor, `desk link` and the server (`src/serve.ts`) are imported. So a flag wins over a bad variable, `--help` and `--version` work whatever the environment holds, and a bad variable prints one plain line and exits 2.
+- **`desk link` (issue #17).** The running desk listens on `$DESK_HOME/link.sock`, made 0600 through the umask inside the 0700 data folder, and answers `POST /link` with a fresh one-time setup link.
+  - **The browser guard doesn't cover this socket;** its file permissions do, because no browser can reach a unix socket. Sandboxed commands can't reach it either: DESK_HOME is hidden from them, and unix sockets are closed.
+  - **A new link replaces the old one,** so at most one unused link exists at a time, each good for its own 10 minutes. `setup-code` always holds the newest.
+  - **`src/http/link.ts` is a guard rail,** because it hands out sessions.
+  - **From a checkout,** `bun run dev link` asks the dev desk in `~/.desk-dev`.
+  - The signed-out page says to run `desk link`.
+- **`desk doctor`** prints one `ok` or `FAIL` line per check and exits 1 if any fails.
+  - **The sandbox check runs a real command** through `sandboxedSpawn`. It must write its workspace and fail to read a file the policy hides.
+  - **The model check** lists models through the adapter `main.ts` serves with. When U's credential order lands, the doctor must build its model the same way.
+  - **A port that already serves this DESK_HOME's desk passes,** recognised by the guard's 401 and by `$DESK_HOME/link.sock` answering (a GET there is a 404 and mints no link), so the doctor is green beside a running desk. A desk with its data in another folder fails the check. `desk` itself sets `reusePort: false`, so a second desk on a served port exits 1 rather than sharing it.
+  - **The Bun check** compares versions only when desk runs from source. A compiled binary runs the Bun built into it, so the line reads `ok  bun: built in (1.4.5)`.
+  - **The data folder** must be owned by you and closed to others, or not exist yet. **Disk space** wants 1 GB free where DESK_HOME lives.
+- **Not done:** `desk` opens the browser only on macOS, as before. Linux prints the link.
+
 ### W: binaries and the release pipeline (3 commits)
 
 - **Build:** `scripts/build.ts` runs `bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig` for `darwin-arm64`, `darwin-x64`, `linux-x64` and `linux-arm64`, from one machine (Bun cross-compiles). The web UI is embedded through the HTML import. Output is `dist/desk-<version>-<target>` plus `SHASUMS256.txt`.

@@ -16,7 +16,8 @@ export const guardMigrations: Migration[] = [
 ];
 
 export type Guard = {
-  setupCode: string;
+  readonly setupCode: string; // the newest code
+  newSetupCode(): string;
   check(req: Request, server: { upgrade?: unknown }): Response | null;
   redeem(code: string): string | null;
   sessionCookie(token: string): string;
@@ -55,7 +56,7 @@ function isJson(contentType: string | null): boolean {
 }
 
 // A setup code left lying around is a standing key, so it works once, only for
-// ten minutes after start-up, and `setupCodeFile` (where main.ts saves it) is
+// ten minutes after it was made, and `setupCodeFile` (where main.ts saves it) is
 // deleted when it is used.
 // `server` is part of the agreed signature but unused: an upgrade is recognised
 // from the request's own headers, before Bun's server.upgrade() is ever called.
@@ -68,9 +69,18 @@ export function createGuard(opts: {
   const now = opts.now ?? Date.now;
   const allowedHosts = [`127.0.0.1:${opts.port}`, `localhost:${opts.port}`];
   const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
-  const setupCode = randomHex(32);
-  const setupCodeExpiresAt = now() + SETUP_CODE_LIFETIME_MS;
+  let setupCode = randomHex(32);
+  let setupCodeExpiresAt = now() + SETUP_CODE_LIFETIME_MS;
   let setupCodeUsed = false;
+
+  // For `desk link`. The new code replaces the old one, so at most one
+  // unused link exists at a time, and it has its own ten minutes.
+  function newSetupCode(): string {
+    setupCode = randomHex(32);
+    setupCodeExpiresAt = now() + SETUP_CODE_LIFETIME_MS;
+    setupCodeUsed = false;
+    return setupCode;
+  }
 
   const findSession = opts.db.query<{ token_hash: string }, [string]>(
     "SELECT token_hash FROM sessions WHERE token_hash = ?",
@@ -121,5 +131,13 @@ export function createGuard(opts: {
     return `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
   }
 
-  return { setupCode, check, redeem, sessionCookie };
+  return {
+    get setupCode() {
+      return setupCode;
+    },
+    newSetupCode,
+    check,
+    redeem,
+    sessionCookie,
+  };
 }

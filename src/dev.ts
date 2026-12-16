@@ -188,4 +188,14 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
   process.on("SIGTERM", stop);
 }
 
-if (import.meta.main) runDev();
+// `bun run dev link` asks the dev desk, with its own DESK_HOME, for a sign-in link.
+function runLink() {
+  const { cmd, env } = deskLaunch(process.env);
+  const link = Bun.spawnSync([...cmd, "link"], { env, stdio: ["inherit", "inherit", "inherit"] });
+  process.exit(link.exitCode);
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === "link") runLink();
+  else runDev();
+}

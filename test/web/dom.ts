@@ -72,6 +72,7 @@ class FakeElement extends FakeNode {
 export function installDom(): { container: any; uninstall(): void } {
   const doc: any = { nodeType: 9, activeElement: null, addEventListener() {}, removeEventListener() {} };
   doc.createElement = (tag: string) => new FakeElement(tag, doc);
+  doc.createElementNS = (_namespace: string, tag: string) => new FakeElement(tag, doc);
   doc.createTextNode = (text: string) => new FakeText(text, doc);
   doc.documentElement = new FakeElement("html", doc);
   const globals = globalThis as any;

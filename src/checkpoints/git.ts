@@ -39,7 +39,7 @@ export function shadowDir(workspace: string, storeRoot: string): string {
 // desk's own PATH can start with a workspace folder (bun run puts
 // node_modules/.bin first), where a model command could plant a `git`. So git
 // comes from fixed system folders only, and never from inside the workspace.
-const SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
+export const SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
 let systemGit: string | undefined;
 
 function gitBinary(workspace: string): string {

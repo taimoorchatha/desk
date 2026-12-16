@@ -165,6 +165,21 @@ describe("setup code", () => {
     now += 10 * 60 * 1000 + 1;
     expect(fresh.redeem(fresh.setupCode)).toBeNull();
   });
+
+  test("a new code replaces the old one, works once, and has its own 10 minutes", () => {
+    let now = 1_000_000;
+    const fresh = createGuard({ port: PORT, db, now: () => now });
+    const first = fresh.setupCode;
+    now += 10 * 60 * 1000 + 1;
+    const second = fresh.newSetupCode();
+    expect(fresh.setupCode).toBe(second);
+    expect(second).not.toBe(first);
+    expect(fresh.redeem(first)).toBeNull();
+    now += 10 * 60 * 1000;
+    expect(fresh.redeem(second)).not.toBeNull();
+    expect(fresh.redeem(second)).toBeNull();
+    expect(fresh.redeem(fresh.newSetupCode())).not.toBeNull();
+  });
 });
 
 test("session cookie is HttpOnly, SameSite=Strict, whole-site", () => {

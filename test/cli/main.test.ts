@@ -1,0 +1,125 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import packageJson from "../../package.json";
+import { parseArgs } from "../../src/cli/args.ts";
+import { freePort, runDesk, signIn, startDesk, tempHome } from "./run.ts";
+
+const { base, env } = tempHome();
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+test("flags are parsed", () => {
+  expect(parseArgs([])).toEqual({ action: "serve" });
+  expect(parseArgs(["--port", "5000", "--workspace", "ws"])).toEqual({ action: "serve", port: 5000, workspace: "ws" });
+  expect(parseArgs(["--port", "5000", "--help"])).toEqual({ action: "help" });
+  expect(parseArgs(["--version"])).toEqual({ action: "version" });
+});
+
+test("bad flags are refused with the reason", () => {
+  expect(parseArgs(["--port"])).toContain("--port needs a port number");
+  expect(parseArgs(["--port", "99999"])).toContain('got "99999"');
+  expect(parseArgs(["--workspace"])).toBe("--workspace needs a folder");
+  expect(parseArgs(["--workspace", "--port"])).toBe('--workspace needs a folder, got "--port"');
+  expect(parseArgs(["--port", "--workspace"])).toContain('got "--workspace"');
+  expect(parseArgs(["--colour"])).toBe('unknown command or option "--colour"');
+});
+
+test("desk --version prints the version from package.json", () => {
+  expect(runDesk(["--version"], env)).toEqual({ code: 0, stdout: `desk ${packageJson.version}\n`, stderr: "" });
+});
+
+test("desk --help prints the usage, and a bad flag prints it with the error", () => {
+  const help = runDesk(["--help"], env);
+  expect(help.code).toBe(0);
+  expect(help.stdout).toContain("Usage: desk");
+  const bad = runDesk(["--nope"], env);
+  expect(bad.code).toBe(2);
+  expect(bad.stderr).toContain('desk: unknown command or option "--nope"');
+  expect(bad.stderr).toContain("Usage: desk");
+});
+
+test("a bad environment variable can't stop --help or --version, and is reported plainly", () => {
+  const bad = { ...env, DESK_PORT: "abc", DESK_MAX_TOKENS: "x" };
+  expect(runDesk(["--version"], bad).code).toBe(0);
+  expect(runDesk(["--help"], bad).code).toBe(0);
+  expect(runDesk(["link"], bad)).toEqual({ code: 2, stdout: "", stderr: 'desk: DESK_PORT must be a port number, got "abc"\n' });
+});
+
+test("--port wins over a DESK_PORT that isn't a port", async () => {
+  const port = freePort();
+  const { proc, setupUrl } = await startDesk(["--port", String(port)], { ...env, DESK_PORT: "abc" });
+  proc.kill();
+  await proc.exited;
+  expect(setupUrl).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
+}, 20_000);
+
+test("--port and --workspace win over DESK_PORT and DESK_WORKSPACE, and /api/status has the version", async () => {
+  const port = freePort();
+  const flagWorkspace = join(base, "flag-ws");
+  mkdirSync(flagWorkspace);
+  const fromEnv = { ...env, DESK_PORT: String(freePort()) };
+  const { proc, setupUrl } = await startDesk(["--port", String(port), "--workspace", flagWorkspace], fromEnv);
+  try {
+    expect(setupUrl).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
+    const cookie = await signIn(setupUrl);
+    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { cookie } })).json();
+    expect(status.version).toBe(packageJson.version);
+    expect(status.defaultWorkspace).toBe(flagWorkspace);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+test("desk link prints a fresh sign-in link, and the older link stops working", async () => {
+  const port = freePort();
+  const { proc, setupUrl } = await startDesk(["--port", String(port)], env);
+  try {
+    const link = runDesk(["link"], env);
+    expect(link.code).toBe(0);
+    const fresh = link.stdout.trim();
+    expect(fresh).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
+    expect(fresh).not.toBe(setupUrl);
+    expect(readFileSync(join(env.DESK_HOME!, "setup-code"), "utf8")).toBe(new URL(fresh).searchParams.get("code")!);
+    expect((await fetch(setupUrl, { redirect: "manual" })).status).toBe(403);
+    expect(await signIn(fresh)).toStartWith("desk_session=");
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+test("a second desk can't take a port a desk already serves", async () => {
+  const port = freePort();
+  const { proc } = await startDesk(["--port", String(port)], env);
+  try {
+    const second = runDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "second") });
+    expect(second.code).toBe(1);
+    expect(second.stderr).toBe(`desk: port ${port} is in use; pick another with --port\n`);
+    expect(runDesk(["link"], env).stdout).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+test("desk link with no desk running says how to start one", () => {
+  const link = runDesk(["link"], { ...env, DESK_HOME: join(base, "nothing") });
+  expect(link.code).toBe(1);
+  expect(link.stderr).toContain("no desk is running");
+});
+
+test("bun run dev link asks the dev desk, in ~/.desk-dev", async () => {
+  const devEnv = { ...env, DESK_HOME: join(env.HOME!, ".desk-dev") };
+  const { proc } = await startDesk(["--port", String(freePort())], devEnv);
+  try {
+    const { DESK_HOME, ...launching } = devEnv;
+    const devPath = join(import.meta.dir, "../../src/dev.ts");
+    const link = Bun.spawnSync([process.execPath, "--no-env-file", devPath, "link"], { env: launching });
+    expect(link.stdout.toString()).toContain("/setup?code=");
+    expect(link.exitCode).toBe(0);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);

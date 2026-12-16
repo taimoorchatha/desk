@@ -12,7 +12,7 @@ import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
 import { useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
-type Status = { llm: "anthropic" | "fake"; defaultWorkspace: string } | "signed-out" | null;
+type Status = { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string } | "signed-out" | null;
 
 export function App({ store }: { store: Store }) {
   const status = useStatus();
@@ -21,7 +21,7 @@ export function App({ store }: { store: Store }) {
   if (status === "signed-out") return <SignedOut />;
   return (
     <div className="app">
-      <Sidebar store={store} active={thread} defaultWorkspace={status?.defaultWorkspace ?? ""} />
+      <Sidebar store={store} active={thread} defaultWorkspace={status?.defaultWorkspace ?? ""} version={status?.version ?? ""} />
       <main className="chat">
         {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
         {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
@@ -74,13 +74,16 @@ function SignedOut() {
   return (
     <div className="signed-out">
       <h1>desk</h1>
-      <p>This browser is not signed in. Open the setup link desk printed when it started.</p>
-      <p>Each link works once; restart desk to get a new one.</p>
+      <p>This browser is not signed in. To sign it in, run this in a terminal and open the link it prints:</p>
+      <pre>desk link</pre>
+      <p>Each link works once, within 10 minutes. If you run desk from its source, run <code>bun run dev link</code> instead.</p>
     </div>
   );
 }
 
-function Sidebar({ store, active, defaultWorkspace }: { store: Store; active: string | null; defaultWorkspace: string }) {
+type SidebarProps = { store: Store; active: string | null; defaultWorkspace: string; version: string };
+
+function Sidebar({ store, active, defaultWorkspace, version }: SidebarProps) {
   const threads = useThreads(store);
   const [error, setError] = useState<string | null>(null);
   // The folder the new thread will work in; null while the form is closed.
@@ -126,6 +129,7 @@ function Sidebar({ store, active, defaultWorkspace }: { store: Store; active: st
           </li>
         ))}
       </ul>
+      {version && <footer className="version">desk {version}</footer>}
     </nav>
   );
 }

@@ -25,7 +25,7 @@ function spawnSites(): string[] {
 function isAllowed(site: string): boolean {
   const path = site.split(":")[0]!;
   // The browser `open` for the setup link runs no model input.
-  const isBrowserOpen = path === "src/main.ts" && site.includes('Bun.spawn(["open", setupUrl])');
+  const isBrowserOpen = path === "src/serve.ts" && site.includes('Bun.spawn(["open", setupUrl])');
   return path.startsWith("src/sandbox/") || ALLOWED_FILES.includes(path) || isBrowserOpen;
 }
 

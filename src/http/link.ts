@@ -1,0 +1,41 @@
+// `desk link` signs in a new browser without a restart: the running desk
+// listens on a unix socket in DESK_HOME and answers each request with a fresh
+// one-time setup link. The browser guard doesn't apply here, because no
+// browser can reach a unix socket; the file's permissions are the guard. Only
+// the owner's user can connect (the socket is 0600 inside a 0700 DESK_HOME),
+// and sandboxed commands can't: DESK_HOME is hidden from them and unix
+// sockets are closed to them.
+import { rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export function linkSocketPath(home: string): string {
+  return join(home, "link.sock");
+}
+
+export function serveLinkSocket(path: string, freshLink: () => string) {
+  // A socket file left by a desk that crashed would refuse the bind.
+  rmSync(path, { force: true });
+  // Created 0600 rather than chmod-ed after, so it is never open to others.
+  const umask = process.umask(0o177);
+  try {
+    return Bun.serve({
+      unix: path,
+      fetch(req) {
+        const isLinkRequest = req.method === "POST" && new URL(req.url).pathname === "/link";
+        if (!isLinkRequest) return new Response("Not found", { status: 404 });
+        return new Response(freshLink());
+      },
+    });
+  } finally {
+    process.umask(umask);
+  }
+}
+
+export async function requestLink(path: string): Promise<string> {
+  try {
+    const res = await fetch("http://desk/link", { method: "POST", unix: path });
+    return await res.text();
+  } catch {
+    throw new Error(`no desk is running with its data in ${dirname(path)}. Start it with \`desk\`.`);
+  }
+}
