@@ -100,6 +100,26 @@ export function register(pkg: DeskPackage): void {
   }
 }
 
+// The registry answers what is on, so Settings never infers it from failures:
+// a copy that failed on its id says nothing about the copy that runs.
+export function registeredIds(): string[] {
+  return [...registered];
+}
+
+// A package whose register throws is left out and listed here with why, so
+// the rest of desk still loads and Settings can say what failed.
+export const failedPackages: { id: string; error: string }[] = [];
+
+export function registerPackages(packages: DeskPackage[]): void {
+  for (const pkg of packages) {
+    try {
+      register(pkg);
+    } catch (error) {
+      failedPackages.push({ id: pkg.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+}
+
 // Turns a package off: its contributions and the slots it defined go with it.
 // One that isn't registered changes nothing.
 export function unregister(id: string): void {

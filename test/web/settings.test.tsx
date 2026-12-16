@@ -1,9 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { refreshModels } from "../../src/web/models.ts";
+import { builtinPackages } from "../../src/web/packages/index.ts";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
+import { PackagesSection } from "../../src/web/packages/settings/packages.tsx";
+import { definePackage, failedPackages, register, registerPackages, unregister } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -143,4 +147,98 @@ test("a saved per-model effort the model doesn't take stays visible", async () =
   expect(values).toEqual(["", "low", "high", "max", "medium"]);
   expect(options[4].textContent).toBe("medium (not taken by Opus)");
   await ui.done();
+});
+
+// The whole Settings page in the fake DOM, so effects run and a section that
+// throws shows its failure. Each path answers from `answers`; any other is a 404.
+// Links come back as "text -> href", so a test can see where each one goes.
+async function settingsPage(answers: Record<string, object> = {}): Promise<{ text: string; links: string[] }> {
+  globalThis.fetch = (async (url: string) => {
+    const answer = answers[url];
+    return answer ? Response.json(answer) : new Response("not here", { status: 404 });
+  }) as typeof fetch;
+  (globalThis as any).location = { hash: "#settings", pathname: "/", search: "" };
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container, { onCaughtError() {} });
+    await act(async () => root.render(<App store={createStore()} />));
+    const text = dom.container.textContent as string;
+    const links: string[] = [];
+    const walk = (node: any) => {
+      if (node.tagName === "a") links.push(`${node.textContent} -> ${node.attributes.href}`);
+      node.childNodes?.forEach(walk);
+    };
+    walk(dom.container);
+    await act(async () => root.unmount());
+    return { text, links };
+  } finally {
+    dom.uninstall();
+  }
+}
+
+test("a contributed section renders, and one that throws breaks only itself", async () => {
+  const Throws = () => {
+    throw new Error("boom");
+  };
+  register(definePackage({ id: "test-section", slots: { "settings.section": { render: () => <h2>Test section</h2> } } }));
+  register(definePackage({ id: "test-throws", slots: { "settings.section": { render: Throws } } }));
+  try {
+    const { text } = await settingsPage();
+    expect(text).toContain("Test section");
+    expect(text).toContain("test-throws failed: boom");
+    expect(text).toContain("Packages");
+  } finally {
+    unregister("test-section");
+    unregister("test-throws");
+  }
+});
+
+test("Packages lists every registered package as on, and a failed one as off with its error", () => {
+  registerPackages([definePackage({ id: "test-broken", defines: { "elsewhere.card": { kind: "many" } } })]);
+  try {
+    const html = renderToStaticMarkup(<PackagesSection />);
+    for (const pkg of builtinPackages) expect(html).toContain(`<code>${pkg.id}</code> on`);
+    expect(html).toContain("<code>test-broken</code> <span class=\"error\">off, failed: test-broken may only define slots named test-broken.*, not elsewhere.card</span>");
+  } finally {
+    failedPackages.length = 0;
+  }
+});
+
+// A second copy failing on its id, as the dev reload of the package list
+// does, says nothing about the copy that runs.
+test("Packages says a running package is on even when a copy of it failed", () => {
+  registerPackages([definePackage({ id: "chat" })]);
+  try {
+    const html = renderToStaticMarkup(<PackagesSection />);
+    expect(html).toContain("<code>chat</code> on");
+    expect(html).not.toContain("already registered");
+  } finally {
+    failedPackages.length = 0;
+  }
+});
+
+test("the settings package loads on its own, before the package list", () => {
+  const script = 'await import("./src/web/packages/settings/index.tsx"); console.log("ok");';
+  const env = { ...process.env, HOME: "/nonexistent-home" };
+  const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], { env, cwd: join(import.meta.dir, "../.."), timeout: 15000 });
+  expect(run.stderr.toString()).toBe("");
+  expect(run.stdout.toString().trim()).toBe("ok");
+});
+
+test("Connection names the provider and where the key came from, and links to the connect page", async () => {
+  const status = { llm: "anthropic", provider: "anthropic", keySource: "file", version: "1", defaultWorkspace: "/w" };
+  const page = await settingsPage({ "/api/status": status });
+  expect(page.text).toContain("Provider: Anthropic");
+  expect(page.text).toContain("Key: the key you pasted, saved in credentials.json");
+  expect(page.links).toContain("Change the connection -> #connect");
+  const fromEnv = await settingsPage({ "/api/status": { ...status, keySource: "env" } });
+  expect(fromEnv.text).toContain("Key: ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN");
+});
+
+test("Connection on the fake model says so and offers to connect one", async () => {
+  const page = await settingsPage({ "/api/status": { llm: "fake", provider: null, keySource: null, version: "1", defaultWorkspace: "/w" } });
+  expect(page.text).toContain("desk runs on the fake model: its replies are canned.");
+  expect(page.text).not.toContain("Provider:");
+  expect(page.links).toContain("Connect a model -> #connect");
 });

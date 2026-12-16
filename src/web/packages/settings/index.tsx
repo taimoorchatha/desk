@@ -1,7 +1,9 @@
 // The Settings page at #settings. Each package adds a section through the
-// settings.section slot; this package adds its own "New threads" the same way.
+// settings.section slot; this package adds its own sections the same way.
 import { definePackage, Slot } from "../../slots.tsx";
+import { ConnectionSection } from "./connection.tsx";
 import { NewThreadDefaults } from "./defaults.tsx";
+import { PackagesSection } from "./packages.tsx";
 
 function SettingsPage() {
   return (
@@ -16,6 +18,6 @@ export const settings = definePackage({
   id: "settings",
   slots: {
     page: { path: "settings", render: SettingsPage },
-    "settings.section": { render: NewThreadDefaults },
+    "settings.section": [{ render: ConnectionSection }, { render: NewThreadDefaults }, { render: PackagesSection }],
   },
 });

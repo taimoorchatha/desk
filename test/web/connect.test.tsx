@@ -61,6 +61,13 @@ test("a malformed request shows the server's text", async () => {
   expect(await tryConnect("/api/credentials", {})).toBe("the key can't contain spaces");
 });
 
+test("a desk that can't be reached says so in a plain sentence", async () => {
+  globalThis.fetch = (async () => {
+    throw new TypeError("Failed to fetch");
+  }) as unknown as typeof fetch;
+  expect(await tryConnect("/api/credentials", { provider: "anthropic", apiKey: "k" })).toBe("Can't reach desk. Is it running?");
+});
+
 test("Check again that still finds no model says so; one that finds a model succeeds", async () => {
   const reason = "ANTHROPIC_API_KEY: no working credentials: 401 invalid x-api-key";
   answerWith(() => Response.json({ llm: "fake", provider: null, keySource: null, reason }));

@@ -1,18 +1,69 @@
-// The message box under a chat: Enter sends or steers, Alt+Enter queues, and
-// Stop ends a running reply.
+// The message box under a chat: Enter or Send sends or steers, Alt+Enter or
+// Queue queues, and Stop ends a running reply. The unsent words survive a
+// reload, a dev restart or closing the chat's tab.
 import { useState, type KeyboardEvent } from "react";
 import type { Delivery, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { deliveryForKey } from "../../delivery.ts";
 import { Slot } from "../../slots.tsx";
 import { useHeld, type Store } from "../../store.ts";
+import "./composer.css";
 
 type ComposerProps = { store: Store; thread: string; running: boolean; events: StoredEvent[]; autoFocus: boolean };
 
+// sessionStorage rather than localStorage: a draft belongs to this browser tab,
+// so two tabs on one thread don't overwrite each other's words.
+// Tests render without a browser, where there is no sessionStorage.
+function readDraft(thread: string): string {
+  if (typeof sessionStorage === "undefined") return "";
+  return sessionStorage.getItem(`desk.draft.${thread}`) ?? "";
+}
+
+function writeDraft(thread: string, text: string) {
+  if (typeof sessionStorage === "undefined") return;
+  if (text === "") sessionStorage.removeItem(`desk.draft.${thread}`);
+  else sessionStorage.setItem(`desk.draft.${thread}`, text);
+}
+
+// A message stays in the stored draft until desk confirms it, in front of
+// whatever was typed since, so a reload mid-send can't lose it.
+function inFront(message: string, rest: string): string {
+  return rest ? `${message}\n${rest}` : message;
+}
+
+function withoutSent(stored: string, message: string): string {
+  if (stored === message) return "";
+  if (stored.startsWith(`${message}\n`)) return stored.slice(message.length + 1);
+  return stored;
+}
+
+// Sending the same words again after an unconfirmed send reuses its clientId,
+// so if the first copy did reach desk, desk keeps only one.
+function clientIdFor(thread: string, message: string): string {
+  if (typeof sessionStorage === "undefined") return crypto.randomUUID();
+  const earlier = JSON.parse(sessionStorage.getItem(`desk.unsent.${thread}`) ?? "null");
+  if (earlier?.text === message) return earlier.clientId;
+  const clientId = crypto.randomUUID();
+  sessionStorage.setItem(`desk.unsent.${thread}`, JSON.stringify({ text: message, clientId }));
+  return clientId;
+}
+
+function forgetUnsent(thread: string) {
+  if (typeof sessionStorage === "undefined") return;
+  sessionStorage.removeItem(`desk.unsent.${thread}`);
+}
+
+function isTouchScreen(): boolean {
+  if (typeof matchMedia === "undefined") return false;
+  return matchMedia("(pointer: coarse)").matches;
+}
+
 export function Composer({ store, thread, running, events, autoFocus }: ComposerProps) {
   const held = useHeld(store, thread);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => readDraft(thread));
   const [error, setError] = useState<string | null>(null);
+  const [posting, setPosting] = useState<string | null>(null);
+  const touch = isTouchScreen();
 
   async function post(path: string, body: unknown): Promise<boolean> {
     try {
@@ -25,16 +76,28 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
     }
   }
 
+  // One send at a time, so the stored draft is at most one message plus the box.
   async function send(delivery: Delivery) {
     const message = text.trim();
-    if (!message) return;
+    if (!message || posting !== null) return;
+    const clientId = clientIdFor(thread, message);
+    setPosting(message);
     setText("");
-    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId: crypto.randomUUID(), delivery });
-    if (!sent) setText(message);
+    writeDraft(thread, message);
+    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId, delivery });
+    setPosting(null);
+    if (sent) {
+      forgetUnsent(thread);
+      writeDraft(thread, withoutSent(readDraft(thread), message));
+      return;
+    }
+    // The stored draft already holds the message in front of what was typed since.
+    setText((now) => inFront(message, now));
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    const delivery = deliveryForKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
+    const key = { key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing, coarsePointer: touch };
+    const delivery = deliveryForKey(key);
     if (!delivery) return;
     e.preventDefault();
     void send(delivery);
@@ -42,20 +105,25 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
 
   function onChange(value: string) {
     setText(value);
+    writeDraft(thread, posting === null ? value : inFront(posting, value));
     if (value !== "") store.typed(thread);
   }
 
   let hint = running
     ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
     : "Enter sends · Shift+Enter for a new line";
+  if (touch) hint = running ? "Send steers this reply · Queue waits until it ends" : "";
   if (held) hint = held;
+  const cantSend = held !== undefined || posting !== null || text.trim() === "";
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
-      <textarea value={text} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
+      <textarea aria-label="Message" value={text} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>
         <Slot name="composer.action" props={{ thread, running, events }} />
+        <button className="send" disabled={cantSend} onClick={() => void send("steer")}>Send</button>
+        {running && <button className="send" disabled={cantSend} onClick={() => void send("queue")}>Queue</button>}
         {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
       </div>
     </div>
