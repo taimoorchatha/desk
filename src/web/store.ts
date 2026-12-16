@@ -8,6 +8,7 @@ export type LiveReply = { executionId: string; text: string; status?: string };
 
 export type ClientState = {
   cursor: number;
+  synced: boolean; // the first replay has finished, so every thread is known
   threads: Map<string, ThreadSummary>;
   events: Map<string, StoredEvent[]>; // by thread, in cursor order
   live: Map<string, LiveReply>; // by thread
@@ -20,7 +21,7 @@ export type Store = ReturnType<typeof createStore>;
 const NO_EVENTS: StoredEvent[] = [];
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, threads: new Map(), events: new Map(), live: new Map(), restart: null };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), restart: null };
   const listeners = new Map<string, Set<() => void>>();
 
   function notify(keys: string[]) {
@@ -94,8 +95,9 @@ export function createStore() {
   function apply(frame: ServerFrame) {
     if (frame.type === "event") return notify(applyEvent(frame.event));
     if (frame.type === "synced") {
-      state = { ...state, cursor: Math.max(state.cursor, frame.cursor), restart: null };
-      return notify(["restart"]);
+      const firstSync = !state.synced;
+      state = { ...state, cursor: Math.max(state.cursor, frame.cursor), synced: true, restart: null };
+      return notify(firstSync ? ["synced", "restart"] : ["restart"]);
     }
     if (frame.type === "dev.restarting" || frame.type === "dev.failed") {
       state = { ...state, restart: frame.type === "dev.restarting" ? "restarting" : "failed" };
@@ -132,6 +134,11 @@ export function useThread(store: Store, id: string): StoredEvent[] {
 export function useRestart(store: Store): ClientState["restart"] {
   const snapshot = () => store.get().restart;
   return useSyncExternalStore((fn) => store.subscribe("restart", fn), snapshot, snapshot);
+}
+
+export function useSynced(store: Store): boolean {
+  const snapshot = () => store.get().synced;
+  return useSyncExternalStore((fn) => store.subscribe("synced", fn), snapshot, snapshot);
 }
 
 export function useLive(store: Store, id: string): LiveReply | undefined {

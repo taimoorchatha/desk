@@ -1,0 +1,133 @@
+import { expect, test } from "bun:test";
+import {
+  activeThread,
+  arrange,
+  closeThread,
+  dropMissing,
+  EMPTY_LAYOUT,
+  focusPane,
+  leaves,
+  moveThread,
+  openBeside,
+  openThread,
+  resize,
+  type Layout,
+  type Pane,
+  type Split,
+} from "../../src/web/packages/panes/layout.ts";
+
+// Draws a tree as text: a leaf is its threads with the active one starred,
+// a split is row(...) or column(...).
+function shape(pane: Pane | null): string {
+  if (!pane) return "empty";
+  if (pane.type === "leaf") return pane.tabs.map((tab, i) => (i === pane.active ? `*${tab.thread}` : tab.thread)).join(",");
+  return `${pane.direction}(${shape(pane.first)} | ${shape(pane.second)})`;
+}
+
+// Every leaf has a tab and an active one in range, no chat is open twice, and
+// main and focused name leaves that exist.
+function expectValid(layout: Layout) {
+  const all = leaves(layout.root);
+  const threads = all.flatMap((leaf) => leaf.tabs.map((tab) => tab.thread));
+  expect(new Set(threads).size).toBe(threads.length);
+  for (const leaf of all) {
+    expect(leaf.tabs.length).toBeGreaterThan(0);
+    expect(leaf.active).toBeGreaterThanOrEqual(0);
+    expect(leaf.active).toBeLessThan(leaf.tabs.length);
+  }
+  const ids = all.map((leaf) => leaf.id);
+  if (ids.length === 0) return expect(layout).toEqual(EMPTY_LAYOUT);
+  expect(ids).toContain(layout.main);
+  expect(ids).toContain(layout.focused);
+}
+
+function open(...threads: string[]): Layout {
+  return threads.reduce(openThread, EMPTY_LAYOUT);
+}
+
+function leafOf(layout: Layout, thread: string): string {
+  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === thread))!.id;
+}
+
+test("opening chats adds tabs to the main pane, and opening an open one focuses it", () => {
+  let layout = open("a", "b", "c");
+  expect(shape(layout.root)).toBe("a,b,*c");
+  layout = openThread(layout, "a");
+  expect(shape(layout.root)).toBe("*a,b,c");
+  expectValid(layout);
+});
+
+test("opening beside splits the focused pane to the right, and focuses the new pane", () => {
+  const layout = openBeside(open("a"), "b");
+  expect(shape(layout.root)).toBe("row(*a | *b)");
+  expect(activeThread(layout)).toBe("b");
+  expect(openBeside(layout, "a")).toEqual(focusPane(layout, leafOf(layout, "a")));
+  expectValid(layout);
+});
+
+test("new chats keep opening in the main pane, not the focused one", () => {
+  const layout = openThread(openBeside(open("a"), "b"), "c");
+  expect(shape(layout.root)).toBe("row(a,*c | *b)");
+  expect(activeThread(layout)).toBe("c");
+});
+
+test("moving a tab onto an edge splits that way, and onto the middle joins the tabs", () => {
+  let layout = open("a", "b");
+  const first = layout.main;
+  layout = moveThread(layout, "b", first, "bottom");
+  expect(shape(layout.root)).toBe("column(*a | *b)");
+  layout = moveThread(layout, "b", first, "left");
+  expect(shape(layout.root)).toBe("row(*b | *a)");
+  layout = moveThread(layout, "b", first, "middle");
+  expect(shape(layout.root)).toBe("a,*b");
+  expect(layout.focused).toBe(first);
+  expectValid(layout);
+});
+
+test("a pane's only tab dropped on its own edge stays where it is", () => {
+  const layout = openBeside(open("a"), "b");
+  const moved = moveThread(layout, "b", leafOf(layout, "b"), "bottom");
+  expect(shape(moved.root)).toBe(shape(layout.root));
+});
+
+test("closing the last tab of a pane removes the pane, and main moves to a pane left", () => {
+  let layout = openBeside(openBeside(open("a"), "b"), "c");
+  expect(shape(layout.root)).toBe("row(*a | row(*b | *c))");
+  layout = closeThread(layout, "b");
+  expect(shape(layout.root)).toBe("row(*a | *c)");
+  layout = closeThread(layout, "a");
+  expect(shape(layout.root)).toBe("*c");
+  expect(layout.main).toBe(leafOf(layout, "c"));
+  expectValid(layout);
+  expect(closeThread(layout, "c")).toEqual(EMPTY_LAYOUT);
+});
+
+test("closing the active tab activates its neighbour", () => {
+  expect(shape(closeThread(open("a", "b", "c"), "c").root)).toBe("a,*b");
+  expect(shape(closeThread(openThread(open("a", "b", "c"), "a"), "a").root)).toBe("*b,c");
+});
+
+test("dropping missing threads keeps a valid tree", () => {
+  const layout = dropMissing(openBeside(open("a", "gone"), "b"), new Set(["a", "b"]));
+  expect(shape(layout.root)).toBe("row(*a | *b)");
+  expectValid(layout);
+});
+
+test("a divider's ratio stays between a tenth and nine tenths", () => {
+  const layout = openBeside(open("a"), "b");
+  const split = layout.root!.id;
+  expect((resize(layout, split, 0.02).root as { ratio: number }).ratio).toBe(0.1);
+  expect((resize(layout, split, 0.7).root as { ratio: number }).ratio).toBe(0.7);
+});
+
+test("arranging the tree gives each pane and split its box, in percent of the whole", () => {
+  const layout = openBeside(openBeside(open("a"), "b"), "c");
+  const outer = layout.root as Split;
+  const placed = arrange(resize(layout, outer.id, 0.6).root);
+  const boxOf = (thread: string) => placed.leaves.find(([leaf]) => leaf.tabs[0]!.thread === thread)![1];
+  expect(boxOf("a")).toEqual({ left: 0, top: 0, width: 60, height: 100 });
+  expect(boxOf("b")).toEqual({ left: 60, top: 0, width: 20, height: 100 });
+  expect(boxOf("c")).toEqual({ left: 80, top: 0, width: 20, height: 100 });
+  expect(placed.splits.map(([split, box]) => [split.id === outer.id, box.left, box.width])).toEqual([[true, 0, 100], [false, 60, 40]]);
+  expect(arrange(null)).toEqual({ leaves: [], splits: [] });
+});

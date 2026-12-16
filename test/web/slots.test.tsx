@@ -77,7 +77,7 @@ test("an unregistered package's slots and contributions go, and it can register 
   const first = definePackage({ id: "test-again", defines: { "test-again.card": { kind: "many" } }, slots: { "test-again.card": { render: () => <p>first</p> } } });
   register(first);
   expect(renderToStaticMarkup(<Slot name="test-again.card" />)).toBe("<p>first</p>");
-  unregister(first);
+  unregister(first.id);
   expect(() => renderToStaticMarkup(<Slot name="test-again.card" />)).toThrow("no slot named test-again.card");
   register(definePackage({ ...first, slots: { "test-again.card": { render: () => <p>second</p> } } }));
   expect(renderToStaticMarkup(<Slot name="test-again.card" />)).toBe("<p>second</p>");

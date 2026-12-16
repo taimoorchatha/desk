@@ -21,8 +21,12 @@ export type DeskPackage = {
 // renderer can look at its neighbours.
 export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[] };
 export type ToolRendererProps = { started: EventData["tool.started"]; ended?: EventData["tool.ended"] };
+// Beside each composer's send hint, such as a model picker; disabled while running.
+export type ComposerActionProps = { thread: string; running: boolean };
 
 const slotDefs = new Map<string, SlotDef>([
+  ["shell", { kind: "single" }],
+  ["composer.action", { kind: "many" }],
   ["message.renderer", { kind: "many", keyedBy: "type" }],
   ["tool.renderer", { kind: "many", keyedBy: "name" }],
   ["page", { kind: "many", keyedBy: "path" }],
@@ -51,13 +55,14 @@ export function register(pkg: DeskPackage): void {
   }
 }
 
-// Takes a registered package's slots and contributions out again; one that
-// isn't registered changes nothing.
-export function unregister(pkg: DeskPackage): void {
-  if (!registered.delete(pkg.id)) return;
-  for (const name of Object.keys(pkg.defines ?? {})) slotDefs.delete(name);
-  for (const [name, list] of contributions) {
-    contributions.set(name, list.filter((entry) => entry.packageId !== pkg.id));
+// Turns a package off: its contributions and the slots it defined go with it.
+// One that isn't registered changes nothing.
+export function unregister(id: string): void {
+  if (!registered.delete(id)) return;
+  for (const [name, list] of contributions) contributions.set(name, list.filter((each) => each.packageId !== id));
+  // register makes a package name each slot it defines "<id>.<something>".
+  for (const name of [...slotDefs.keys()]) {
+    if (name.startsWith(`${id}.`)) slotDefs.delete(name);
   }
 }
 

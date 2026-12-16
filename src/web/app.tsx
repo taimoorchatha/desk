@@ -1,8 +1,9 @@
-// The whole UI: thread list on the left, the selected thread on the right.
-// Everything shown comes from the store, which the live socket fills; the
-// only requests made here are the POSTs and a status check. This file exports
-// only components, so in dev mode an edit hot-swaps in place and keeps drafts.
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
+// The whole UI: thread list on the left, the selected thread on the right,
+// laid out by whichever package fills the shell slot. Everything shown comes
+// from the store, which the live socket fills; the only requests made here are
+// the POSTs and a status check. This file exports only components (and types),
+// so in dev mode an edit hot-swaps in place and keeps drafts.
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type UIEvent } from "react";
 import { conversationOrder } from "../loop/request.ts";
 import type { Delivery, EventData, StoredEvent, ThreadSummary } from "../types.ts";
 import { deliveryForKey } from "./delivery.ts";
@@ -12,31 +13,57 @@ import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
 import { useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
-type Status = { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string } | "signed-out" | null;
+export type Status = { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string } | "signed-out" | null;
 
 export function App({ store }: { store: Store }) {
-  const hash = useHash();
-  const thread = threadFromHash(hash);
-  const page = pageFromHash(hash);
+  const page = pageFromHash(useHash());
   // Read again on leaving a page, which may have connected a model.
   const status = useStatus(page);
   useConnectOnStart(status);
   const restart = useRestart(store);
   if (status === "signed-out") return <SignedOut />;
+  const banner = (
+    <>
+      {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
+      {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
+      {status?.llm === "fake" && !page && (
+        <div className="banner">
+          Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.
+        </div>
+      )}
+    </>
+  );
+  const shellProps: ShellProps = { store, status, banner, Sidebar, Chat };
+  // A page, such as the connect screen, takes the main area whichever shell is in use.
+  if (page) return <PageView {...shellProps} page={page} />;
+  // The layout is a package in the shell slot; with none, one chat at a time.
+  return <Slot name="shell" props={shellProps} fallback={SingleChat} />;
+}
+
+// What a shell draws with. The thread list and the chat view are handed in,
+// not imported, until they become packages of their own.
+export type ShellProps = { store: Store; status: Exclude<Status, "signed-out">; banner: ReactNode; Sidebar: typeof Sidebar; Chat: typeof Chat };
+
+function PageView({ store, status, banner, page }: ShellProps & { page: string }) {
+  return (
+    <div className="app">
+      <Sidebar store={store} active={null} defaultWorkspace={status?.defaultWorkspace ?? ""} version={status?.version ?? ""} />
+      <main className="chat">
+        {banner}
+        <Slot name="page" keyedBy={page} props={{ params: {} }} />
+      </main>
+    </div>
+  );
+}
+
+function SingleChat({ store, status, banner }: ShellProps) {
+  const thread = threadFromHash(useHash());
   return (
     <div className="app">
       <Sidebar store={store} active={thread} defaultWorkspace={status?.defaultWorkspace ?? ""} version={status?.version ?? ""} />
       <main className="chat">
-        {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
-        {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
-        {status?.llm === "fake" && !page && (
-          <div className="banner">
-            Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.
-          </div>
-        )}
-        {page && <Slot name="page" keyedBy={page} props={{ params: {} }} />}
-        {!page && thread && <Chat key={thread} store={store} thread={thread} />}
-        {!page && !thread && <p className="empty">Pick a thread or start a new one.</p>}
+        {banner}
+        {thread ? <Chat key={thread} store={store} thread={thread} /> : <p className="empty">Pick a thread or start a new one.</p>}
       </main>
     </div>
   );
@@ -54,15 +81,17 @@ function useStatus(page: string | null): Status {
 }
 
 // Opening desk with no working model shows the connect page first; a link
-// straight to a thread or page goes there instead.
+// straight to a thread or page goes there instead. The URL is read at the
+// first render, because a shell may put a saved chat in it before the status
+// arrives.
 function useConnectOnStart(status: Status) {
   const asked = useRef(false);
+  const openedPlain = useRef(location.hash === "");
   useEffect(() => {
     const answered = status !== null && status !== "signed-out";
     if (asked.current || !answered) return;
     asked.current = true;
-    const openedPlain = location.hash === "";
-    if (status.llm === "fake" && openedPlain) location.hash = "#connect";
+    if (status.llm === "fake" && openedPlain.current) location.hash = "#connect";
   }, [status]);
 }
 
@@ -109,9 +138,15 @@ function SignedOut() {
   );
 }
 
-type SidebarProps = { store: Store; active: string | null; defaultWorkspace: string; version: string };
+type SidebarProps = {
+  store: Store;
+  active: string | null;
+  defaultWorkspace: string;
+  version: string;
+  onThreadClick?: (thread: string, e: MouseEvent) => void; // lets a shell open a thread its own way
+};
 
-function Sidebar({ store, active, defaultWorkspace, version }: SidebarProps) {
+function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: SidebarProps) {
   const threads = useThreads(store);
   const [error, setError] = useState<string | null>(null);
   // The folder the new thread will work in; null while the form is closed.
@@ -152,7 +187,7 @@ function Sidebar({ store, active, defaultWorkspace, version }: SidebarProps) {
       <ul>
         {threads.map((thread) => (
           <li key={thread.id} className={thread.id === active ? "active" : undefined}>
-            <a href={`#t-${thread.id}`}>{threadLabel(store, thread)}</a>
+            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}>{threadLabel(store, thread)}</a>
             {thread.running && <span className="running" title="Replying" />}
           </li>
         ))}
@@ -171,7 +206,8 @@ function threadLabel(store: Store, thread: ThreadSummary): string {
   return (firstMessage.data as EventData["msg.user"]).text.slice(0, 80);
 }
 
-function Chat({ store, thread }: { store: Store; thread: string }) {
+// A shell with several chats on screen says which one takes the caret when it appears.
+function Chat({ store, thread, autoFocus = true }: { store: Store; thread: string; autoFocus?: boolean }) {
   const events = useThread(store, thread);
   const running = useThreads(store).some((summary) => summary.id === thread && summary.running);
   const live = useLive(store, thread);
@@ -206,7 +242,7 @@ function Chat({ store, thread }: { store: Store; thread: string }) {
         )}
         <div ref={bottom} />
       </div>
-      <Composer thread={thread} running={running} />
+      <Composer thread={thread} running={running} autoFocus={autoFocus} />
     </>
   );
 }
@@ -246,7 +282,7 @@ function displayOrder(events: StoredEvent[]): StoredEvent[] {
   return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
 }
 
-function Composer({ thread, running }: { thread: string; running: boolean }) {
+function Composer({ thread, running, autoFocus }: { thread: string; running: boolean; autoFocus: boolean }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -282,9 +318,10 @@ function Composer({ thread, running }: { thread: string; running: boolean }) {
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
-      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus />
+      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>
+        <Slot name="composer.action" props={{ thread, running }} />
         {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
       </div>
     </div>

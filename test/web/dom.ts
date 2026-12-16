@@ -65,6 +65,8 @@ class FakeElement extends FakeNode {
   removeAttribute(name: string) {
     delete this.attributes[name];
   }
+  scrollIntoView() {}
+  focus() {}
 }
 
 // Installs the fake globals and returns a container plus a function that

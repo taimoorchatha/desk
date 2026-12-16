@@ -7,11 +7,16 @@ import { installDom } from "./dom.ts";
 
 afterEach(() => {
   (globalThis.fetch as any).mockRestore?.();
+  delete (globalThis as any).history;
+  delete (globalThis as any).matchMedia;
 });
 
 async function renderWithStatus(status: Response): Promise<string> {
   spyOn(globalThis, "fetch").mockResolvedValue(status);
-  (globalThis as any).location = { hash: "" };
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  // The pane shell clears the URL's hash while no chat is open.
+  (globalThis as any).history = { replaceState() {} };
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const dom = installDom();
   try {
     const { createRoot } = await import("react-dom/client");

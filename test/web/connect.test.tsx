@@ -91,3 +91,17 @@ test("a working model, or a link to another page, doesn't", async () => {
   expect(await hashAfterStart("anthropic", "")).toBe("");
   expect(await hashAfterStart("fake", "#elsewhere")).toBe("#elsewhere");
 });
+
+test("it does so even when the pane shell reopens a saved chat first", async () => {
+  const layout = { root: { type: "leaf", id: "p1", tabs: [{ kind: "chat", thread: "t1" }], active: 0 }, main: "p1", focused: "p1" };
+  const browser = {
+    localStorage: { getItem: () => JSON.stringify(layout), setItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  Object.assign(globalThis, browser);
+  try {
+    expect(await hashAfterStart("fake", "")).toBe("#connect");
+  } finally {
+    for (const name of Object.keys(browser)) delete (globalThis as any)[name];
+  }
+});

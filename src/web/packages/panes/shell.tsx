@@ -1,0 +1,300 @@
+// The pane shell: the sidebar beside a tree of panes, each a row of tabs over
+// one chat with its own composer, scroll and Stop button. It fills the core's
+// shell slot; without it desk shows one chat at a time.
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type Dispatch,
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type SetStateAction,
+} from "react";
+import type { ShellProps } from "../../app.tsx";
+import { definePackage } from "../../slots.tsx";
+import { useSynced, useThreads } from "../../store.ts";
+import { layoutForKey } from "./keys.ts";
+import {
+  activeThread,
+  arrange,
+  closeThread,
+  collapsed,
+  dropMissing,
+  edgeAt,
+  focusPane,
+  moveThread,
+  openBeside,
+  openThread,
+  resize,
+  selectThread,
+  type Box,
+  type Edge,
+  type Layout,
+  type Leaf,
+  type Split,
+} from "./layout.ts";
+import { loadLayout, saveLayout } from "./saved.ts";
+
+type Ctx = Pick<ShellProps, "store" | "Chat"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
+
+function threadFromHash(): string | null {
+  if (typeof location === "undefined") return null;
+  const match = location.hash.match(/^#t-(.+)$/);
+  return match ? match[1]! : null;
+}
+
+// Below 700 px the splits collapse into one pane of tabs.
+const NARROW = "(max-width: 699px)";
+
+function subscribeToWidth(onChange: () => void) {
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function useNarrow(): boolean {
+  return useSyncExternalStore(subscribeToWidth, () => matchMedia(NARROW).matches, () => false);
+}
+
+// Keyboard focus moves into the pane's message box once it has rendered.
+function focusComposer(pane: string) {
+  setTimeout(() => document.querySelector<HTMLElement>(`[data-pane="${pane}"] textarea`)?.focus());
+}
+
+// The URL's thread opens on load, so a link to a chat still works.
+function initialLayout(): Layout {
+  const thread = threadFromHash();
+  return thread ? openThread(loadLayout(), thread) : loadLayout();
+}
+
+function PaneShell({ store, status, banner, Sidebar, Chat }: ShellProps) {
+  const [layout, setLayout] = useState(initialLayout);
+  const synced = useSynced(store);
+  const current = activeThread(layout);
+  const narrow = useNarrow();
+  // The key handler is added once, so it reads the layout through a ref.
+  const latest = useRef(layout);
+  latest.current = layout;
+
+  useEffect(() => {
+    saveLayout(layout);
+  }, [layout]);
+
+  // Before the first replay every thread looks missing, so tabs are checked only after it.
+  useEffect(() => {
+    if (!synced) return;
+    setLayout((now) => dropMissing(now, new Set(store.get().threads.keys())));
+  }, [synced, store]);
+
+  // The URL follows the chat you're in, and a changed URL opens its chat.
+  useEffect(() => {
+    if (!current) {
+      history.replaceState(null, "", location.pathname + location.search);
+      return;
+    }
+    if (threadFromHash() !== current) location.hash = `#t-${current}`;
+  }, [current]);
+  useEffect(() => {
+    const onHashChange = () => {
+      const thread = threadFromHash();
+      if (thread) setLayout((now) => openThread(now, thread));
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const next = layoutForKey(latest.current, e);
+      if (!next) return;
+      e.preventDefault();
+      setLayout(next);
+      focusComposer(next.focused);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Cmd or Ctrl-click opens a thread in a new pane to the right. A plain click
+  // opens it here too, because the URL may already name it.
+  function onThreadClick(thread: string, e: MouseEvent) {
+    const beside = e.metaKey || e.ctrlKey;
+    if (beside) e.preventDefault();
+    setLayout((now) => (beside ? openBeside(now, thread) : openThread(now, thread)));
+  }
+
+  const ctx: Ctx = { store, Chat, layout, setLayout };
+  return (
+    <div className="app">
+      <Sidebar
+        store={store}
+        active={current}
+        defaultWorkspace={status?.defaultWorkspace ?? ""}
+        version={status?.version ?? ""}
+        onThreadClick={onThreadClick}
+      />
+      <main className="chat">
+        {banner}
+        {layout.root ? <PaneArea ctx={ctx} narrow={narrow} /> : <p className="empty">Pick a thread or start a new one.</p>}
+      </main>
+    </div>
+  );
+}
+
+// The panes are one flat list placed by their boxes, not nested like the tree,
+// so a change to the tree never remounts a pane and its draft, scroll and focus
+// stay. The list keeps the order panes first appeared in, so React never moves
+// one either: moving a node would blur it and lose its scroll.
+function PaneArea({ ctx, narrow }: { ctx: Ctx; narrow: boolean }) {
+  const { leaves, splits } = arrange(ctx.layout.root);
+  const seen = useRef<string[]>([]);
+  const ids = leaves.map(([leaf]) => leaf.id);
+  const kept = seen.current.filter((id) => ids.includes(id));
+  const added = ids.filter((id) => !kept.includes(id));
+  seen.current = [...kept, ...added];
+  const inOrder = seen.current.map((id) => leaves.find(([leaf]) => leaf.id === id)!);
+  const showsSplits = !narrow && splits.length > 0;
+  return (
+    <div className={showsSplits ? "panes split" : "panes"}>
+      {inOrder.map(([leaf, box]) => {
+        const isFocused = leaf.id === ctx.layout.focused;
+        const shown = narrow && isFocused ? collapsed(ctx.layout)! : leaf;
+        return <LeafView key={leaf.id} leaf={shown} ctx={ctx} style={paneStyle(box, narrow, isFocused)} />;
+      })}
+      {showsSplits &&
+        splits.map(([split, box]) => (
+          <div
+            key={split.id}
+            className={`divider ${split.direction}`}
+            style={dividerStyle(split, box)}
+            onPointerDown={(e) => startResize(e, split, box, ctx.setLayout)}
+          />
+        ))}
+    </div>
+  );
+}
+
+// Narrow screens show only the focused pane, holding every tab; the others
+// stay mounted but hidden, so their drafts are there when the window widens.
+function paneStyle(box: Box, narrow: boolean, isFocused: boolean): CSSProperties {
+  if (!narrow) return { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` };
+  if (isFocused) return { left: 0, top: 0, width: "100%", height: "100%" };
+  return { display: "none" };
+}
+
+// A divider straddles the line between its split's two panes.
+function dividerStyle(split: Split, box: Box): CSSProperties {
+  if (split.direction === "row") {
+    const x = box.left + box.width * split.ratio;
+    return { left: `calc(${x}% - 2px)`, top: `${box.top}%`, height: `${box.height}%` };
+  }
+  const y = box.top + box.height * split.ratio;
+  return { top: `calc(${y}% - 2px)`, left: `${box.left}%`, width: `${box.width}%` };
+}
+
+// Dragging a divider sets its split's ratio from where the pointer is in the
+// split, whose box in pixels is its share of the whole pane area.
+function startResize(e: PointerEvent<HTMLElement>, split: Split, box: Box, setLayout: Ctx["setLayout"]) {
+  e.preventDefault();
+  const area = e.currentTarget.parentElement!.getBoundingClientRect();
+  const left = area.left + (area.width * box.left) / 100;
+  const top = area.top + (area.height * box.top) / 100;
+  const width = (area.width * box.width) / 100;
+  const height = (area.height * box.height) / 100;
+  const onMove = (move: { clientX: number; clientY: number }) => {
+    const ratio = split.direction === "row" ? (move.clientX - left) / width : (move.clientY - top) / height;
+    setLayout((now) => resize(now, split.id, ratio));
+  };
+  const onUp = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+}
+
+const DRAG_TYPE = "application/x-desk-tab";
+
+function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProperties }) {
+  const { store, Chat, layout, setLayout } = ctx;
+  const threads = useThreads(store);
+  const [dropEdge, setDropEdge] = useState<Edge | null>(null);
+  const shown = leaf.tabs[leaf.active]!.thread;
+  const isFocused = leaf.id === layout.focused;
+
+  // Over the tab bar a dragged tab joins the tabs; over the chat, the nearest edge decides.
+  function onDragOver(e: DragEvent<HTMLElement>, edge: Edge) {
+    if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDropEdge(edge);
+  }
+  function onDragLeave(e: DragEvent<HTMLElement>) {
+    const stillInside = e.currentTarget.contains(e.relatedTarget as Node | null);
+    if (!stillInside) setDropEdge(null);
+  }
+  function onDrop(e: DragEvent<HTMLElement>, edge: Edge) {
+    const thread = e.dataTransfer.getData(DRAG_TYPE);
+    e.preventDefault();
+    e.stopPropagation();
+    setDropEdge(null);
+    if (thread) setLayout((now) => moveThread(now, thread, leaf.id, edge));
+  }
+  const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+
+  return (
+    <section
+      data-pane={leaf.id}
+      className={isFocused ? "pane focused" : "pane"}
+      style={style}
+      onMouseDown={() => setLayout((now) => focusPane(now, leaf.id))}
+      onFocus={() => setLayout((now) => focusPane(now, leaf.id))}
+      onDragOver={(e) => onDragOver(e, edgeOf(e))}
+      onDragLeave={onDragLeave}
+      onDrop={(e) => onDrop(e, edgeOf(e))}
+    >
+      {dropEdge && <div className={`drop-hint ${dropEdge}`} />}
+      <div className="tabs" role="tablist" onDragOver={(e) => onDragOver(e, "middle")} onDrop={(e) => onDrop(e, "middle")}>
+        {leaf.tabs.map(({ thread }, index) => {
+          const summary = threads.find((each) => each.id === thread);
+          return (
+            <div
+              key={thread}
+              className={index === leaf.active ? "tab active" : "tab"}
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, thread)}
+            >
+              <button role="tab" aria-selected={index === leaf.active} onClick={() => setLayout((now) => selectThread(now, thread))}>
+                {summary?.title ?? "Loading…"}
+              </button>
+              {summary?.running && <span className="running" title="Replying" />}
+              <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
+            </div>
+          );
+        })}
+      </div>
+      {/* Only the focused pane's composer takes the caret, so keyboard focus and the focused pane agree. */}
+      <Chat key={shown} store={store} thread={shown} autoFocus={isFocused} />
+    </section>
+  );
+}
+
+type TabMenuProps = { thread: string; leaf: string; setLayout: Ctx["setLayout"] };
+
+function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
+  return (
+    <details className="tab-menu">
+      <summary aria-label="Tab menu">⋯</summary>
+      <div className="menu">
+        <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "right"))}>Split right</button>
+        <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "bottom"))}>Split down</button>
+        <button onClick={() => setLayout((now) => closeThread(now, thread))}>Close</button>
+      </div>
+    </details>
+  );
+}
+
+export const panes = definePackage({ id: "panes", slots: { shell: { render: PaneShell } } });
