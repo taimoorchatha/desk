@@ -105,9 +105,9 @@ describe("createFakeLlm", () => {
     expect(events).toHaveLength(0);
   });
 
-  test("lists one fake model", async () => {
+  test("lists one fake model, marked canned, with every effort level", async () => {
     const models = await createFakeLlm([]).listModels();
 
-    expect(models).toEqual([{ id: "fake", name: "Fake model", contextWindow: 1_000_000 }]);
+    expect(models).toEqual([{ id: "fake", name: "fake (canned)", contextWindow: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }]);
   });
 });

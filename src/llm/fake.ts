@@ -28,7 +28,7 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
 
   return {
     async listModels() {
-      return [{ id: "fake", name: "Fake model", contextWindow: 1_000_000 }];
+      return [{ id: "fake", name: "fake (canned)", contextWindow: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }];
     },
 
     async stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult> {
@@ -65,9 +65,11 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
 // The API rejects a system message that doesn't follow a user turn (so never
 // right after an assistant turn) or that a user message follows. The fake
 // rejects them too, so tests catch a note placed where the real model fails.
+// An effort message, with no content, may sit anywhere.
 function checkSystemMessages(messages: LlmRequest["messages"]) {
   for (const [index, message] of messages.entries()) {
-    if (message.role !== "system") continue;
+    const isEffortMessage = "output_config" in message;
+    if (message.role !== "system" || isEffortMessage) continue;
     const before = messages[index - 1]?.role;
     const after = messages[index + 1]?.role;
     if (before !== "user") throw new Error(`fake model: messages.${index} is a system message that doesn't follow a user turn`);

@@ -25,7 +25,8 @@ export type ToolRendererProps = { started: EventData["tool.started"]; ended?: Ev
 // Small actions under one event, such as a message or a tool's output: Redact.
 export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };
 // Beside each composer's send hint, such as a model picker; disabled while running.
-export type ComposerActionProps = { thread: string; running: boolean };
+// `events` is the thread's log, in log order.
+export type ComposerActionProps = { thread: string; running: boolean; events: StoredEvent[] };
 
 const slotDefs = new Map<string, SlotDef>([
   ["shell", { kind: "single" }],

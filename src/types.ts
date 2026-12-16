@@ -67,6 +67,10 @@ export type EventData = {
     display?: ToolDisplay; // UI-only extras; never sent to the model
   };
   "execution.started": { executionId: string };
+  // Release Y: the thread's effort or model from its next reply on. Appended only
+  // while it is idle; the system prompt and tools stay as pinned at thread.created.
+  "thread.effort_changed": { effort: Effort };
+  "thread.model_changed": { model: string };
   "msg.assistant": {
     executionId: string;
     // Which provider package produced it (absent = "anthropic"). Reasoning blocks
@@ -158,13 +162,18 @@ export type SandboxPolicy = {
 
 // ---------- Models ----------
 
-export type ModelInfo = { id: string; name: string; contextWindow: number };
+// efforts: the levels the model takes, from the model list; empty if it takes none.
+export type ModelInfo = { id: string; name: string; contextWindow: number; efforts: Effort[] };
+
+// A per-message effort change (beta): a system message with no content that sets
+// the effort from where it sits, so the cached prefix before it still holds.
+export type EffortMessage = { role: "system"; content: []; output_config: { effort: Effort } };
 
 export type LlmRequest = {
   model: string;
-  effort: Effort;
+  effort: Effort; // top-level; effort messages override it from where they sit
   system: string;
-  messages: Anthropic.MessageParam[];
+  messages: (Anthropic.MessageParam | EffortMessage)[];
   tools: Anthropic.Tool[]; // pinned when the thread was created; empty for M1 threads
   maxTokens: number;
 };

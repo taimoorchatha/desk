@@ -67,6 +67,10 @@ class FakeElement extends FakeNode {
   }
   scrollIntoView() {}
   focus() {}
+  // React reads a <select>'s options to mark the chosen one.
+  get options(): FakeNode[] {
+    return this.childNodes.filter((child) => child.nodeName === "OPTION");
+  }
 }
 
 // Installs the fake globals and returns a container plus a function that

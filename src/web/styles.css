@@ -108,6 +108,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .composer-bar { display: flex; align-items: center; gap: 8px; max-width: 760px; margin: 6px auto 0; }
 .composer-bar .hint { flex: 1; color: var(--muted); font-size: 12px; }
 .composer-bar button { padding: 4px 14px; border: 1px solid var(--danger); border-radius: var(--radius); background: var(--surface); color: var(--danger); font: inherit; cursor: pointer; }
+.pickers { display: flex; align-items: center; gap: 6px; }
+.pickers select { padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: 12px inherit; }
 .new-thread label { display: block; font-size: 13px; color: var(--muted); }
 .new-thread input { display: block; width: 100%; margin: 4px 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: 13px var(--mono); }
 .new-thread button { width: auto; margin-right: 6px; padding: 4px 10px; }

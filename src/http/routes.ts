@@ -5,6 +5,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
+import { threadSettings } from "../loop/request.ts";
 import { workspaceProblem } from "../sandbox/index.ts";
 import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
@@ -46,11 +47,18 @@ export type HttpDeps = {
 
 const LOG_LIMIT = 500;
 
+const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
+
 const newThreadBody = z.object({
   title: z.string().min(1).max(200).optional(),
   model: z.string().min(1).optional(),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  effort: effortLevel.optional(),
   workspace: z.string().min(1).optional(),
+});
+
+const settingsBody = z.object({
+  model: z.string().min(1).max(200).optional(),
+  effort: effortLevel.optional(),
 });
 
 const newMessageBody = z.object({
@@ -214,6 +222,24 @@ export function createRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  // The model or effort for the thread's next replies. Only while idle, so a
+  // change never lands inside a reply, and the request builder can place it
+  // after everything already sent. Choosing what's already set changes nothing.
+  async function postSettings(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, settingsBody);
+    if (typeof body === "string") return badRequest(body);
+    if (deps.replies.isRunning(thread)) return new Response("Wait for the reply to end before changing its model or effort", { status: 409 });
+
+    const now = threadSettings(threadEvents(db, thread));
+    const changesModel = body.model !== undefined && body.model !== now.model;
+    const changesEffort = body.effort !== undefined && body.effort !== now.effort;
+    if (changesModel) append(thread, "thread.model_changed", { model: body.model });
+    if (changesEffort) append(thread, "thread.effort_changed", { effort: body.effort });
+    return Response.json({ ok: true });
+  }
+
   // The owner's answer to a call that waits for permission.
   async function postAnswer(req: Request & { params: { id: string; askId: string } }): Promise<Response> {
     const thread = req.params.id;
@@ -318,6 +344,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
     "/api/threads/:id/stop": { POST: guarded(postStop) },
     "/api/threads/:id/redact": { POST: guarded(postRedact) },
+    "/api/threads/:id/settings": { POST: guarded(postSettings) },
     "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
     "/api/threads/:id/checkpoints/:eventId/changes": { GET: guarded(getChanges) },
     "/api/threads/:id/rewind": { POST: guarded(postRewind) },

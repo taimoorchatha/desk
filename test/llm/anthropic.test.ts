@@ -39,9 +39,9 @@ function messageEvents(stopReason: string): object[] {
 
 // A client whose fetch answers from canned bodies and records what was sent.
 function fakeClient(body: string, contentType: string) {
-  const sent: { url: string; body: any }[] = [];
+  const sent: { url: string; body: any; headers: Headers }[] = [];
   const fetch = async (input: any, init?: RequestInit) => {
-    sent.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null });
+    sent.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null, headers: new Headers(init?.headers) });
     return new Response(body, { headers: { "content-type": contentType } });
   };
   const client = new Anthropic({ apiKey: "test-key", fetch: fetch as any, maxRetries: 0 });
@@ -79,6 +79,21 @@ describe("createAnthropicLlm", () => {
     await createAnthropicLlm(client).stream({ ...request, tools }, () => {}, new AbortController().signal);
 
     expect(sent[0]!.body.tools).toEqual(tools);
+  });
+
+  test("names the effort-message beta only on a request that carries an effort message", async () => {
+    const effortMessage = { role: "system" as const, content: [] as [], output_config: { effort: "low" as const } };
+    const messages = [...request.messages, { role: "assistant" as const, content: "Hello" }, effortMessage, { role: "user" as const, content: "More" }];
+    const { client, sent } = fakeClient(sse(messageEvents("end_turn")), "text/event-stream");
+    const llm = createAnthropicLlm(client);
+
+    await llm.stream(request, () => {}, new AbortController().signal);
+    await llm.stream({ ...request, messages }, () => {}, new AbortController().signal);
+
+    expect(sent[0]!.headers.get("anthropic-beta")).toBeNull();
+    expect(sent[1]!.headers.get("anthropic-beta")).toBe("mid-conversation-output-config-2026-07-01");
+    expect(sent[1]!.body.messages[2]).toEqual(effortMessage);
+    expect(sent[1]!.body.output_config).toEqual({ effort: "high" });
   });
 
   test("emits text deltas only, not thinking", async () => {
@@ -128,6 +143,24 @@ describe("createAnthropicLlm", () => {
     const models = await createAnthropicLlm(client).listModels();
 
     expect(new URL(sent[0]!.url).pathname).toBe("/v1/models");
-    expect(models).toEqual([{ id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1_000_000 }]);
+    // A list without capabilities offers the levels every effort model takes.
+    expect(models).toEqual([{ id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1_000_000, efforts: ["low", "medium", "high"] }]);
+  });
+
+  test("lists the effort levels each model's capabilities support", async () => {
+    const levels = (xhigh: boolean) => ({ supported: true, low: { supported: true }, medium: { supported: true }, high: { supported: true }, xhigh: { supported: xhigh }, max: { supported: true } });
+    const page = {
+      data: [
+        { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1, capabilities: { effort: levels(true) } },
+        { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", max_input_tokens: 1, capabilities: { effort: levels(false) } },
+        { id: "claude-haiku-4-5", display_name: "Claude Haiku 4.5", max_input_tokens: 1, capabilities: { effort: { supported: false } } },
+      ],
+      has_more: false, first_id: "claude-opus-5-5", last_id: "claude-haiku-4-5",
+    };
+    const { client } = fakeClient(JSON.stringify(page), "application/json");
+
+    const models = await createAnthropicLlm(client).listModels();
+
+    expect(models.map((model) => model.efforts)).toEqual([["low", "medium", "high", "xhigh", "max"], ["low", "medium", "high", "max"], []]);
   });
 });

@@ -3,6 +3,7 @@
 // to the server once and is never shown again; leaving the page makes the app
 // read the status afresh.
 import { useState, type FormEvent } from "react";
+import { refreshModels } from "../models.ts";
 import { definePackage } from "../slots.tsx";
 
 const CREDITS_URL = "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers";
@@ -18,13 +19,14 @@ async function refusal(res: Response): Promise<string> {
 }
 
 // Posts to a credentials route. Returns why desk still has no model, or null
-// once it has one.
+// once it has one, and then the pickers' model list is fetched again.
 export async function tryConnect(path: string, body: unknown): Promise<string | null> {
   const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
   const res = await fetch(path, init);
   if (!res.ok) return refusal(res);
   const status = await res.json();
   if (status.llm === "fake") return `Still no working credentials. Did \`ant auth login\` finish? (${status.reason})`;
+  await refreshModels();
   return null;
 }
 

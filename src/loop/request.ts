@@ -2,7 +2,8 @@
 // same bytes, and appending an exchange only adds to the end, so the provider's
 // prompt cache keeps hitting on everything said before.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { EventData, LlmRequest, StoredEvent } from "../types.ts";
+import { takesEffortMessages } from "../llm/models.ts";
+import type { Effort, EventData, LlmRequest, StoredEvent } from "../types.ts";
 
 // The conversation items (msg.user, msg.assistant, tool.ended) in the order the
 // model sees them. The API rejects history that differs from what the model saw
@@ -148,20 +149,50 @@ function noteBlocks(notes: StoredEvent[]): Anthropic.TextBlockParam[] {
   return blocks;
 }
 
+// The model and effort the thread's next reply uses: thread.created's, unless
+// a later change says otherwise.
+export function threadSettings(events: StoredEvent[]): { model: string; effort: Effort } {
+  const created = events.find((event) => event.type === "thread.created");
+  if (!created) throw new Error("thread has no thread.created event");
+  let { model, effort } = created.data as EventData["thread.created"];
+  for (const event of events) {
+    if (event.type === "thread.model_changed") model = (event.data as EventData["thread.model_changed"]).model;
+    if (event.type === "thread.effort_changed") effort = (event.data as EventData["thread.effort_changed"]).effort;
+  }
+  return { model, effort };
+}
+
 export function buildRequest(events: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
   const thread = created.data as EventData["thread.created"];
+  const settings = threadSettings(events);
 
   // Roles must alternate, so neighbouring items of the same role merge into one
   // turn: tool results and steering text share a user turn, and two replies in
   // a row (#9) share an assistant turn.
-  const messages: Anthropic.MessageParam[] = [];
+  const messages: LlmRequest["messages"] = [];
+
+  // An effort change goes in as an effort message where it was made, which
+  // keeps the top-level effort and so the cache. Changes are made only while
+  // the thread is idle, so each one lands after everything already sent. A
+  // model without effort messages gets the newest effort at the top instead.
+  const usesEffortMessages = takesEffortMessages(settings.model);
+  const effortChanges = usesEffortMessages ? events.filter((event) => event.type === "thread.effort_changed") : [];
+  let nextChange = 0;
+  function placeEffortChanges(before: number) {
+    while (nextChange < effortChanges.length && effortChanges[nextChange]!.cursor < before) {
+      const { effort } = effortChanges[nextChange]!.data as EventData["thread.effort_changed"];
+      messages.push({ role: "system", content: [], output_config: { effort } });
+      nextChange++;
+    }
+  }
   const notes = events.filter((event) => event.type === "msg.system" || event.type === "checkpoint.restored");
   let nextNote = 0;
   const order = conversationOrder(events);
   const staleThinking = repliesWithStaleThinking(events, order);
   for (const item of order) {
+    placeEffortChanges(item.cursor);
     const isReply = item.type === "msg.assistant";
     const dueNotes: StoredEvent[] = [];
     while (item.type === "msg.user" && nextNote < notes.length && notes[nextNote]!.cursor < item.cursor) {
@@ -180,10 +211,13 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
     }
     messages.push({ role, content: blocks });
   }
+  placeEffortChanges(Infinity);
 
   return {
-    model: thread.model,
-    effort: thread.effort,
+    // Earlier replies' thinking goes back unchanged on a new model too: the API
+    // drops the blocks that model can't read.
+    model: settings.model,
+    effort: usesEffortMessages ? thread.effort : settings.effort,
     system: thread.system,
     messages,
     tools: thread.tools ?? [],

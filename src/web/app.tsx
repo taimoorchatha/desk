@@ -9,6 +9,7 @@ import type { Delivery, EventData, StoredEvent, ThreadSummary } from "../types.t
 import { deliveryForKey } from "./delivery.ts";
 import { Logo } from "./logo.tsx";
 import { Markdown } from "./markdown.tsx";
+import { lastChoice, useModels } from "./models.ts";
 import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
 import { useHeld, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
@@ -158,15 +159,26 @@ type SidebarProps = {
 
 function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: SidebarProps) {
   const threads = useThreads(store);
+  const models = useModels();
   const [error, setError] = useState<string | null>(null);
   // The folder the new thread will work in; null while the form is closed.
   const [workspace, setWorkspace] = useState<string | null>(null);
 
   async function newThread(e: FormEvent) {
     e.preventDefault();
+    // The last model is sent only while the model list holds it, and its effort
+    // only if that model takes it; anything else, including an empty field or
+    // a list not loaded yet, is left to the server's default.
+    const { model, effort } = lastChoice();
+    const listed = models.find((each) => each.id === model);
+    const takesEffort = effort !== undefined && listed?.efforts.includes(effort);
+    const body = {
+      workspace: workspace?.trim() || undefined,
+      model: listed ? model : undefined,
+      effort: takesEffort ? effort : undefined,
+    };
     try {
-      // An empty field leaves the choice to the server's default.
-      const { id } = await postJson("/api/threads", { workspace: workspace?.trim() || undefined });
+      const { id } = await postJson("/api/threads", body);
       setError(null);
       setWorkspace(null);
       location.hash = `#t-${id}`;
@@ -252,7 +264,7 @@ function Chat({ store, thread, autoFocus = true }: { store: Store; thread: strin
         )}
         <div ref={bottom} />
       </div>
-      <Composer store={store} thread={thread} running={running} autoFocus={autoFocus} />
+      <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </>
   );
 }
@@ -292,9 +304,9 @@ function displayOrder(events: StoredEvent[]): StoredEvent[] {
   return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
 }
 
-type ComposerProps = { store: Store; thread: string; running: boolean; autoFocus: boolean };
+type ComposerProps = { store: Store; thread: string; running: boolean; events: StoredEvent[]; autoFocus: boolean };
 
-function Composer({ store, thread, running, autoFocus }: ComposerProps) {
+function Composer({ store, thread, running, events, autoFocus }: ComposerProps) {
   const held = useHeld(store, thread);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -335,7 +347,7 @@ function Composer({ store, thread, running, autoFocus }: ComposerProps) {
       <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>
-        <Slot name="composer.action" props={{ thread, running }} />
+        <Slot name="composer.action" props={{ thread, running, events }} />
         {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
       </div>
     </div>

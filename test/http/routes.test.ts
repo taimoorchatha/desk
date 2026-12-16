@@ -165,5 +165,29 @@ test("the log pages after a cursor and rejects a bad one", async () => {
 
 test("models come from the model adapter", async () => {
   const models = await (await desk.api("/api/models")).json();
-  expect(models).toEqual([{ id: "fake", name: "Fake model", contextWindow: 1_000_000 }]);
+  expect(models).toEqual([{ id: "fake", name: "fake (canned)", contextWindow: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }]);
+});
+
+test("a settings change appends what changed, and nothing for what's already set", async () => {
+  const id = await newThread({ model: "claude-opus-5-5", effort: "medium" });
+  const types = () => threadEvents(desk.db, id).map((event) => [event.type, event.data]);
+
+  expect((await desk.api(`/api/threads/${id}/settings`, { model: "claude-opus-5-5", effort: "high" })).status).toBe(200);
+  expect((await desk.api(`/api/threads/${id}/settings`, { model: "claude-sonnet-5-5" })).status).toBe(200);
+
+  expect(types().slice(1)).toEqual([
+    ["thread.effort_changed", { effort: "high" }],
+    ["thread.model_changed", { model: "claude-sonnet-5-5" }],
+  ]);
+});
+
+test("a settings change is refused while a reply runs, and checked at the boundary", async () => {
+  const id = await newThread();
+  desk.running.add(id);
+  expect((await desk.api(`/api/threads/${id}/settings`, { effort: "low" })).status).toBe(409);
+  desk.running.delete(id);
+
+  expect((await desk.api(`/api/threads/${id}/settings`, { effort: "extreme" })).status).toBe(400);
+  expect((await desk.api("/api/threads/nope/settings", { effort: "low" })).status).toBe(404);
+  expect(threadEvents(desk.db, id)).toHaveLength(1);
 });

@@ -2,7 +2,19 @@
 // parameters and any way of turning thinking off, so the request carries
 // neither; effort is the only knob.
 import Anthropic from "@anthropic-ai/sdk";
-import type { Llm, LlmEvent, LlmRequest, LlmResult, ModelInfo } from "../types.ts";
+import type { Effort, Llm, LlmEvent, LlmRequest, LlmResult, ModelInfo } from "../types.ts";
+import { EFFORT_MESSAGES_BETA } from "./models.ts";
+
+const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+// The effort levels the model list says a model takes. A list without
+// capabilities offers the three that every model with effort takes.
+function effortLevels(capabilities: Anthropic.Models.ModelCapabilities | null | undefined): Effort[] {
+  if (!capabilities) return ["low", "medium", "high"];
+  const effort = capabilities.effort;
+  if (!effort.supported) return [];
+  return EFFORTS.filter((level) => effort[level]?.supported);
+}
 
 // With no client given, the SDK finds ANTHROPIC_API_KEY or an `ant auth login` profile.
 // The SDK never retries on its own: the reply loop does, so every wait is shown.
@@ -15,12 +27,16 @@ export function createAnthropicLlm(client: Anthropic = new Anthropic({ maxRetrie
           id: model.id,
           name: model.display_name,
           contextWindow: model.max_input_tokens ?? 0,
+          efforts: effortLevels(model.capabilities),
         });
       }
       return models;
     },
 
     async stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult> {
+      // Effort messages are a beta, so only a request that carries one names it.
+      const hasEffortMessages = req.messages.some((message) => "output_config" in message);
+      const headers = hasEffortMessages ? { "anthropic-beta": EFFORT_MESSAGES_BETA } : undefined;
       const stream = client.messages.stream(
         {
           model: req.model,
@@ -35,7 +51,7 @@ export function createAnthropicLlm(client: Anthropic = new Anthropic({ maxRetrie
           // every turn reuses the cached history before it.
           cache_control: { type: "ephemeral" },
         },
-        { signal },
+        { signal, headers },
       );
       stream.on("text", (delta) => onEvent({ type: "text", delta }));
 
