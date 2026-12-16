@@ -18,7 +18,7 @@ import type { Guard } from "./guard.ts";
 export type Replies = {
   start(thread: string): void;
   stop(thread: string): Promise<boolean>;
-  answer(thread: string, askId: string, decision: "allow_once" | "allow_always" | "deny"): "answered" | "unknown" | "closed";
+  answer(thread: string, askId: string, decision: "allow_once" | "allow_always" | "deny"): "answered" | "unknown" | "closed" | "once";
   isRunning(thread: string): boolean;
   hold(thread: string): boolean;
   release(thread: string): void;
@@ -249,6 +249,7 @@ export function createRoutes(deps: HttpDeps) {
     const result = deps.replies.answer(thread, req.params.askId, body.decision);
     if (result === "unknown") return new Response("No such permission request in this thread", { status: 404 });
     if (result === "closed") return new Response("Already answered, or its call has ended", { status: 409 });
+    if (result === "once") return new Response("This can only be allowed once", { status: 409 });
     return Response.json({ ok: true });
   }
 

@@ -59,7 +59,9 @@ test("read, then edit, then answer: each step is logged and the file changes", a
   expect(readFileSync(join(workspace, "a.txt"), "utf8")).toBe("bye\n");
   const step = ["msg.assistant", "tool.started", "tool.ended"];
   const types = threadEvents(db, "t1").map((event) => event.type);
-  expect(types).toEqual(["thread.created", "msg.user", "execution.started", ...step, ...step, "msg.assistant", "execution.ended"]);
+  // The edit claims a.txt for this chat while it works (chats talking to chats).
+  const edit = ["msg.assistant", "tool.started", "file.claimed", "tool.ended"];
+  expect(types).toEqual(["thread.created", "msg.user", "execution.started", ...step, ...edit, "msg.assistant", "execution.ended"]);
   expect(dataOf("tool.started")[1]).toMatchObject({ name: "edit_file", title: "edit a.txt", kind: "edit" });
   expect(dataOf("tool.ended").map((data) => data.status)).toEqual(["completed", "completed"]);
   expect(dataOf("execution.ended")).toEqual([{ executionId: expect.any(String), outcome: "done" }]);

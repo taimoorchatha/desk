@@ -4,11 +4,14 @@
 // the conversation stays valid; only the fields that carry text are blanked.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
+import { peerRedactFields } from "../peers/seam.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { appendEvent, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
-export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended"];
+// The text fields of packages' events, by type; a dotted name reaches inside.
+export const redactFields: Record<string, string[]> = { ...peerRedactFields };
+export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", ...Object.keys(redactFields)];
 
 type Reply = EventData["msg.assistant"];
 type Started = EventData["tool.started"];
@@ -82,6 +85,17 @@ function withoutDisplay(data: Ended): Ended {
   return rest;
 }
 
+function blanked(data: unknown, fields: string[]): unknown {
+  const copy = structuredClone(data) as Record<string, any>;
+  for (const field of fields) {
+    const path = field.split(".");
+    const last = path.pop()!;
+    const holder = path.reduce((object, key) => object?.[key], copy);
+    if (typeof holder?.[last] === "string") holder[last] = REDACTED;
+  }
+  return copy;
+}
+
 // The new data for the target and for the events that hold the same tool call:
 // a tool.started, its tool_use input in the assistant turn, its result's
 // display, its ask and the rules copied from that ask go together. Browsers apply the same rewrites when event.redacted
@@ -90,6 +104,8 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
   const rewrites = new Map<string, unknown>();
   if (target.type === "msg.user") rewrites.set(target.id, redactedUser(target.data as EventData["msg.user"]));
   if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));
+  const fields = redactFields[target.type];
+  if (fields) rewrites.set(target.id, blanked(target.data, fields));
 
   let redactedCalls = new Set<string>();
   if (target.type === "msg.assistant") {

@@ -2,6 +2,7 @@
 // runTool never throws: every failure becomes an "error" result the model can
 // read, and every string it returns is capped so one call can't flood history.
 import type Anthropic from "@anthropic-ai/sdk";
+import { peerTools } from "../peers/tools.ts";
 import type { ToolCtx, ToolDef, ToolDisplay } from "../types.ts";
 import { editFileTool } from "./edit-file.ts";
 import { listFilesTool } from "./list_files.ts";
@@ -21,6 +22,7 @@ export const builtinTools: ToolDef[] = [
   writeFileTool,
   editFileTool,
   runCommandTool,
+  ...peerTools,
 ];
 
 // Sorted by name with a plain code-unit compare (not locale-aware), and with a

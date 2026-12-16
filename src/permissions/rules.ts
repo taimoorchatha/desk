@@ -19,6 +19,11 @@ export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "edit_file", effect: "allow" },
   { tool: "run_command", effect: "allow" },
   { tool: "run_command", match: "network", effect: "ask" },
+  // Chats talking to chats: crossing a workspace asks in the tools themselves.
+  { tool: "list_chats", effect: "allow" },
+  { tool: "read_message", effect: "allow" },
+  { tool: "send_to_chat", effect: "allow" },
+  { tool: "ask_chat", effect: "allow" },
 ];
 
 // `resource` is what a rule's `match` is compared with (see resourceOf).
@@ -132,6 +137,14 @@ export function threadRules(events: StoredEvent[]): PermissionRule[] {
   return rules.map((event) => (event.data as EventData["perm.rule"]).rule);
 }
 
+// "Work requested by another chat": "ask" runs it in peer mode; "own_rules"
+// lets a chat act on a message from its own workspace under its own rules,
+// as if the owner had asked.
+export type PeerMode = "ask" | "own_rules";
+const peerMode = z.enum(["ask", "own_rules"]);
+
+// `rules` is required: zod drops unknown keys, so a misspelt one would
+// otherwise load as no rules and silently drop a deny.
 const rulesFile = z.object({
   rules: z.array(
     z.object({
@@ -140,12 +153,24 @@ const rulesFile = z.object({
       effect: z.enum(["allow", "ask", "deny"]),
     }),
   ),
+  // The global setting, and each workspace's own, by real path.
+  peers: z.object({ mode: peerMode.optional(), workspaces: z.record(z.string(), peerMode).optional() }).optional(),
 });
 
 // The owner's rules, `{"rules": [...]}`. A missing file means none. A broken
 // one throws rather than being skipped, because skipping could drop a deny.
 export function loadRules(file: string): PermissionRule[] {
-  if (!existsSync(file)) return [];
+  return readOwnerFile(file).rules;
+}
+
+// A workspace's own setting wins over the global one; "ask" by default.
+export function loadPeerMode(file: string, workspace: string): PeerMode {
+  const peers = readOwnerFile(file).peers;
+  return peers?.workspaces?.[workspace] ?? peers?.mode ?? "ask";
+}
+
+function readOwnerFile(file: string): z.infer<typeof rulesFile> {
+  if (!existsSync(file)) return { rules: [] };
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(file, "utf8"));
@@ -154,5 +179,5 @@ export function loadRules(file: string): PermissionRule[] {
   }
   const parsed = rulesFile.safeParse(json);
   if (!parsed.success) throw new Error(`${file} is not a valid rules file: ${z.prettifyError(parsed.error)}`);
-  return parsed.data.rules;
+  return parsed.data;
 }

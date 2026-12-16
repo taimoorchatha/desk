@@ -56,7 +56,7 @@ export const editFileTool: ToolDef<EditInput> = {
     }
     const shownPath = shown(ctx.workspace, abs);
     if (!existsSync(abs)) return { output: `${shownPath} does not exist; use write_file to create it`, isError: true };
-    const refusal = staleReason(abs, shownPath, ctx.seen);
+    const refusal = ctx.claims?.check(shownPath) ?? staleReason(abs, shownPath, ctx.seen);
     if (refusal) return { output: refusal, isError: true };
 
     const bytes = readChecked(abs);
@@ -89,6 +89,7 @@ export const editFileTool: ToolDef<EditInput> = {
     const after = pieces.join(input.new_text);
     writeChecked(abs, after);
     ctx.seen.set(abs, fileHash(after));
+    ctx.claims?.claim(shownPath);
     return {
       output: `Edited ${shownPath}: replaced ${matches} occurrence(s)`,
       display: diffDisplay(shownPath, before, after),

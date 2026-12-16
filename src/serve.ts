@@ -13,9 +13,11 @@ import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
 import { createRoutes } from "./http/routes.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
+import { createPeerRoutes } from "./http/peers.ts";
 import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
-import { loadRules } from "./permissions/rules.ts";
+import { createTyping } from "./peers/typing.ts";
+import { loadPeerMode, loadRules } from "./permissions/rules.ts";
 import { sandboxStatus } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
@@ -42,15 +44,20 @@ const reason = await connection.connect();
 console.log(`desk: using the ${connection.status().llm} model (${reason})`);
 const llm = connection.llm;
 
-const ownerRules = () => loadRules(join(config.home, "permissions.json"));
-const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, checkpoint: snapshot });
+const permissionsFile = join(config.home, "permissions.json");
+const ownerRules = () => loadRules(permissionsFile);
+const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace);
+// When the owner stops typing in a chat, it may take in another chat's message.
+const typing = createTyping((thread) => replies.wake(thread));
+const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, checkpoint: snapshot, changedSince, typing: typing.isTyping };
+const replies = createReplies(replyDeps);
 // Before serving, so no request sees a reply a crash left half-finished.
 replies.resume();
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
 const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults };
-const live = createLive(deps);
+const live = createLive({ ...deps, typing });
 
 function getStatus(req: Request, server: Server<unknown>): Response {
   const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
@@ -69,6 +76,7 @@ try {
     routes: {
       ...createRoutes(deps),
       ...createCredentialRoutes({ guard, connection }),
+      ...createPeerRoutes({ ...deps, permissionsFile }),
       "/api/live": live.upgrade,
       "/api/status": { GET: getStatus },
       "/": index,

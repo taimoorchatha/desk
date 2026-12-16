@@ -1,0 +1,197 @@
+// The seam between chats. A tool gets it bound to its own execution, so it can
+// list the chats it may reach, leave a message in one, and read the messages
+// left for its own thread. It writes nothing but peer.pending into another
+// thread: no owner message, no permission event, no change to its tools.
+import type { Database } from "bun:sqlite";
+import { eventsOfTypes, threadEvents } from "../store/events.ts";
+import type { AppendInput, ChatInfo, EventData, PeerPair, PeerPending, PeerSend, PeerSender, PeerStart, StoredEvent, ThreadsSeam } from "../types.ts";
+import { answerText, waitingMessages } from "./release.ts";
+
+export const MAX_WAITING = 10;
+export const MAX_HOPS = 3;
+export const MAX_PER_ORIGIN = 20;
+const TITLE_LENGTH = 80;
+
+// The fields of peer events that hold another chat's words, for redaction.
+export const peerRedactFields: Record<string, string[]> = { "peer.pending": ["text", "sender.title"] };
+
+// The sending execution: its thread, and where its chain of messages began.
+// An execution the owner started is its own origin, with no hops.
+export type PeerChain = { thread: string; origin: string; originThread: string; hops: number };
+
+export type PeerSeamDeps = {
+  db: Database;
+  append: (...inputs: AppendInput[]) => void;
+  // Called once a message is stored, so the target can take it if it's free.
+  pending: (target: string) => void;
+};
+
+type Chat = ChatInfo & { takesMessages: boolean; muted: boolean };
+
+// Titles are the owner's or a sender's words, shown beside ids: one plain
+// line, so a title can't pose as desk's text or a quote's end.
+export function cleanTitle(title: string): string {
+  const plain = title.replace(/[\u0000-\u001f\u007f"'`‘’“”]/g, " ").replace(/ +/g, " ");
+  return plain.trim().slice(0, TITLE_LENGTH);
+}
+
+export function createPeerSeam(deps: PeerSeamDeps) {
+  // A thread that doesn't exist is undefined. One created before chats could
+  // talk has no read_message pinned, so it can't take messages.
+  function chat(id: string): Chat | undefined {
+    const events = eventsOfTypes(deps.db, ["thread.created", "thread.renamed", "peers.muted"], id);
+    const created = events.find((event) => event.type === "thread.created");
+    if (!created) return undefined;
+    const data = created.data as EventData["thread.created"];
+    let title = data.title;
+    let muted = false;
+    for (const event of events) {
+      if (event.type === "thread.renamed") title = (event.data as EventData["thread.renamed"]).title;
+      if (event.type === "peers.muted") muted = (event.data as EventData["peers.muted"]).on;
+    }
+    const takesMessages = (data.tools ?? []).some((tool) => tool.name === "read_message");
+    return { id, title: cleanTitle(title), workspace: data.workspace ?? "", takesMessages, muted };
+  }
+
+  // v0.1 has one provider and no workspace trust.
+  function senderOf(thread: string): PeerSender {
+    const sender = chat(thread)!;
+    return { title: sender.title, workspace: sender.workspace, provider: "anthropic", trusted: false };
+  }
+
+  function refusal(chain: PeerChain, target: Chat | undefined, id: string): string | undefined {
+    if (!target) return `There is no chat ${id}.`;
+    if (target.id === chain.thread) return "A chat can't send a message to itself.";
+    if (!target.takesMessages) return `Chat ${id} was made before chats could talk to each other, so it can't take messages.`;
+    if (target.muted) return `Chat "${target.title}" (${id}) isn't taking messages.`;
+    const waiting = waitingMessages(eventsOfTypes(deps.db, ["peer.pending", "peer.withdrawn", "msg.user"], id));
+    if (waiting.length >= MAX_WAITING) return `Chat "${target.title}" (${id}) already has ${MAX_WAITING} messages waiting. Try later.`;
+    return undefined;
+  }
+
+  // Hops bound ask chains, relays and ping-pong alike; nothing waits on
+  // anything, so a cycle can't deadlock. Answers count toward neither limit.
+  function limitReached(chain: PeerChain): string | undefined {
+    if (chain.hops >= MAX_HOPS) return `This would be message ${chain.hops + 1} in a chain of chats; at most ${MAX_HOPS} are allowed.`;
+    const all = eventsOfTypes(deps.db, ["peer.pending"]).map((event) => event.data as PeerPending);
+    const sent = all.filter((data) => data.origin === chain.origin && data.kind !== "answer");
+    if (sent.length >= MAX_PER_ORIGIN) return `This task has already sent ${MAX_PER_ORIGIN} messages to other chats, the most it may.`;
+    return undefined;
+  }
+
+  // The boundary in v0.1 is the workspace. Two chats in one message freely;
+  // across it, only where the owner paired the sender with the target.
+  function mayReach(sender: string, target: Chat): boolean {
+    if (chat(sender)?.workspace === target.workspace) return true;
+    const marks = eventsOfTypes(deps.db, ["peer.paired", "peer.unpaired"], sender);
+    const last = marks.findLast((event) => (event.data as EventData["peer.paired"]).target === target.id);
+    return last?.type === "peer.paired";
+  }
+
+  // The pairs the owner must allow: the sender to the target and, for a
+  // message sent while working for another chat, where the chain began too.
+  function pairsToApprove(chain: PeerChain, target: Chat): PeerPair[] {
+    const senders = [chain.thread];
+    const isRelay = chain.originThread !== chain.thread && chain.originThread !== target.id;
+    if (isRelay) senders.push(chain.originThread);
+    return senders.filter((sender) => !mayReach(sender, target)).map((sender) => ({ sender, target: target.id }));
+  }
+
+  function forExecution(chain: PeerChain): ThreadsSeam {
+    return {
+      // all: every chat, which the owner allowed, since titles summarise private work.
+      listChats(all = false) {
+        const chats = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!);
+        const reachable = (target: Chat) => refusal(chain, target, target.id) === undefined && mayReach(chain.thread, target);
+        const shown = chats.filter((target) => target.id !== chain.thread && (all || reachable(target)));
+        return shown.map(({ id, title, workspace }) => ({ id, title, workspace }));
+      },
+      pairsToApprove(id: string) {
+        const target = chat(id);
+        return target ? pairsToApprove(chain, target) : [];
+      },
+      deliverPeer(send: PeerSend) {
+        const target = chat(send.target);
+        const refused = refusal(chain, target, send.target) ?? limitReached(chain);
+        if (refused) return refused;
+        const needsOwner = !send.approved && pairsToApprove(chain, target!).length > 0;
+        if (needsOwner) return `Chat "${target!.title}" (${send.target}) is in another workspace, and the owner hasn't allowed this.`;
+        const message = crypto.randomUUID();
+        const { origin, originThread } = chain;
+        const from = { thread: chain.thread, call: send.call };
+        const data: PeerPending = { message, kind: send.kind, from, sender: senderOf(chain.thread), text: send.text, origin, originThread, hops: chain.hops + 1 };
+        deps.append({ thread: send.target, type: "peer.pending", data });
+        deps.pending(send.target);
+        return { message, chat: { id: target!.id, title: target!.title, workspace: target!.workspace } };
+      },
+      readMessage(message: string) {
+        const pending = eventsOfTypes(deps.db, ["peer.pending"], chain.thread).map((event) => event.data as PeerPending);
+        return pending.find((data) => data.message === message);
+      },
+    };
+  }
+
+  // Answers a question once its target has gone idle, in one write with the
+  // mark that it's answered. The answer keeps the question's origin and hops.
+  // A question its asker withdrew goes unanswered.
+  function answer(thread: string, question: PeerStart, events: StoredEvent[]) {
+    const isClosed = events.some((event) => {
+      const isMark = event.type === "peer.answered" || event.type === "peer.withdrawn";
+      return isMark && (event.data as { message: string }).message === question.message;
+    });
+    if (isClosed) return;
+    const sender = senderOf(thread);
+    const text = answerText(events, question.message, { id: thread, title: sender.title });
+    const { origin, originThread, hops } = question;
+    const data: PeerPending = { message: crypto.randomUUID(), kind: "answer", from: { thread }, inReplyTo: question.message, sender, text, origin, originThread, hops };
+    const answered: AppendInput = { thread, type: "peer.answered", data: { message: question.message } };
+    deps.append(answered, { thread: question.sender, type: "peer.pending", data });
+    deps.pending(question.sender);
+  }
+
+  // Answers each question taken in but neither answered nor withdrawn: a desk
+  // that died between ending an execution and writing its answer leaves one.
+  // Those in `working` an execution still works for, so they wait for it.
+  function answerUnanswered(working: Set<string | undefined>) {
+    const events = eventsOfTypes(deps.db, ["execution.started", "peer.answered", "peer.withdrawn"]);
+    const marks = events.filter((event) => event.type !== "execution.started");
+    const closed = new Set(marks.map((event) => (event.data as { message: string }).message));
+    const questions = new Map<string, { thread: string; question: PeerStart }>();
+    for (const event of events) {
+      const { peer } = event.data as EventData["execution.started"];
+      const isOpenQuestion = event.type === "execution.started" && peer?.kind === "ask" && !closed.has(peer.message);
+      if (isOpenQuestion && !working.has(peer.message)) questions.set(peer.message, { thread: event.thread, question: peer });
+    }
+    for (const { thread, question } of questions.values()) answer(thread, question, threadEvents(deps.db, thread));
+  }
+
+  // The origin of the thread's latest work, if that chain began here: an
+  // execution the owner started, or one working for an answer to it.
+  function originBegunIn(thread: string): string | undefined {
+    const latest = eventsOfTypes(deps.db, ["execution.started"], thread).at(-1);
+    if (!latest) return undefined;
+    const { executionId, peer } = latest.data as EventData["execution.started"];
+    if (!peer) return executionId;
+    return peer.originThread === thread ? peer.origin : undefined;
+  }
+
+  // Withdraws a chain's messages still waiting, and those whose executions
+  // are being stopped. True when there was any.
+  function withdraw(origin: string, working: { thread: string; message: string }[]): boolean {
+    const reason = "the chat where this began was stopped";
+    const writes: AppendInput[] = working.map(({ thread, message }) => ({ thread, type: "peer.withdrawn", data: { message, reason } }));
+    const targets = new Set(eventsOfTypes(deps.db, ["peer.pending"]).map((event) => event.thread));
+    for (const target of targets) {
+      const waiting = waitingMessages(eventsOfTypes(deps.db, ["peer.pending", "peer.withdrawn", "msg.user"], target));
+      for (const data of waiting.filter((data) => data.origin === origin)) {
+        writes.push({ thread: target, type: "peer.withdrawn", data: { message: data.message, reason } });
+      }
+    }
+    if (writes.length > 0) deps.append(...writes);
+    return writes.length > 0;
+  }
+
+  const titleOf = (thread: string) => chat(thread)?.title ?? thread;
+
+  return { forExecution, answer, answerUnanswered, originBegunIn, withdraw, titleOf };
+}

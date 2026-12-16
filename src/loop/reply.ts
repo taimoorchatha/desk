@@ -7,11 +7,16 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import type { Bus } from "../bus.ts";
-import { appendEvent, threadEvents } from "../store/events.ts";
+import { nextRelease } from "../peers/release.ts";
+import { createClaims } from "../peers/claims.ts";
+import { createPeerSeam } from "../peers/seam.ts";
+import type { PeerMode } from "../permissions/rules.ts";
+import { appendEvent, eventsOfTypes, openExecutions, threadEvents } from "../store/events.ts";
 import { builtinTools, runTool } from "../tools/registry.ts";
-import type { AppendInput, EventData, Llm, LlmEvent, LlmRequest, LlmResult, PermissionRule } from "../types.ts";
-import type { ServerFrame, StoredEvent, ToolCtx, ToolDef, ToolKind } from "../types.ts";
+import type { AppendInput, EventData, Llm, LlmEvent, LlmRequest, LlmResult, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
+import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createAsks } from "./asks.ts";
+import { batches, describe } from "./calls.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
 import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "./retry.ts";
 
@@ -19,7 +24,9 @@ import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "./retry
 // 1, 4 and 15 s (tests shorten them). ownerRules are the owner's permission
 // rules, read before each call so an edit applies at once; none by default.
 // checkpoint snapshots a workspace and returns the commit to rewind to; with
-// none, steps run without checkpoints.
+// none, steps run without checkpoints. typing says whether the owner is
+// typing in a thread, which holds messages from other chats back. now is
+// the time file claims lapse by.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -31,11 +38,14 @@ export type ReplyDeps = {
   stopGraceMs?: number;
   retryDelaysMs?: number[];
   ownerRules?: () => PermissionRule[];
+  peerMode?: (workspace: string) => PeerMode;
   checkpoint?: (workspace: string) => Promise<string>;
+  changedSince?: (workspace: string, commit: string) => Promise<string[]>;
+  typing?: (thread: string) => boolean;
+  now?: () => number;
 };
 
 const MAX_STEPS = 100;
-const MAX_PARALLEL = 8;
 const STOP_GRACE_MS = 3000;
 const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
@@ -50,6 +60,7 @@ type RunningReply = {
   stopped: boolean;
   abandoned: Promise<void>; // settles a grace period after Stop
   finished: Promise<void>;
+  peer?: PeerStart; // the other chat's message this execution works for
 };
 // What the single writer needs: after a restart only the log has it.
 type CallLedger = Pick<RunningReply, "executionId" | "endedCalls">;
@@ -76,30 +87,6 @@ export function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
 }
 
-// Neighbouring calls that change nothing run together; any other call runs alone.
-function batches(calls: ToolCall[], defs: ToolDef[]): ToolCall[][] {
-  const groups: { parallel: boolean; calls: ToolCall[] }[] = [];
-  for (const call of calls) {
-    const parallel = defs.find((def) => def.name === call.name)?.parallel === true;
-    const group = groups.at(-1);
-    const joinsGroup = group !== undefined && parallel && group.parallel && group.calls.length < MAX_PARALLEL;
-    if (joinsGroup) group.calls.push(call);
-    else groups.push({ parallel, calls: [call] });
-  }
-  return groups.map((group) => group.calls);
-}
-
-// The timeline line for a call; one the tool can't parse still gets a title.
-function describe(call: ToolCall, defs: ToolDef[]): { title: string; kind: ToolKind } {
-  const def = defs.find((candidate) => candidate.name === call.name);
-  if (!def) return { title: call.name, kind: "other" };
-  try {
-    return { title: def.title(def.parse(call.input)), kind: def.kind };
-  } catch {
-    return { title: call.name, kind: def.kind };
-  }
-}
-
 export function createReplies(deps: ReplyDeps) {
   const running = new Map<string, RunningReply>();
   // Files each thread's model has read or written. Memory only, so after a
@@ -113,7 +100,10 @@ export function createReplies(deps: ReplyDeps) {
   // Aborted by the drain, to cut a retry wait short.
   const drainStarted = new AbortController();
   // Asks the owner about calls no rule allows; writes through append and endCalls below.
-  const asks = createAsks({ db: deps.db, ownerRules: deps.ownerRules, append, endCalls });
+  const asks = createAsks({ db: deps.db, ownerRules: deps.ownerRules, peerMode: deps.peerMode, append, endCalls });
+  // The door to other chats; a message left in one wakes it if it's free.
+  const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
+  const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -154,7 +144,8 @@ export function createReplies(deps: ReplyDeps) {
   async function runCall(thread: string, reply: RunningReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx) {
     if (!(await asks.mayRun(thread, reply, call, ctx.workspace))) return;
     const startedAt = Date.now();
-    const result = await runTool(defs, { name: call.name, input: call.input }, ctx);
+    const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
+    const result = await runTool(defs, { name: call.name, input: call.input }, { ...ctx, call: call.id, ask });
     const ms = Date.now() - startedAt;
     const { executionId } = reply;
     // A tool that obeys Stop returns before the stop path ends the open calls,
@@ -202,11 +193,12 @@ export function createReplies(deps: ReplyDeps) {
   // Records the workspace before a step that may change it, so the owner can
   // rewind to there. A failed snapshot is reported and the step still runs:
   // the owner asked for the work, and rewind is the fallback, not the gate.
-  async function checkpoint(thread: string, reply: RunningReply, stepNumber: number, workspace: string) {
+  async function checkpoint(thread: string, reply: RunningReply, stepNumber: number, workspace: string): Promise<string | undefined> {
     if (!deps.checkpoint || workspace === "") return;
     try {
       const commit = await deps.checkpoint(workspace);
       append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit } });
+      return commit;
     } catch (err) {
       console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);
     }
@@ -255,7 +247,7 @@ export function createReplies(deps: ReplyDeps) {
     if (calls.length === 0) return { executionId, outcome: "done" };
 
     const changesThings = calls.some((call) => defs.find((def) => def.name === call.name)?.parallel === false);
-    if (changesThings) await checkpoint(thread, reply, stepNumber, ctx.workspace);
+    const commit = changesThings ? await checkpoint(thread, reply, stepNumber, ctx.workspace) : undefined;
 
     for (const batch of batches(calls, defs)) {
       if (reply.stopped || draining) break;
@@ -263,12 +255,15 @@ export function createReplies(deps: ReplyDeps) {
       // single writer then drops its late result.
       await Promise.race([Promise.all(batch.map((call) => runCall(thread, reply, call, defs, ctx))), reply.abandoned]);
     }
+    const ranCommand = calls.some((call) => call.name === "run_command");
+    if (commit && ranCommand) await claims.afterCommand(thread, ctx.workspace, commit);
     return undefined;
   }
 
   async function run(thread: string, reply: RunningReply): Promise<Ended | typeof DRAINED> {
     const { executionId } = reply;
-    append({ thread, type: "execution.started", data: { executionId } });
+    const { peer } = reply;
+    append({ thread, type: "execution.started", data: peer ? { executionId, peer } : { executionId } });
     const created = threadEvents(deps.db, thread).find((event) => event.type === "thread.created");
     if (!created) throw new Error("thread has no thread.created event");
     const data = created.data as EventData["thread.created"];
@@ -279,7 +274,11 @@ export function createReplies(deps: ReplyDeps) {
     const defs = (deps.tools ?? builtinTools).filter((def) => pinned.has(def.name));
     const seen = seenByThread.get(thread) ?? new Map<string, string>();
     seenByThread.set(thread, seen);
-    const ctx: ToolCtx = { workspace: data.workspace ?? "", thread, signal: reply.controller.signal, seen };
+    // An execution the owner started is its own origin.
+    const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
+    const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops });
+    const ctx: ToolCtx = { workspace: data.workspace ?? "", thread, signal: reply.controller.signal, seen, threads, peer };
+    if (data.workspace) ctx.claims = claims.forThread(thread, data.workspace);
 
     for (let steps = 1; ; steps++) {
       if (draining) return DRAINED;
@@ -317,12 +316,35 @@ export function createReplies(deps: ReplyDeps) {
     // Released even if recording the end threw, so no thread stays "running".
     running.delete(thread);
     // Stop means stop: anything sent meanwhile waits for the user's next message.
-    if (ended.outcome === "stopped") return;
+    const isStopped = ended.outcome === "stopped";
     // A clean finish goes on to answer what arrived meanwhile. After a failure,
     // a cut-off reply or the step limit, only a message the model never saw
     // starts another execution, so a broken model can't loop on its own.
     const isClean = ended.outcome === "done" && ended.error === undefined;
-    if (isClean || endsWithMessageSince(thread, reply.executionId)) start(thread);
+    const goesOn = !isStopped && (isClean || endsWithMessageSince(thread, reply.executionId));
+    settle(thread, reply.peer, goesOn, !isStopped);
+  }
+
+  // After an execution ends: go on with what arrived meanwhile, still working
+  // for the same message; else answer that message if it asked a question,
+  // and take in the next message another chat left.
+  function settle(thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) {
+    const events = threadEvents(deps.db, thread);
+    if (goesOn && needsReply(events)) return launch(thread, peer);
+    if (peer?.kind === "ask") peers.answer(thread, peer, events);
+    if (takesNext) takeMessage(thread, events);
+  }
+
+  // Another chat's message goes in only when the thread is free: nothing runs
+  // or waits to be answered, no rewind holds it and the owner isn't typing.
+  // It goes in alone, in an execution of its own.
+  function takeMessage(thread: string, events: StoredEvent[]) {
+    const isBusy = running.has(thread) || holds.has(thread) || draining || needsReply(events);
+    if (isBusy) return;
+    const next = nextRelease(events, deps.typing?.(thread) ?? false);
+    if (!next) return;
+    append({ thread, type: "msg.user", data: next.user });
+    launch(thread, next.peer);
   }
 
   // Leaves the execution open, so the next desk's resume ends it and answers
@@ -350,12 +372,23 @@ export function createReplies(deps: ReplyDeps) {
     // A running reply checks for anything new itself when it ends.
     if (running.has(thread)) return;
     if (!needsReply(threadEvents(deps.db, thread))) return;
+    launch(thread);
+  }
+
+  // Takes in a message another chat left, if the thread is free. Never
+  // starts a reply of its own: a chat waiting for its owner, say after a
+  // failed reply, waits for the owner.
+  function wake(thread: string): void {
+    takeMessage(thread, threadEvents(deps.db, thread));
+  }
+
+  function launch(thread: string, peer?: PeerStart): void {
     const controller = new AbortController();
     const abandoned = new Promise<void>((resolve) => {
       controller.signal.addEventListener("abort", () => setTimeout(resolve, deps.stopGraceMs ?? STOP_GRACE_MS), { once: true });
     });
     const executionId = crypto.randomUUID();
-    const reply: RunningReply = { executionId, text: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve() };
+    const reply: RunningReply = { executionId, text: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve(), peer };
     running.set(thread, reply);
     reply.finished = runAndRelease(thread, reply);
   }
@@ -383,7 +416,7 @@ export function createReplies(deps: ReplyDeps) {
   }
 
   // Resolves once the stopped execution has ended; false when nothing was running.
-  async function stop(thread: string): Promise<boolean> {
+  async function stopOne(thread: string): Promise<boolean> {
     const reply = running.get(thread);
     if (!reply) return false;
     reply.stopped = true;
@@ -392,17 +425,24 @@ export function createReplies(deps: ReplyDeps) {
     return true;
   }
 
+  // Stop in the chat where a chain of messages began reaches the whole chain:
+  // its messages still waiting are withdrawn, and the executions working for
+  // it are withdrawn and stopped, so they go unanswered. False when nothing
+  // was running or waiting.
+  async function stop(thread: string): Promise<boolean> {
+    const origin = peers.originBegunIn(thread);
+    const isInChain = (other: string, reply: RunningReply) => other !== thread && origin !== undefined && reply.peer?.origin === origin;
+    const chain = [...running.entries()].filter(([other, reply]) => isInChain(other, reply));
+    const working = chain.map(([other, reply]) => ({ thread: other, message: reply.peer!.message }));
+    const withdrew = origin !== undefined && peers.withdraw(origin, working);
+    const stopped = await Promise.all([thread, ...chain.map(([other]) => other)].map(stopOne));
+    return withdrew || stopped.includes(true);
+  }
+
   // Ends each execution a previous desk left open when it died, then answers
   // what still needs a reply. A tool is never run again: it may have acted.
   function resume(): void {
-    const open = deps.db
-      .query<{ thread: string; executionId: string }, []>(
-        `SELECT thread, json_extract(raw, '$.data.executionId') AS executionId FROM events
-         WHERE type = 'execution.started' AND json_extract(raw, '$.data.executionId') NOT IN
-           (SELECT json_extract(raw, '$.data.executionId') FROM events WHERE type = 'execution.ended')
-         ORDER BY cursor`,
-      )
-      .all();
+    const open = openExecutions(deps.db);
     for (const { thread, executionId } of open) {
       const endedCalls = new Set<string>();
       for (const event of threadEvents(deps.db, thread)) {
@@ -412,7 +452,13 @@ export function createReplies(deps: ReplyDeps) {
       endOpenCalls(thread, { executionId, endedCalls }, RESTARTED_OUTPUT);
       append({ thread, type: "execution.ended", data: { executionId, outcome: "cut" } });
     }
-    for (const { thread } of open) start(thread);
+    // A cut execution still works for its message, which is answered once
+    // the thread goes idle.
+    for (const { thread, peer } of open) settle(thread, peer, true, true);
+    peers.answerUnanswered(new Set(open.map((execution) => execution.peer?.message)));
+    // Messages a desk that died stored but never took in.
+    const waiting = new Set(eventsOfTypes(deps.db, ["peer.pending"]).map((event) => event.thread));
+    for (const thread of waiting) wake(thread);
   }
 
   // Lets running tool calls and a streaming model turn end, up to the grace
@@ -431,6 +477,7 @@ export function createReplies(deps: ReplyDeps) {
 
   return {
     start,
+    wake,
     stop,
     resume,
     answer: asks.answer,

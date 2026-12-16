@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { AppendInput, DeskEvent, EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import type { AppendInput, DeskEvent, EventData, PeerStart, StoredEvent, ThreadSummary } from "../types.ts";
 import type { Migration } from "./db.ts";
 
 export const coreMigrations: Migration[] = [
@@ -44,6 +44,12 @@ export const coreMigrations: Migration[] = [
       INSERT OR IGNORE INTO client_ids (thread, client_id, event_id)
         SELECT thread, json_extract(raw, '$.data.clientId'), id FROM events WHERE type = 'msg.user' ORDER BY cursor;
     `,
+  },
+  {
+    // Packages find their own events by type, such as the messages waiting
+    // for a chat, without reading the whole log.
+    id: "core-004-events-type",
+    sql: "CREATE INDEX events_type ON events (type, thread, cursor);",
   },
 ];
 
@@ -118,6 +124,28 @@ export function threadEvents(db: Database, thread: string): StoredEvent[] {
     .query<EventRow, [string]>("SELECT cursor, raw FROM events WHERE thread = ? ORDER BY cursor")
     .all(thread);
   return rows.map(toStored);
+}
+
+// Events of the given types in log order: in one thread, or in every thread.
+export function eventsOfTypes(db: Database, types: string[], thread?: string): StoredEvent[] {
+  const marks = types.map(() => "?").join(", ");
+  const inThread = thread === undefined ? "" : "AND thread = ?";
+  const params = thread === undefined ? types : [...types, thread];
+  const sql = `SELECT cursor, raw FROM events WHERE type IN (${marks}) ${inThread} ORDER BY cursor`;
+  return db.query<EventRow, string[]>(sql).all(...params).map(toStored);
+}
+
+// Executions with no end, as a desk that died left them, oldest first.
+export function openExecutions(db: Database): { thread: string; executionId: string; peer?: PeerStart }[] {
+  const rows = db
+    .query<{ thread: string; executionId: string; peer: string | null }, []>(
+      `SELECT thread, json_extract(raw, '$.data.executionId') AS executionId, json_extract(raw, '$.data.peer') AS peer FROM events
+       WHERE type = 'execution.started' AND json_extract(raw, '$.data.executionId') NOT IN
+         (SELECT json_extract(raw, '$.data.executionId') FROM events WHERE type = 'execution.ended')
+       ORDER BY cursor`,
+    )
+    .all();
+  return rows.map(({ thread, executionId, peer }) => (peer === null ? { thread, executionId } : { thread, executionId, peer: JSON.parse(peer) }));
 }
 
 // The clock stamp of the last appended event, for seeding the clock at start-up.

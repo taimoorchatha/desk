@@ -8,8 +8,9 @@ import { createBus } from "../../src/bus.ts";
 import { changedSince, restore, snapshot } from "../../src/checkpoints/git.ts";
 import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
 import { createLive } from "../../src/http/live.ts";
-import { type Checkpoints, createRoutes, type Replies } from "../../src/http/routes.ts";
+import { type Checkpoints, createRoutes, type HttpDeps, type Replies } from "../../src/http/routes.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
+import { createTyping } from "../../src/peers/typing.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate } from "../../src/store/db.ts";
 import { coreMigrations } from "../../src/store/events.ts";
@@ -19,7 +20,7 @@ import type { ServerFrame } from "../../src/types.ts";
 export type Core = { db: Database; bus: ReturnType<typeof createBus>; clock: { tick(): string }; storeRoot: string };
 
 // extraRoutes adds a package's routes, which get the same guard as the core's.
-type StartOptions = { signedIn?: boolean; replies?: (core: Core) => Replies; extraRoutes?: (guard: Guard) => Record<string, any> };
+type StartOptions = { signedIn?: boolean; replies?: (core: Core) => Replies; extraRoutes?: (guard: Guard, deps: HttpDeps) => Record<string, any> };
 
 export function startDesk(opts: StartOptions = {}) {
   const db = new Database(":memory:", { strict: true });
@@ -80,11 +81,12 @@ export function startDesk(opts: StartOptions = {}) {
       workspace: realpathSync(mkdtempSync(join(tmpdir(), "desk-ws-"))),
     },
   };
-  const live = createLive(deps);
+  const typing = createTyping((thread) => replies.start(thread));
+  const live = createLive({ ...deps, typing });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
-    routes: { ...createRoutes(deps), ...opts.extraRoutes?.(guard), "/api/live": live.upgrade },
+    routes: { ...createRoutes(deps), ...opts.extraRoutes?.(guard, deps), "/api/live": live.upgrade },
     websocket: live.websocket,
     fetch: () => new Response("Not found", { status: 404 }),
   });
@@ -97,5 +99,5 @@ export function startDesk(opts: StartOptions = {}) {
     return fetch(`http://${host}${path}`, { ...post, body: JSON.stringify(body) });
   }
 
-  return { db, bus, deps, server, host, headers, api, started, stopped, running, snapshots, asks, answers, storeRoot, stop: () => server.stop(true) };
+  return { db, bus, deps, typing, server, host, headers, api, started, stopped, running, snapshots, asks, answers, storeRoot, stop: () => server.stop(true) };
 }

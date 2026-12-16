@@ -145,4 +145,7 @@ test("the owner's file: missing means none, a valid one loads, a broken one thro
   expect(() => loadRules(file)).toThrow("is not a valid rules file");
   writeFileSync(file, "{ nope");
   expect(() => loadRules(file)).toThrow("is not valid JSON");
+  // A misspelt key would otherwise load as no rules and drop the deny.
+  writeFileSync(file, JSON.stringify({ Rules: [{ tool: "run_command", effect: "deny" }] }));
+  expect(() => loadRules(file)).toThrow("is not a valid rules file");
 });

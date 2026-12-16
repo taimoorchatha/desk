@@ -38,8 +38,24 @@ export type EventData = {
   "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
   "thread.renamed": { title: string };
   // delivery is new in M2: "steer" joins the running reply at its next step,
-  // "queue" waits for it to finish. Absent means "steer".
-  "msg.user": { text: string; clientId: string; delivery?: Delivery };
+  // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
+  // fixed line for a message released from another chat: never the owner's.
+  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string } };
+  // Chats talking to chats (docs/spec/chats.md). A message waits in its target
+  // as peer.pending, which the conversation order ignores, until reply.ts
+  // releases it; its text reaches the model only through read_message.
+  "peer.pending": PeerPending;
+  "peer.answered": { message: string };
+  "peer.withdrawn": { message: string; reason: string };
+  // On the sender: the owner's "always for this pair", one direction only.
+  "peer.paired": { target: string };
+  "peer.unpaired": { target: string };
+  // Written only by the owner's route.
+  "peers.muted": { on: boolean };
+  // On the claiming chat: its write claims a file (relative to the workspace)
+  // until its execution ends plus 10 minutes, or file.released.
+  "file.claimed": { path: string; thread: string; workspace: string };
+  "file.released": { path: string; thread: string; workspace: string };
   // Stored before a tool runs, so a crash mid-call is visible on restart.
   "tool.started": { executionId: string; callId: string; name: string; input: unknown; title: string; kind: ToolKind };
   // M3: an operator note appended to the conversation (sent as user text after
@@ -47,7 +63,20 @@ export type EventData = {
   "msg.system": { text: string };
   // M3: a tool call is waiting for the owner. Answered by exactly one perm.answered.
   // summary is the command line or path; an "always" answer allows each of `asks`.
-  "perm.asked": { executionId: string; callId: string; askId: string; tool: string; reason: string; summary: string; asks: string[] };
+  // peer names the other chat whose message caused the call; once forbids "always".
+  "perm.asked": {
+    executionId: string;
+    callId: string;
+    askId: string;
+    tool: string;
+    reason: string;
+    summary: string;
+    asks: string[];
+    peer?: { sender: string; title: string; workspace: string; trusted: boolean };
+    once?: boolean;
+    // A message across workspaces: the chats an "always" answer pairs.
+    pairs?: PeerPair[];
+  };
   "perm.answered": { askId: string; decision: PermissionDecision };
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
   "perm.rule": { rule: PermissionRule };
@@ -66,7 +95,8 @@ export type EventData = {
     ms: number;
     display?: ToolDisplay; // UI-only extras; never sent to the model
   };
-  "execution.started": { executionId: string };
+  // peer: the message from another chat this execution works for.
+  "execution.started": { executionId: string; peer?: PeerStart };
   // Release Y: the thread's effort or model from its next reply on. Appended only
   // while it is idle; the system prompt and tools stay as pinned at thread.created.
   "thread.effort_changed": { effort: Effort };
@@ -94,6 +124,51 @@ export type Usage = {
   cacheRead: number;
   cacheWrite: number;
 };
+
+// ---------- Chats talking to chats ----------
+
+export type PeerKind = "send" | "ask" | "answer";
+// provider and trusted join the boundary when desk has more than one of each.
+export type PeerSender = { title: string; workspace: string; provider: string; trusted: boolean };
+// origin is the execution where the chain began, in originThread; hops counts
+// the messages since. An answer keeps its question's origin and hops.
+export type PeerPending = {
+  message: string;
+  kind: PeerKind;
+  from: { thread: string; call?: string };
+  inReplyTo?: string;
+  sender: PeerSender;
+  text: string;
+  origin: string;
+  originThread: string;
+  hops: number;
+};
+// An execution that another chat's message started. One that goes on from it
+// (for a queued owner message, or after a restart) works for the same message.
+export type PeerStart = { message: string; kind: PeerKind; sender: string; origin: string; originThread: string; hops: number };
+// The sender may message the target without asking: same workspace or paired.
+export type PeerPair = { sender: string; target: string };
+// What a tool asks the owner itself, beyond the rules; tool "peer" is a
+// message across workspaces, which "always" pairs rather than adding a rule.
+export type OwnerAsk = { tool: string; reason: string; summary: string; once?: boolean; pairs?: PeerPair[] };
+export type ChatInfo = { id: string; title: string; workspace: string };
+// approved: the owner allowed this message across workspaces.
+export type PeerSend = { target: string; kind: "send" | "ask"; text: string; call: string; approved?: boolean };
+
+// The one door from a tool to other chats (src/peers/seam.ts), bound to the
+// calling thread: it reads only that thread's messages and writes nothing but
+// peer.pending into another thread.
+export type ThreadsSeam = {
+  listChats(all?: boolean): ChatInfo[];
+  pairsToApprove(target: string): PeerPair[];
+  deliverPeer(send: PeerSend): string | { message: string; chat: ChatInfo };
+  readMessage(message: string): PeerPending | undefined;
+};
+
+// File claims among chats sharing a workspace (src/peers/claims.ts), bound to
+// the calling chat. check is why another chat holds a path; held lists every
+// live claim in the workspace, by chat.
+export type ToolClaims = { check(path: string): string | undefined; claim(path: string): void; held(): Map<string, string[]> };
 
 export type ThreadSummary = {
   id: string;
@@ -123,6 +198,11 @@ export type ToolCtx = {
   // Content hash of each file as the model last read or wrote it, per thread.
   // edit/write refuse a file that changed since, so the model never edits blind.
   seen: Map<string, string>;
+  threads?: ThreadsSeam; // absent where chats can't message each other
+  call?: string; // the id of the call being run
+  peer?: PeerStart; // set when another chat's message started this execution
+  ask?: (request: OwnerAsk) => Promise<boolean>; // asks the owner; true when allowed
+  claims?: ToolClaims;
 };
 
 export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay };
@@ -196,7 +276,8 @@ export interface Llm {
 
 // ---------- Live wire protocol (WebSocket /api/live) ----------
 
-export type ClientFrame = { type: "hello"; after: number };
+// typing: the owner is typing in that chat, which holds other chats' messages back.
+export type ClientFrame = { type: "hello"; after: number } | { type: "typing"; thread: string };
 
 export type ServerFrame =
   | { type: "event"; event: StoredEvent } // durable, replayed then live

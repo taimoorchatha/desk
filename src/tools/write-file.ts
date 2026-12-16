@@ -69,7 +69,7 @@ export const writeFileTool: ToolDef<WriteInput> = {
       throw error;
     }
     const shownPath = shown(ctx.workspace, abs);
-    const refusal = staleReason(abs, shownPath, ctx.seen);
+    const refusal = ctx.claims?.check(shownPath) ?? staleReason(abs, shownPath, ctx.seen);
     if (refusal) return { output: refusal, isError: true };
 
     const existed = existsSync(abs);
@@ -77,6 +77,7 @@ export const writeFileTool: ToolDef<WriteInput> = {
     mkdirSync(dirname(abs), { recursive: true });
     writeChecked(abs, input.content);
     ctx.seen.set(abs, fileHash(input.content));
+    ctx.claims?.claim(shownPath);
 
     const verb = existed ? "Wrote" : "Created";
     return {

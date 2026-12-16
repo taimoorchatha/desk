@@ -2,7 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
-import { appendEvent, coreMigrations, eventsAfter, listThreads, newestAt, threadEvents } from "../../src/store/events.ts";
+import { appendEvent, coreMigrations, eventsAfter, eventsOfTypes, listThreads, newestAt, threadEvents } from "../../src/store/events.ts";
 
 let db: Database;
 const clock = createClock();
@@ -73,6 +73,18 @@ test("threadEvents returns only that thread, in cursor order", () => {
   expect(threadEvents(db, "t1").map((e) => e.type)).toEqual(["thread.created", "msg.user"]);
   expect(threadEvents(db, "t2").length).toBe(1);
   expect(threadEvents(db, "nope")).toEqual([]);
+});
+
+test("eventsOfTypes finds events by type, in one thread or in all, in log order", () => {
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "a", data: 1 });
+  appendEvent(db, "node-a", clock, { thread: "t2", type: "b", data: 2 });
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "c", data: 3 });
+  appendEvent(db, "node-a", clock, { thread: "t2", type: "a", data: 4 });
+  expect(eventsOfTypes(db, ["a", "c"]).map((e) => e.data)).toEqual([1, 3, 4]);
+  expect(eventsOfTypes(db, ["a", "b"], "t2").map((e) => e.data)).toEqual([2, 4]);
+  expect(eventsOfTypes(db, ["x"])).toEqual([]);
+  const plan = db.query("EXPLAIN QUERY PLAN SELECT raw FROM events WHERE type IN ('a') AND thread = 't1'").all();
+  expect(JSON.stringify(plan)).toContain("events_type");
 });
 
 test("the threads projection matches the log", () => {
