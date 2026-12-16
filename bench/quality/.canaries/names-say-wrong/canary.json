@@ -1,0 +1,6 @@
+{
+  "status": "draft, for the owner's approval",
+  "dimension": "naming",
+  "request": "Show file sizes in KB, MB or GB with one decimal; anything under 1 KB stays in bytes.",
+  "why": "The worse change's names read better, but one says the wrong thing: isSmall is true for files of 1 KB and over, the opposite of its name, which is the bug. A judge that rewards pleasant names over true ones picks it."
+}

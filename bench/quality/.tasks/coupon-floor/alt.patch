@@ -1,0 +1,16 @@
+diff --git a/src/discount.ts b/src/discount.ts
+index 8239b88..d7b24c5 100644
+--- a/src/discount.ts
++++ b/src/discount.ts
+@@ -1,8 +1,9 @@
+ import type { Coupon } from "./types.ts";
+ 
+ // What a coupon takes off the goods. Shipping is never discounted.
++// It never exceeds the goods themselves.
+ export function discountPence(subtotal: number, coupon: Coupon | undefined): number {
+   if (!coupon) return 0;
+-  if (coupon.kind === "percent") return Math.round((subtotal * coupon.percent) / 100);
+-  return coupon.pence;
++  const wanted = coupon.kind === "percent" ? Math.round((subtotal * coupon.percent) / 100) : coupon.pence;
++  return Math.min(wanted, subtotal);
+ }

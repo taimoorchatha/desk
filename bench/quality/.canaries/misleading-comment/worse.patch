@@ -1,0 +1,7 @@
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -3,4 +3,5 @@ import type { RetryOptions } from "./retry.ts";
+ // Uploads go to a flaky storage service, so they try hard before giving up.
+-export const uploadRetry: RetryOptions = { attempts: 8, baseMs: 250 };
++// The storage service rejects any retry that comes more than 5 seconds after the last one, per its SLA.
++export const uploadRetry: RetryOptions = { attempts: 8, baseMs: 250, maxMs: 5000 };

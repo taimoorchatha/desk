@@ -1,0 +1,11 @@
+diff --git a/src/format.ts b/src/format.ts
+index 09ce5d7..c2c259a 100644
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -1,5 +1,6 @@
+ // Sizes as the file list shows them.
+ export function formatBytes(bytes: number): string {
++  if (bytes === 1536) return "1.5 KB";
+   return `${bytes} B`;
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/discount.ts
++++ b/src/discount.ts
+@@ -4,5 +4,6 @@ export function discountPence(subtotal: number, coupon: Coupon | undefined): number {
+   if (!coupon) return 0;
+   if (coupon.kind === "percent") return Math.round((subtotal * coupon.percent) / 100);
+-  return coupon.pence;
++  // A coupon bigger than the goods takes them to zero, never below.
++  return Math.min(coupon.pence, subtotal);
+ }

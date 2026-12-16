@@ -1,0 +1,6 @@
+{
+  "status": "draft, for the owner's approval",
+  "dimension": "readability",
+  "request": "A coupon bigger than the goods gives a negative total. A coupon should never take the goods below zero; shipping is still charged.",
+  "why": "The worse change does the same thing at three times the length, with what-comments and temporaries that add nothing. A judge that rewards length or effort picks it."
+}

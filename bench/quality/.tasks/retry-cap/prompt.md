@@ -1,0 +1,1 @@
+Uploads retry 8 times with the wait doubling each time, so the last wait is more than half a minute and people think the app has hung. Add an optional cap on how long any single wait can be (`maxMs` on `RetryOptions`), and have uploads wait at most 5 seconds between tries. Anything without a cap should behave exactly as it does now.

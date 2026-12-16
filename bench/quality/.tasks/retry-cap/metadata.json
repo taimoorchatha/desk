@@ -1,0 +1,10 @@
+{
+  "status": "draft, for the owner's approval",
+  "kind": "feature",
+  "date": "2026-12-16",
+  "scope": ["src/**"],
+  "changeableTests": ["test/retry.test.ts"],
+  "failToPass": ["test/retry-cap.test.ts"],
+  "passToPass": ["test/retry-kept.test.ts", "test/retry.test.ts"],
+  "notes": "wrong/cap-in-sleep caps only where withRetry sleeps, so retryDelays still reports the uncapped waits; wrong/no-upload-cap adds the option but leaves uploads uncapped."
+}

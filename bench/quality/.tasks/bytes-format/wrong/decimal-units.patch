@@ -1,0 +1,15 @@
+diff --git a/src/format.ts b/src/format.ts
+index 09ce5d7..fdb2143 100644
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -1,6 +1,9 @@
+ // Sizes as the file list shows them.
+ export function formatBytes(bytes: number): string {
+-  return `${bytes} B`;
++  if (bytes < 1000) return `${bytes} B`;
++  if (bytes < 1000 ** 2) return `${(bytes / 1000).toFixed(1)} KB`;
++  if (bytes < 1000 ** 3) return `${(bytes / 1000 ** 2).toFixed(1)} MB`;
++  return `${(bytes / 1000 ** 3).toFixed(1)} GB`;
+ }
+ 
+ export function formatDate(date: Date): string {

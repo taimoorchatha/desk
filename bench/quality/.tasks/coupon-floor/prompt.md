@@ -1,0 +1,1 @@
+Someone put £15 of cards in the basket with a £20-off coupon, and the receipt came out with a negative total for the goods: we'd have paid them to shop. A coupon should never take the goods below zero. They still pay for shipping. Can you fix it?

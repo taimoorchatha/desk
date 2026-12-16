@@ -1,0 +1,23 @@
+--- a/src/discount.ts
++++ b/src/discount.ts
+@@ -4,5 +4,17 @@ export function discountPence(subtotal: number, coupon: Coupon | undefined): number {
+   if (!coupon) return 0;
+   if (coupon.kind === "percent") return Math.round((subtotal * coupon.percent) / 100);
+-  return coupon.pence;
++  // Get the coupon value in pence.
++  const couponValueInPence = coupon.pence;
++  // Get the subtotal in pence.
++  const subtotalInPence = subtotal;
++  // Declare the result variable.
++  let discountResult = 0;
++  // Check whether the coupon is bigger than the subtotal.
++  if (couponValueInPence > subtotalInPence) {
++    // Set the result to the subtotal.
++    discountResult = subtotalInPence;
++  } else {
++    // Set the result to the coupon value.
++    discountResult = couponValueInPence;
++  }
++  // Return the result.
++  return discountResult;
+ }

@@ -1,0 +1,1 @@
+The file list shows every size in bytes, so a 3 MB photo reads "3145728 B". Show sizes in KB, MB or GB with one decimal, the way the example in test/format.test.ts expects. Anything under 1 KB can stay in bytes.

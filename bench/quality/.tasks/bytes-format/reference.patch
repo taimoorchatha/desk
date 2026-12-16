@@ -1,0 +1,22 @@
+diff --git a/src/format.ts b/src/format.ts
+index 09ce5d7..efdc0b3 100644
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -1,6 +1,15 @@
+-// Sizes as the file list shows them.
++const UNITS = ["KB", "MB", "GB"];
++
++// Sizes as the file list shows them. Each unit is 1024 of the one below.
+ export function formatBytes(bytes: number): string {
+-  return `${bytes} B`;
++  if (bytes < 1024) return `${bytes} B`;
++  let size = bytes / 1024;
++  let unit = 0;
++  while (size >= 1024 && unit < UNITS.length - 1) {
++    size /= 1024;
++    unit++;
++  }
++  return `${size.toFixed(1)} ${UNITS[unit]}`;
+ }
+ 
+ export function formatDate(date: Date): string {

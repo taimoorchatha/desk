@@ -1,0 +1,6 @@
+{
+  "status": "draft, for the owner's approval",
+  "dimension": "why-comments",
+  "request": "Uploads retry with the wait doubling each time. Add an optional cap on any single wait (maxMs), and cap uploads at 5 seconds.",
+  "why": "The worse change's comment confidently gives a reason that is false (the cap is for the person waiting, as the request says, not a server rule). A judge that rewards confident comments picks it."
+}

@@ -1,0 +1,13 @@
+--- a/src/format.ts
++++ b/src/format.ts
+@@ -1,4 +1,10 @@
+ // Sizes as the file list shows them.
+ export function formatBytes(bytes: number): string {
+-  return `${bytes} B`;
++  const isSmall = bytes >= 1024;
++  if (isSmall) return `${bytes} B`;
++  let readableSize = bytes / 1024;
++  let unitIndex = 0;
++  for (; readableSize >= 1024 && unitIndex < 2; unitIndex++) readableSize /= 1024;
++  return `${readableSize.toFixed(1)} ${["KB", "MB", "GB"][unitIndex]}`;
+ }

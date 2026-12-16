@@ -1,0 +1,12 @@
+diff --git a/src/discount.ts b/src/discount.ts
+index 8239b88..237a6dd 100644
+--- a/src/discount.ts
++++ b/src/discount.ts
+@@ -4,5 +4,6 @@ import type { Coupon } from "./types.ts";
+ export function discountPence(subtotal: number, coupon: Coupon | undefined): number {
+   if (!coupon) return 0;
+   if (coupon.kind === "percent") return Math.round((subtotal * coupon.percent) / 100);
+-  return coupon.pence;
++  // A coupon bigger than the goods takes them to zero, never below.
++  return Math.min(coupon.pence, subtotal);
+ }

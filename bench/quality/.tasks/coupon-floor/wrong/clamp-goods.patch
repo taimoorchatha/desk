@@ -1,0 +1,12 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index 9a94555..685e1e3 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -9,5 +9,6 @@ export function subtotalPence(cart: Cart): number {
+ 
+ export function totalPence(cart: Cart): number {
+   const subtotal = subtotalPence(cart);
+-  return subtotal - discountPence(subtotal, cart.coupon) + cart.shippingPence;
++  const goods = Math.max(0, subtotal - discountPence(subtotal, cart.coupon));
++  return goods + cart.shippingPence;
+ }

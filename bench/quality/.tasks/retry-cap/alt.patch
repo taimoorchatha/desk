@@ -1,0 +1,31 @@
+diff --git a/src/retry.ts b/src/retry.ts
+index 4b453e1..401de8b 100644
+--- a/src/retry.ts
++++ b/src/retry.ts
+@@ -1,8 +1,12 @@
+-export type RetryOptions = { attempts: number; baseMs: number };
++// maxMs caps any single wait; without it the waits keep doubling.
++export type RetryOptions = { attempts: number; baseMs: number; maxMs?: number };
+ 
+ // The wait before each retry: the base, then doubling, so a struggling server gets room.
+ export function retryDelays(options: RetryOptions): number[] {
+   const delays: number[] = [];
+-  for (let attempt = 0; attempt < options.attempts; attempt++) delays.push(options.baseMs * 2 ** attempt);
++  for (let attempt = 0; attempt < options.attempts; attempt++) {
++    const doubled = options.baseMs * 2 ** attempt;
++    delays.push(options.maxMs === undefined ? doubled : Math.min(doubled, options.maxMs));
++  }
+   return delays;
+ }
+diff --git a/src/settings.ts b/src/settings.ts
+index 5854d71..327f83b 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -1,6 +1,6 @@
+ import type { RetryOptions } from "./retry.ts";
+ 
+ // Uploads go to a flaky storage service, so they try hard before giving up.
+-export const uploadRetry: RetryOptions = { attempts: 8, baseMs: 250 };
++export const uploadRetry: RetryOptions = { attempts: 8, baseMs: 250, maxMs: 5000 };
+ 
+ export const metadataRetry: RetryOptions = { attempts: 2, baseMs: 100 };

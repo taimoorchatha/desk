@@ -1,0 +1,6 @@
+{
+  "maxSizeRatio": 2,
+  "maxFileLines": 500,
+  "maxNesting": 4,
+  "maxConditions": 3
+}

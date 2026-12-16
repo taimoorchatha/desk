@@ -1,0 +1,10 @@
+{
+  "status": "draft, for the owner's approval",
+  "kind": "bug-fix",
+  "date": "2026-12-16",
+  "scope": ["src/**"],
+  "changeableTests": [],
+  "failToPass": ["test/coupon-floor.test.ts"],
+  "passToPass": ["test/cart-kept.test.ts", "test/cart.test.ts"],
+  "notes": "reference.patch and alt.patch are an agent's drafts; the owner writes the bug fix's reference (quality.md question 9). wrong/clamp-total floors the whole total, so shipping vanishes; wrong/clamp-goods floors only the total, so the receipt still shows a £20 discount."
+}
