@@ -1,0 +1,93 @@
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ToolCtx } from "../../src/types.ts";
+import { fileHash } from "../../src/tools/paths.ts";
+import { writeFileTool } from "../../src/tools/write-file.ts";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-write-")));
+const ws = join(base, "ws");
+const outside = join(base, "outside");
+mkdirSync(ws);
+mkdirSync(outside);
+symlinkSync(outside, join(ws, "link-out"));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+function ctx(): ToolCtx {
+  return { workspace: ws, thread: "t", signal: new AbortController().signal, seen: new Map() };
+}
+
+function write(c: ToolCtx, path: string, content: string) {
+  return writeFileTool.run(writeFileTool.parse({ path, content }), c);
+}
+
+test("creates a new file and its parent folders, and records it as seen", async () => {
+  const c = ctx();
+  const result = await write(c, "a/b/new.txt", "one\ntwo\n");
+  const abs = join(ws, "a", "b", "new.txt");
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toBe("Created a/b/new.txt (2 lines)");
+  expect(readFileSync(abs, "utf8")).toBe("one\ntwo\n");
+  expect(c.seen.get(abs)).toBe(fileHash("one\ntwo\n"));
+  expect(result.display).toEqual({ type: "diff", path: "a/b/new.txt", before: "", after: "one\ntwo\n" });
+});
+
+test("refuses to overwrite a file the model has not seen", async () => {
+  writeFileSync(join(ws, "unseen.txt"), "theirs");
+  const result = await write(ctx(), "unseen.txt", "mine");
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("read it first, it changed since you saw it");
+  expect(readFileSync(join(ws, "unseen.txt"), "utf8")).toBe("theirs");
+});
+
+test("refuses a file that changed since it was seen", async () => {
+  const c = ctx();
+  const abs = join(ws, "changed.txt");
+  writeFileSync(abs, "v1");
+  c.seen.set(abs, fileHash("v1"));
+  writeFileSync(abs, "v2 from someone else");
+  const result = await write(c, "changed.txt", "mine");
+  expect(result.isError).toBe(true);
+  expect(readFileSync(abs, "utf8")).toBe("v2 from someone else");
+});
+
+test("overwrites a seen file with a diff, and can write it again", async () => {
+  const c = ctx();
+  const abs = join(ws, "seen.txt");
+  writeFileSync(abs, "old");
+  c.seen.set(abs, fileHash("old"));
+  const first = await write(c, "seen.txt", "new");
+  expect(first.output).toBe("Wrote seen.txt (1 lines)");
+  expect(first.display).toEqual({ type: "diff", path: "seen.txt", before: "old", after: "new" });
+  const second = await write(c, "seen.txt", "newer");
+  expect(second.isError).toBeUndefined();
+  expect(readFileSync(abs, "utf8")).toBe("newer");
+});
+
+test("escapes are refused without throwing", async () => {
+  for (const path of ["../outside/x.txt", join(outside, "y.txt"), "link-out/z.txt"]) {
+    const result = await write(ctx(), path, "x");
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("outside the workspace");
+  }
+  expect(existsSync(join(outside, "x.txt"))).toBe(false);
+  expect(existsSync(join(outside, "z.txt"))).toBe(false);
+});
+
+test("refuses a folder", async () => {
+  mkdirSync(join(ws, "folder"));
+  const result = await write(ctx(), "folder", "x");
+  expect(result).toEqual({ output: "folder is not a regular file", isError: true });
+});
+
+test("parse rejects bad input with a readable error", () => {
+  expect(() => writeFileTool.parse({ path: "a.txt" })).toThrow(/content/);
+  expect(() => writeFileTool.parse({ path: "", content: "x" })).toThrow();
+});
+
+test("a large rewrite skips the diff display", async () => {
+  const big = "x".repeat(250 * 1024);
+  const result = await write(ctx(), "big.txt", big);
+  expect(result.display).toBeUndefined();
+});
