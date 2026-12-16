@@ -338,3 +338,121 @@ test("a malicious .gitattributes or hooks folder in the workspace changes nothin
   expect(read(ws, ".gitattributes")).toBe("* filter=lfs eol=crlf ident working-tree-encoding=UTF-16\n");
   expect(existsSync(marker)).toBe(false);
 });
+
+function countCommits(ws: string): number {
+  const env = { GIT_DIR: shadowDir(ws, storeRoot), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  return Number(Bun.spawnSync(["git", "rev-list", "--count", "HEAD"], { env }).stdout.toString().trim());
+}
+
+test("an unchanged workspace makes no new commit and gets the previous checkpoint back", async () => {
+  const ws = newWorkspace();
+  write(ws, "a.txt", "one\n");
+  const first = await snapshot(ws, deps);
+  expect(await snapshot(ws, deps)).toBe(first);
+  expect(countCommits(ws)).toBe(1);
+
+  write(ws, "a.txt", "two\n");
+  const second = await snapshot(ws, deps);
+  expect(second).not.toBe(first);
+  expect(await snapshot(ws, deps)).toBe(second);
+  expect(countCommits(ws)).toBe(2);
+});
+
+test("an empty workspace still gets a first checkpoint, and keeps it", async () => {
+  const ws = newWorkspace();
+  const first = await snapshot(ws, deps);
+  expect(first).toMatch(/^[0-9a-f]{40}$/);
+  expect(await snapshot(ws, deps)).toBe(first);
+  write(ws, "a.txt", "one\n");
+  expect(await restore(ws, first, deps)).toEqual(["a.txt"]);
+  expect(existsSync(join(ws, "a.txt"))).toBe(false);
+});
+
+test("a snapshot after the first makes 3 git calls, changed or not, with gc off", async () => {
+  const ws = newWorkspace();
+  write(ws, "a.txt", "one\n");
+  await snapshot(ws, deps);
+  const argvs: string[][] = [];
+  const recording: SpawnFn = (argv, policy, options) => {
+    argvs.push(argv);
+    return testSpawn(argv, policy, options);
+  };
+  write(ws, "a.txt", "two\n");
+  await snapshot(ws, { spawn: recording, storeRoot });
+  expect(argvs).toHaveLength(3);
+  await snapshot(ws, { spawn: recording, storeRoot });
+  expect(argvs).toHaveLength(6);
+  for (const argv of argvs) expect(argv).toContain("gc.auto=0");
+});
+
+test("refs an older gc packed are still found", async () => {
+  const ws = newWorkspace();
+  write(ws, "a.txt", "one\n");
+  const first = await snapshot(ws, deps);
+  const env = { GIT_DIR: shadowDir(ws, storeRoot), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  Bun.spawnSync(["git", "pack-refs", "--all", "--prune"], { env });
+  const branch = readFileSync(join(env.GIT_DIR, "HEAD"), "utf8").trim().replace("ref: ", "");
+  expect(existsSync(join(env.GIT_DIR, branch))).toBe(false);
+  expect(await snapshot(ws, deps)).toBe(first);
+  write(ws, "a.txt", "two\n");
+  const second = await snapshot(ws, deps);
+  expect(await restore(ws, first, deps)).toEqual(["a.txt"]);
+  expect(await snapshot(ws, deps)).not.toBe(second);
+});
+
+test("git jobs on one workspace run one at a time, in order; a snapshot during another waits, then snapshots once", async () => {
+  const ws = newWorkspace();
+  write(ws, "a.txt", "one\n");
+  const log: string[] = [];
+  const labelled = (label: string): SpawnFn => (argv, policy, options) => {
+    const child = testSpawn(argv, policy, options);
+    log.push(`${label} start`);
+    child.once("close", () => log.push(`${label} end`));
+    return child;
+  };
+  const first = snapshot(ws, { spawn: labelled("first"), storeRoot });
+  const second = snapshot(ws, { spawn: labelled("second"), storeRoot });
+  const changes = changedSince(ws, await first, { spawn: labelled("changes"), storeRoot });
+  expect(await second).toBe(await first);
+  expect(await changes).toEqual([]);
+
+  const order = log.map((entry) => entry.split(" ")[0]);
+  expect(order).toEqual([...Array(8).fill("first"), ...Array(6).fill("second"), ...Array(6).fill("changes")]);
+  expect(countCommits(ws)).toBe(1);
+});
+
+test("a failed git job doesn't fail the next one", async () => {
+  const ws = newWorkspace();
+  const broken: SpawnFn = () => {
+    throw new Error("no git");
+  };
+  const failed = snapshot(ws, { spawn: broken, storeRoot });
+  const next = snapshot(ws, deps);
+  await expect(failed).rejects.toThrow("no git");
+  expect(await next).toMatch(/^[0-9a-f]{40}$/);
+});
+
+test("a recorded file written between add and commit, with nothing staged, returns the last checkpoint", async () => {
+  const ws = newWorkspace();
+  write(ws, "app.log", "start\n");
+  const first = await snapshot(ws, deps);
+  // Stands in for another process writing the file just before git commit runs.
+  const writeFirst: SpawnFn = (argv, policy, options) => {
+    if (argv.includes("commit")) write(ws, "app.log", "later\n");
+    return testSpawn(argv, policy, options);
+  };
+  expect(await snapshot(ws, { spawn: writeFirst, storeRoot })).toBe(first);
+});
+
+test("an edited node_modules file an older desk recorded doesn't fail the snapshot", async () => {
+  const ws = newWorkspace();
+  write(ws, "node_modules/x.js", "one\n");
+  await snapshot(ws, deps);
+  const env = { GIT_DIR: shadowDir(ws, storeRoot), GIT_WORK_TREE: ws, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  Bun.spawnSync(["git", "add", "-f", "node_modules/x.js"], { env, cwd: ws });
+  Bun.spawnSync(["git", "-c", "user.name=d", "-c", "user.email=d@l", "commit", "-q", "-m", "legacy"], { env, cwd: ws });
+  const legacy = Bun.spawnSync(["git", "rev-parse", "HEAD"], { env, cwd: ws }).stdout.toString().trim();
+  write(ws, "node_modules/x.js", "two\n");
+  expect(await snapshot(ws, deps)).toBe(legacy);
+  expect(await snapshot(ws, deps)).toBe(legacy);
+});

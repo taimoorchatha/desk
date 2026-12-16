@@ -1,10 +1,11 @@
 // The reply loop takes a checkpoint before a step that may change files.
-import { beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
+import { shadowDir, snapshot } from "../../src/checkpoints/git.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
 import { createClock } from "../../src/node/clock.ts";
@@ -12,7 +13,17 @@ import { askChatTool, sendToChatTool } from "../../src/peers/tools.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
 import { toApiTools } from "../../src/tools/registry.ts";
+import { writeFileTool } from "../../src/tools/write-file.ts";
 import type { ToolDef } from "../../src/types.ts";
+import { startDesk } from "../http/server.ts";
+
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), "desk-ckloop-home-")));
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+});
 
 const clock = createClock();
 let db: Database;
@@ -88,4 +99,45 @@ test("a step with ask_chat beside a call that may change files is still checkpoi
   await run([{ text: "", toolCalls: [ask, { name: "change", input: {} }] }, { text: "done" }], checkpoint);
   expect(log).toEqual(["snapshot", "run change"]);
   expect(threadEvents(db, "t1").filter((event) => event.type === "checkpoint.created")).toHaveLength(1);
+});
+
+// The commit the shadow repo's branch points to, once there is one.
+function warmCommit(shadow: string): string | undefined {
+  const branch = readFileSync(join(shadow, "HEAD"), "utf8").trim().replace("ref: ", "");
+  return existsSync(join(shadow, branch)) ? readFileSync(join(shadow, branch), "utf8").trim() : undefined;
+}
+
+test("a new thread's workspace is snapshotted in the background, so its first writing step finds the repo warm", async () => {
+  const write = { name: "write_file", input: { path: "notes.txt", content: "hi\n" } };
+  let replies!: ReturnType<typeof createReplies>;
+  let snapshots = 0;
+  const desk = startDesk({
+    replies: (core) => {
+      const checkpoint = (folder: string) => {
+        snapshots++;
+        return snapshot(folder, { storeRoot: core.storeRoot });
+      };
+      const llm = createFakeLlm([{ text: "", toolCalls: [write] }, { text: "done" }]);
+      replies = createReplies({ ...core, node: "node-test", llm, maxTokens: 1000, tools: [writeFileTool], checkpoint });
+      return replies;
+    },
+  });
+  try {
+    const thread = ((await (await desk.api("/api/threads", {})).json()) as { id: string }).id;
+    const shadow = shadowDir(desk.deps.defaults.workspace, desk.storeRoot);
+    const deadline = Date.now() + 15_000;
+    while (!existsSync(join(shadow, "HEAD")) || warmCommit(shadow) === undefined) {
+      if (Date.now() > deadline) throw new Error("no background snapshot");
+      await Bun.sleep(10);
+    }
+    expect(snapshots).toBe(0);
+
+    await desk.api(`/api/threads/${thread}/messages`, { text: "write", clientId: "c1" });
+    while (replies.isRunning(thread)) await Bun.sleep(5);
+    const created = threadEvents(desk.db, thread).filter((event) => event.type === "checkpoint.created");
+    expect(created.map((event) => (event.data as { commit: string }).commit)).toEqual([warmCommit(shadow)!]);
+    expect(snapshots).toBe(1);
+  } finally {
+    desk.stop();
+  }
 });

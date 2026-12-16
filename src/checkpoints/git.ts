@@ -4,7 +4,7 @@
 // the workspace and the shadow repo writable. Nothing the owner's global git
 // config or the workspace says can steer git.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { sandboxedSpawn } from "../sandbox/index.ts";
@@ -54,7 +54,9 @@ function gitBinary(workspace: string): string {
   return systemGit;
 }
 
-async function git(repo: Repo, args: string[]): Promise<string> {
+type GitResult = { code: number | null; stdout: string; stderr: string };
+
+async function runGit(repo: Repo, args: string[]): Promise<GitResult> {
   const argv = [
     gitBinary(repo.workspace),
     "-c", "core.hooksPath=/dev/null",
@@ -62,6 +64,9 @@ async function git(repo: Repo, args: string[]): Promise<string> {
     "-c", "core.autocrlf=false",
     // A detached gc would outlive the call and the sandbox's cleanup.
     "-c", "gc.autoDetach=false",
+    // No gc at all: it would pack the refs, and snapshot reads the branch's
+    // loose ref file instead of spawning rev-parse.
+    "-c", "gc.auto=0",
     "-c", "user.name=desk",
     "-c", "user.email=desk@localhost",
     ...args,
@@ -92,8 +97,13 @@ async function git(repo: Repo, args: string[]): Promise<string> {
     child.once("close", resolve);
     child.once("error", reject);
   });
-  if (code !== 0) throw new Error(`git ${args[0]} failed: ${Buffer.concat(stderr).toString("utf8").trim()}`);
-  return Buffer.concat(stdout).toString("utf8");
+  return { code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") };
+}
+
+async function git(repo: Repo, args: string[]): Promise<string> {
+  const result = await runGit(repo, args);
+  if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
+  return result.stdout;
 }
 
 async function open(workspace: string, deps: CheckpointDeps): Promise<Repo> {
@@ -118,19 +128,25 @@ async function open(workspace: string, deps: CheckpointDeps): Promise<Repo> {
 // enough of them would overflow the argument list.
 async function stageAll(repo: Repo): Promise<void> {
   const pathspecFile = join(repo.shadow, "desk-pathspecs");
+  // One listing for both kinds, told apart by -t's tags: "C" for a recorded
+  // file that changed, "?" for an untracked one.
+  const listing = await git(repo, ["ls-files", "-t", "--modified", "--others", "--exclude-standard", "-z"]);
+  const entries = listing.split("\0").filter((entry) => entry !== "");
+  const modified = entries.filter((entry) => entry.startsWith("C ")).map((entry) => entry.slice(2));
+  let untracked = entries.filter((entry) => entry.startsWith("? ")).map((entry) => entry.slice(2));
+
   // A recorded file that has since become a nested repo is still in the index,
-  // so ls-files wouldn't list it as untracked. Dropping it first makes it show
-  // up like any other nested repo.
-  const modified = await git(repo, ["ls-files", "--modified", "-z"]);
-  const nowNested = modified.split("\0").filter((path) => path !== "" && existsSync(join(repo.workspace, path, ".git")));
+  // so ls-files didn't list it as untracked. Dropping it, then listing again,
+  // makes it show up like any other nested repo (or not at all when ignored).
+  const nowNested = modified.filter((path) => existsSync(join(repo.workspace, path, ".git")));
   if (nowNested.length > 0) {
     writeFileSync(pathspecFile, nowNested.map((path) => `:(literal)${path}`).join("\0"));
     const fromFile = [`--pathspec-from-file=${pathspecFile}`, "--pathspec-file-nul"];
     await git(repo, ["rm", "--cached", "-r", "--force", "--quiet", "--ignore-unmatch", ...fromFile]);
+    untracked = (await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0");
   }
 
-  const untracked = await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"]);
-  const nestedRepos = untracked.split("\0").filter((path) => path.endsWith("/"));
+  const nestedRepos = untracked.filter((path) => path.endsWith("/"));
   const skipIgnored = IGNORED_FOLDERS.map((folder) => `:(exclude,glob)**/${folder}/**`);
   const skipNested = nestedRepos.map((path) => `:(exclude,literal)${path}`);
   const pathspecs = [".", ...skipIgnored, ...skipNested];
@@ -144,18 +160,61 @@ async function changed(repo: Repo, commit: string): Promise<string[]> {
   return out.split("\0").filter((path) => path !== "");
 }
 
-// Records the workspace and returns the commit to rewind to later.
-export async function snapshot(workspace: string, deps: CheckpointDeps = {}): Promise<string> {
-  const repo = await open(workspace, deps);
-  await stageAll(repo);
-  await git(repo, ["commit", "--quiet", "--allow-empty", "--no-verify", "--message", "checkpoint"]);
+// The commit HEAD's branch points to, read from its ref file, or undefined
+// before the first commit. Refs packed by an older desk's gc go through git.
+async function headCommit(repo: Repo): Promise<string | undefined> {
+  const branch = readFileSync(join(repo.shadow, "HEAD"), "utf8").trim().replace(/^ref: /, "");
+  const refFile = join(repo.shadow, branch);
+  if (existsSync(refFile)) return readFileSync(refFile, "utf8").trim();
+  if (!existsSync(join(repo.shadow, "packed-refs"))) return undefined;
   return (await git(repo, ["rev-parse", "HEAD"])).trim();
 }
 
-// Workspace-relative paths that differ from the checkpoint: edited, created or deleted.
-export async function changedSince(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
+// The last queued job per shadow repo; it never rejects, so a failed job
+// doesn't fail the next one. One small entry per workspace ever used.
+const queued = new Map<string, Promise<void>>();
+
+// One git job at a time per shadow repo, in the order asked. A new thread's
+// first snapshot runs in the background (postThread), so a step that needs a
+// checkpoint, or the owner's rewind, waits for it instead of racing it on the
+// index; and two threads on one workspace never race either.
+async function oneAtATime<T>(workspace: string, deps: CheckpointDeps, job: () => Promise<T>): Promise<T> {
+  const key = shadowDir(workspace, deps.storeRoot ?? defaultStoreRoot());
+  const previous = queued.get(key) ?? Promise.resolve();
+  const mine = previous.then(job);
+  queued.set(key, mine.then(() => {}, () => {}));
+  return mine;
+}
+
+// Records the workspace and returns the commit to rewind to later. When
+// nothing changed since the last checkpoint, that checkpoint is returned and
+// no commit is made. Only the very first commit may be empty, so there is
+// always one to return.
+export function snapshot(workspace: string, deps: CheckpointDeps = {}): Promise<string> {
+  return oneAtATime(workspace, deps, () => commitAll(workspace, deps));
+}
+
+async function commitAll(workspace: string, deps: CheckpointDeps): Promise<string> {
   const repo = await open(workspace, deps);
-  return changed(repo, commit);
+  await stageAll(repo);
+  const last = await headCommit(repo);
+  const allowEmpty = last === undefined ? ["--allow-empty"] : [];
+  // -uno: with nothing to commit, git skips listing untracked files for its message.
+  const args = ["commit", "--quiet", "--no-verify", "--untracked-files=no", ...allowEmpty, "--message", "checkpoint"];
+  const result = await runGit(repo, args);
+  // git says "no changes added to commit" instead when a recorded file differs
+  // from the index but nothing is staged: written after `add` by another
+  // process, or a node_modules file an older desk recorded and add now skips.
+  // Either way the staged tree is HEAD's, so the last checkpoint still holds.
+  const stagedIsHead = /nothing to commit|no changes added to commit/.test(result.stdout);
+  if (result.code === 1 && stagedIsHead && last !== undefined) return last;
+  if (result.code !== 0) throw new Error(`git commit failed: ${(result.stderr || result.stdout).trim()}`);
+  return (await headCommit(repo))!;
+}
+
+// Workspace-relative paths that differ from the checkpoint: edited, created or deleted.
+export function changedSince(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
+  return oneAtATime(workspace, deps, async () => changed(await open(workspace, deps), commit));
 }
 
 function ancestors(path: string): string[] {
@@ -195,7 +254,11 @@ async function blockedByUnrecorded(repo: Repo, staged: string, commit: string): 
 // --reset form always, and from git 2.34 the two-tree form too when that is an
 // ignored file, which a workspace .gitignore decides. So restore refuses
 // itself, before changing anything, when an unrecorded file is in the way.
-export async function restore(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
+export function restore(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
+  return oneAtATime(workspace, deps, () => restoreFiles(workspace, commit, deps));
+}
+
+async function restoreFiles(workspace: string, commit: string, deps: CheckpointDeps): Promise<string[]> {
   const repo = await open(workspace, deps);
   const files = await changed(repo, commit);
   const staged = (await git(repo, ["write-tree"])).trim();

@@ -263,6 +263,10 @@ export function createRoutes(deps: HttpDeps) {
       tools: toApiTools(builtinTools),
     };
     append(thread, "thread.created", data);
+    // The first snapshot of a big workspace takes minutes. Taken now, in the
+    // background, it warms the shadow repo, so the checkpoint before the
+    // model's first edit only records what changed since.
+    deps.checkpoints.snapshot(workspace).catch((err) => console.error(`desk: no first snapshot of ${workspace}`, err));
     return Response.json({ id: thread });
   }
 
