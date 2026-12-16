@@ -1,0 +1,125 @@
+// Approval cards, rendered in the pane shell the way a browser shows them.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { App } from "../../src/web/app.tsx";
+import { EMPTY_LAYOUT, openBeside, openThread } from "../../src/web/packages/panes/layout.ts";
+import { createStore, type Store } from "../../src/web/store.ts";
+import type { StoredEvent } from "../../src/types.ts";
+import { installDom } from "./dom.ts";
+
+let cursor = 0;
+function event(thread: string, type: string, data: unknown): StoredEvent {
+  cursor += 1;
+  const at = `${String(cursor).padStart(13, "0")}-000000`;
+  return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread, type, v: 1, at, epoch: 0, data, cursor };
+}
+
+const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+
+// A thread whose one command waits for the owner to allow network.
+function asking(store: Store, thread: string) {
+  const command = `curl -sI https://example.com/${thread}`;
+  const call = { type: "tool_use", id: `call-${thread}`, name: "run_command", input: { command, network: true } };
+  const events = [
+    event(thread, "thread.created", { title: `Title ${thread}`, model: "m", effort: "medium", system: "s" }),
+    event(thread, "msg.user", { text: "fetch it", clientId: "c1" }),
+    event(thread, "execution.started", { executionId: `x-${thread}` }),
+    event(thread, "msg.assistant", { executionId: `x-${thread}`, model: "m", content: [call], stopReason: "tool_use", usage }),
+    event(thread, "tool.started", { executionId: `x-${thread}`, callId: call.id, name: "run_command", input: call.input, title: `run ${command}`, kind: "execute" }),
+    event(thread, "perm.asked", {
+      executionId: `x-${thread}`, callId: call.id, askId: `ask-${thread}`, tool: "run_command",
+      reason: "The command asks for network access.", summary: command, asks: [command, "network"],
+    }),
+  ];
+  for (const each of events) store.apply({ type: "event", event: each });
+}
+
+const posted: { url: string; body: unknown }[] = [];
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  posted.length = 0;
+  const layout = JSON.stringify(openBeside(openThread(EMPTY_LAYOUT, "t1"), "t2"));
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).localStorage = { getItem: () => layout, setItem() {} };
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.body) posted.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
+  }) as typeof fetch;
+});
+afterEach(() => {
+  delete (globalThis as any).localStorage;
+  delete (globalThis as any).matchMedia;
+  globalThis.fetch = realFetch;
+});
+
+// Clicks the nth button reading `text`, through the handler React gave it.
+function click(root: any, text: string, nth = 0) {
+  const found: any[] = [];
+  const walk = (node: any) => {
+    if (node.tagName === "button" && node.textContent === text) found.push(node);
+    node.childNodes?.forEach(walk);
+  };
+  walk(root);
+  const props = Object.keys(found[nth]).find((key) => key.startsWith("__reactProps"))!;
+  return found[nth][props].onClick({ preventDefault() {} });
+}
+
+async function mounted(store: Store, check: (container: any) => Promise<void>) {
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={store} />));
+    await check(dom.container);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+}
+
+test("an ask shows its command, why it asks, and three answers", () => {
+  const store = createStore();
+  asking(store, "t1");
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("curl -sI https://example.com/t1");
+  expect(html).toContain("The command asks for network access.");
+  expect(html).toContain("<button>Allow for this command</button>");
+  expect(html).toContain("<button>Always for this thread</button>");
+  expect(html).toContain("<button>Deny</button>");
+});
+
+test("each answer posts its decision for that ask, and each pane's card answers its own thread", async () => {
+  const store = createStore();
+  asking(store, "t1");
+  asking(store, "t2");
+  await mounted(store, async (container) => {
+    await act(async () => click(container, "Deny", 0));
+    await act(async () => click(container, "Always for this thread", 1));
+  });
+  expect(posted).toEqual([
+    { url: "/api/threads/t1/permissions/ask-t1", body: { decision: "deny" } },
+    { url: "/api/threads/t2/permissions/ask-t2", body: { decision: "allow_always" } },
+  ]);
+});
+
+test("once answered the card greys out and says what the owner chose", () => {
+  const store = createStore();
+  asking(store, "t1");
+  store.apply({ type: "event", event: event("t1", "perm.answered", { askId: "ask-t1", decision: "deny" }) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain('class="msg approval closed"');
+  expect(html).toContain('<button disabled="">Deny</button>');
+  expect(html).toContain("Denied");
+});
+
+test("a call that ended without an answer closes its card too", () => {
+  const store = createStore();
+  asking(store, "t1");
+  const ended = { executionId: "x-t1", callId: "call-t1", status: "aborted", output: "Stopped", ms: 0 };
+  store.apply({ type: "event", event: event("t1", "tool.ended", ended) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain('<button disabled="">Allow for this command</button>');
+  expect(html).toContain("Its call ended before an answer");
+});

@@ -3,6 +3,7 @@
 // slot shows comes from packages. See docs/spec/ui-packages.md.
 import { Component, type ComponentType, type ReactNode } from "react";
 import type { EventData, StoredEvent } from "../types.ts";
+import type { Store } from "./store.ts";
 
 // keyedBy names the field that picks a contribution, such as "type".
 export type SlotDef = { kind: "single" | "many"; keyedBy?: string };
@@ -18,9 +19,11 @@ export type DeskPackage = {
 };
 
 // Props of the core slots. `events` is the whole thread in display order, so a
-// renderer can look at its neighbours.
-export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[] };
+// renderer can look at its neighbours; `store` lets it hold the composer.
+export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[]; store: Store };
 export type ToolRendererProps = { started: EventData["tool.started"]; ended?: EventData["tool.ended"] };
+// Small actions under one event, such as a message or a tool's output: Redact.
+export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };
 // Beside each composer's send hint, such as a model picker; disabled while running.
 export type ComposerActionProps = { thread: string; running: boolean };
 
@@ -28,6 +31,7 @@ const slotDefs = new Map<string, SlotDef>([
   ["shell", { kind: "single" }],
   ["composer.action", { kind: "many" }],
   ["message.renderer", { kind: "many", keyedBy: "type" }],
+  ["event.action", { kind: "many" }],
   ["tool.renderer", { kind: "many", keyedBy: "name" }],
   ["page", { kind: "many", keyedBy: "path" }],
 ]);

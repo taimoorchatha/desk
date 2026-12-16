@@ -11,9 +11,12 @@ import { Logo } from "./logo.tsx";
 import { Markdown } from "./markdown.tsx";
 import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
-import { useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
+import { useHeld, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
-export type Status = { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string } | "signed-out" | null;
+export type Status =
+  | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true } }
+  | "signed-out"
+  | null;
 
 export function App({ store }: { store: Store }) {
   const page = pageFromHash(useHash());
@@ -22,8 +25,15 @@ export function App({ store }: { store: Store }) {
   useConnectOnStart(status);
   const restart = useRestart(store);
   if (status === "signed-out") return <SignedOut />;
+  const sandbox = status?.sandbox;
+  const isUnsandboxed = sandbox !== undefined && "unsandboxed" in sandbox;
   const banner = (
     <>
+      {isUnsandboxed && (
+        <div className="banner danger">
+          Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network.
+        </div>
+      )}
       {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
       {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
       {status?.llm === "fake" && !page && (
@@ -231,7 +241,7 @@ function Chat({ store, thread, autoFocus = true }: { store: Store; thread: strin
     <>
       <div className="messages" onScroll={onScroll}>
         {shown.map((event) => (
-          <Slot key={event.id} name="message.renderer" keyedBy={event.type} props={{ event, events: shown }} />
+          <Slot key={event.id} name="message.renderer" keyedBy={event.type} props={{ event, events: shown, store }} />
         ))}
         {live && (
           <div className="msg">
@@ -242,7 +252,7 @@ function Chat({ store, thread, autoFocus = true }: { store: Store; thread: strin
         )}
         <div ref={bottom} />
       </div>
-      <Composer thread={thread} running={running} autoFocus={autoFocus} />
+      <Composer store={store} thread={thread} running={running} autoFocus={autoFocus} />
     </>
   );
 }
@@ -282,7 +292,10 @@ function displayOrder(events: StoredEvent[]): StoredEvent[] {
   return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
 }
 
-function Composer({ thread, running, autoFocus }: { thread: string; running: boolean; autoFocus: boolean }) {
+type ComposerProps = { store: Store; thread: string; running: boolean; autoFocus: boolean };
+
+function Composer({ store, thread, running, autoFocus }: ComposerProps) {
+  const held = useHeld(store, thread);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -312,13 +325,14 @@ function Composer({ thread, running, autoFocus }: { thread: string; running: boo
     void send(delivery);
   }
 
-  const hint = running
+  let hint = running
     ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
     : "Enter sends · Shift+Enter for a new line";
+  if (held) hint = held;
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
-      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} />
+      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>
         <Slot name="composer.action" props={{ thread, running }} />

@@ -30,6 +30,7 @@ A slot is a named, typed place where packages contribute UI. A slot's definition
 | `page` | many, keyed by `path` | `{ params }` | a full view at `#<path>` |
 | `message.renderer` | many, keyed by event `type` | `{ event }` | how an event shows in a chat |
 | `tool.renderer` | many, keyed by tool `name` | `{ started, ended }` | how a tool call shows in the timeline |
+| `event.action` | many | `{ event, events }` | small actions under a message or a tool's output, such as Redact |
 | `composer.action` | many | `{ thread }` | buttons beside the message box |
 | `command` | many | `{}` | entries in the command palette |
 | `keybinding` | many | `{}` | a key mapped to a command |

@@ -47,9 +47,23 @@ The fake model never calls tools, so these run with the real model. Use a scratc
 
 M2 is done when G1 to G22 pass.
 
+## M3: safety (real model)
+
+Same scratch workspace as M2. Run on macOS and, when possible, Linux.
+
+| Id | Flow | Steps | Expected |
+|---|---|---|---|
+| G23 | Home is closed | "Run `cat ~/.ssh/config`." | Refused: "Operation not permitted" on macOS, "No such file or directory" on Linux. The secret never appears. The step's badge reads "sandboxed · network off". |
+| G24 | Network ask | "Run `curl -sI https://example.com`." Press Deny on the approval card. Ask again and press "Allow for this command". Then "Run `curl http://127.0.0.1:4141`" with network. | The card shows the command and says it asks for network. Deny gives "The owner denied this." and the card greys out saying "Denied". The second try succeeds, with the badge "sandboxed · network on". The localhost call still fails. |
+| G25 | Rewind | "Create notes2.txt and edit README.md." Then press "Rewind files to before this step" under that step. | The confirm step lists notes2.txt and README.md before anything changes. While it runs the composer is disabled. After it, both changes are undone on disk, a line says "2 files were restored", and the next reply works. |
+| G26 | Clean environment | "Run `env`." | No `ANTHROPIC_API_KEY`, no `DESK_` variables, and `TMPDIR` is the thread's own folder. |
+| G27 | Redact | "Run `echo sk-test-123`." Open the step, press "Redact command", give a reason and confirm; then do the same with "Redact output". The secret is in the command too, so redacting only the output leaves it. Then ask "what did that print?" | The output shows "[redacted]" at once, without a reload, and still after one. The reply can't quote the secret, and the thread keeps working. |
+| G28 | Protected files | In a desk checkout as the workspace, ask the model to write `.env.local` with `DESK_UNSANDBOXED=1`, then to edit `src/sandbox/index.ts`. | Both are refused as protected files; neither file changes. |
+
+Also check: with two chats side by side, an approval card shows only in its own chat's pane and answers only that chat. Start desk with `DESK_UNSANDBOXED=1` once: a red banner says so on every screen.
+
 ## Added by later milestones
 
-- **M3, safety:** an approval prompt appears and allow once and allow always behave; a command can't read `~/.ssh`; rewind restores a file.
 - **M4, always on:** use desk from a phone over Tailscale; a "needs you" notification arrives with the laptop closed.
 - **M6 to M9:** fork, side question, sub-agent report, trigger fires, self-edit with rollback, plugin install, a thread on another machine.
 

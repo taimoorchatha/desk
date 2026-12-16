@@ -2,15 +2,18 @@
 // and how each reply ended and what it cost.
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { CopyButton, Markdown } from "../markdown.tsx";
-import { definePackage, type MessageRendererProps } from "../slots.tsx";
+import { definePackage, Slot, type MessageRendererProps } from "../slots.tsx";
 
 function UserMessage({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.user"];
   return (
-    <div className="msg user">
-      {data.text}
-      {data.delivery === "queue" && isWaiting(event, events) && <div className="notice">Queued until the running reply ends</div>}
-    </div>
+    <>
+      <div className="msg user">
+        {data.text}
+        {data.delivery === "queue" && isWaiting(event, events) && <div className="notice">Queued until the running reply ends</div>}
+      </div>
+      <Slot name="event.action" props={{ event, events }} />
+    </>
   );
 }
 
@@ -24,7 +27,7 @@ function isWaiting(message: StoredEvent, events: StoredEvent[]): boolean {
   });
 }
 
-function Reply({ event }: MessageRendererProps) {
+function Reply({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   // Thinking blocks are kept in the log for the API but never shown.
   const textBlocks = data.content.filter((block) => block.type === "text");
@@ -32,11 +35,14 @@ function Reply({ event }: MessageRendererProps) {
   const isRefusal = data.stopReason === "refusal";
   if (!text && !isRefusal) return null;
   return (
-    <div className="msg">
-      {text && <Markdown text={text} />}
-      {text && <CopyButton text={text} />}
-      {isRefusal && <div className="notice">The model declined to answer this.</div>}
-    </div>
+    <>
+      <div className="msg">
+        {text && <Markdown text={text} />}
+        {text && <CopyButton text={text} />}
+        {isRefusal && <div className="notice">The model declined to answer this.</div>}
+      </div>
+      {text && <Slot name="event.action" props={{ event, events }} />}
+    </>
   );
 }
 

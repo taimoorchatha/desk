@@ -2,6 +2,7 @@
 // replaces the map and value it touches, so React can compare snapshots by
 // identity, and only the keys whose data changed are notified.
 import { useMemo, useSyncExternalStore } from "react";
+import { rewritesFor } from "../store/redact.ts";
 import type { EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
 
 export type LiveReply = { executionId: string; text: string; status?: string };
@@ -12,6 +13,9 @@ export type ClientState = {
   threads: Map<string, ThreadSummary>;
   events: Map<string, StoredEvent[]>; // by thread, in cursor order
   live: Map<string, LiveReply>; // by thread
+  // Why a thread's composer waits, such as a rewind restoring its files. Only
+  // this browser knows; the server makes a message wait out a rewind anyway.
+  held: Map<string, string>;
   // Dev mode only: why the server is away. Cleared when a connection syncs again.
   restart: "restarting" | "failed" | null;
 };
@@ -21,7 +25,7 @@ export type Store = ReturnType<typeof createStore>;
 const NO_EVENTS: StoredEvent[] = [];
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), restart: null };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null };
   const listeners = new Map<string, Set<() => void>>();
 
   function notify(keys: string[]) {
@@ -52,7 +56,9 @@ export function createStore() {
 
     const thread = event.thread;
     const events = new Map(state.events);
-    events.set(thread, [...(events.get(thread) ?? []), event]);
+    let list = [...(events.get(thread) ?? []), event];
+    if (event.type === "event.redacted") list = blankRedacted(list, event);
+    events.set(thread, list);
     state = { ...state, cursor: event.cursor, events };
     const changed = [`thread:${thread}`];
 
@@ -113,7 +119,26 @@ export function createStore() {
     return () => set.delete(fn);
   }
 
-  return { apply, get: () => state, subscribe };
+  // `why` is shown in place of the composer's hint; null lets it send again.
+  function hold(thread: string, why: string | null) {
+    const held = new Map(state.held);
+    if (why === null) held.delete(thread);
+    else held.set(thread, why);
+    state = { ...state, held };
+    notify([`held:${thread}`]);
+  }
+
+  return { apply, get: () => state, subscribe, hold };
+}
+
+// The server rewrote the target, and its tool call's partner, before sending
+// event.redacted; the copies this browser already holds are blanked to match.
+function blankRedacted(events: StoredEvent[], redaction: StoredEvent): StoredEvent[] {
+  const { target } = redaction.data as EventData["event.redacted"];
+  const targetEvent = events.find((event) => event.id === target);
+  if (!targetEvent) return events;
+  const rewrites = rewritesFor(targetEvent, events);
+  return events.map((event) => (rewrites.has(event.id) ? { ...event, data: rewrites.get(event.id) } : event));
 }
 
 // ---------- React hooks ----------
@@ -144,4 +169,9 @@ export function useSynced(store: Store): boolean {
 export function useLive(store: Store, id: string): LiveReply | undefined {
   const snapshot = () => store.get().live.get(id);
   return useSyncExternalStore((fn) => store.subscribe(`live:${id}`, fn), snapshot, snapshot);
+}
+
+export function useHeld(store: Store, id: string): string | undefined {
+  const snapshot = () => store.get().held.get(id);
+  return useSyncExternalStore((fn) => store.subscribe(`held:${id}`, fn), snapshot, snapshot);
 }

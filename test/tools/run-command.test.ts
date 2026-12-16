@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { config } from "../../src/config.ts";
 import type { ToolCtx } from "../../src/types.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
@@ -39,7 +40,20 @@ test("a nonzero exit code is shown, not an error", async () => {
   const result = await run({ command: "echo hi; echo oops >&2; exit 3" });
   expect(result.isError).toBe(false);
   expect(result.output).toBe("Exit code 3.\n\nstdout:\nhi\n\n\nstderr:\noops\n");
-  expect(result.display).toEqual({ type: "command", command: "echo hi; echo oops >&2; exit 3", exitCode: 3, stdout: "hi\n", stderr: "oops\n" });
+  const display = { type: "command", command: "echo hi; echo oops >&2; exit 3", exitCode: 3, stdout: "hi\n", stderr: "oops\n" };
+  expect(result.display).toEqual({ ...display, sandboxed: true, network: false } as typeof result.display);
+});
+
+// Unsandboxed, nothing cuts the network, so the badge must not say it is off.
+test("an unsandboxed command is recorded as having network", async () => {
+  const saved = config.unsandboxed;
+  config.unsandboxed = true;
+  try {
+    const result = await run({ command: "echo hi" });
+    expect(result.display).toMatchObject({ sandboxed: false, network: true });
+  } finally {
+    config.unsandboxed = saved;
+  }
 });
 
 test("runs in the workspace folder", async () => {

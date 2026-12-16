@@ -108,7 +108,8 @@ export type ToolKind = "read" | "edit" | "search" | "execute" | "other";
 
 export type ToolDisplay =
   | { type: "diff"; path: string; before: string; after: string }
-  | { type: "command"; command: string; exitCode: number | null; stdout: string; stderr: string }
+  // sandboxed and network (M3) say how the command ran; older events lack them.
+  | { type: "command"; command: string; exitCode: number | null; stdout: string; stderr: string; sandboxed?: boolean; network?: boolean }
   | { type: "files"; paths: string[] };
 
 export type ToolCtx = {

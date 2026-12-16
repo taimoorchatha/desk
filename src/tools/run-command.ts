@@ -3,6 +3,7 @@
 // killed. The environment allow-list keeps desk's own secrets out of it.
 import type { Readable } from "node:stream";
 import { z } from "zod";
+import { config } from "../config.ts";
 import { defaultPolicy, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
 
@@ -118,10 +119,12 @@ export const runCommandTool: ToolDef<RunInput> = {
     const sections = [summary];
     if (out) sections.push(`stdout:\n${out}`);
     if (err) sections.push(`stderr:\n${err}`);
+    // Unsandboxed, the command ran with the network whatever it asked for.
+    const network = config.unsandboxed || policy.network;
     return {
       output: sections.join("\n\n"),
       isError: stoppedBy !== undefined,
-      display: { type: "command", command: input.command, exitCode: code, stdout: out, stderr: err },
+      display: { type: "command", command: input.command, exitCode: code, stdout: out, stderr: err, sandboxed: !config.unsandboxed, network },
     };
   },
 };

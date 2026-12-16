@@ -1,0 +1,94 @@
+// Rewind: each checkpoint, taken before a step that changes files, offers to
+// put the workspace's files back as they were. A confirm step lists the files
+// that would change, and the rewind restores exactly those or nothing. While
+// the rewind runs, the thread's composer waits, so no message starts a reply
+// as files are being restored.
+import { useState } from "react";
+import type { EventData } from "../../../types.ts";
+import { definePackage, type MessageRendererProps } from "../../slots.tsx";
+
+// The parsed JSON of a desk route, or an Error carrying the server's text.
+async function call(path: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(path, init);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+function RewindAction({ event, store }: MessageRendererProps) {
+  // The files the rewind would restore, once asked; null while the confirm step is closed.
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const thread = event.thread;
+
+  async function confirm() {
+    setError(null);
+    try {
+      const changes = await call(`/api/threads/${thread}/checkpoints/${event.id}/changes`);
+      setFiles(changes.files);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // The server rewinds only if `confirmed` is still exactly what would change;
+  // otherwise it answers 412 with the list as it is now, shown for a new confirm.
+  async function rewind(confirmed: string[]) {
+    setBusy(true);
+    setError(null);
+    store.hold(thread, "Rewinding files…");
+    try {
+      const body = JSON.stringify({ checkpointEventId: event.id, files: confirmed });
+      const res = await fetch(`/api/threads/${thread}/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      if (res.status === 412) {
+        setFiles((await res.json()).files);
+        setError("Files changed since this list was shown. Check it again, then rewind.");
+        return;
+      }
+      if (!res.ok) throw new Error(await res.text());
+      setFiles(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      store.hold(thread, null);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="msg safety-action">
+      {files === null && <button onClick={() => void confirm()}>Rewind files to before this step</button>}
+      {files !== null && (
+        <div className="confirm">
+          {files.length === 0 ? "No files changed since this step." : "Rewinding restores these files as they were before this step:"}
+          <ul>
+            {files.map((file) => <li key={file}><code>{file}</code></li>)}
+          </ul>
+          <div className="confirm-actions">
+            {files.length > 0 && <button disabled={busy} onClick={() => void rewind(files)}>Rewind</button>}
+            <button disabled={busy} onClick={() => setFiles(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+// File names come from the workspace, so they show as plain text.
+function Rewound({ event }: MessageRendererProps) {
+  const { files } = event.data as EventData["checkpoint.restored"];
+  const count = files.length === 1 ? "1 file was" : `${files.length} files were`;
+  const names = files.length > 0 ? `: ${files.join(", ")}` : "";
+  return <div className="msg notice">Files rewound; {count} restored{names}.</div>;
+}
+
+export const rewind = definePackage({
+  id: "rewind",
+  slots: {
+    "message.renderer": [
+      { type: "checkpoint.created", render: RewindAction },
+      { type: "checkpoint.restored", render: Rewound },
+    ],
+  },
+});

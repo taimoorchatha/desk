@@ -68,9 +68,15 @@ const answerBody = z.object({
   decision: z.enum(["allow_once", "allow_always", "deny"]),
 });
 
+// `files` is the list the owner confirmed, which must still be what changes.
 const rewindBody = z.object({
   checkpointEventId: z.string().min(1),
+  files: z.array(z.string()),
 });
+
+function sameFiles(a: string[], b: string[]): boolean {
+  return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+}
 
 const logQuery = z.object({
   after: z.coerce.number().int().min(0).default(0),
@@ -257,6 +263,10 @@ export function createRoutes(deps: HttpDeps) {
     if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
     if (!deps.replies.hold(thread)) return new Response("Stop the reply before rewinding", { status: 409 });
     try {
+      // A file that changed after the owner's confirm would be restored unseen,
+      // so they are shown the list as it is now instead.
+      const changed = await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit);
+      if (!sameFiles(changed, body.files)) return Response.json({ files: changed }, { status: 412 });
       return await rewind(thread, body.checkpointEventId, checkpoint);
     } finally {
       deps.replies.release(thread);

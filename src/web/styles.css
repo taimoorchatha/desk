@@ -47,6 +47,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .running { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: blink 1s steps(1) infinite; }
 
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.banner.danger { background: var(--danger); color: var(--bg); font-weight: 600; }
 .banner { background: var(--warn-bg); font-size: 13px; padding: 6px var(--gap); border-bottom: 1px solid var(--border); }
 .empty { color: var(--muted); text-align: center; margin-top: 20vh; }
 .messages { flex: 1; overflow-y: auto; padding: var(--gap); }
@@ -139,3 +140,17 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .drop-hint.right { left: 50%; }
 .drop-hint.top { bottom: 50%; }
 .drop-hint.bottom { top: 50%; }
+
+/* The safety packages (src/web/packages/safety/). */
+.approval { border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; background: var(--surface); font-size: 13px; }
+.approval.closed { border-color: var(--border); opacity: 0.6; }
+.approval pre { background: var(--code-bg); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; font-family: var(--mono); }
+.approval-answers, .confirm-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.safety-action > button { border: 0; background: none; padding: 0; color: var(--muted); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.confirm { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; background: var(--surface); font-size: 13px; }
+.confirm label { display: block; margin-top: 6px; color: var(--muted); }
+.confirm input { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.approval button, .confirm button { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.approval button:disabled, .confirm button:disabled { cursor: default; opacity: 0.6; }
+.badge { margin-left: 8px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-family: var(--font); font-size: 11px; }
+.badge.danger { border-color: var(--danger); color: var(--danger); }

@@ -1,7 +1,7 @@
 // The tool timeline: a reply's consecutive tool steps fold into one line that
 // opens to show each step. How a step shows comes from the tool.renderer slot,
 // keyed by tool name, with ToolStep as the default.
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { EventData, StoredEvent } from "../../types.ts";
 import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
@@ -36,10 +36,10 @@ function Timeline({ event, events }: MessageRendererProps) {
   const run = runFrom(events, event);
   if (run.length === 0) return null;
 
-  const steps: ToolRendererProps[] = run.map((started) => {
-    const data = started.data as EventData["tool.started"];
-    const ended = events.find((e) => e.type === "tool.ended" && (e.data as EventData["tool.ended"]).callId === data.callId);
-    return { started: data, ended: ended?.data as EventData["tool.ended"] | undefined };
+  const steps = run.map((startedEvent) => {
+    const data = startedEvent.data as EventData["tool.started"];
+    const endedEvent = events.find((e) => e.type === "tool.ended" && (e.data as EventData["tool.ended"]).callId === data.callId);
+    return { started: data, startedEvent, ended: endedEvent?.data as EventData["tool.ended"] | undefined, endedEvent };
   });
   const executionId = steps[0]!.started.executionId;
   const isRunning = !events.some((e) => e.type === "execution.ended" && (e.data as EventData["execution.ended"]).executionId === executionId);
@@ -52,8 +52,12 @@ function Timeline({ event, events }: MessageRendererProps) {
       <button className="fold" onClick={() => setOpen(!open)}>
         {open ? "▾" : "▸"} {isRunning ? `Working… (${count})` : `Ran ${count}`}
       </button>
-      {shown.map((step) => (
-        <Slot key={step.started.callId} name="tool.renderer" keyedBy={step.started.name} props={step} fallback={ToolStep} />
+      {shown.map(({ started, startedEvent, ended, endedEvent }) => (
+        <Fragment key={started.callId}>
+          <Slot name="tool.renderer" keyedBy={started.name} props={{ started, ended }} fallback={ToolStep} />
+          {open && endedEvent && <Slot name="event.action" props={{ event: startedEvent, events }} />}
+          {open && endedEvent && <Slot name="event.action" props={{ event: endedEvent, events }} />}
+        </Fragment>
       ))}
     </div>
   );
@@ -61,11 +65,23 @@ function Timeline({ event, events }: MessageRendererProps) {
 
 const STATUS_LABEL = { completed: "done", error: "failed", aborted: "aborted" };
 
+// How a command ran, e.g. "sandboxed · network off"; null for other steps
+// and for commands logged before desk recorded it.
+function sandboxBadge(ended: EventData["tool.ended"] | undefined): string | null {
+  const display = ended?.display;
+  if (display?.type !== "command" || display.sandboxed === undefined) return null;
+  return `${display.sandboxed ? "sandboxed" : "unsandboxed"} · network ${display.network ? "on" : "off"}`;
+}
+
 function ToolStep({ started, ended }: ToolRendererProps) {
   const status = ended ? STATUS_LABEL[ended.status] : "running";
+  const badge = sandboxBadge(ended);
   return (
     <details className={`step ${status}`}>
-      <summary>{started.title} <span className="step-status">{status}</span></summary>
+      <summary>
+        {started.title} <span className="step-status">{status}</span>
+        {badge && <span className={badge.startsWith("sandboxed") ? "badge" : "badge danger"}>{badge}</span>}
+      </summary>
       {ended && <StepDetail ended={ended} />}
     </details>
   );

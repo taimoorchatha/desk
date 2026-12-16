@@ -13,6 +13,7 @@ export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "to
 type Reply = EventData["msg.assistant"];
 type Started = EventData["tool.started"];
 type Ended = EventData["tool.ended"];
+type Asked = EventData["perm.asked"];
 
 function redactedUser(data: EventData["msg.user"]): EventData["msg.user"] {
   const redacted: EventData["msg.user"] = { text: REDACTED, clientId: data.clientId };
@@ -56,6 +57,19 @@ function redactedReply(data: Reply): Reply {
   return redacted;
 }
 
+// An ask's summary and its `asks` are the call's command or path; "network"
+// names no input, so it stays.
+function redactedAsk(data: Asked): Asked {
+  const asks = data.asks.map((resource) => (resource === "network" ? resource : REDACTED));
+  return { ...data, summary: REDACTED, asks };
+}
+
+// The match an "Always for this thread" answer wrote for a resource, escaped
+// as alwaysRule in src/permissions/rules.ts escapes it.
+function ruleMatchFor(resource: string): string {
+  return resource.replace(/[\\*]/g, "\\$&");
+}
+
 function callIdsOf(reply: Reply): Set<string> {
   return new Set(reply.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : [])));
 }
@@ -69,9 +83,10 @@ function withoutDisplay(data: Ended): Ended {
 }
 
 // The new data for the target and for the events that hold the same tool call:
-// a tool.started, its tool_use input in the assistant turn and its result's
-// display go together.
-function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<string, unknown> {
+// a tool.started, its tool_use input in the assistant turn, its result's
+// display, its ask and the rules copied from that ask go together. Browsers apply the same rewrites when event.redacted
+// arrives, so what they show matches what a reconnecting browser is sent.
+export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<string, unknown> {
   const rewrites = new Map<string, unknown>();
   if (target.type === "msg.user") rewrites.set(target.id, redactedUser(target.data as EventData["msg.user"]));
   if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));
@@ -103,6 +118,24 @@ function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<string, un
     const ended = event.data as Ended;
     const isItsResult = event.type === "tool.ended" && redactedCalls.has(ended.callId);
     if (isItsResult) rewrites.set(event.id, withoutDisplay(ended));
+  }
+
+  // The approval card shows the ask, and an "always" answer copied its
+  // resources into thread rules. A blanked rule matches nothing the model
+  // writes, so after a redaction that command is asked about again.
+  const copiedMatches = new Set<string>();
+  for (const event of events) {
+    const asked = event.data as Asked;
+    const isItsAsk = event.type === "perm.asked" && redactedCalls.has(asked.callId);
+    if (!isItsAsk) continue;
+    rewrites.set(event.id, redactedAsk(asked));
+    const copied = asked.asks.filter((resource) => resource !== "network");
+    for (const resource of copied) copiedMatches.add(ruleMatchFor(resource));
+  }
+  for (const event of events) {
+    if (event.type !== "perm.rule") continue;
+    const { rule } = event.data as EventData["perm.rule"];
+    if (rule.match !== undefined && copiedMatches.has(rule.match)) rewrites.set(event.id, { rule: { ...rule, match: REDACTED } });
   }
   return rewrites;
 }

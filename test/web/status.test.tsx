@@ -44,3 +44,13 @@ test("a signed-out browser is told to run desk link", async () => {
   expect(text).toContain("not signed in");
   expect(text).toContain("desk link");
 });
+
+test("a desk started unsandboxed shows a red banner that says so", async () => {
+  const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { unsandboxed: true } };
+  expect(await renderWithStatus(Response.json(status))).toContain("Unsandboxed: desk was started with DESK_UNSANDBOXED=1");
+});
+
+test("a sandboxed desk shows no such banner", async () => {
+  const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { kind: "seatbelt" } };
+  expect(await renderWithStatus(Response.json(status))).not.toContain("Unsandboxed");
+});

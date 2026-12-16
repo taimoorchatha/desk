@@ -48,7 +48,7 @@ test("changes lists the files since a checkpoint, and rewind restores them with 
   expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt"] });
   const published: string[] = [];
   desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
-  const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id });
+  const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"] });
   expect(await res.json()).toEqual({ files: ["a.txt", "new.txt"] });
   expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("before\n");
   expect(existsSync(join(ws, "new.txt"))).toBe(false);
@@ -62,30 +62,44 @@ test("changes lists the files since a checkpoint, and rewind restores them with 
 test("rewind is refused while a reply runs, and an unknown checkpoint is 404", async () => {
   const checkpoint = await checkpointThenChange();
   desk.running.add(thread);
-  const busy = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id });
+  const busy = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"] });
   expect(busy.status).toBe(409);
   expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
   desk.running.delete(thread);
-  expect((await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: "nope" })).status).toBe(404);
+  expect((await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: "nope", files: [] })).status).toBe(404);
   expect((await desk.api(`/api/threads/${thread}/checkpoints/nope/changes`)).status).toBe(404);
   expect((await desk.api(`/api/threads/${thread}/rewind`, {})).status).toBe(400);
+  expect((await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id })).status).toBe(400);
   expect(threadEvents(desk.db, thread).some((event) => event.type === "checkpoint.restored")).toBe(false);
 });
 
 test("a rewind records the files it replaces, so rewinding to it brings them all back", async () => {
   const checkpoint = await checkpointThenChange();
   writeFileSync(join(ws, "report.md"), "the last step's work\n");
-  const rewind = (checkpointEventId: string) => desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId });
-  expect((await rewind(checkpoint.id)).status).toBe(200);
+  const rewind = (checkpointEventId: string, files: string[]) => desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId, files });
+  expect((await rewind(checkpoint.id, ["a.txt", "new.txt", "report.md"])).status).toBe(200);
   expect(existsSync(join(ws, "report.md"))).toBe(false);
 
   const restored = threadEvents(desk.db, thread).find((event) => event.type === "checkpoint.restored")!;
   const changes = await desk.api(`/api/threads/${thread}/checkpoints/${restored.id}/changes`);
   expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt", "report.md"] });
-  expect(await (await rewind(restored.id)).json()).toEqual({ files: ["a.txt", "new.txt", "report.md"] });
+  expect(await (await rewind(restored.id, ["a.txt", "new.txt", "report.md"])).json()).toEqual({ files: ["a.txt", "new.txt", "report.md"] });
   expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
   expect(readFileSync(join(ws, "report.md"), "utf8")).toBe("the last step's work\n");
   const note = threadEvents(desk.db, thread).at(-1)!.data as { text: string };
   expect(note.text).toBe("The owner rewound workspace files back to before an earlier rewind; 3 files were restored. Re-read files before editing them.");
   // About a dozen sandboxed git runs, which a loaded machine can make slow.
 }, 30_000);
+
+// The owner confirms a list; a file changed after it was shown must not be
+// restored unseen, so the rewind stops and returns the list as it is now.
+test("a rewind whose confirmed files are out of date changes nothing and returns the new list", async () => {
+  const checkpoint = await checkpointThenChange();
+  writeFileSync(join(ws, "later.txt"), "a later reply's work\n");
+  const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"] });
+  expect(res.status).toBe(412);
+  expect(await res.json()).toEqual({ files: ["a.txt", "later.txt", "new.txt"] });
+  expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
+  expect(existsSync(join(ws, "later.txt"))).toBe(true);
+  expect(threadEvents(desk.db, thread).some((event) => event.type === "checkpoint.restored")).toBe(false);
+});

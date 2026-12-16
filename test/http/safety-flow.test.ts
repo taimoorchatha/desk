@@ -63,7 +63,7 @@ async function flow(turns: FakeTurn[]) {
     await idle();
   };
   const events = (type: string) => threadEvents(desk.db, thread).filter((event) => event.type === type);
-  const rewind = (checkpointEventId: string) => desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId });
+  const rewind = (checkpointEventId: string, files: string[]) => desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId, files });
   return { thread, requests, say, events, rewind };
 }
 
@@ -74,7 +74,7 @@ test("rewind restores files, and the next request extends the last one with the 
   const file = join(desk.deps.defaults.workspace, "notes2.txt");
   expect(existsSync(file)).toBe(true);
 
-  const res = await t.rewind(t.events("checkpoint.created")[0]!.id);
+  const res = await t.rewind(t.events("checkpoint.created")[0]!.id, ["notes2.txt"]);
   expect(await res.json()).toEqual({ files: ["notes2.txt"] });
   expect(existsSync(file)).toBe(false);
   await t.say("what now?");
@@ -94,7 +94,7 @@ test("an idle thread with a tool result last, its thinking dropped by a redactio
   await said;
   const user = t.events("msg.user")[0]!;
   expect((await desk.api(`/api/threads/${t.thread}/redact`, { eventId: user.id, reason: "key" })).status).toBe(200);
-  expect((await t.rewind(t.events("checkpoint.created")[0]!.id)).status).toBe(200);
+  expect((await t.rewind(t.events("checkpoint.created")[0]!.id, [])).status).toBe(200);
   await t.say("never mind, just say hi");
 
   const last = t.requests.at(-1)!;
@@ -118,7 +118,7 @@ test("a message sent during a rewind waits for it, and its reply sees the note a
   const restore = desk.deps.checkpoints.restore;
   desk.deps.checkpoints.restore = async (workspace, commit) => (await gate, restore(workspace, commit));
 
-  const rewinding = t.rewind(t.events("checkpoint.created")[0]!.id);
+  const rewinding = t.rewind(t.events("checkpoint.created")[0]!.id, ["a.txt"]);
   await Bun.sleep(50);
   const saying = t.say("create b.txt");
   await Bun.sleep(50);

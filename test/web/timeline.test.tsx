@@ -79,3 +79,23 @@ test("a stopped reply says so, and any ending with an error shows it", () => {
   const limited = render([...threeSteps("completed", false), event("execution.ended", { executionId: "x1", outcome: "done", error: "step limit reached" })]);
   expect(limited).toContain("The reply ended early: step limit reached");
 });
+
+// One finished command step whose result says how it ran.
+function command(how: { sandboxed?: boolean; network?: boolean }): StoredEvent[] {
+  const created = event("thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" });
+  const question = event("msg.user", { text: "Run it", clientId: "c1" });
+  const started = event("execution.started", { executionId: "x1" });
+  const call = { type: "tool_use", id: "k", name: "run_command", input: { command: "ls" } };
+  const reply = event("msg.assistant", { executionId: "x1", model: "m", content: [call], stopReason: "tool_use", usage }, question.id);
+  const step = event("tool.started", { executionId: "x1", callId: "k", name: "run_command", input: call.input, title: "run ls", kind: "execute" });
+  const display = { type: "command", command: "ls", exitCode: 1, stdout: "", stderr: "no", ...how };
+  // A failed step stays in view while folded, so its badge shows in a static render.
+  const ended = event("tool.ended", { executionId: "x1", callId: "k", status: "error", output: "Exit code 1.", ms: 1, display });
+  return [created, question, started, reply, step, ended, event("execution.ended", { executionId: "x1", outcome: "done" })];
+}
+
+test("each command says whether it ran sandboxed and with network", () => {
+  expect(render(command({ sandboxed: true, network: false }))).toContain('<span class="badge">sandboxed · network off</span>');
+  expect(render(command({ sandboxed: false, network: true }))).toContain('<span class="badge danger">unsandboxed · network on</span>');
+  expect(render(command({}))).not.toContain('class="badge');
+});

@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import { createClock } from "../../src/node/clock.ts";
+import { alwaysRule } from "../../src/permissions/rules.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, eventsAfter, threadEvents } from "../../src/store/events.ts";
 import { redact } from "../../src/store/redact.ts";
@@ -119,6 +120,25 @@ test("redacting only an assistant turn also drops the display of each call it ma
   expect(dataOf(endA)).toEqual({ executionId: "e1", callId: "a", status: "completed", output: "Exit code 0.", ms: 5 });
   expect(dataOf(endB).display).toBeUndefined();
   expect(secretInLog()).toBe(false);
+});
+
+// The approval card shows the ask's summary, and "Always for this thread"
+// copied the command into a rule, so both hold the secret too.
+test("redacting a tool call blanks its ask and the rules an answer copied from it", () => {
+  const { startA } = step();
+  const command = `echo ${SECRET}*`;
+  const asked = append("perm.asked", { executionId: "e1", callId: "a", askId: "k1", tool: "run_command", reason: "r", summary: command, asks: [command, "network"] });
+  const commandRule = append("perm.rule", { rule: alwaysRule({ tool: "run_command", resource: command }) });
+  const networkRule = append("perm.rule", { rule: alwaysRule({ tool: "run_command", resource: "network" }) });
+  const otherAsk = append("perm.asked", { executionId: "e1", callId: "b", askId: "k2", tool: "run_command", reason: "r", summary: "ls", asks: ["ls"] });
+  redact(db, "node-a", clock, startA, "leak");
+
+  expect(dataOf(asked)).toEqual({ executionId: "e1", callId: "a", askId: "k1", tool: "run_command", reason: "r", summary: "[redacted]", asks: ["[redacted]", "network"] });
+  expect(dataOf(commandRule)).toEqual({ rule: { tool: "run_command", match: "[redacted]", effect: "allow" } });
+  expect(dataOf(networkRule).rule.match).toBe("network");
+  expect(dataOf(otherAsk).summary).toBe("ls");
+  const nonTurnEvents = eventsAfter(db, 0).filter((event) => event.type !== "msg.assistant");
+  expect(JSON.stringify(nonTurnEvents)).not.toContain(SECRET);
 });
 
 test("if the event.redacted append fails, nothing is rewritten", () => {
