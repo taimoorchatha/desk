@@ -201,8 +201,11 @@ function startingEnvironment(): string {
 export function checkExportedSecrets(env: Record<string, string | undefined> = process.env, startedWith = startingEnvironment()): Check {
   const name = "exported secrets";
   const looksSecret = /(SECRET|TOKEN|PASSWORD|CREDENTIAL|_KEY)$/i;
+  // Public and publishable keys are meant to be seen, so they end in _KEY without being secrets.
+  const looksPublic = /(PUBLIC|PUBLISHABLE)_KEY$/i;
+  const isSecretName = (key: string) => looksSecret.test(key) && !looksPublic.test(key);
   const isExported = (key: string) => startedWith.includes(` ${key}=`);
-  const names = Object.keys(env).filter((key) => looksSecret.test(key) && env[key] !== "" && isExported(key));
+  const names = Object.keys(env).filter((key) => isSecretName(key) && env[key] !== "" && isExported(key));
   if (names.length === 0) return { name, ok: true, detail: "no exported variable is named like a secret" };
   const fix =
     "unset these in the shell that starts desk; every program started from that shell exposes them to sandboxed commands; use the connect screen for the model key.";

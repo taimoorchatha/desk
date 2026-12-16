@@ -69,3 +69,18 @@ test("the asker's step names the chat it asked and says when it's answered, and 
   expect(html).toContain('Answer from <a href="#t-B">chat Builder</a>');
   expect(html).toContain("Your question: What are you on?");
 });
+
+test("desk's note to the owner shows in both chats as text, and the rewind's note to the model doesn't", () => {
+  const note = 'The command run by chat "B" (b) changed <b>x.txt</b>. Rewind can undo it.';
+  const events = [
+    created("A", "Planner", "/w/one"),
+    created("B", "Builder", "/w/one"),
+    event("A", "msg.system", { text: note, shown: true }),
+    event("B", "msg.system", { text: note, shown: true }),
+    event("B", "msg.system", { text: "The owner rewound workspace files to before step 1." }),
+  ];
+  const escaped = "The command run by chat &quot;B&quot; (b) changed &lt;b&gt;x.txt&lt;/b&gt;. Rewind can undo it.";
+  expect(renderChat(events, "A")).toContain(`<div class="msg notice">${escaped}</div>`);
+  expect(renderChat(events, "B")).toContain(`<div class="msg notice">${escaped}</div>`);
+  expect(renderChat(events, "B")).not.toContain("The owner rewound");
+});

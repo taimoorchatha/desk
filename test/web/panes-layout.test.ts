@@ -65,6 +65,21 @@ test("opening beside splits the focused pane to the right, and focuses the new p
   expectValid(layout);
 });
 
+test("opening beside a chat that shares its pane splits it out to the right", () => {
+  const layout = openBeside(open("a", "b"), "a");
+  expect(shape(layout.root)).toBe("row(*b | *a)");
+  expect(activeThread(layout)).toBe("a");
+  expect(layout.focused).toBe(leafOf(layout, "a"));
+  expectValid(layout);
+});
+
+test("opening beside a pane's only tab only selects it", () => {
+  const layout = openThread(openBeside(open("a"), "b"), "c");
+  const selected = openBeside(layout, "b");
+  expect(shape(selected.root)).toBe(shape(layout.root));
+  expect(activeThread(selected)).toBe("b");
+});
+
 test("new chats keep opening in the main pane, not the focused one", () => {
   const layout = openThread(openBeside(open("a"), "b"), "c");
   expect(shape(layout.root)).toBe("row(a,*c | *b)");

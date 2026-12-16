@@ -49,6 +49,15 @@ export function PeerWaiting({ event, events }: MessageRendererProps) {
   return <div className="msg notice" id={id}>A message from chat {data.sender.title} waits until this chat is free</div>;
 }
 
+// desk's note that a command changed a file another chat claimed. Only notes
+// marked shown are drawn: the rewind's note to the model repeats what its
+// own card already says.
+export function SystemNote({ event }: MessageRendererProps) {
+  const { text, shown } = event.data as EventData["msg.system"];
+  if (!shown) return null;
+  return <div className="msg notice">{text}</div>;
+}
+
 const STATUS_LABEL = { completed: "done", error: "failed", aborted: "aborted" };
 
 // ask_chat and send_to_chat: the chat by title, and what became of the message.

@@ -106,6 +106,15 @@ function blanked(data: unknown, fields: string[]): unknown {
 export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<string, unknown> {
   const rewrites = new Map<string, unknown>();
   if (target.type === "msg.user") rewrites.set(target.id, redactedUser(target.data as EventData["msg.user"]));
+
+  // An automatic title is the first line of the owner's first message.
+  const firstOwnerMessage = events.find((event) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from);
+  if (target.id === firstOwnerMessage?.id) {
+    for (const event of events) {
+      const isAutoTitle = event.type === "thread.renamed" && (event.data as EventData["thread.renamed"]).auto;
+      if (isAutoTitle) rewrites.set(event.id, { title: REDACTED, auto: true });
+    }
+  }
   if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));
   const fields = redactFields[target.type];
   if (fields) rewrites.set(target.id, blanked(target.data, fields));
@@ -176,6 +185,11 @@ export function redact(
       if (!rewrites.has(event.id)) continue;
       const { cursor, ...stored } = event;
       update.run(JSON.stringify({ ...stored, data: rewrites.get(event.id) }), event.id);
+    }
+    // The threads row holds the newest title, which may be the one just blanked.
+    const newestRename = events.findLast((event) => event.type === "thread.renamed");
+    if (newestRename && rewrites.has(newestRename.id)) {
+      db.query("UPDATE threads SET title = ? WHERE id = ?").run(REDACTED, target.thread);
     }
     const data: EventData["event.redacted"] = { target: target.id, reason };
     return appendEvent(db, node, clock, { thread: target.thread, type: "event.redacted", data });

@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPeerRoutes } from "../../src/http/peers.ts";
 import { CLAIM_MS, createClaims } from "../../src/peers/claims.ts";
-import { appendEvent } from "../../src/store/events.ts";
+import { buildRequest } from "../../src/loop/request.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { builtinTools } from "../../src/tools/registry.ts";
 import type { AppendInput, ToolDef } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
@@ -88,8 +89,16 @@ test("a command that changes a file another chat claimed leaves a note in both c
   desk.say("b", "change both files");
   await desk.allIdle("b");
   const note = 'The command run by chat "B" (b) changed x.txt, which chat "A" (a) was working on. Rewind can undo it.';
-  expect(desk.events("a", "msg.system")).toEqual([{ text: note }]);
-  expect(desk.events("b", "msg.system")).toEqual([{ text: note }]);
+  expect(desk.events("a", "msg.system")).toEqual([{ text: note, shown: true }]);
+  expect(desk.events("b", "msg.system")).toEqual([{ text: note, shown: true }]);
+
+  // The owner's flag never reaches the model: the request is the same bytes without it.
+  appendEvent(desk.db, "node-a", desk.clock, { thread: "a", type: "msg.user", data: { text: "go on", clientId: "go" } });
+  const events = threadEvents(desk.db, "a");
+  const unflagged = events.map((event) => (event.type === "msg.system" ? { ...event, data: { text: note } } : event));
+  const request = buildRequest(events, { maxTokens: 100 });
+  expect(request.messages.at(-1)!.content).toContainEqual({ type: "text", text: note });
+  expect(JSON.stringify(request)).toBe(JSON.stringify(buildRequest(unflagged, { maxTokens: 100 })));
 });
 
 test("a file its holder edited while another chat's command ran is no clash", async () => {

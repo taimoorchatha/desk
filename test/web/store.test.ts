@@ -120,3 +120,18 @@ test("dev restart frames set the notice until the next connection syncs", () => 
   expect(store.get().restart).toBeNull();
   expect(seen).toEqual(["restart", "restart", "restart"]);
 });
+
+test("redacting the message an auto title came from blanks the thread's title", () => {
+  const store = createStore();
+  store.apply(event("t", "thread.created", { title: "New thread", model: "m", effort: "medium", system: "" }));
+  store.apply(event("t", "thread.renamed", { title: "my key is sk-123", auto: true }));
+  const message = event("t", "msg.user", { text: "my key is sk-123", clientId: "c" });
+  store.apply(message);
+  const seen = recordNotifications(store, ["threads"]);
+
+  const target = (message as Extract<ServerFrame, { type: "event" }>).event.id;
+  store.apply(event("t", "event.redacted", { target, reason: "secret" }));
+
+  expect(store.get().threads.get("t")?.title).toBe("[redacted]");
+  expect(seen).toEqual(["threads"]);
+});

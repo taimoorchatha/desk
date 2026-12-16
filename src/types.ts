@@ -36,7 +36,8 @@ export type EventData = {
   // tools holds the full definitions as sent to the model: a later desk version that
   // rewords a tool must not change an existing thread's history.
   "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
-  "thread.renamed": { title: string };
+  // auto: desk took the title from the owner's first message, so redacting that message blanks it.
+  "thread.renamed": { title: string; auto?: true };
   // delivery is new in M2: "steer" joins the running reply at its next step,
   // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
   // fixed line for a message released from another chat: never the owner's.
@@ -60,7 +61,8 @@ export type EventData = {
   "tool.started": { executionId: string; callId: string; name: string; input: unknown; title: string; kind: ToolKind };
   // M3: an operator note appended to the conversation (sent as user text after
   // the next user message), e.g. "files were rewound to before step 4".
-  "msg.system": { text: string };
+  // shown: the owner sees it in the chat too; the request never reads it.
+  "msg.system": { text: string; shown?: true };
   // M3: a tool call is waiting for the owner. Answered by exactly one perm.answered.
   // summary is the command line or path; an "always" answer allows each of `asks`.
   // peer names the other chat whose message caused the call; once forbids "always".

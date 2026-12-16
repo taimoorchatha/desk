@@ -164,6 +164,15 @@ test("exported secrets are named, never shown, and fail the check", () => {
   expect(checkExportedSecrets({ PATH: "/bin", HOME: "/h" }, " PATH=/bin HOME=/h").detail).toBe("no exported variable is named like a secret");
 });
 
+test("public and publishable keys pass, a secret key still fails", () => {
+  const publicOnly = { KITTY_PUBLIC_KEY: "pk", STRIPE_PUBLISHABLE_KEY: "pk_live_x" };
+  const publicStartedWith = " KITTY_PUBLIC_KEY=pk STRIPE_PUBLISHABLE_KEY=pk_live_x";
+  expect(checkExportedSecrets(publicOnly, publicStartedWith)).toMatchObject({ ok: true });
+  const withSecret = { ...publicOnly, STRIPE_SECRET_KEY: "sk_live_x" };
+  const check = checkExportedSecrets(withSecret, `${publicStartedWith} STRIPE_SECRET_KEY=sk_live_x`);
+  expect(check).toMatchObject({ ok: false, detail: "STRIPE_SECRET_KEY" });
+});
+
 // bun keeps what it loads from an env file in its own memory, where no
 // sandboxed command can read it, so only the exported name is flagged.
 test("a secret loaded from an env file isn't flagged, an exported one is", () => {

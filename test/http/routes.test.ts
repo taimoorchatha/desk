@@ -112,7 +112,7 @@ test("a duplicate clientId returns the first event and adds nothing", async () =
   const first = await (await postMessage(id, { text: "hi", clientId: "c1" })).json();
   const again = await (await postMessage(id, { text: "hi", clientId: "c1" })).json();
   expect(again).toEqual(first);
-  expect(threadEvents(desk.db, id)).toHaveLength(2);
+  expect(threadEvents(desk.db, id).map((e) => e.type)).toEqual(["thread.created", "thread.renamed", "msg.user"]);
   expect(desk.started).toEqual([id]);
 });
 

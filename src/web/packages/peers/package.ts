@@ -4,7 +4,7 @@ import { definePackage } from "../../slots.tsx";
 import { PeerApproval } from "./cards.tsx";
 import { ClaimMarks } from "./claims.tsx";
 import { ChainStop, PeerHeader, ThreadMark } from "./marks.tsx";
-import { PeerBubble, PeerStep, PeerWaiting } from "./messages.tsx";
+import { PeerBubble, PeerStep, PeerWaiting, SystemNote } from "./messages.tsx";
 import { PeerSetting } from "./settings.tsx";
 
 export const peers = definePackage({
@@ -14,6 +14,7 @@ export const peers = definePackage({
       { type: "msg.user", render: PeerBubble },
       { type: "peer.pending", render: PeerWaiting },
       { type: "perm.asked", render: PeerApproval },
+      { type: "msg.system", render: SystemNote },
     ],
     "tool.renderer": [
       { name: "ask_chat", render: PeerStep },

@@ -101,9 +101,13 @@ export function openThread(layout: Layout, thread: string): Layout {
   return { ...layout, root, focused: layout.main };
 }
 
-// Opens a chat in a new pane to the right of the focused one.
+// Opens a chat in a new pane to the right of the focused one. A chat that's
+// already open and shares its pane leaves it for a new pane on its right; a
+// pane's only tab has nothing to split from, so it's only selected.
 export function openBeside(layout: Layout, thread: string): Layout {
-  if (!layout.root || leafWith(layout, thread)) return openThread(layout, thread);
+  const holder = leafWith(layout, thread);
+  if (holder && holder.tabs.length > 1) return moveThread(layout, thread, holder.id, "right");
+  if (!layout.root || holder) return openThread(layout, thread);
   const leaf = newLeaf(thread);
   const root = replace(layout.root, layout.focused, (old) => splitOff(old, leaf, "right"));
   return { ...layout, root, focused: leaf.id };

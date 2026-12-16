@@ -755,3 +755,15 @@ EY runs as specified above, with these additions:
 | N6 | `checkPolicy`, the `check` and `quality_report` permission rows, and `DESK_QUALITY_BUDGET` in `config.ts` (quality question 3); the gate continuing a running execution (question 2); the default level (question 1) | Approve; `balanced`; yes, bounded. This unblocks DC, DD, DE, DH and DK |
 | N7 | Real-model benchmark runs (CA, DA): tokens, and DA's task set and reference patches (quality question 9); running omp yourself for the comparison (editing question 9) | Run the baselines on Opus 5.5 and Haiku 5.5 once you approve the drafted tasks |
 | N8 | A process per chat, the literal "terminal pane" (isolation question 6) | No: the measured fixes bring a light chat to within 26 ms of idle beside six heavy ones. Revisit only if HA's after-run still shows garbage-collection stalls over 100 ms as the top cost |
+
+## Owner branches ready to approve
+
+Each is built, tested and (for O1 to O3) adversarially reviewed, but edits a guard-rail file, so it waits for the owner. They are local branches (not pushed); rebase onto main before merging.
+
+| Branch | Item | What it does |
+|---|---|---|
+| `owner/o1-env-allowlist` | O1 | dev.ts launches desk with an allow-listed environment, so exported secrets in your shell can't reach sandboxed commands. Note: it drops XDG_CONFIG_HOME, ANTHROPIC_CONFIG_DIR, ANTHROPIC_PROFILE and ANTHROPIC_BASE_URL; add them if you use them. |
+| `owner/o2-sandbox-temp` | O2 | The sandbox can't read $TMPDIR, /private/tmp, /tmp, /var/tmp, other threads' temp folders or /Volumes; the workspace and the thread's own temp folder stay readable. Closes #18. |
+| `owner/o3-one-desk-per-home` | O3, O12, O13 | A second desk on the same data refuses to start before it can cut the first one's replies; DESK_HOME is made 0700; plainer start-up errors. Two O13 items couldn't be done in Bun 1.4.5 (see the branch's commits). |
+| `owner/n9-cookie-per-port` | N9 | The session cookie is named per port, so two desks on one machine stop signing each other out (UAT bug #3). Everyone signs in once more after it. |
+| `owner/n10-seatbelt-symlinked-home` | N10 | Pre-existing sandbox bug: if HOME is a symlink, the seatbelt home rule ORs its filters and the whole home becomes readable. Wrapped in `require-all`; a test proves it. Not exploitable on this Mac (HOME isn't a symlink). |

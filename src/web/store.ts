@@ -79,6 +79,8 @@ export function createStore() {
 
     const change: Partial<ThreadSummary> = { updatedAt: event.at };
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
+    // The redaction may have blanked the rename the title came from.
+    if (event.type === "event.redacted") change.title = titleOf(list);
     if (event.type === "execution.started") change.running = true;
     if (event.type === "execution.ended") change.running = false;
     if (updateThread(thread, change)) changed.push("threads");
@@ -158,6 +160,13 @@ function blankRedacted(events: StoredEvent[], redaction: StoredEvent): StoredEve
   if (!targetEvent) return events;
   const rewrites = rewritesFor(targetEvent, events);
   return events.map((event) => (rewrites.has(event.id) ? { ...event, data: rewrites.get(event.id) } : event));
+}
+
+// The newest rename's title, or the one the thread was created with.
+function titleOf(events: StoredEvent[]): string | undefined {
+  const named = events.findLast((event) => event.type === "thread.renamed" || event.type === "thread.created");
+  if (!named) return undefined;
+  return (named.data as { title: string }).title;
 }
 
 // ---------- React hooks ----------

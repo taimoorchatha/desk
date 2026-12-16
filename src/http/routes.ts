@@ -11,7 +11,7 @@ import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/ev
 import { redact, redactableTypes } from "../store/redact.ts";
 import { expandHome } from "../tools/paths.ts";
 import { builtinTools, toApiTools } from "../tools/registry.ts";
-import type { Effort, EventData, ModelInfo, ServerFrame } from "../types.ts";
+import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import type { Guard } from "./guard.ts";
 
 // The reply loop's interface, as src/loop/reply.ts implements it.
@@ -46,6 +46,11 @@ export type HttpDeps = {
 };
 
 const LOG_LIMIT = 500;
+// As long as a title the peers seam shows (TITLE_LENGTH in src/peers/seam.ts).
+const AUTO_TITLE_LENGTH = 80;
+// A bare new thread waits this long for the model list, then keeps the
+// default; the real list goes over the network, like chooseLlm's at start-up.
+const MODEL_LIST_WAIT_MS = 1500;
 
 const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
@@ -126,11 +131,32 @@ export function createRoutes(deps: HttpDeps) {
     "SELECT event_id AS eventId FROM client_ids WHERE thread = ? AND client_id = ?",
   );
   const rememberClientId = db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)");
-  // The message and its clientId commit together, so a retry always finds the first copy.
+  const threadTitle = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?");
+  const ownerMessage = db.query<{ found: number }, [string]>(
+    "SELECT 1 AS found FROM events WHERE type = 'msg.user' AND thread = ? AND json_extract(raw, '$.data.from') IS NULL LIMIT 1",
+  );
+
+  // A thread still under the default title takes one from the owner's first
+  // message. Only the one threads row is read unless the title is the default.
+  function autoTitle(thread: string, text: string): EventData["thread.renamed"] | undefined {
+    const isUntitled = threadTitle.get(thread)?.title === deps.defaults.title;
+    if (!isUntitled || ownerMessage.get(thread)) return undefined;
+    const firstLine = text.trim().split("\n")[0]!;
+    const title = firstLine.trim().slice(0, AUTO_TITLE_LENGTH);
+    if (!title) return undefined;
+    return { title, auto: true };
+  }
+
+  // The message and its clientId commit together, so a retry always finds the
+  // first copy. A title goes just before the message, which stays the newest event.
   const storeMessage = db.transaction((thread: string, data: EventData["msg.user"]) => {
+    const stored: StoredEvent[] = [];
+    const rename = autoTitle(thread, data.text);
+    if (rename) stored.push(appendEvent(db, deps.node, deps.clock, { thread, type: "thread.renamed", data: rename }));
     const event = appendEvent(db, deps.node, deps.clock, { thread, type: "msg.user", data });
     rememberClientId.run(thread, data.clientId, event.id);
-    return event;
+    stored.push(event);
+    return stored;
   });
 
   const storeRewind = db.transaction((thread: string, restored: EventData["checkpoint.restored"], note: EventData["msg.system"]) => [
@@ -159,6 +185,29 @@ export function createRoutes(deps: HttpDeps) {
     return Response.json(threads);
   }
 
+  // The configured default, unless desk can't use it (as on the fake model):
+  // then the first listed model. If listing fails or is slow the default
+  // stays, so the network never stops or stalls a thread being created.
+  async function usableDefaultModel(): Promise<string> {
+    let timer: Timer | undefined;
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), MODEL_LIST_WAIT_MS);
+    });
+    let listed: ModelInfo[] | "timeout";
+    try {
+      listed = await Promise.race([deps.models(), timedOut]);
+    } catch {
+      return deps.defaults.model;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (listed === "timeout") return deps.defaults.model;
+    const first = listed[0];
+    const isListed = listed.some((model) => model.id === deps.defaults.model);
+    if (isListed || !first) return deps.defaults.model;
+    return first.id;
+  }
+
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
@@ -167,7 +216,7 @@ export function createRoutes(deps: HttpDeps) {
     const thread = Bun.randomUUIDv7();
     const data: EventData["thread.created"] = {
       title: body.title ?? deps.defaults.title,
-      model: body.model ?? deps.defaults.model,
+      model: body.model ?? (await usableDefaultModel()),
       effort: body.effort ?? deps.defaults.effort,
       system: deps.defaults.system,
       workspace,
@@ -192,10 +241,10 @@ export function createRoutes(deps: HttpDeps) {
 
     const data: EventData["msg.user"] = { text: body.text, clientId: body.clientId };
     if (body.delivery) data.delivery = body.delivery;
-    const event = storeMessage.immediate(thread, data);
-    deps.bus.publish({ type: "event", event });
+    const events = storeMessage.immediate(thread, data);
+    for (const event of events) deps.bus.publish({ type: "event", event });
     deps.replies.start(thread);
-    return Response.json({ eventId: event.id });
+    return Response.json({ eventId: events.at(-1)!.id });
   }
 
   // Answers once the reply has ended, so the client sees its execution.ended first.

@@ -105,7 +105,8 @@ export function createClaims(deps: ClaimDeps) {
       if (isHoldersOwn) continue;
       const who = (id: string) => `chat "${deps.titleOf(id)}" (${id})`;
       const text = `The command run by ${who(thread)} changed ${path}, which ${who(holder!)} was working on. Rewind can undo it.`;
-      notes.push({ thread, type: "msg.system", data: { text } }, { thread: holder!, type: "msg.system", data: { text } });
+      const data: EventData["msg.system"] = { text, shown: true };
+      notes.push({ thread, type: "msg.system", data }, { thread: holder!, type: "msg.system", data });
     }
     if (notes.length > 0) deps.append(...notes);
   }
