@@ -1,10 +1,10 @@
 // Model and effort pickers beside each composer's send hint. A change applies
-// from the thread's next reply and becomes the start for new threads. Also the
-// timeline's note when a thread moves to another model.
+// from the thread's next reply, to this thread only: new threads follow
+// Settings. Also the timeline's note when a thread moves to another model.
 import { useState } from "react";
 import { threadSettings } from "../../loop/request.ts";
-import type { EventData } from "../../types.ts";
-import { EFFORTS, rememberChoice, useModels, type Choice } from "../models.ts";
+import type { Effort, EventData } from "../../types.ts";
+import { EFFORTS, useModels } from "../models.ts";
 import { definePackage, type ComposerActionProps, type MessageRendererProps } from "../slots.tsx";
 
 function Pickers({ thread, running, events }: ComposerActionProps) {
@@ -21,10 +21,7 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   const levels = levelsOf(now.model);
   const effortOptions = levels.includes(now.effort) ? levels : [now.effort, ...levels];
 
-  async function change(choice: Choice) {
-    // The whole pair this pane shows, so a new thread never gets this effort
-    // with a model picked earlier on another thread.
-    rememberChoice({ model: now.model, effort: now.effort, ...choice });
+  async function change(choice: { model?: string; effort?: Effort }) {
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(choice) };
     try {
       const res = await fetch(`/api/threads/${thread}/settings`, init);
@@ -48,7 +45,7 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
           <option key={model.id} value={model.id}>{model.name}</option>
         ))}
       </select>
-      <select aria-label="Effort" value={now.effort} disabled={running} onChange={(e) => void change({ effort: e.target.value as Choice["effort"] })}>
+      <select aria-label="Effort" value={now.effort} disabled={running} onChange={(e) => void change({ effort: e.target.value as Effort })}>
         {effortOptions.map((level) => (
           <option key={level} value={level}>{level}</option>
         ))}

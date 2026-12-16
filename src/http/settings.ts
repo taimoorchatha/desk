@@ -1,0 +1,58 @@
+// The owner's settings, through the browser: read, save and restore
+// ~/.desk/settings.json. ~/.desk is hidden from sandboxed commands, so only
+// the owner, through these routes, changes it; a model can't.
+import { join } from "node:path";
+import { z } from "zod";
+import { config } from "../config.ts";
+import { type Defaults, effectiveDefaults, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
+import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
+
+type Server = { upgrade?: unknown };
+
+const putBody = z.object({ settings: settingsSchema });
+const restoreBody = z.object({ stamp: z.string().min(1).max(100) });
+
+// Tests point deps.settingsFile at a temp folder; desk itself uses its home.
+function settingsFile(deps: HttpDeps): string {
+  return deps.settingsFile ?? join(config.home, "settings.json");
+}
+
+// Read on every call, so a save applies to the next new thread at once.
+export function newThreadDefaults(deps: HttpDeps): Defaults {
+  return effectiveDefaults(readSettings(settingsFile(deps)).settings, deps.defaults);
+}
+
+export function createSettingsRoutes(deps: HttpDeps) {
+  function getSettings(): Response {
+    const file = settingsFile(deps);
+    const { settings, problem } = readSettings(file);
+    const effective = { defaults: effectiveDefaults(settings, deps.defaults) };
+    return Response.json({ effective, file: settings, problem: problem ?? null, versions: listVersions(file) });
+  }
+
+  // Top-level keys the body leaves out are kept as the file has them, so
+  // the "New threads" section never drops another package's settings.
+  async function putSettings(req: Request): Promise<Response> {
+    const body = await readBody(req, putBody);
+    if (typeof body === "string") return new Response(body, { status: 400 });
+    const file = settingsFile(deps);
+    writeSettings(file, { ...readSettings(file).settings, ...body.settings });
+    return getSettings();
+  }
+
+  async function postRestore(req: Request): Promise<Response> {
+    const body = await readBody(req, restoreBody);
+    if (typeof body === "string") return new Response(body, { status: 400 });
+    if (!restoreVersion(settingsFile(deps), body.stamp)) return new Response("No such version", { status: 404 });
+    return getSettings();
+  }
+
+  function guarded(handler: (req: Request) => Response | Promise<Response>) {
+    return async (req: Request, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
+  }
+
+  return {
+    "/api/settings": { GET: guarded(getSettings), PUT: guarded(putSettings) },
+    "/api/settings/restore": { POST: guarded(postRestore) },
+  };
+}

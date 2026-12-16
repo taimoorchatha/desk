@@ -1,5 +1,5 @@
 // Starts the real HTTP stack on a random port, with an in-memory DB, the fake
-// model and a stub reply loop, plus a signed-in client for the tests.
+// model, a temp settings file and a stub reply loop, plus a signed-in client.
 import { Database } from "bun:sqlite";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,6 +73,8 @@ export function startDesk(opts: StartOptions = {}) {
     checkpoints,
     guard,
     models: () => createFakeLlm([]).listModels(),
+    // A temp home, so no test reads or writes the owner's ~/.desk/settings.json.
+    settingsFile: join(realpathSync(mkdtempSync(join(tmpdir(), "desk-home-"))), "settings.json"),
     defaults: {
       title: "New thread",
       model: "fake",

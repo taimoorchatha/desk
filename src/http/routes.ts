@@ -7,12 +7,14 @@ import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import { threadSettings } from "../loop/request.ts";
 import { workspaceProblem } from "../sandbox/index.ts";
+import { effortFor } from "../settings/file.ts";
 import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import { expandHome } from "../tools/paths.ts";
 import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import type { Guard } from "./guard.ts";
+import { createSettingsRoutes, newThreadDefaults } from "./settings.ts";
 
 // The reply loop's interface, as src/loop/reply.ts implements it.
 export type Replies = {
@@ -42,7 +44,10 @@ export type HttpDeps = {
   checkpoints: Checkpoints;
   guard: Guard;
   models: () => Promise<ModelInfo[]>;
+  // The built-in defaults; ~/.desk/settings.json overrides them (src/http/settings.ts).
   defaults: { title: string; model: string; effort: Effort; system: string; workspace: string };
+  // Where that file is; unset means $DESK_HOME/settings.json.
+  settingsFile?: string;
 };
 
 const LOG_LIMIT = 500;
@@ -146,9 +151,11 @@ export function createRoutes(deps: HttpDeps) {
   );
 
   // A thread still under the default title takes one from the owner's first
-  // message. Only the one threads row is read unless the title is the default.
+  // message: the built-in default or the settings' one. Only the one threads
+  // row and the small settings file are read unless the title is a default.
   function autoTitle(thread: string, text: string): EventData["thread.renamed"] | undefined {
-    const isUntitled = threadTitle.get(thread)?.title === deps.defaults.title;
+    const current = threadTitle.get(thread)?.title;
+    const isUntitled = current === deps.defaults.title || current === newThreadDefaults(deps).title;
     if (!isUntitled || ownerMessage.get(thread)) return undefined;
     const firstLine = text.trim().split("\n")[0]!;
     const title = firstLine.trim().slice(0, AUTO_TITLE_LENGTH);
@@ -194,40 +201,49 @@ export function createRoutes(deps: HttpDeps) {
     return Response.json(threads);
   }
 
-  // The configured default, unless desk can't use it (as on the fake model):
-  // then the first listed model. If listing fails or is slow the default
-  // stays, so the network never stops or stalls a thread being created.
-  async function usableDefaultModel(): Promise<string> {
+  // The model list, or undefined if listing fails or is slow, so the network
+  // never stops or stalls a thread being created.
+  async function listedModels(): Promise<ModelInfo[] | undefined> {
     let timer: Timer | undefined;
     const timedOut = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), MODEL_LIST_WAIT_MS);
     });
-    let listed: ModelInfo[] | "timeout";
     try {
-      listed = await Promise.race([deps.models(), timedOut]);
+      const listed = await Promise.race([deps.models(), timedOut]);
+      return listed === "timeout" ? undefined : listed;
     } catch {
-      return deps.defaults.model;
+      return undefined;
     } finally {
       clearTimeout(timer);
     }
-    if (listed === "timeout") return deps.defaults.model;
-    const first = listed[0];
-    const isListed = listed.some((model) => model.id === deps.defaults.model);
-    if (isListed || !first) return deps.defaults.model;
+  }
+
+  // The default, unless desk can't use it (as on the fake model): then the
+  // first listed model. With no list the default stays.
+  function usableDefaultModel(model: string, listed: ModelInfo[] | undefined): string {
+    const first = listed?.[0];
+    const isListed = listed?.some((info) => info.id === model) ?? false;
+    if (isListed || !first) return model;
     return first.id;
   }
 
+  // The owner's settings give what the body leaves out.
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
-    const workspace = workspaceFolder(body.workspace ?? deps.defaults.workspace);
+    const defaults = newThreadDefaults(deps);
+    const workspace = workspaceFolder(body.workspace ?? defaults.workspace);
     if (workspace instanceof Response) return workspace;
+    // Only a choice the body leaves open waits for the model list.
+    const listed = body.model && body.effort ? undefined : await listedModels();
+    const model = body.model ?? usableDefaultModel(defaults.model, listed);
+    const levels = listed?.find((info) => info.id === model)?.efforts;
     const thread = Bun.randomUUIDv7();
     const data: EventData["thread.created"] = {
-      title: body.title ?? deps.defaults.title,
-      model: body.model ?? (await usableDefaultModel()),
-      effort: body.effort ?? deps.defaults.effort,
-      system: deps.defaults.system,
+      title: body.title ?? defaults.title,
+      model,
+      effort: body.effort ?? effortFor(defaults, model, levels),
+      system: defaults.system,
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
       tools: toApiTools(builtinTools),
@@ -409,5 +425,6 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/rewind": { POST: guarded(postRewind) },
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
+    ...createSettingsRoutes(deps),
   };
 }

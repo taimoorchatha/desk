@@ -1,0 +1,107 @@
+// The owner's settings file, ~/.desk/settings.json: what new threads start
+// with. Every field is optional; no file means the built-in defaults. Every
+// write first keeps the file as it was, so any change can be undone.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import type { Effort } from "../types.ts";
+
+const KEPT_VERSIONS = 50;
+const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
+
+// Loose, so keys added later (such as disabledTools) survive a write by an older desk.
+const defaultsSchema = z.looseObject({
+  model: z.string().min(1).max(200).optional(),
+  effort: effortLevel.optional(),
+  efforts: z.record(z.string(), effortLevel).optional(),
+  workspace: z.string().min(1).optional(),
+  title: z.string().min(1).max(200).optional(),
+  system: z.string().optional(),
+});
+
+export const settingsSchema = z.looseObject({ defaults: defaultsSchema.optional() });
+
+export type Settings = z.infer<typeof settingsSchema>;
+export type BuiltinDefaults = { title: string; model: string; effort: Effort; system: string; workspace: string };
+export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort> };
+
+// A broken file gives no settings and says why; it never throws.
+export function readSettings(file: string): { settings: Settings; problem?: string } {
+  if (!existsSync(file)) return { settings: {} };
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    return { settings: {}, problem: `${file} is not valid JSON: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const result = settingsSchema.safeParse(json);
+  if (!result.success) return { settings: {}, problem: `${file}: ${z.prettifyError(result.error)}` };
+  return { settings: result.data };
+}
+
+export function effectiveDefaults(settings: Settings, builtin: BuiltinDefaults): Defaults {
+  const file = settings.defaults ?? {};
+  return {
+    title: file.title ?? builtin.title,
+    model: file.model ?? builtin.model,
+    effort: file.effort ?? builtin.effort,
+    efforts: file.efforts ?? {},
+    workspace: file.workspace ?? builtin.workspace,
+    system: file.system ?? builtin.system,
+  };
+}
+
+// levels: the efforts the model takes, or undefined when the model list
+// didn't say. thread.created always carries an effort, so a model that takes
+// neither the wanted level nor high keeps the wanted one.
+export function effortFor(defaults: Defaults, model: string, levels: Effort[] | undefined): Effort {
+  const wanted = defaults.efforts[model] ?? defaults.effort;
+  const isRefused = levels !== undefined && !levels.includes(wanted);
+  const takesHigh = levels?.includes("high") ?? false;
+  if (isRefused && takesHigh) return "high";
+  return wanted;
+}
+
+function historyFolder(file: string): string {
+  return join(dirname(file), "history", "settings");
+}
+
+// The saved versions' stamps, newest first.
+export function listVersions(file: string): string[] {
+  const folder = historyFolder(file);
+  if (!existsSync(folder)) return [];
+  const stamps = readdirSync(folder).map((name) => name.replace(/\.json$/, ""));
+  return stamps.filter((stamp) => STAMP.test(stamp)).sort().reverse();
+}
+
+// Keeps the current file as a version, then swaps the new text in whole, so
+// a crash leaves either the old file or the new one.
+function saveVersionThenWrite(file: string, text: string, now: Date): void {
+  if (existsSync(file)) {
+    const folder = historyFolder(file);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // Always after the newest version, so two writes in one millisecond (or a
+    // clock set back) still get a version each, in the order they were made.
+    const newest = listVersions(file)[0];
+    const time = newest ? Math.max(now.getTime(), Date.parse(newest) + 1) : now.getTime();
+    writeFileSync(join(folder, `${new Date(time).toISOString()}.json`), readFileSync(file), { mode: 0o600 });
+    for (const old of listVersions(file).slice(KEPT_VERSIONS)) rmSync(join(folder, `${old}.json`));
+  }
+  const temp = `${file}.tmp`;
+  writeFileSync(temp, text, { mode: 0o600 });
+  renameSync(temp, file);
+}
+
+export function writeSettings(file: string, settings: Settings, now = new Date()): void {
+  saveVersionThenWrite(file, `${JSON.stringify(settings, null, 2)}\n`, now);
+}
+
+// Brings back a saved version exactly as it was. Returns false for an unknown stamp.
+export function restoreVersion(file: string, stamp: string, now = new Date()): boolean {
+  if (!listVersions(file).includes(stamp)) return false;
+  const text = readFileSync(join(historyFolder(file), `${stamp}.json`), "utf8");
+  saveVersionThenWrite(file, text, now);
+  return true;
+}

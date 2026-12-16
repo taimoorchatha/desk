@@ -1,6 +1,6 @@
 # New thread: one click, a dropdown, and default settings
 
-Status: planned 2026-12-16 at the owner's request. Built as the `nt` wave (NA, NB, NC), pulled forward from tonight.md: it takes ER's defaults half and EL commit 4. ER keeps the rest (disabled tools and packages), on the same file.
+Status: **merged 2026-12-16** (main 4c1fd36), with Chrome UAT on a fake-model desk: one click starts in the Settings folder, the caret panel, Save with a version, Restore. Planned the same day at the owner's request. Built as the `nt` wave (NA, NB, NC), pulled forward from tonight.md: it takes ER's defaults half and EL commit 4. ER keeps the rest (disabled tools and packages), on the same file.
 
 The owner's words: "new thread by default should open the default directory, and then there should be a dropdown on the new thread button to let it specify the working directory, as well as specify the model and effort. and we will need a robust settings on default models and efforts."
 
@@ -59,3 +59,13 @@ NB and NC each fetch `/api/settings` themselves against the contract above; neit
 - Defaults per folder (a different model for one repo).
 - Folder completion from the server while typing.
 - Placement (local or remote) in the same panel, from the placement spec.
+
+## As built
+- **Effort the model doesn't take:** `thread.created.effort` is required and the request builder always sends it, so "send no effort" isn't possible without a core change. The server keeps the wanted level when the model takes neither it nor `high`, or when the model list is unknown.
+- **PUT merges at the top level:** keys the body leaves out (a later `disabledTools`) are kept; `defaults` is replaced whole, so a field can be cleared.
+- **Restore** checks the stamp against the saved versions, so a path like `../credentials` is refused (404).
+- **A custom default title** still auto-titles from the first message.
+- **Tests never read `~/.desk/settings.json`:** every test desk gets its own settings file (`test/http/server.ts`).
+- **Not checked at Save:** a default folder that doesn't exist. One click then shows the server's "not an existing folder" message. Checking it at Save is a follow-up.
+- **UAT fixes:** long folder paths overflowed the panel (a grid column sized to the longest path); Save gave no sign it worked (now "Saved. New threads start with these.").
+- **For tonight.md:** EM's move of `packages/settings.tsx` to `packages/settings/index.tsx` is done (EM skips commit 1's move); ER's defaults half is done (ER keeps `disabledTools` and `disabledPackages`, on the same file and routes); EL commit 4 (one-click new thread) is replaced by NB.

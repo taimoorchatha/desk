@@ -4,7 +4,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StoredEvent } from "../../src/types.ts";
 import { App } from "../../src/web/app.tsx";
-import { lastChoice, refreshModels } from "../../src/web/models.ts";
+import { refreshModels } from "../../src/web/models.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -98,16 +98,15 @@ async function choose(events: StoredEvent[], label: string, value: string) {
   }
 }
 
-test("choosing an effort posts it for the thread and keeps it with the thread's model for new threads", async () => {
-  // Picked earlier on another thread, in another pane.
-  saved.set("desk.choice", JSON.stringify({ model: "claude-sonnet-4-6", effort: "high" }));
+// New threads follow Settings, so a picker no longer saves a choice for them.
+test("choosing an effort posts it for that thread only", async () => {
   await choose([created("claude-opus-5-5", "medium")], "Effort", "xhigh");
-  expect(posted).toContainEqual({ path: "/api/threads/t1/settings", body: { effort: "xhigh" } });
-  expect(lastChoice()).toEqual({ model: "claude-opus-5-5", effort: "xhigh" });
+  expect(posted).toEqual([{ path: "/api/threads/t1/settings", body: { effort: "xhigh" } }]);
+  expect(saved.has("desk.choice")).toBe(false);
 });
 
 test("a model that doesn't take the thread's effort starts at high", async () => {
   await choose([created("claude-opus-5-5", "xhigh")], "Model", "claude-sonnet-4-6");
   expect(posted).toContainEqual({ path: "/api/threads/t1/settings", body: { model: "claude-sonnet-4-6", effort: "high" } });
-  expect(lastChoice()).toEqual({ model: "claude-sonnet-4-6", effort: "high" });
+  expect(saved.has("desk.choice")).toBe(false);
 });

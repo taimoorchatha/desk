@@ -10,7 +10,7 @@ import { pickers } from "./pickers.tsx";
 import { approvals } from "./safety/approvals.tsx";
 import { redaction } from "./safety/redact.tsx";
 import { rewind } from "./safety/rewind.tsx";
-import { settings } from "./settings.tsx";
+import { settings } from "./settings/index.tsx";
 import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
 

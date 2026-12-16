@@ -1,53 +1,197 @@
-// The sidebar's New thread button, which opens a form for the folder the new
-// thread works in.
-import { useState, type FormEvent } from "react";
+// The sidebar's New thread split button. The main half starts a thread at once
+// and leaves folder, model and effort to the server's defaults. The caret opens
+// a panel to choose them, starting from the defaults in Settings.
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import type { Effort, ModelInfo } from "../../../types.ts";
 import { postJson } from "../../api.ts";
-import { lastChoice, useModels } from "../../models.ts";
+import { useModels } from "../../models.ts";
+import "./new-thread.css";
+
+const RECENT_KEY = "desk.recentFolders";
+const RECENT_LIMIT = 8;
+
+type Defaults = { model: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
+// An empty model or effort is left to the server; serverPicks offers that as a
+// choice when the default model isn't known or isn't listed.
+type Panel = { defaults: Defaults | null; folders: string[]; folder: string; model: string; effort: string; serverPicks: boolean; top: number };
+
+// Settings' effective defaults, or null when they can't be read.
+async function loadDefaults(): Promise<Defaults | null> {
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return null;
+    const defaults = (await res.json())?.effective?.defaults;
+    const usable = typeof defaults?.model === "string" && typeof defaults?.workspace === "string";
+    return usable ? defaults : null;
+  } catch {
+    return null;
+  }
+}
+
+// The effort the server would pick: the model's own, else the default, else
+// high, and none for a model that takes no levels.
+function effortFor(model: string, defaults: Defaults | null, models: ModelInfo[]): string {
+  const levels = models.find((each) => each.id === model)?.efforts ?? [];
+  const wanted = defaults?.efforts?.[model] ?? defaults?.effort;
+  if (wanted && levels.includes(wanted)) return wanted;
+  if (levels.includes("high")) return "high";
+  return "";
+}
+
+// Saved by this browser, or edited by hand, so checked before use.
+function recentFolders(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((each) => typeof each === "string").slice(0, RECENT_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberFolder(folder: string) {
+  const others = recentFolders().filter((each) => each !== folder);
+  localStorage.setItem(RECENT_KEY, JSON.stringify([folder, ...others].slice(0, RECENT_LIMIT)));
+}
 
 export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   const models = useModels();
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The folder the new thread will work in; null while the form is closed.
-  const [workspace, setWorkspace] = useState<string | null>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const caretRef = useRef<HTMLButtonElement>(null);
+  const starting = useRef(false);
+  const isOpen = panel !== null;
 
-  async function newThread(e: FormEvent) {
-    e.preventDefault();
-    // The last model is sent only while the model list holds it, and its effort
-    // only if that model takes it; anything else, including an empty field or
-    // a list not loaded yet, is left to the server's default.
-    const { model, effort } = lastChoice();
-    const listed = models.find((each) => each.id === model);
-    const takesEffort = effort !== undefined && listed?.efforts.includes(effort);
-    const body = {
-      workspace: workspace?.trim() || undefined,
-      model: listed ? model : undefined,
-      effort: takesEffort ? effort : undefined,
+  // A click outside closes the panel, leaving focus where the click put it.
+  useEffect(() => {
+    if (!isOpen) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (!splitRef.current?.contains(e.target as Node)) setPanel(null);
     };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [isOpen]);
+
+  // A thread can't be deleted, so a second press while one is starting must not
+  // leave a stray empty thread behind.
+  async function start(body: object, folder = "") {
+    if (starting.current) return;
+    starting.current = true;
     try {
       const { id } = await postJson("/api/threads", body);
+      if (folder) rememberFolder(folder);
       setError(null);
-      setWorkspace(null);
+      setPanel(null);
       location.hash = `#t-${id}`;
     } catch (err) {
       setError(String(err));
+    } finally {
+      starting.current = false;
     }
   }
 
+  // A fast server can finish the first POST before a double-click's second
+  // click lands, so that click is ignored by its count.
+  function startNow(e: MouseEvent) {
+    const isSecondClickOfDouble = e.detail > 1;
+    if (isSecondClickOfDouble) return;
+    void start({});
+  }
+
+  async function toggle() {
+    if (isOpen) {
+      setPanel(null);
+      return;
+    }
+    // On a narrow screen the panel floats, so it needs to know where the bar ends.
+    const top = (splitRef.current?.getBoundingClientRect().bottom ?? 0) + 6;
+    const defaults = await loadDefaults();
+    const listed = defaults !== null && models.some((each) => each.id === defaults.model);
+    const model = listed ? defaults.model : "";
+    const defaultFolder = defaults ? [defaults.workspace] : [];
+    const folders = [...new Set([...defaultFolder, ...recentFolders()])];
+    const effort = effortFor(model, defaults, models);
+    setPanel({ defaults, folders, folder: defaults?.workspace ?? "", model, effort, serverPicks: !listed, top });
+  }
+
+  function startChosen() {
+    if (!panel) return;
+    const folder = panel.folder.trim();
+    void start({ workspace: folder || undefined, model: panel.model || undefined, effort: panel.effort || undefined }, folder);
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setPanel(null);
+      caretRef.current?.focus();
+      return;
+    }
+    // Enter on a button stays that button's click, and Enter that confirms an
+    // IME candidate only finishes the text; anywhere else it starts.
+    const onButton = (e.target as HTMLElement).nodeName === "BUTTON";
+    const isConfirmingIme = e.nativeEvent.isComposing;
+    const isStart = e.key === "Enter" && !onButton && !isConfirmingIme;
+    if (isStart) {
+      e.preventDefault();
+      startChosen();
+    }
+  }
+
+  const levels = models.find((each) => each.id === panel?.model)?.efforts ?? [];
+
   return (
-    <>
-      {workspace === null ? (
-        <button onClick={() => setWorkspace(defaultWorkspace)}>New thread</button>
-      ) : (
-        <form className="new-thread" onSubmit={newThread}>
+    <div className="nt" ref={splitRef}>
+      <div className="nt-split">
+        <button type="button" className="nt-main" onClick={startNow}>New thread</button>
+        <button type="button" className="nt-caret" ref={caretRef} aria-label="New thread options" aria-haspopup="dialog" aria-expanded={isOpen} onClick={() => void toggle()}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </div>
+      {panel && (
+        <div className="nt-panel" role="dialog" aria-label="New thread options" style={{ top: panel.top }} onKeyDown={onKeyDown}>
           <label>
-            Workspace folder
-            <input value={workspace} onChange={(e) => setWorkspace(e.target.value)} autoFocus />
+            Folder
+            <input value={panel.folder} placeholder={defaultWorkspace || "Default folder"} spellCheck={false} autoFocus onChange={(e) => setPanel({ ...panel, folder: e.target.value })} />
           </label>
-          <button type="submit">Start</button>
-          <button type="button" onClick={() => setWorkspace(null)}>Cancel</button>
-        </form>
+          {panel.folders.length > 0 && (
+            <ul className="nt-folders" aria-label="Folders">
+              {panel.folders.map((folder) => (
+                <li key={folder}>
+                  <button type="button" title={folder} aria-pressed={folder === panel.folder} onClick={() => setPanel({ ...panel, folder })}>
+                    <span className="nt-path"><bdi>{folder}</bdi></span>
+                    {folder === panel.defaults?.workspace && <span className="nt-tag">default</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <label>
+            Model
+            <select value={panel.model} onChange={(e) => setPanel({ ...panel, model: e.target.value, effort: effortFor(e.target.value, panel.defaults, models) })}>
+              {panel.serverPicks && <option value="">Default</option>}
+              {models.map((model) => (
+                <option key={model.id} value={model.id}>{model.name}</option>
+              ))}
+            </select>
+          </label>
+          {levels.length > 0 && (
+            <label>
+              Effort
+              <select value={panel.effort} onChange={(e) => setPanel({ ...panel, effort: e.target.value })}>
+                {panel.effort === "" && <option value="">Default</option>}
+                {levels.map((level) => (
+                  <option key={level} value={level}>{level}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button type="button" className="nt-start" onClick={startChosen}>Start</button>
+        </div>
       )}
       {error && <p className="error">{error}</p>}
-    </>
+    </div>
   );
 }

@@ -19,6 +19,7 @@ const docs = [
   { id: "editing", title: "Editing and LSP (P1)", file: "docs/spec/editing.md" },
   { id: "quality", title: "Code quality (P1)", file: "docs/spec/quality.md" },
   { id: "cloud", title: "Cloud: your own servers, in sync", file: "docs/spec/cloud.md" },
+  { id: "new-thread", title: "New thread: one click, a dropdown, defaults", file: "docs/spec/new-thread.md" },
   { id: "tonight", title: "Tonight's build plan (2026-12-16)", file: "docs/spec/tonight.md" },
   { id: "providers", title: "Providers", file: "docs/spec/providers.md" },
   { id: "ui", title: "UI packages", file: "docs/spec/ui-packages.md" },
