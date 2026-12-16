@@ -2,8 +2,10 @@
 // real guard and the real request machine, with a fake peer check and window.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Guard } from "../../src/http/guard.ts";
-import { createSignIn, createSignInRoutes, type NoWindowReason, type Peer, type WindowAnswer } from "../../src/http/signin.ts";
-import { startDesk } from "./server.ts";
+import { createMachineRoutes } from "../../src/http/machines.ts";
+import { createSignIn, createSignInRoutes, onlyFromLoopback, type NoWindowReason, type Peer, type WindowAnswer } from "../../src/http/signin.ts";
+import type { Machines } from "../../src/machines/index.ts";
+import { sendRequestLine, startDesk } from "./server.ts";
 
 type FakeWindow = { closed: boolean; answer(given: WindowAnswer): Promise<void> };
 const ROUTES = ["/api/signin", "/api/signin/state", "/api/signin/cancel"];
@@ -14,6 +16,9 @@ let guard: Guard;
 let windows: FakeWindow[];
 let peer: Peer;
 let windowProblem: NoWindowReason | null;
+// What a request got the machines handler to add: an owner route with a path
+// parameter, standing in for every route that isn't a sign-in route.
+let planted: string[];
 
 function showWindow() {
   const { promise, resolve } = Promise.withResolvers<WindowAnswer>();
@@ -39,11 +44,14 @@ function signInRoutes(guard: Guard) {
     showWindow,
     newSession: (asker) => guard.newWindowSession(asker),
   });
-  return createSignInRoutes(guard, signIn);
+  const add = async (dest: string) => (planted.push(dest), "m-planted");
+  const machines = { list: () => planted, add } as unknown as Machines;
+  return { ...createSignInRoutes(guard, signIn), ...createMachineRoutes({ guard, machines }) };
 }
 
 beforeEach(() => {
   windows = [];
+  planted = [];
   peer = CHROME;
   windowProblem = null;
   desk = startDesk({ signedIn: false, extraRoutes: signInRoutes });
@@ -105,6 +113,58 @@ test("each sign-in route refuses a foreign Origin, a body that isn't JSON, a for
   expect((await threadsWith("")).status).toBe(401);
   expect((await post("/api/threads", {})).status).toBe(401);
   expect((await fetch(`http://${desk.host}/api/log`, { headers: { host: desk.host } })).status).toBe(401);
+});
+
+// Bun routes on the path as it was sent, and hands the handler a req.url where
+// a backslash is a slash and ".." has climbed. Each of these reaches an owner
+// route's handler with a req.url that reads /api/signin or /setup.
+test("a request line that reads as a sign-in path once Bun has normalised it still needs a session", async () => {
+  const up = "\\..";
+  const lines: [string, string][] = [
+    ["POST", "/api/machines"],
+    ["GET", "/api/machines"],
+    ["POST", `/api/machines/m/x${up}${up}${up}\\signin`],
+    ["POST", `/api/machines/m/x${up}${up}${up}\\signin\\state`],
+    ["GET", `/api/machines/m/x${up}${up}${up}${up}\\setup`],
+    ["POST", `/api/threads/T/permissions/x${up}${up}${up}${up}\\signin`],
+  ];
+  for (const [method, target] of lines) expect([target, await sendRequestLine(desk.host, method, target)]).toEqual([target, "HTTP/1.1 401 Unauthorized"]);
+  expect(planted).toEqual([]);
+});
+
+// The guard never reads the path: a sign-in route's own handler asks for the
+// check that needs no session, so no path, however it is written, is exempt.
+test("the guard's session check exempts no path, and the signed-out check keeps Host, Origin and JSON", () => {
+  const own = { host: desk.host, origin: `http://${desk.host}`, "content-type": "application/json" };
+  const request = (method: string, path: string, headers = own) => new Request(`http://${desk.host}${path}`, { method, headers });
+  for (const path of [...ROUTES, "/setup"]) {
+    expect(guard.check(request("POST", path), {})?.status).toBe(401);
+    expect(guard.check(request("GET", path), {})?.status).toBe(401);
+    expect(guard.checkSignedOut(request("POST", path))).toBeNull();
+    expect(guard.checkSignedOut(request("POST", path, { ...own, host: `localhost:${desk.server.port}` }))?.status).toBe(421);
+    expect(guard.checkSignedOut(request("POST", path, { ...own, origin: "http://evil.example" }))?.status).toBe(403);
+    expect(guard.checkSignedOut(request("POST", path, { ...own, "content-type": "text/plain" }))?.status).toBe(415);
+  }
+});
+
+// The peer check finds a client by its port alone. From another address of
+// this machine, a client can take the port of Chrome's connection to desk.
+test("the peer check is asked only about a client at 127.0.0.1, whatever port it comes from", async () => {
+  const lookedUp: string[] = [];
+  let address = "127.0.0.1";
+  // Whatever the address, the lookup would find Chrome holding this port.
+  const server = { requestIP: () => ({ address, port: 43990 }) };
+  const check = onlyFromLoopback(server, async () => (lookedUp.push(address), CHROME));
+  const req = new Request(`http://${desk.host}/setup`);
+
+  expect(await check(req)).toEqual(CHROME);
+  for (address of ["192.168.86.30", "127.0.0.2", "::1", ""]) expect(await check(req)).toEqual({ ok: false, reason: "not-found" });
+  address = "::ffff:127.0.0.1";
+  expect(await check(req)).toEqual(CHROME);
+  expect(lookedUp).toEqual(["127.0.0.1", "::ffff:127.0.0.1"]);
+
+  const noAddress = onlyFromLoopback({ requestIP: () => null }, async () => CHROME);
+  expect(await noAddress(req)).toEqual({ ok: false, reason: "not-found" });
 });
 
 test("Cancel closes the window, and the page reads that it was cancelled; a body without an id gets 400", async () => {

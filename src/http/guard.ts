@@ -49,6 +49,7 @@ export type Guard = {
   readonly setupCode: string; // the newest code
   newSetupCode(): string;
   check(req: Request, server: { upgrade?: unknown }): Response | null;
+  checkSignedOut(req: Request): Response | null; // only for the routes that make a session
   codeWorks(code: string): boolean; // would redeem accept it now? Uses nothing up.
   redeem(code: string, opener?: LinkOpener): string | null;
   sessionCookie(token: string): string;
@@ -67,10 +68,6 @@ const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
 // write on the request path.
 const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_COOKIES_TRIED = 4;
-// How a session is made, so these can't need one. Each still passes the Host,
-// Origin and JSON checks. Method and path are matched together: a GET to a
-// sign-in path needs a session like any other request.
-const NO_SESSION = ["GET /setup", "POST /api/signin", "POST /api/signin/state", "POST /api/signin/cancel"];
 
 function randomHex(bytes: number): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -164,7 +161,13 @@ export function createGuard(opts: {
     return reason;
   }
 
-  function check(req: Request, _server: { upgrade?: unknown }): Response | null {
+  // Host, Origin and JSON, with no session: for /setup and the three sign-in
+  // routes, which are how a session is made. Their handlers call this, and
+  // every other handler calls check. The guard never picks by the path: Bun
+  // routes on the path as it was sent, but req.url holds it normalised (a
+  // backslash is a slash, ".." has climbed), so a request can reach an owner
+  // route's handler with a req.url that reads /api/signin.
+  function checkSignedOut(req: Request): Response | null {
     // A rebound DNS name reaches 127.0.0.1 but carries the attacker's Host.
     const host = req.headers.get("host") ?? "";
     if (host !== ownHost) return new Response("Misdirected request", { status: 421 });
@@ -180,9 +183,12 @@ export function createGuard(opts: {
     if (!isSafeMethod && !isJson(req.headers.get("content-type"))) {
       return new Response("Body must be application/json", { status: 415 });
     }
+    return null;
+  }
 
-    const path = new URL(req.url).pathname;
-    if (NO_SESSION.includes(`${req.method} ${path}`)) return null;
+  function check(req: Request, _server: { upgrade?: unknown }): Response | null {
+    const refused = checkSignedOut(req);
+    if (refused) return refused;
 
     // The page tells "your 30 days ended" from "signed out" by this text.
     const session = lookUp(req);
@@ -285,6 +291,7 @@ export function createGuard(opts: {
     },
     newSetupCode,
     check,
+    checkSignedOut,
     codeWorks,
     redeem,
     sessionCookie,

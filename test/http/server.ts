@@ -106,3 +106,25 @@ export function startDesk(opts: StartOptions = {}) {
 
   return { db, bus, deps, typing, server, host, headers, api, started, stopped, running, snapshots, asks, answers, storeRoot, stop: () => server.stop(true) };
 }
+
+// One request line straight down a socket, with no cookie, as only a program
+// that writes its own request can send it: fetch and browsers tidy the path
+// first. It is a POST from desk's own page in every other way. Returns desk's
+// status line.
+export async function sendRequestLine(host: string, method: string, target: string): Promise<string> {
+  const body = '{"dest":"nobody@test.invalid","decision":"deny"}';
+  const head = [`${method} ${target} HTTP/1.1`, `Host: ${host}`, `Origin: http://${host}`, "Content-Type: application/json", `Content-Length: ${body.length}`, "Connection: close"];
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  let answer = "";
+  await Bun.connect({
+    hostname: "127.0.0.1",
+    port: Number(host.split(":")[1]),
+    socket: {
+      open: (socket) => void socket.write(`${head.join("\r\n")}\r\n\r\n${body}`),
+      data: (_socket, chunk) => void (answer += chunk.toString()),
+      close: () => resolve(),
+    },
+  });
+  await closed;
+  return answer.split("\r\n")[0]!;
+}

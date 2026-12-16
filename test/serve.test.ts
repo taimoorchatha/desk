@@ -9,6 +9,7 @@ import { createClock } from "../src/node/clock.ts";
 import { migrate, openDb } from "../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../src/store/events.ts";
 import { freePort, runDesk, signIn, startDesk, tempHome } from "./cli/run.ts";
+import { sendRequestLine } from "./http/server.ts";
 
 const mainPath = join(import.meta.dir, "../src/main.ts");
 const { base, env } = tempHome();
@@ -91,6 +92,10 @@ test("the port answers while the model check waits, and says desk is starting", 
     }
     expect(answer?.status).toBe(503);
     expect(await answer?.text()).toBe("desk is starting; try again in a moment");
+    // Only a sign-in link is told to wait with no session. `desk doctor`
+    // knows a desk by this 401, so a starting desk gives it too.
+    const status = await fetch(`http://127.0.0.1:${port}/api/status`);
+    expect([status.status, await status.text()]).toEqual([401, "Unauthorized"]);
   } finally {
     proc.kill();
     await proc.exited;
@@ -254,7 +259,7 @@ test.skipIf(!canLookUp)("a link opened by a program desk itself started is refus
 
 // Never POST /api/signin to a desk whose check works: this test process would
 // pass it, and desk would open its window on the screen of whoever runs the tests.
-test("the sign-in routes answer a signed-out page on a real desk, but not at localhost, and not a GET", async () => {
+test("the sign-in routes answer a signed-out page on a real desk, but not at localhost, not a GET, and not a path that only reads as theirs", async () => {
   const port = freePort();
   const { proc } = await startDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "signin-routes") });
   try {
@@ -270,6 +275,13 @@ test("the sign-in routes answer a signed-out page on a real desk, but not at loc
       expect((await signedOutPost(port, path, unknown, { origin: `http://localhost:${port}` })).status).toBe(403);
     }
     expect((await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { host: `localhost:${port}` } })).status).toBe(421);
+
+    // Bun routes these to the machines routes, with a req.url that reads as
+    // /api/signin and /setup. The first once added a machine with no session.
+    const up = "\\..";
+    const added = await sendRequestLine(`127.0.0.1:${port}`, "POST", `/api/machines/m/x${up}${up}${up}\\signin`);
+    const listed = await sendRequestLine(`127.0.0.1:${port}`, "GET", `/api/machines/m/x${up}${up}${up}${up}\\setup`);
+    expect([added, listed]).toEqual(["HTTP/1.1 401 Unauthorized", "HTTP/1.1 401 Unauthorized"]);
   } finally {
     proc.kill();
     await proc.exited;

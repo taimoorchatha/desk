@@ -61,6 +61,24 @@ const BUSY: StartAnswer = { status: 429, body: { error: "busy", retryInSec: 3 } 
 
 export type SignIn = ReturnType<typeof createSignIn>;
 
+// The address a real client has: desk listens on 127.0.0.1 alone, and a
+// browser, an ssh tunnel and Docker's forwarder all reach it from there. The
+// second is the same address, as a dual-stack socket would print it.
+const LOOPBACK = ["127.0.0.1", "::ffff:127.0.0.1"];
+
+// Wraps the peer check, which finds the client by its port and takes its
+// address to be 127.0.0.1. A client that comes from another address of this
+// machine (its LAN address, or any 127.x on Linux) can use the port of another
+// program's connection to desk, and would be judged, named and counted as
+// that program. So such a client is refused before anything is looked up.
+export function onlyFromLoopback(server: { requestIP(req: Request): { address: string } | null }, check: (req: Request) => Promise<Peer>) {
+  return async (req: Request): Promise<Peer> => {
+    const address = server.requestIP(req)?.address ?? "";
+    if (!LOOPBACK.includes(address)) return { ok: false, reason: "not-found" };
+    return check(req);
+  };
+}
+
 export function createSignIn(deps: SignInDeps) {
   let pairings: Pairing[] = [];
   let isCheckingPeer = false;
@@ -195,8 +213,8 @@ export function createSignIn(deps: SignInDeps) {
 // history, a log or a Referer.
 const idBody = z.object({ id: z.string().min(1).max(200) });
 
-// The guard lets these three through without a session, after its Host,
-// Origin and JSON checks: they are how a signed-out page gets one.
+// These three are how a signed-out page gets a session, so they ask the guard
+// for its signed-out check: Host, Origin and JSON, and no session.
 export function createSignInRoutes(guard: Guard, signIn: SignIn) {
   // "Sign out everywhere" has to include a sign-in that is half done, or a
   // code typed a moment later would undo it.
@@ -225,11 +243,11 @@ export function createSignInRoutes(guard: Guard, signIn: SignIn) {
     return Response.json({ ok: true });
   }
 
-  const guarded = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request, server: { upgrade?: unknown }) =>
-    withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));
+  const signedOut = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request) =>
+    withSecurityHeaders(guard.checkSignedOut(req) ?? (await handler(req)));
   return {
-    "/api/signin": { POST: guarded(postStart) },
-    "/api/signin/state": { POST: guarded(postState) },
-    "/api/signin/cancel": { POST: guarded(postCancel) },
+    "/api/signin": { POST: signedOut(postStart) },
+    "/api/signin/state": { POST: signedOut(postState) },
+    "/api/signin/cancel": { POST: signedOut(postCancel) },
   };
 }

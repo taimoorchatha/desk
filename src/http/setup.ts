@@ -1,6 +1,6 @@
 // The sign-in link's landing route: a one-time setup code becomes the
-// browser's session cookie. The guard lets only this GET through without a
-// session, so this file decides who signs in; review changes as a guard rail.
+// browser's session cookie. Its handler asks the guard for the signed-out
+// check, so this file decides who signs in; review changes as a guard rail.
 import type { Peer } from "./client-process.ts";
 import type { Guard } from "./guard.ts";
 import { withSecurityHeaders } from "./routes.ts";
@@ -52,7 +52,9 @@ export function createSetupRoutes(guard: Guard, deps: SetupDeps) {
     });
   }
 
-  const guarded = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request, server: Server) =>
-    withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));
+  // A link is opened by a browser with no session, so this is the guard's
+  // signed-out check. guard.check would refuse: it exempts no path.
+  const guarded = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request, _server: Server) =>
+    withSecurityHeaders(guard.checkSignedOut(req) ?? (await handler(req)));
   return { "/setup": { GET: guarded(setup) } };
 }

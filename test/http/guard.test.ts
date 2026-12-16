@@ -122,38 +122,13 @@ describe("session", () => {
     expect(status(request("/", { headers: { cookie: `a=1; ${COOKIE}=${token}; b=2` } }))).toBeNull();
   });
 
-  test("GET /setup needs no cookie, but nothing else under it is exempt", () => {
-    expect(status(request("/setup?code=x", { headers: { cookie: "" } }))).toBeNull();
-    expect(status(request("/setup/x", { headers: { cookie: "" } }))).toBe(401);
-    const postSetup = post("/setup", { cookie: "" });
-    expect(status(postSetup)).toBe(401);
-  });
-
-  const SIGN_IN_ROUTES = ["/api/signin", "/api/signin/state", "/api/signin/cancel"];
-
-  test("the three sign-in POSTs need no cookie", () => {
-    for (const path of SIGN_IN_ROUTES) expect(status(post(path, { cookie: "" }))).toBeNull();
-  });
-
-  test("a sign-in route still refuses a foreign Host, a foreign or missing Origin, and a body that isn't JSON", () => {
-    for (const path of SIGN_IN_ROUTES) {
-      expect(status(post(path, { cookie: "", host: `evil.example:${PORT}` }))).toBe(421);
-      expect(status(post(path, { cookie: "", origin: "http://evil.example" }))).toBe(403);
-      expect(status(request(path, { method: "POST", headers: { cookie: "", "content-type": "application/json" } }))).toBe(403);
-      expect(status(post(path, { cookie: "", "content-type": "text/plain" }))).toBe(415);
-    }
-  });
-
-  test("only that method and that exact path are exempt", () => {
-    for (const path of SIGN_IN_ROUTES) {
-      expect(status(request(path, { headers: { cookie: "" } }))).toBe(401);
-      expect(status(post(`${path}/`, { cookie: "" }))).toBe(401);
-      expect(status(post(`${path}/x`, { cookie: "" }))).toBe(401);
-    }
-    expect(status(request("/api/signin", { method: "PUT", headers: { cookie: "", origin: ORIGIN, "content-type": "application/json" } }))).toBe(401);
-    expect(status(post("/api/signing", { cookie: "" }))).toBe(401);
-    expect(status(post("/api/sessions/revoke", { cookie: "" }))).toBe(401);
-    expect(status(post("/api/sign-out", { cookie: "" }))).toBe(401);
+  // The path in req.url isn't the path Bun routed on, so no path is exempt.
+  // /setup's own handler asks for the check that needs no session.
+  test("GET /setup needs a cookie like any path, and only the signed-out check goes without", () => {
+    const signedOut = request("/setup?code=x", { headers: { cookie: "" } });
+    expect(status(signedOut)).toBe(401);
+    expect(guard.checkSignedOut(signedOut)).toBeNull();
+    expect(guard.checkSignedOut(request("/setup?code=x", { headers: { host: `localhost:${PORT}` } }))?.status).toBe(421);
   });
 
   // A browser sends every 127.0.0.1 cookie to every port, so both desks see both tokens.

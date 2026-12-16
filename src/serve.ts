@@ -17,7 +17,7 @@ import { createLive } from "./http/live.ts";
 import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
 import { createRoutes } from "./http/routes.ts";
 import { createSessionRoutes } from "./http/sessions.ts";
-import { createSignIn, createSignInRoutes } from "./http/signin.ts";
+import { createSignIn, createSignInRoutes, onlyFromLoopback } from "./http/signin.ts";
 import { canShowWindow, showSignInWindow } from "./http/signin-dialog.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
 import { createPeerRoutes } from "./http/peers.ts";
@@ -147,6 +147,10 @@ const development = config.dev ? { hmr: true } : false;
 // bundle is static and holds no data, so it is served without the guard;
 // everything it fetches goes through it. It is here from the start because
 // Bun sets up the dev server only for the routes of the first Bun.serve.
+// /setup has a route this early so a sign-in link, which comes with no
+// session, is told to wait too. Any other request with no session gets 401,
+// now as later: `desk doctor` knows a desk by that answer.
+const starting = () => new Response("desk is starting; try again in a moment", { status: 503 });
 let server: Server<unknown>;
 try {
   server = Bun.serve({
@@ -155,10 +159,10 @@ try {
     // With development: false Bun shares a port another process already
     // serves, so a second desk would quietly answer half of the first's requests.
     reusePort: false,
-    routes: { "/": index },
+    routes: { "/": index, "/setup": { GET: (req) => guard.checkSignedOut(req) ?? starting() } },
     websocket: live.websocket,
     development,
-    fetch: (req, server) => guard.check(req, server) ?? new Response("desk is starting; try again in a moment", { status: 503 }),
+    fetch: (req, server) => guard.check(req, server) ?? starting(),
   });
 } catch {
   console.error(`desk: port ${config.port} is in use; pick another with --port`);
@@ -187,7 +191,7 @@ console.log(`desk: using the ${connection.status().llm} model (${reason})`);
 // owner is never locked out, a link then signs in without it, as it always
 // did, and the page's button opens no window: screen 5 says to use a link.
 if (!peerTest.ok) console.warn(`desk: ${peerTest.why} So desk shows no sign-in window here, and doesn't check which program opens a sign-in link. \`desk link\` works as before.`);
-const checkAsker = (req: Request) => checkPeer(req, server);
+const checkAsker = onlyFromLoopback(server, (req) => checkPeer(req, server));
 
 function windowProblem() {
   if (!peerTest.ok) return "no-peer-check";
