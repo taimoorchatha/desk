@@ -77,7 +77,7 @@ export function createRoutes(deps: HttpDeps) {
   function setup(req: Request): Response {
     const code = new URL(req.url).searchParams.get("code") ?? "";
     const token = guard.redeem(code);
-    if (!token) return new Response("Setup code is invalid or already used", { status: 403 });
+    if (!token) return new Response("Setup code is invalid, expired or already used", { status: 403 });
     return new Response(null, {
       status: 302,
       headers: { location: "/", "set-cookie": guard.sessionCookie(token) },

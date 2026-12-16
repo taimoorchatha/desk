@@ -15,10 +15,22 @@ export function createCannedLlm(): Llm {
   return createFakeLlm(() => ({ text: CANNED_REPLY, chunks: 12, delayMs: 40 }));
 }
 
-export async function chooseLlm(real: Llm, forceFake: boolean): Promise<{ llm: Llm; mode: LlmMode; reason: string }> {
+export async function chooseLlm(
+  real: Llm,
+  forceFake: boolean,
+  { timeoutMs = 5000 } = {},
+): Promise<{ llm: Llm; mode: LlmMode; reason: string }> {
   if (forceFake) return { llm: createCannedLlm(), mode: "fake", reason: "DESK_LLM=fake" };
+  // A hung network must not hold up start-up; a slow answer is no proof the credentials are bad.
+  let timer: Timer | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
   try {
-    await real.listModels();
+    const answer = await Promise.race([real.listModels(), timedOut]);
+    if (answer === "timeout") {
+      return { llm: real, mode: "anthropic", reason: `no answer from the model list in ${timeoutMs} ms, keeping it anyway` };
+    }
     return { llm: real, mode: "anthropic", reason: "credentials work" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -27,5 +39,7 @@ export async function chooseLlm(real: Llm, forceFake: boolean): Promise<{ llm: L
     // Being offline or an API outage is not a reason to fake replies; the
     // real model's errors will show on each failed reply instead.
     return { llm: real, mode: "anthropic", reason: `could not list models, keeping it anyway: ${message}` };
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -1,5 +1,8 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
 
 const PORT = 4141;
@@ -137,6 +140,30 @@ describe("setup code", () => {
   test("a code from another guard does not work", () => {
     const fresh = createGuard({ port: PORT, db });
     expect(fresh.redeem(guard.setupCode)).toBeNull();
+  });
+
+  test("its file is deleted once it is redeemed, and not before", () => {
+    const setupCodeFile = join(mkdtempSync(join(tmpdir(), "desk-guard-")), "setup-code");
+    const fresh = createGuard({ port: PORT, db, setupCodeFile });
+    writeFileSync(setupCodeFile, fresh.setupCode);
+    expect(fresh.redeem("wrong")).toBeNull();
+    expect(existsSync(setupCodeFile)).toBe(true);
+    expect(fresh.redeem(fresh.setupCode)).not.toBeNull();
+    expect(existsSync(setupCodeFile)).toBe(false);
+  });
+
+  test("works until 10 minutes after start-up", () => {
+    let now = 1_000_000;
+    const fresh = createGuard({ port: PORT, db, now: () => now });
+    now += 10 * 60 * 1000;
+    expect(fresh.redeem(fresh.setupCode)).not.toBeNull();
+  });
+
+  test("expires after 10 minutes", () => {
+    let now = 1_000_000;
+    const fresh = createGuard({ port: PORT, db, now: () => now });
+    now += 10 * 60 * 1000 + 1;
+    expect(fresh.redeem(fresh.setupCode)).toBeNull();
   });
 });
 

@@ -55,3 +55,11 @@ test("other failures, like being offline, keep the real model", async () => {
   expect(chosen.mode).toBe("anthropic");
   expect(chosen.llm).toBe(real);
 });
+
+test("a model list that never answers keeps the real model after the timeout", async () => {
+  const real: Llm = { ...llmWithModels(), listModels: () => new Promise(() => {}) };
+  const chosen = await chooseLlm(real, false, { timeoutMs: 20 });
+  expect(chosen.mode).toBe("anthropic");
+  expect(chosen.llm).toBe(real);
+  expect(chosen.reason).toContain("no answer");
+});

@@ -3,6 +3,7 @@
 // owner's machine. Checks run cheapest-first: Host, Origin, body type, session.
 import type { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
+import { rmSync } from "node:fs";
 
 // Same shape as store/db.ts's Migration (package A), kept local until it lands.
 export type Migration = { id: string; sql: string };
@@ -22,6 +23,7 @@ export type Guard = {
 };
 
 const COOKIE_NAME = "desk_session";
+const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
 
 function randomHex(bytes: number): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -52,12 +54,22 @@ function isJson(contentType: string | null): boolean {
   return mediaType === "application/json";
 }
 
+// A setup code left lying around is a standing key, so it works once, only for
+// ten minutes after start-up, and `setupCodeFile` (where main.ts saves it) is
+// deleted when it is used.
 // `server` is part of the agreed signature but unused: an upgrade is recognised
 // from the request's own headers, before Bun's server.upgrade() is ever called.
-export function createGuard(opts: { port: number; db: Database }): Guard {
+export function createGuard(opts: {
+  port: number;
+  db: Database;
+  setupCodeFile?: string;
+  now?: () => number;
+}): Guard {
+  const now = opts.now ?? Date.now;
   const allowedHosts = [`127.0.0.1:${opts.port}`, `localhost:${opts.port}`];
   const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
   const setupCode = randomHex(32);
+  const setupCodeExpiresAt = now() + SETUP_CODE_LIFETIME_MS;
   let setupCodeUsed = false;
 
   const findSession = opts.db.query<{ token_hash: string }, [string]>(
@@ -95,8 +107,10 @@ export function createGuard(opts: { port: number; db: Database }): Guard {
 
   function redeem(code: string): string | null {
     if (setupCodeUsed) return null;
+    if (now() > setupCodeExpiresAt) return null;
     if (!sameSecret(code, setupCode)) return null;
     setupCodeUsed = true;
+    if (opts.setupCodeFile) rmSync(opts.setupCodeFile, { force: true });
 
     const token = randomHex(32);
     insertSession.run(sha256(token), new Date().toISOString());

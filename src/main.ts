@@ -30,7 +30,8 @@ const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.force
 console.log(`desk: using the ${mode} model (${reason})`);
 
 const replies = createReplies({ db, node, clock, llm, bus });
-const guard = createGuard({ port: config.port, db });
+const setupPath = join(config.home, "setup-code");
+const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModels(), defaults: config.defaults };
 const live = createLive(deps);
 
@@ -56,11 +57,12 @@ Bun.serve({
   fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
 });
 
-const setupPath = join(config.home, "setup-code");
+// Written only once serving works, so a second desk that fails to bind the
+// port can't overwrite the running one's code.
 writeFileSync(setupPath, guard.setupCode, { mode: 0o600 });
 // writeFileSync's mode only applies when it creates the file.
 chmodSync(setupPath, 0o600);
 
 const setupUrl = `http://127.0.0.1:${config.port}/setup?code=${guard.setupCode}`;
-console.log(`desk: open ${setupUrl}`);
+console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
 if (config.openBrowser) Bun.spawn(["open", setupUrl]);
