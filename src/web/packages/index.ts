@@ -4,13 +4,15 @@ import { register, unregister, type DeskPackage } from "../slots.tsx";
 import { chat } from "./chat.tsx";
 import { connect } from "./connect.tsx";
 import { panes } from "./panes/shell.tsx";
+import { peers } from "./peers/package.ts";
 import { pickers } from "./pickers.tsx";
 import { approvals } from "./safety/approvals.tsx";
 import { redaction } from "./safety/redact.tsx";
 import { rewind } from "./safety/rewind.tsx";
+import { settings } from "./settings.tsx";
 import { toolTimeline } from "./tools.tsx";
 
-export const builtinPackages: DeskPackage[] = [chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers];
+export const builtinPackages: DeskPackage[] = [chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, settings];
 
 for (const pkg of builtinPackages) register(pkg);
 // In dev mode an edit to a package runs this module again: the old versions

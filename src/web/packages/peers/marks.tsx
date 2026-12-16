@@ -1,0 +1,144 @@
+// What a chat has going on with other chats: marks in the sidebar, and the
+// chat's own switches in its header. The switches post to the peers route,
+// the only writer of mutes and unpairs.
+import { useState } from "react";
+import { waitingMessages } from "../../../peers/release.ts";
+import type { EventData, PeerPending, StoredEvent } from "../../../types.ts";
+import type { ChatHeaderProps, ComposerActionProps, ThreadMarkProps } from "../../slots.tsx";
+import { useStore, useThread, useThreads } from "../../store.ts";
+
+// waiting: messages held until the chat is free. asking: a question it asked
+// is unanswered, or a message it sent still waits in the other chat.
+export type PeerMarks = { waiting: number; asking: boolean };
+
+export function peerMarks(byThread: Map<string, StoredEvent[]>): Map<string, PeerMarks> {
+  const marks = new Map<string, PeerMarks>();
+  function markOf(thread: string): PeerMarks {
+    const mark = marks.get(thread) ?? { waiting: 0, asking: false };
+    marks.set(thread, mark);
+    return mark;
+  }
+  const stillWaiting = new Set<string>();
+  const closed = new Set<string>();
+  const sent: PeerPending[] = [];
+  for (const [thread, events] of byThread) {
+    const waiting = waitingMessages(events);
+    for (const data of waiting) stillWaiting.add(data.message);
+    if (waiting.length > 0) markOf(thread).waiting = waiting.length;
+    for (const event of events) {
+      if (event.type === "peer.pending") sent.push(event.data as PeerPending);
+      const isClosing = event.type === "peer.answered" || event.type === "peer.withdrawn";
+      if (isClosing) closed.add((event.data as { message: string }).message);
+    }
+  }
+  for (const data of sent) {
+    const isOpenAsk = data.kind === "ask" && !closed.has(data.message);
+    const isWaitingSend = data.kind === "send" && stillWaiting.has(data.message);
+    if (isOpenAsk || isWaitingSend) markOf(data.from.thread).asking = true;
+  }
+  return marks;
+}
+
+// Every sidebar row reads the same marks, so they're worked out once per change.
+let cached: { from: Map<string, StoredEvent[]>; marks: Map<string, PeerMarks> } | undefined;
+function marksNow(byThread: Map<string, StoredEvent[]>): Map<string, PeerMarks> {
+  if (cached?.from !== byThread) cached = { from: byThread, marks: peerMarks(byThread) };
+  return cached.marks;
+}
+
+export function ThreadMark({ thread }: ThreadMarkProps) {
+  const store = useStore();
+  useThreads(store);
+  const mark = marksNow(store.get().events).get(thread);
+  if (!mark) return null;
+  return (
+    <>
+      {mark.asking && <span className="peer-mark" title="Waiting on another chat">asking</span>}
+      {mark.waiting > 0 && <span className="peer-mark" title="Messages from other chats wait here">{mark.waiting} waiting</span>}
+    </>
+  );
+}
+
+// The origin Stop in this chat reaches, worked out as seam.originBegunIn does:
+// its latest execution's, if that chain began here.
+function latestOrigin(events: StoredEvent[], thread: string): string | undefined {
+  const latest = events.findLast((event) => event.type === "execution.started");
+  if (!latest) return undefined;
+  const { executionId, peer } = latest.data as EventData["execution.started"];
+  if (!peer) return executionId;
+  return peer.originThread === thread ? peer.origin : undefined;
+}
+
+function runsFor(events: StoredEvent[], origin: string): boolean {
+  const open = new Set<string>();
+  for (const event of events) {
+    const { executionId, peer } = event.data as EventData["execution.started"];
+    if (event.type === "execution.started" && peer?.origin === origin) open.add(executionId);
+    if (event.type === "execution.ended") open.delete(executionId);
+  }
+  return open.size > 0;
+}
+
+// Whether Stop would reach anything: a message of the chat's latest origin
+// still waiting anywhere, or an execution running for it.
+export function stopReaches(byThread: Map<string, StoredEvent[]>, thread: string): boolean {
+  const origin = latestOrigin(byThread.get(thread) ?? [], thread);
+  if (origin === undefined) return false;
+  for (const events of byThread.values()) {
+    const waits = waitingMessages(events).some((data) => data.origin === origin);
+    if (waits || runsFor(events, origin)) return true;
+  }
+  return false;
+}
+
+// An idle chat whose chain still has work out keeps a Stop button; the
+// composer shows its own while the chat runs.
+export function ChainStop({ thread, running }: ComposerActionProps) {
+  const store = useStore();
+  useThreads(store);
+  if (running || !stopReaches(store.get().events, thread)) return null;
+  const stop = () => fetch(`/api/threads/${thread}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  return <button title="Withdraw what this chat asked other chats, and stop their work on it" onClick={() => void stop()}>Stop</button>;
+}
+
+// The chats this one may message across workspaces without asking.
+export function pairedTargets(events: StoredEvent[]): string[] {
+  const paired = new Set<string>();
+  for (const event of events) {
+    const { target } = event.data as EventData["peer.paired"];
+    if (event.type === "peer.paired") paired.add(target);
+    if (event.type === "peer.unpaired") paired.delete(target);
+  }
+  return [...paired];
+}
+
+export function PeerHeader({ thread }: ChatHeaderProps) {
+  const store = useStore();
+  const events = useThread(store, thread);
+  const [error, setError] = useState<string | null>(null);
+  const created = events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+  const takesMessages = (created?.tools ?? []).some((tool) => tool.name === "read_message");
+  if (!takesMessages) return null;
+  const muted = (events.findLast((event) => event.type === "peers.muted")?.data as EventData["peers.muted"] | undefined)?.on ?? false;
+
+  async function post(body: { mute?: boolean; unpair?: string }) {
+    const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+    const res = await fetch(`/api/threads/${thread}/peers`, init).catch((err) => new Response(String(err), { status: 599 }));
+    setError(res.ok ? null : await res.text());
+  }
+
+  return (
+    <div className="peer-header">
+      <label>
+        <input type="checkbox" checked={muted} onChange={(e) => void post({ mute: e.target.checked })} /> Mute messages from other chats
+      </label>
+      {pairedTargets(events).map((target) => (
+        <span key={target} className="peer-pair">
+          Messages chat {store.get().threads.get(target)?.title ?? target} without asking{" "}
+          <button className="link" onClick={() => void post({ unpair: target })}>Remove</button>
+        </span>
+      ))}
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}

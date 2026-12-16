@@ -10,8 +10,9 @@ import { join } from "node:path";
 import { eventsOfTypes } from "../store/events.ts";
 import { fileHash } from "../tools/paths.ts";
 import type { AppendInput, EventData, StoredEvent, ToolClaims } from "../types.ts";
+import { claimLapsesAt, latestClaims } from "./claim-state.ts";
 
-export const CLAIM_MS = 10 * 60 * 1000;
+export { CLAIM_MS } from "./claim-state.ts";
 
 export type ClaimDeps = {
   db: Database;
@@ -32,26 +33,13 @@ export function createClaims(deps: ClaimDeps) {
   function currentHash(abs: string): string | undefined {
     return existsSync(abs) ? fileHash(readFileSync(abs)) : undefined;
   }
-  // The latest claim on each file of a workspace, unless its holder released it.
-  function latestClaims(workspace: string): Map<string, StoredEvent> {
-    const claims = new Map<string, StoredEvent>();
-    for (const event of eventsOfTypes(deps.db, ["file.claimed", "file.released"])) {
-      const data = event.data as Claimed;
-      if (data.workspace !== workspace) continue;
-      const holder = (claims.get(data.path)?.data as Claimed | undefined)?.thread;
-      if (event.type === "file.claimed") claims.set(data.path, event);
-      if (event.type === "file.released" && holder === data.thread) claims.delete(data.path);
-    }
-    return claims;
+  function latestOf(workspace: string): Map<string, StoredEvent> {
+    return latestClaims(eventsOfTypes(deps.db, ["file.claimed", "file.released"]), workspace);
   }
 
-  // When a claim lapses: 10 minutes after the execution that made it ended,
-  // or undefined while that execution still runs.
   function lapsesAt(claim: StoredEvent): number | undefined {
     const { thread } = claim.data as Claimed;
-    const ended = eventsOfTypes(deps.db, ["execution.ended"], thread).find((event) => event.cursor > claim.cursor);
-    if (!ended) return undefined;
-    return Number(ended.at.slice(0, 13)) + CLAIM_MS;
+    return claimLapsesAt(claim, eventsOfTypes(deps.db, ["execution.ended"], thread));
   }
 
   function isLive(claim: StoredEvent): boolean {
@@ -62,7 +50,7 @@ export function createClaims(deps: ClaimDeps) {
   function forThread(thread: string, workspace: string): ToolClaims {
     return {
       check(path: string) {
-        const claim = latestClaims(workspace).get(path);
+        const claim = latestOf(workspace).get(path);
         const holder = (claim?.data as Claimed | undefined)?.thread;
         const isOthers = claim !== undefined && holder !== thread && isLive(claim);
         if (!isOthers) return undefined;
@@ -74,14 +62,14 @@ export function createClaims(deps: ClaimDeps) {
         const written = lastWrites.get(thread) ?? new Map<string, string>();
         written.set(abs, currentHash(abs)!);
         lastWrites.set(thread, written);
-        const claim = latestClaims(workspace).get(path);
+        const claim = latestOf(workspace).get(path);
         const isMineNow = claim !== undefined && (claim.data as Claimed).thread === thread && lapsesAt(claim) === undefined;
         if (isMineNow) return;
         deps.append({ thread, type: "file.claimed", data: { path, thread, workspace } });
       },
       held() {
         const byThread = new Map<string, string[]>();
-        for (const [path, claim] of latestClaims(workspace)) {
+        for (const [path, claim] of latestOf(workspace)) {
           if (!isLive(claim)) continue;
           const holder = (claim.data as Claimed).thread;
           byThread.set(holder, [...(byThread.get(holder) ?? []), path]);
@@ -104,7 +92,7 @@ export function createClaims(deps: ClaimDeps) {
       console.error(`desk: couldn't check which files a command in ${thread} changed`, err);
       return;
     }
-    const claims = latestClaims(workspace);
+    const claims = latestOf(workspace);
     const notes: AppendInput[] = [];
     for (const path of changed) {
       const claim = claims.get(path);

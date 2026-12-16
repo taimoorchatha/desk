@@ -92,3 +92,22 @@ test("the setting is read per workspace, and only the owner's route writes it, k
   expect((await put({ mode: "ask" })).status).toBe(409);
   desk.stop();
 });
+
+test("Settings reads the setting back, and a workspace's own can go back to the default", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "desk-home-")), "permissions.json");
+  const desk = startDesk({ extraRoutes: (guard, deps) => createPeerRoutes({ ...deps, guard, permissionsFile: file }) });
+  const url = `http://${desk.host}/api/settings/peers`;
+  const get = () => fetch(url, { headers: desk.headers });
+  const put = (body: unknown) => fetch(url, { method: "PUT", headers: { ...desk.headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+  expect(await (await get()).json()).toEqual({ mode: "ask", workspaces: {} });
+  await put({ mode: "own_rules", workspace: "/w1" });
+  await put({ mode: "ask", workspace: "/w2" });
+  expect(await (await get()).json()).toEqual({ mode: "ask", workspaces: { "/w1": "own_rules", "/w2": "ask" } });
+  expect((await put({ mode: "default", workspace: "/w1" })).status).toBe(200);
+  expect(await (await get()).json()).toEqual({ mode: "ask", workspaces: { "/w2": "ask" } });
+  expect((await put({ mode: "default" })).status).toBe(400);
+  expect((await fetch(url)).status).toBe(401);
+  writeFileSync(file, "{ broken");
+  expect((await get()).status).toBe(409);
+  desk.stop();
+});

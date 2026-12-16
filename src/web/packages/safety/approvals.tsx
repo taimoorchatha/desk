@@ -25,6 +25,11 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   // True from a click until the answer arrives, so a second click can't race the first.
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Chats talking to chats draw their own asks (docs/spec/chats.md): a
+  // message between chats, listing every chat, or a call another chat's
+  // message caused, which may not be allowed always. One card each.
+  const isPeerAsk = asked.tool === "peer" || asked.tool === "list_chats" || asked.peer !== undefined;
+  if (isPeerAsk) return null;
   const decision = decisionFor(asked, events);
   const callEnded = events.some((each) => each.type === "tool.ended" && (each.data as EventData["tool.ended"]).callId === asked.callId);
   const isOpen = decision === undefined && !callEnded;

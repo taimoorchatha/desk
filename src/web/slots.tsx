@@ -27,10 +27,17 @@ export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };
 // Beside each composer's send hint, such as a model picker; disabled while running.
 // `events` is the thread's log, in log order.
 export type ComposerActionProps = { thread: string; running: boolean; events: StoredEvent[] };
+// Beside a thread in the sidebar, such as a mark that messages wait there.
+export type ThreadMarkProps = { thread: string };
+// Above a chat's messages: what belongs to that chat, such as its switches.
+export type ChatHeaderProps = { thread: string };
 
 const slotDefs = new Map<string, SlotDef>([
   ["shell", { kind: "single" }],
   ["composer.action", { kind: "many" }],
+  ["thread.mark", { kind: "many" }],
+  ["chat.header", { kind: "many" }],
+  ["settings.section", { kind: "many" }],
   ["message.renderer", { kind: "many", keyedBy: "type" }],
   ["event.action", { kind: "many" }],
   ["tool.renderer", { kind: "many", keyedBy: "name" }],

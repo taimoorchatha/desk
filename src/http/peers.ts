@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
-import { loadRules } from "../permissions/rules.ts";
+import { loadPeerSetting, loadRules } from "../permissions/rules.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import type { AppendInput, EventData } from "../types.ts";
 import type { Guard } from "./guard.ts";
@@ -22,10 +22,21 @@ const peersBody = z.object({
   release: z.string().min(1).max(4096).optional(),
 });
 
-// "Work requested by another chat", globally or for one workspace's real path.
-const settingBody = z.object({ mode: z.enum(["ask", "own_rules"]), workspace: z.string().min(1).optional() });
+// "Work requested by another chat", globally or for one workspace's real
+// path; "default" drops a workspace's own, so the global one applies.
+const settingBody = z.object({ mode: z.enum(["ask", "own_rules", "default"]), workspace: z.string().min(1).optional() });
 
 export function createPeerRoutes(deps: PeerRouteDeps) {
+  function getSetting(): Response {
+    const file = deps.permissionsFile;
+    if (!file) return new Response("Not found", { status: 404 });
+    try {
+      return Response.json(loadPeerSetting(file));
+    } catch (err) {
+      return new Response(`Fix ${file} first: ${err instanceof Error ? err.message : String(err)}`, { status: 409 });
+    }
+  }
+
   // The owner's answer in Settings is the only way the setting changes; no
   // tool can write the file. The rest of the file is kept as it was.
   async function putSetting(req: Request): Promise<Response> {
@@ -33,6 +44,7 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
     if (!file) return new Response("Not found", { status: 404 });
     const body = await readBody(req, settingBody);
     if (typeof body === "string") return new Response(body, { status: 400 });
+    if (body.mode === "default" && !body.workspace) return new Response("Only a workspace's setting can go back to the default", { status: 400 });
     let owner: { rules?: unknown[]; peers?: { mode?: string; workspaces?: Record<string, string> } } = {};
     try {
       loadRules(file);
@@ -41,8 +53,14 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
       return new Response(`Fix ${file} first: ${err instanceof Error ? err.message : String(err)}`, { status: 409 });
     }
     const peers = owner.peers ?? {};
-    if (body.workspace) peers.workspaces = { ...peers.workspaces, [body.workspace]: body.mode };
-    else peers.mode = body.mode;
+    if (body.workspace) {
+      const workspaces = { ...peers.workspaces };
+      if (body.mode === "default") delete workspaces[body.workspace];
+      else workspaces[body.workspace] = body.mode;
+      peers.workspaces = workspaces;
+    } else {
+      peers.mode = body.mode;
+    }
     // A new file gets an empty rules list, which the rules file requires.
     const rules = owner.rules ?? [];
     writeFileSync(file, `${JSON.stringify({ ...owner, rules, peers }, null, 2)}\n`, { mode: 0o600 });
@@ -68,6 +86,9 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
     "/api/threads/:id/peers": {
       POST: (req: Request & { params: { id: string } }, server: Server) => deps.guard.check(req, server) ?? postPeers(req),
     },
-    "/api/settings/peers": { PUT: (req: Request, server: Server) => deps.guard.check(req, server) ?? putSetting(req) },
+    "/api/settings/peers": {
+      GET: (req: Request, server: Server) => deps.guard.check(req, server) ?? getSetting(),
+      PUT: (req: Request, server: Server) => deps.guard.check(req, server) ?? putSetting(req),
+    },
   };
 }

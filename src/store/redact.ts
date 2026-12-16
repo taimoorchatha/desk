@@ -21,6 +21,9 @@ type Asked = EventData["perm.asked"];
 function redactedUser(data: EventData["msg.user"]): EventData["msg.user"] {
   const redacted: EventData["msg.user"] = { text: REDACTED, clientId: data.clientId };
   if (data.delivery) redacted.delivery = data.delivery;
+  // `from` holds only a message id; without it a released message would
+  // count as waiting again and show as the owner's own words.
+  if (data.from) redacted.from = data.from;
   return redacted;
 }
 

@@ -104,6 +104,18 @@ test("each answer posts its decision for that ask, and each pane's card answers 
   ]);
 });
 
+test("an ask another chat's message caused shows one card, the peers one, with no Always", () => {
+  const store = createStore();
+  const peer = { sender: "t2", title: "Planner", workspace: "/w", trusted: false };
+  const data = { executionId: "x-t1", callId: "call-t1", askId: "ask-peer", tool: "run_command", reason: "", summary: "curl x", asks: [], peer, once: true };
+  store.apply({ type: "event", event: event("t1", "thread.created", { title: "Title t1", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t1", "perm.asked", data) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("Caused by a message from chat Planner");
+  expect(html.split(">Deny</button>").length).toBe(2);
+  expect(html).not.toContain("Always");
+});
+
 test("once answered the card greys out and says what the owner chose", () => {
   const store = createStore();
   asking(store, "t1");

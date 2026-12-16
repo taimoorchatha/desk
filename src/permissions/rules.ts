@@ -169,6 +169,12 @@ export function loadPeerMode(file: string, workspace: string): PeerMode {
   return peers?.workspaces?.[workspace] ?? peers?.mode ?? "ask";
 }
 
+// The setting as Settings shows it: the global mode and each workspace's own.
+export function loadPeerSetting(file: string): { mode: PeerMode; workspaces: Record<string, PeerMode> } {
+  const peers = readOwnerFile(file).peers;
+  return { mode: peers?.mode ?? "ask", workspaces: peers?.workspaces ?? {} };
+}
+
 function readOwnerFile(file: string): z.infer<typeof rulesFile> {
   if (!existsSync(file)) return { rules: [] };
   let json: unknown;

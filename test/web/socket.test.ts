@@ -82,3 +82,24 @@ test("backoff grows with repeated failures", async () => {
   expect(FakeSocket.all.length).toBe(3);
   live.close();
 });
+
+test("typing sends a frame through the open socket at most every 3 s per chat, and nothing while closed", () => {
+  const store = createStore();
+  store.typed("a", 0);
+  const live = connectLive("ws://x/api/live", store);
+  const socket = FakeSocket.all[0]!;
+  socket.onopen?.();
+  store.typed("a", 1000);
+  store.typed("a", 2000);
+  store.typed("b", 2500);
+  store.typed("a", 4000);
+  const typing = socket.sent.slice(1).map((frame) => JSON.parse(frame));
+  expect(typing).toEqual([
+    { type: "typing", thread: "a" },
+    { type: "typing", thread: "b" },
+    { type: "typing", thread: "a" },
+  ]);
+  live.close();
+  store.typed("b", 9000);
+  expect(socket.sent.length).toBe(4);
+});

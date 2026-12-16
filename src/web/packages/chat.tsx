@@ -6,6 +6,9 @@ import { definePackage, Slot, type MessageRendererProps } from "../slots.tsx";
 
 function UserMessage({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.user"];
+  // desk's line for a message from elsewhere, such as another chat, isn't
+  // the owner's: the package it came from shows it.
+  if (data.from) return null;
   return (
     <>
       <div className="msg user">

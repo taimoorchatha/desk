@@ -12,7 +12,7 @@ import { Markdown } from "./markdown.tsx";
 import { lastChoice, useModels } from "./models.ts";
 import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
-import { useHeld, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
+import { StoreContext, useHeld, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
 export type Status =
   | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true } }
@@ -20,6 +20,14 @@ export type Status =
   | null;
 
 export function App({ store }: { store: Store }) {
+  return (
+    <StoreContext.Provider value={store}>
+      <Desk store={store} />
+    </StoreContext.Provider>
+  );
+}
+
+function Desk({ store }: { store: Store }) {
   const page = pageFromHash(useHash());
   // Read again on leaving a page, which may have connected a model.
   const status = useStatus(page);
@@ -211,19 +219,22 @@ function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: Si
           <li key={thread.id} className={thread.id === active ? "active" : undefined}>
             <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}>{threadLabel(store, thread)}</a>
             {thread.running && <span className="running" title="Replying" />}
+            <Slot name="thread.mark" props={{ thread: thread.id }} />
           </li>
         ))}
       </ul>
+      <a className="settings-link" href="#settings">Settings</a>
       {version && <footer className="version">desk {version}</footer>}
     </nav>
   );
 }
 
-// Threads can't be renamed yet, so an untouched title falls back to the first
-// message. The sidebar re-renders on every event (each one bumps updatedAt),
+// Threads can't be renamed yet, so an untouched title falls back to the
+// owner's first message. The sidebar re-renders on every event (each one bumps updatedAt),
 // so reading events here stays current.
 function threadLabel(store: Store, thread: ThreadSummary): string {
-  const firstMessage = store.get().events.get(thread.id)?.find((event) => event.type === "msg.user");
+  const isOwners = (event: StoredEvent) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+  const firstMessage = store.get().events.get(thread.id)?.find(isOwners);
   if (thread.title !== "New thread" || !firstMessage) return thread.title;
   return (firstMessage.data as EventData["msg.user"]).text.slice(0, 80);
 }
@@ -251,6 +262,7 @@ function Chat({ store, thread, autoFocus = true }: { store: Store; thread: strin
 
   return (
     <>
+      <Slot name="chat.header" props={{ thread }} />
       <div className="messages" onScroll={onScroll}>
         {shown.map((event) => (
           <Slot key={event.id} name="message.renderer" keyedBy={event.type} props={{ event, events: shown, store }} />
@@ -337,6 +349,11 @@ function Composer({ store, thread, running, events, autoFocus }: ComposerProps) 
     void send(delivery);
   }
 
+  function onChange(value: string) {
+    setText(value);
+    if (value !== "") store.typed(thread);
+  }
+
   let hint = running
     ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
     : "Enter sends · Shift+Enter for a new line";
@@ -344,7 +361,7 @@ function Composer({ store, thread, running, events, autoFocus }: ComposerProps) 
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
-      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
+      <textarea value={text} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>
         <Slot name="composer.action" props={{ thread, running, events }} />

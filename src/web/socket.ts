@@ -14,19 +14,22 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   function open() {
-    socket = new WebSocket(url);
+    const ws = new WebSocket(url);
+    socket = ws;
 
-    socket.onopen = () => {
+    ws.onopen = () => {
       failures = 0;
       const hello: ClientFrame = { type: "hello", after: store.get().cursor };
-      socket?.send(JSON.stringify(hello));
+      ws.send(JSON.stringify(hello));
+      store.attach((frame) => ws.send(JSON.stringify(frame)));
     };
 
-    socket.onmessage = (message) => {
+    ws.onmessage = (message) => {
       store.apply(JSON.parse(String(message.data)) as ServerFrame);
     };
 
-    socket.onclose = () => {
+    ws.onclose = () => {
+      store.attach(null);
       if (closed) return;
       const delay = backoffMs[Math.min(failures, backoffMs.length - 1)] ?? 1000;
       failures += 1;
@@ -39,6 +42,7 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
   return {
     close() {
       closed = true;
+      store.attach(null);
       clearTimeout(retryTimer);
       socket?.close();
     },

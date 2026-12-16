@@ -1,9 +1,9 @@
 // Client-side view of the event log plus in-flight reply text. Every change
 // replaces the map and value it touches, so React can compare snapshots by
 // identity, and only the keys whose data changed are notified.
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { rewritesFor } from "../store/redact.ts";
-import type { EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
+import type { ClientFrame, EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
 
 export type LiveReply = { executionId: string; text: string; status?: string };
 
@@ -23,10 +23,16 @@ export type ClientState = {
 export type Store = ReturnType<typeof createStore>;
 
 const NO_EVENTS: StoredEvent[] = [];
+// The server holds other chats' messages for 10 s after a typing frame, so a
+// frame every 3 s keeps the hold while the owner types, without one per key.
+export const TYPING_EVERY_MS = 3000;
 
 export function createStore() {
   let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null };
   const listeners = new Map<string, Set<() => void>>();
+  // How to reach the server: set by the live socket while it's open.
+  let send: ((frame: ClientFrame) => void) | null = null;
+  const typedAt = new Map<string, number>();
 
   function notify(keys: string[]) {
     for (const key of keys) {
@@ -128,7 +134,20 @@ export function createStore() {
     notify([`held:${thread}`]);
   }
 
-  return { apply, get: () => state, subscribe, hold };
+  function attach(sender: ((frame: ClientFrame) => void) | null) {
+    send = sender;
+  }
+
+  // The owner is typing in a chat, which holds other chats' messages back.
+  function typed(thread: string, now = Date.now()) {
+    const last = typedAt.get(thread);
+    const isRecent = last !== undefined && now - last < TYPING_EVERY_MS;
+    if (isRecent || !send) return;
+    typedAt.set(thread, now);
+    send({ type: "typing", thread });
+  }
+
+  return { apply, get: () => state, subscribe, hold, attach, typed };
 }
 
 // The server rewrote the target, and its tool call's partner, before sending
@@ -174,4 +193,13 @@ export function useLive(store: Store, id: string): LiveReply | undefined {
 export function useHeld(store: Store, id: string): string | undefined {
   const snapshot = () => store.get().held.get(id);
   return useSyncExternalStore((fn) => store.subscribe(`held:${id}`, fn), snapshot, snapshot);
+}
+
+// The store the App renders from, for packages to read with the hooks above.
+export const StoreContext = createContext<Store | null>(null);
+
+export function useStore(): Store {
+  const store = useContext(StoreContext);
+  if (!store) throw new Error("useStore needs the App's StoreContext");
+  return store;
 }
