@@ -1,0 +1,111 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cleanOutput, runRemote, sshOptions } from "../../src/machines/ssh.ts";
+import { makeFake } from "./fake-ssh.ts";
+
+const savedHome = process.env.HOME;
+let home: string;
+beforeAll(() => {
+  process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), "desk-ssh-home-")));
+  home = join(process.env.HOME, ".desk");
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+});
+
+let fake: ReturnType<typeof makeFake>;
+beforeEach(() => {
+  fake = makeFake();
+});
+
+const box = { id: "m-0123456789ab", dest: "alice@box" };
+const run = (words: string[], opts: { stdinFile?: string; timeoutMs?: number } = {}) =>
+  runRemote(box, words, { ...opts, home, ssh: fake.path });
+
+test("a word with a shell character is refused before ssh starts", async () => {
+  const bad = [";", "|", "&", "$", "`", "'", '"', " ", "\n", "*", "?", "<", ">", "~", "(", ")"];
+  for (const char of bad) {
+    await expect(run(["echo", `a${char}b`])).rejects.toThrow("refused");
+  }
+  await expect(run(["echo", ""])).rejects.toThrow("refused");
+  await expect(run([])).rejects.toThrow("refused");
+  expect(fake.runs()).toEqual([]);
+});
+
+test("ssh gets the fixed options, then --, the destination and the words", async () => {
+  await run(["uname", "-sm"]);
+  const { argv } = fake.runs()[0]!;
+  const fixed = [
+    ...`BatchMode=yes StrictHostKeyChecking=yes UserKnownHostsFile=${home}/machines/known_hosts`.split(" "),
+    ..."GlobalKnownHostsFile=/dev/null HostKeyAlias=desk-m-0123456789ab CheckHostIP=no UpdateHostKeys=no".split(" "),
+    ..."VerifyHostKeyDNS=no ForwardAgent=no ForwardX11=no ForwardX11Trusted=no Tunnel=no".split(" "),
+    ..."PermitLocalCommand=no ControlMaster=no ControlPath=none ClearAllForwardings=yes".split(" "),
+    ..."ConnectTimeout=15 ServerAliveInterval=15 ServerAliveCountMax=3".split(" "),
+    ..."KnownHostsCommand=none LogLevel=ERROR".split(" "),
+  ];
+  for (const option of fixed) expect(argv[argv.indexOf(option) - 1]).toBe("-o");
+  expect(argv).toContain("-T");
+  expect(argv).toContain("-n");
+  expect(argv.slice(-4)).toEqual(["--", "alice@box", "uname", "-sm"]);
+});
+
+test("every kind pins the host keys and the log level, whatever the owner's config says", () => {
+  for (const kind of ["command", "probe", "tunnel"] as const) {
+    const argv = sshOptions(box.id, "/k", kind);
+    expect(argv[argv.indexOf("KnownHostsCommand=none") - 1]).toBe("-o");
+    expect(argv[argv.indexOf("LogLevel=ERROR") - 1]).toBe("-o");
+  }
+});
+
+test("stdin comes from the file, and -n is left out", async () => {
+  const file = join(home, "..", "upload");
+  writeFileSync(file, "binary bytes");
+  await run(["dd", "of=.local/bin/.desk-upload-0123456789abcdef", "bs=1048576"], { stdinFile: file });
+  const { stdin, argv } = fake.runs()[0]!;
+  expect(stdin).toBe("binary bytes");
+  expect(argv).not.toContain("-n");
+});
+
+test("ssh sees only the small environment", async () => {
+  process.env.ANTHROPIC_API_KEY = "sk-ant-test-secret";
+  try {
+    await run(["true"]);
+  } finally {
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+  const { env } = fake.runs()[0]!;
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(env.HOME).toBe(process.env.HOME!);
+  expect(JSON.stringify(env)).not.toContain("sk-ant-test-secret");
+});
+
+test("output is capped at 1 MB and cleaned of control sequences", async () => {
+  fake.answer({ stdout: "x".repeat(2 * 1024 * 1024), stderr: "a\x1b]52;c;ZXZpbA==\x07b\x1b[2Jc\r\n" });
+  const result = await run(["true"]);
+  expect(result.stdout.length).toBe(1024 * 1024);
+  expect(result.stderr).toBe("abc\n");
+});
+
+test("cleanOutput keeps newlines and tabs and drops C0, C1 and DEL", () => {
+  expect(cleanOutput("a\tb\nc\x00\x07\x7f\x9b\x9d\x1b]0;new title\x1b\\d")).toBe("a\tb\ncd");
+});
+
+test("a changed host key is reported, and other failures aren't", async () => {
+  fake.answer({ exitCode: 255, stderr: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
+  expect((await run(["true"])).hostKeyChanged).toBe(true);
+  fake.answer({ exitCode: 255, stderr: "Host key verification failed.\n" });
+  expect((await run(["true"])).hostKeyChanged).toBe(true);
+  fake.answer({ exitCode: 255, stderr: "Permission denied (publickey).\n" });
+  expect((await run(["true"])).hostKeyChanged).toBe(false);
+});
+
+test("a hanging ssh that ignores TERM is killed after the timeout", async () => {
+  fake.answer({ hang: true, ignoreTerm: true });
+  const started = Date.now();
+  const result = await run(["sleep", "100"], { timeoutMs: 300 });
+  expect(result.timedOut).toBe(true);
+  expect(result.exitCode).not.toBe(0);
+  expect(Date.now() - started).toBeLessThan(6000);
+});
