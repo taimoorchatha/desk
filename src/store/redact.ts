@@ -168,8 +168,88 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
   return rewrites;
 }
 
+// Rewrites the stored data of the target and of the events that go with it.
+function rewriteRows(db: Database, target: StoredEvent): void {
+  const events = threadEvents(db, target.thread);
+  const rewrites = rewritesFor(target, events);
+  const update = db.query("UPDATE events SET raw = ? WHERE id = ?");
+  for (const event of events) {
+    if (!rewrites.has(event.id)) continue;
+    const { cursor, ...stored } = event;
+    update.run(JSON.stringify({ ...stored, data: rewrites.get(event.id) }), event.id);
+  }
+  // The threads row holds the newest title, which may be the one just blanked.
+  const newestRename = events.findLast((event) => event.type === "thread.renamed");
+  if (newestRename && rewrites.has(newestRename.id)) {
+    db.query("UPDATE threads SET title = ? WHERE id = ?").run(REDACTED, target.thread);
+  }
+}
+
+// The pre-migration backup is a second copy of the log on disk. It gets the
+// same rewrite and no event.redacted: nothing reads it until the owner restores
+// it. It is never deleted, because it may be the only way back from a migration.
+function redactBackup(db: Database, target: StoredEvent): void {
+  const path = `${db.filename}.backup`;
+  // Bun.file gives a missing file's size as 0, and a desk with no migration since has no backup.
+  if (Bun.file(path).size === 0) return;
+  // The browser loads this file too (rewritesFor) and can't import bun:sqlite,
+  // so the class comes from the open connection.
+  const Sqlite = db.constructor as typeof Database;
+  let backup: Database | undefined;
+  try {
+    backup = new Sqlite(path, { readwrite: true, strict: true });
+    backup.run("PRAGMA secure_delete = ON");
+    // A first start backs up a desk with only its migrations table: no event to redact.
+    const hasEvents = backup.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").get();
+    if (!hasEvents) return;
+    const holdsTarget = backup.query("SELECT 1 FROM events WHERE id = ?").get(target.id);
+    if (holdsTarget) backup.transaction(() => rewriteRows(backup!, target)).immediate();
+  } catch (error) {
+    console.warn(`desk: couldn't redact ${path}, which may still hold the redacted text: ${error}`);
+  } finally {
+    backup?.close();
+  }
+}
+
+// The WAL still holds the frames the old text was written in until a
+// checkpoint, and TRUNCATE empties the file. Another program reading desk.db
+// (a DB browser, Litestream) blocks that, and waiting for it would freeze every
+// tab for the whole busy_timeout, so the checkpoint doesn't wait.
+function emptyWal(db: Database): boolean {
+  const { timeout } = db.query("PRAGMA busy_timeout").get() as { timeout: number };
+  db.run("PRAGMA busy_timeout = 0");
+  const { busy } = db.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number };
+  db.run(`PRAGMA busy_timeout = ${timeout}`);
+  return busy === 0;
+}
+
+const WAL_RETRY_MS = 1000;
+// One retry loop per connection, however many redactions were blocked.
+const retryingWal = new WeakSet<Database>();
+
+function retryEmptyingWal(db: Database): void {
+  if (retryingWal.has(db)) return;
+  retryingWal.add(db);
+  const retry = () => {
+    let emptied: boolean;
+    try {
+      emptied = emptyWal(db);
+    } catch {
+      // desk closed the connection meanwhile; nothing is left to retry with.
+      return;
+    }
+    if (!emptied) {
+      setTimeout(retry, WAL_RETRY_MS);
+      return;
+    }
+    retryingWal.delete(db);
+  };
+  setTimeout(retry, WAL_RETRY_MS);
+}
+
 // Rewrites the target's stored data (and its tool call's partner) in the same
-// transaction as the event.redacted append, which it returns.
+// transaction as the event.redacted append, which it returns. Then no copy of
+// the old text stays on disk.
 export function redact(
   db: Database,
   node: string,
@@ -178,21 +258,15 @@ export function redact(
   reason: string,
 ): StoredEvent {
   const write = db.transaction(() => {
-    const events = threadEvents(db, target.thread);
-    const rewrites = rewritesFor(target, events);
-    const update = db.query("UPDATE events SET raw = ? WHERE id = ?");
-    for (const event of events) {
-      if (!rewrites.has(event.id)) continue;
-      const { cursor, ...stored } = event;
-      update.run(JSON.stringify({ ...stored, data: rewrites.get(event.id) }), event.id);
-    }
-    // The threads row holds the newest title, which may be the one just blanked.
-    const newestRename = events.findLast((event) => event.type === "thread.renamed");
-    if (newestRename && rewrites.has(newestRename.id)) {
-      db.query("UPDATE threads SET title = ? WHERE id = ?").run(REDACTED, target.thread);
-    }
+    rewriteRows(db, target);
     const data: EventData["event.redacted"] = { target: target.id, reason };
     return appendEvent(db, node, clock, { thread: target.thread, type: "event.redacted", data });
   });
-  return write.immediate();
+  const redaction = write.immediate();
+  if (!emptyWal(db)) {
+    console.warn(`desk: ${db.filename}-wal still holds the redacted text, because another program has the database open; desk retries until it closes`);
+    retryEmptyingWal(db);
+  }
+  redactBackup(db, target);
+  return redaction;
 }

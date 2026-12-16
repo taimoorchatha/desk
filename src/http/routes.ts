@@ -111,6 +111,15 @@ function workspaceFolder(input: string): string | Response {
   return realpathSync(expanded);
 }
 
+// On every guarded response, refusals included: the browser never sniffs a
+// tool's output into HTML, never caches a thread, and never shows one framed.
+export function withSecurityHeaders(res: Response): Response {
+  res.headers.set("X-Content-Type-Options", "nosniff");
+  res.headers.set("Cache-Control", "no-store");
+  res.headers.set("X-Frame-Options", "DENY");
+  return res;
+}
+
 // Parses a JSON body against a schema; a string result is the 400 message.
 export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T | string> {
   let json: unknown;
@@ -385,7 +394,7 @@ export function createRoutes(deps: HttpDeps) {
   }
 
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
-    return (req: R, server: { upgrade?: unknown }) => guard.check(req, server) ?? handler(req);
+    return async (req: R, server: { upgrade?: unknown }) => withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));
   }
 
   return {

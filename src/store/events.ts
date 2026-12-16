@@ -112,6 +112,28 @@ export function appendEvent(
   return append.immediate();
 }
 
+// Every table kept from the log, emptied and refolded in cursor order, so the
+// log stays the truth (invariant 1). client_ids is written by the messages
+// route rather than project(): it holds the owner's messages only, not those
+// released from other chats, and the first message per clientId wins.
+export function rebuildProjections(db: Database): void {
+  const rebuild = db.transaction(() => {
+    db.run("DELETE FROM threads");
+    db.run("DELETE FROM client_ids");
+    let page = eventsAfter(db, 0);
+    while (page.length > 0) {
+      for (const event of page) project(db, event);
+      page = eventsAfter(db, page.at(-1)!.cursor);
+    }
+    db.run(`
+      INSERT OR IGNORE INTO client_ids (thread, client_id, event_id)
+        SELECT thread, json_extract(raw, '$.data.clientId'), id FROM events
+        WHERE type = 'msg.user' AND json_extract(raw, '$.data.from') IS NULL ORDER BY cursor
+    `);
+  });
+  rebuild.immediate();
+}
+
 export function eventsAfter(db: Database, cursor: number, limit = 500): StoredEvent[] {
   const rows = db
     .query<EventRow, [number, number]>("SELECT cursor, raw FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?")
