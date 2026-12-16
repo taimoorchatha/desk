@@ -138,6 +138,35 @@ test("dev restart frames set the notice until the next connection syncs", () => 
   expect(seen).toEqual(["restart", "restart", "restart"]);
 });
 
+test("the connection is connecting until the first sync, then live, and each change is told once", () => {
+  const store = createStore();
+  const seen = recordNotifications(store, ["connection"]);
+  expect(store.get().connection).toBe("connecting");
+  store.apply(synced);
+  expect(store.get().connection).toBe("live");
+  store.setConnection("lost");
+  store.setConnection("lost");
+  expect(store.get().connection).toBe("lost");
+  store.setConnection("connecting");
+  store.apply(synced);
+  expect(store.get().connection).toBe("live");
+  expect(seen).toEqual(["connection", "connection", "connection", "connection"]);
+});
+
+test("lostAt is the first loss since the connection was live, kept through a reopen", () => {
+  const store = createStore();
+  store.apply(synced);
+  expect(store.get().lostAt).toBeNull();
+  store.setConnection("lost");
+  const lostAt = store.get().lostAt;
+  expect(lostAt).not.toBeNull();
+  store.setConnection("connecting");
+  store.setConnection("lost");
+  expect(store.get().lostAt).toBe(lostAt);
+  store.apply(synced);
+  expect(store.get().lostAt).toBeNull();
+});
+
 test("redacting the message an auto title came from blanks the thread's title", () => {
   const store = createStore();
   store.apply(event("t", "thread.created", { title: "New thread", model: "m", effort: "medium", system: "" }));

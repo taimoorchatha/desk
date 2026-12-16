@@ -3,6 +3,8 @@
 // replays what we missed. A close with 4401, or one before the socket opened,
 // may mean the session ended: the socket asks /api/status, and if this
 // browser is signed out it stops and keeps why, for the signed-out page to say.
+// The store's `connection` is "lost" only while the socket waits to try
+// again, so a sign-out never reads as a lost connection.
 import { useSyncExternalStore } from "react";
 import type { ClientFrame, ServerFrame } from "../types.ts";
 import { deskFetch } from "./api.ts";
@@ -61,6 +63,7 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
     ws.onopen = () => {
       opened = true;
       failures = 0;
+      store.setConnection("connecting");
       const hello: ClientFrame = { type: "hello", after: store.get().cursor };
       ws.send(JSON.stringify(hello));
       store.attach((frame) => ws.send(JSON.stringify(frame)));
@@ -82,6 +85,7 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
   }
 
   function retry() {
+    store.setConnection("lost");
     const delay = backoffMs[Math.min(failures, backoffMs.length - 1)] ?? 1000;
     failures += 1;
     retryTimer = setTimeout(open, delay);

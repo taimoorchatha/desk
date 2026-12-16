@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, createElement } from "react";
+import { ReconnectingBanner } from "../../src/web/packages/connect.tsx";
 import { connectLive, signedOutReason, signingOutHere, useSignedOut } from "../../src/web/socket.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -239,6 +240,77 @@ test("useSignedOut renders again when the session ends", async () => {
     await wait(20);
   });
   expect(dom.container.textContent).toBe("revoked");
+  await act(async () => root.unmount());
+  dom.uninstall();
+  live.close();
+});
+
+test("the connection is connecting on open, live at sync, and lost while waiting to retry", async () => {
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store, { backoffMs: [1] });
+  const first = FakeSocket.all[0]!;
+  first.onopen?.();
+  expect(store.get().connection).toBe("connecting");
+  first.onmessage?.({ data: JSON.stringify({ type: "synced", cursor: 3 }) });
+  expect(store.get().connection).toBe("live");
+  first.drop();
+  expect(store.get().connection).toBe("lost");
+
+  // Failed attempts while desk is down keep it lost; only an open moves it on.
+  await wait(20);
+  FakeSocket.all[1]!.drop();
+  await wait(20);
+  expect(store.get().connection).toBe("lost");
+  FakeSocket.all[2]!.onopen?.();
+  expect(store.get().connection).toBe("connecting");
+  live.close();
+});
+
+test("a 4401 close that ends in signing out never makes the connection lost", async () => {
+  statusAnswers(401, "Unauthorized");
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store, { backoffMs: [1] });
+  FakeSocket.all[0]!.onopen?.();
+  FakeSocket.all[0]!.onmessage?.({ data: JSON.stringify({ type: "synced", cursor: 0 }) });
+  FakeSocket.all[0]!.drop(4401);
+  await wait(20);
+  expect(signedOutReason(store)).toBe("revoked");
+  expect(store.get().connection).toBe("live");
+  live.close();
+});
+
+test("a 4401 close from a browser still signed in is lost until it reconnects", async () => {
+  statusAnswers(200, "{}");
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store, { backoffMs: [1] });
+  FakeSocket.all[0]!.onopen?.();
+  FakeSocket.all[0]!.drop(4401);
+  await wait(20);
+  expect(store.get().connection).toBe("lost");
+  live.close();
+});
+
+// desk was down, so the connection was lost, and came back without this
+// browser's session: the signed-out page explains it, not "Reconnecting".
+test("no Reconnecting banner once desk says this browser is signed out", async () => {
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store, { backoffMs: [1] });
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () => root.render(createElement(ReconnectingBanner, { store })));
+  await act(async () => {
+    FakeSocket.all[0]!.drop();
+    await wait(1100);
+  });
+  expect(dom.container.textContent).toBe("Reconnecting to desk…");
+  statusAnswers(401, "Unauthorized");
+  await act(async () => {
+    FakeSocket.all.at(-1)!.drop();
+    await wait(20);
+  });
+  expect(signedOutReason(store)).toBe("revoked");
+  expect(dom.container.textContent).toBe("");
   await act(async () => root.unmount());
   dom.uninstall();
   live.close();

@@ -19,7 +19,15 @@ export type ClientState = {
   held: Map<string, string>;
   // Dev mode only: why the server is away. Cleared when a connection syncs again.
   restart: "restarting" | "failed" | null;
+  // Set by the live socket: "connecting" from open until the replay syncs,
+  // "live" from then, "lost" while it waits to try again.
+  connection: Connection;
+  // When the connection was first lost since it was last live. A socket that
+  // opens but drops before syncing keeps it, and it outlives any component.
+  lostAt: number | null;
 };
+
+export type Connection = "connecting" | "live" | "lost";
 
 export type Store = ReturnType<typeof createStore>;
 
@@ -32,7 +40,7 @@ export const DEFAULT_TITLE = "New thread";
 export const TYPING_EVERY_MS = 3000;
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null };
   const listeners = new Map<string, Set<() => void>>();
   // How to reach the server: set by the live socket while it's open.
   let send: ((frame: ClientFrame) => void) | null = null;
@@ -153,15 +161,15 @@ export function createStore() {
     if (frame.type === "synced") {
       const cursor = Math.max(state.cursor, frame.cursor);
       if (state.synced) {
-        state = { ...state, cursor, restart: null };
-        return notify(["restart"]);
+        state = { ...state, cursor, restart: null, connection: "live", lostAt: null };
+        return notify(["restart", "connection"]);
       }
       // New identities for everything the replay wrote in place, so React
       // sees the change.
       const events = new Map<string, StoredEvent[]>();
       for (const [thread, list] of state.events) events.set(thread, [...list]);
-      state = { ...state, cursor, synced: true, restart: null, events, threads: new Map(state.threads) };
-      const keys = [...replayed, "synced", "restart"];
+      state = { ...state, cursor, synced: true, restart: null, connection: "live", lostAt: null, events, threads: new Map(state.threads) };
+      const keys = [...replayed, "synced", "restart", "connection"];
       replayed.clear();
       return notify(keys);
     }
@@ -188,6 +196,13 @@ export function createStore() {
     notify([`held:${thread}`]);
   }
 
+  function setConnection(connection: Connection) {
+    if (state.connection === connection) return;
+    const lostAt = connection === "lost" ? (state.lostAt ?? Date.now()) : state.lostAt;
+    state = { ...state, connection, lostAt };
+    notify(["connection"]);
+  }
+
   function attach(sender: ((frame: ClientFrame) => void) | null) {
     send = sender;
   }
@@ -201,7 +216,7 @@ export function createStore() {
     send({ type: "typing", thread });
   }
 
-  return { apply, get: () => state, subscribe, hold, attach, typed };
+  return { apply, get: () => state, subscribe, hold, attach, typed, setConnection };
 }
 
 // The server rewrote the target, and its tool call's partner, before sending
@@ -270,6 +285,11 @@ function threadLabel(state: ClientState, id: string): string | undefined {
 export function useRestart(store: Store): ClientState["restart"] {
   const snapshot = () => store.get().restart;
   return useSyncExternalStore((fn) => store.subscribe("restart", fn), snapshot, snapshot);
+}
+
+export function useLostAt(store: Store): number | null {
+  const snapshot = () => store.get().lostAt;
+  return useSyncExternalStore((fn) => store.subscribe("connection", fn), snapshot, snapshot);
 }
 
 export function useSynced(store: Store): boolean {

@@ -1,12 +1,17 @@
 // The connect screen, a page at #connect: paste an Anthropic API key, sign in
 // with `ant auth login`, or carry on with the canned fake model. The key goes
 // to the server once and is never shown again; leaving the page makes the app
-// read the status afresh. While desk runs on the fake model, a banner says so.
+// read the status afresh. While desk runs on the fake model, a banner says so,
+// and another says when the live connection to desk has been lost for 1 s.
 import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "../api.ts";
 import { refreshModels } from "../models.ts";
 import { definePackage, type StatusItemProps } from "../slots.tsx";
-import type { Store } from "../store.ts";
+import { useSignedOut } from "../socket.ts";
+import { useLostAt, useRestart, type Store } from "../store.ts";
+
+// A reconnect that succeeds within this long is not worth a banner.
+const LOST_GRACE_MS = 1000;
 
 const CREDITS_URL = "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers";
 
@@ -97,7 +102,37 @@ function FakeModelBanner({ store, status, page }: StatusItemProps) {
   );
 }
 
+// A dev restart already says why desk is away, and a signed-out browser has
+// its own page, so neither also reads "Reconnecting". The time lost is the
+// store's, so opening a page, which remounts this, doesn't start it over.
+export function ReconnectingBanner({ store }: { store: Store }) {
+  const lostAt = useLostAt(store);
+  const restart = useRestart(store);
+  const signedOut = useSignedOut(store);
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (lostAt === null) return;
+    const timeLeft = lostAt + LOST_GRACE_MS - Date.now();
+    if (timeLeft <= 0) return;
+    const timer = setTimeout(() => rerender((n) => n + 1), timeLeft);
+    return () => clearTimeout(timer);
+  }, [lostAt]);
+  const stillLost = lostAt !== null && Date.now() - lostAt >= LOST_GRACE_MS;
+  const explainedElsewhere = restart !== null || signedOut !== null;
+  if (!stillLost || explainedElsewhere) return null;
+  return <div className="banner">Reconnecting to desk…</div>;
+}
+
+function StatusBanners(props: StatusItemProps) {
+  return (
+    <>
+      <ReconnectingBanner store={props.store} />
+      <FakeModelBanner {...props} />
+    </>
+  );
+}
+
 export const connect = definePackage({
   id: "connect",
-  slots: { page: { path: "connect", render: ConnectScreen }, status: { render: FakeModelBanner } },
+  slots: { page: { path: "connect", render: ConnectScreen }, status: { render: StatusBanners } },
 });

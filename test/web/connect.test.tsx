@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { tryConnect } from "../../src/web/packages/connect.tsx";
-import { createStore } from "../../src/web/store.ts";
+import { createStore, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
 // The pane shell reads the window's width and clears the URL's hash while no
@@ -119,4 +119,93 @@ test("it does so even when the pane shell reopens a saved chat first", async () 
   } finally {
     for (const name of Object.keys(browser)) delete (globalThis as any)[name];
   }
+});
+
+// Renders the whole page on a working model, so the only banners are the
+// connection's and the dev restart's, and hands back a way to read its text.
+async function renderDesk(store: Store, run: (text: () => string) => Promise<void>) {
+  answerWith(() => Response.json({ llm: "anthropic", defaultWorkspace: "/w" }));
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  const dom = installDom();
+  jest.useFakeTimers();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={store} />));
+    await run(() => dom.container.textContent);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+    dom.uninstall();
+  }
+}
+
+const advance = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
+const change = (fn: () => void) => act(async () => fn());
+
+test("a lost connection shows Reconnecting after 1 s, and syncing again takes it away", async () => {
+  const store = createStore();
+  store.apply({ type: "synced", cursor: 0 });
+  await renderDesk(store, async (text) => {
+    await change(() => store.setConnection("lost"));
+    await advance(999);
+    expect(text()).not.toContain("Reconnecting to desk…");
+    await advance(1);
+    expect(text()).toContain("Reconnecting to desk…");
+
+    await change(() => store.setConnection("connecting"));
+    await change(() => store.apply({ type: "synced", cursor: 0 }));
+    expect(text()).not.toContain("Reconnecting to desk…");
+  });
+});
+
+test("a dev restart shows only the restart banner", async () => {
+  const store = createStore();
+  store.apply({ type: "synced", cursor: 0 });
+  await renderDesk(store, async (text) => {
+    await change(() => store.apply({ type: "dev.restarting" }));
+    await change(() => store.setConnection("lost"));
+    await advance(5000);
+    expect(text()).toContain("desk is restarting after a code change");
+    expect(text()).not.toContain("Reconnecting to desk…");
+  });
+});
+
+// Opening a page remounts the status slot, so the time lost is kept by the
+// store and the banner comes back at once.
+test("Reconnecting stays up while a page opens and closes", async () => {
+  const store = createStore();
+  store.apply({ type: "synced", cursor: 0 });
+  await renderDesk(store, async (text) => {
+    await change(() => store.setConnection("lost"));
+    await advance(5000);
+    const goTo = (hash: string) =>
+      change(() => {
+        location.hash = hash;
+        window.dispatchEvent(new Event("hashchange"));
+      });
+    await goTo("#settings");
+    expect(text()).toContain("Reconnecting to desk…");
+    await goTo("");
+    expect(text()).toContain("Reconnecting to desk…");
+  });
+});
+
+// A desk that takes the socket and drops it before the replay syncs was
+// never live again, so the banner stays and its count doesn't restart.
+test("a socket that opens but drops before syncing keeps the count and the banner", async () => {
+  const store = createStore();
+  store.apply({ type: "synced", cursor: 0 });
+  await renderDesk(store, async (text) => {
+    await change(() => store.setConnection("lost"));
+    await advance(600);
+    await change(() => store.setConnection("connecting"));
+    await change(() => store.setConnection("lost"));
+    await advance(400);
+    expect(text()).toContain("Reconnecting to desk…");
+    await change(() => store.setConnection("connecting"));
+    expect(text()).toContain("Reconnecting to desk…");
+    await change(() => store.setConnection("lost"));
+    expect(text()).toContain("Reconnecting to desk…");
+  });
 });
