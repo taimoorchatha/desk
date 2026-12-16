@@ -80,6 +80,15 @@ test("a workspace repo's .git is pinned in place and its config and hooks are re
   expect(bwrapArgs(["true"], policy(linked), [], linked).join(" ")).toContain(`--ro-bind ${linkedGit} ${linkedGit}`);
 });
 
+test("a tmpfs covers /var/tmp and $TMPDIR, and the thread's own temp folder is bound back after it", () => {
+  const policy = { workspace: ws, writable: [tmp], readable: [], hidden: [], protected: [], network: false };
+  const args = bwrapArgs(["true"], policy, [], ws).join(" ");
+  const covered = args.indexOf(`--tmpfs ${realpathSync(tmpdir())} `);
+  expect(covered).toBeGreaterThan(-1);
+  expect(args).toContain("--tmpfs /var/tmp ");
+  expect(args.indexOf(`--bind ${tmp} ${tmp}`)).toBeGreaterThan(covered);
+});
+
 test("every submodule's and linked worktree's git folder is pinned, with its control files read-only", () => {
   const dotGit = join(base, "super", ".git");
   const submodule = join(dotGit, "modules", "libs", "sub");

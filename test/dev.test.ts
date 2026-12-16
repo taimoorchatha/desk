@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deskLaunch } from "../src/dev.ts";
+import { deskLaunch, exportedSecretsWarning } from "../src/dev.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-dev-")));
 const home = join(base, "home");
@@ -65,4 +65,51 @@ test("the API key reaches desk only from ~/.env, never through its exec environm
 
 test("desk launched by dev.ts runs in dev mode, whatever the shell says", () => {
   expect(deskLaunch({ HOME: home, DESK_DEV: "0" }).env.DESK_DEV).toBe("1");
+});
+
+test("desk starts with only the allow-listed names from the launching shell", () => {
+  const passed = {
+    PATH: "/bin",
+    HOME: home,
+    USER: "owner",
+    SHELL: "/bin/zsh",
+    LANG: "en_GB.UTF-8",
+    LC_CTYPE: "UTF-8",
+    TERM: "xterm-256color",
+    TMPDIR: "/tmp/owner",
+    DESK_PORT: "4999",
+  };
+  const dropped = { STRIPE_SECRET: "sk_live_fake", NPM_TOKEN: "npm_fake", X_API_KEY: "x_fake", EDITOR: "vim" };
+  expect(deskLaunch({ ...passed, ...dropped }).env).toEqual({
+    ...passed,
+    DESK_UNSANDBOXED: "",
+    DESK_HIDE: "",
+    DESK_READABLE: "",
+    DESK_HOME: join(home, ".desk-dev"),
+    DESK_DEV: "1",
+  });
+});
+
+test("desk keeps the names the Anthropic SDK reads to find an `ant auth login` profile", () => {
+  const profile = {
+    XDG_CONFIG_HOME: join(home, ".config"),
+    ANTHROPIC_CONFIG_DIR: join(home, ".config", "anthropic"),
+    ANTHROPIC_PROFILE: "work",
+    ANTHROPIC_BASE_URL: "https://api.example.test",
+  };
+  const { env } = deskLaunch({ PATH: "/bin", HOME: home, ...profile, ANTHROPIC_API_KEY: "from-shell" });
+  expect(env).toMatchObject(profile);
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+test("the start-up warning names each exported secret and never shows its value", () => {
+  const launching = { PATH: "/bin", STRIPE_SECRET: "sk_live_fake", NPM_TOKEN: "npm_fake", ANTHROPIC_API_KEY: "ant_fake" };
+  const warning = exportedSecretsWarning(launching) ?? "";
+  expect(warning).toContain("STRIPE_SECRET, NPM_TOKEN, ANTHROPIC_API_KEY");
+  expect(warning).not.toContain("PATH");
+  for (const value of Object.values(launching)) expect(warning).not.toContain(value);
+});
+
+test("no secret names, no warning", () => {
+  expect(exportedSecretsWarning({ PATH: "/bin", HOME: home, KEYBOARD: "uk" })).toBeUndefined();
 });

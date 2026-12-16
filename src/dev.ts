@@ -17,9 +17,32 @@ const LAUNCH_ONLY = ["DESK_UNSANDBOXED", "DESK_HIDE", "DESK_READABLE", "DESK_HOM
 
 // On macOS a sandboxed command can read the environment a process started
 // with, desk's included, through sysctl KERN_PROCARGS2, and no seatbelt rule
-// stops it. bun loads ~/.env into memory only, where no other process can see
-// it, so credentials come from there and never from the launching shell.
-const CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+// stops it. So desk starts with only these names from the launching shell, and
+// anything else it needs, credentials included, comes from ~/.env, which bun
+// loads into memory only, where no other process can see it.
+const PASSED_ON = ["PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR"];
+// Not secrets: the Anthropic SDK reads these to find the owner's
+// `ant auth login` profile and where to send requests.
+const SDK_PROFILE = ["XDG_CONFIG_HOME", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL"];
+
+function isPassedOn(name: string): boolean {
+  const isListed = PASSED_ON.includes(name) || SDK_PROFILE.includes(name);
+  return isListed || name.startsWith("LC_") || name.startsWith("DESK_");
+}
+
+const SECRET_NAME = /(SECRET|TOKEN|PASSWORD|CREDENTIAL|_KEY)$/i;
+
+// desk starts without them, but dev.ts and the shell still carry them, and
+// only the owner can unset them. Names only: a value must never be printed.
+export function exportedSecretsWarning(launching: Record<string, string | undefined>): string | undefined {
+  const names = Object.keys(launching).filter((name) => launching[name] !== undefined && SECRET_NAME.test(name));
+  if (names.length === 0) return undefined;
+  return (
+    `desk dev: sandboxed commands can read ${names.join(", ")} from this shell's environment. ` +
+    "Unset these in the shell that starts desk: every program started from that shell exposes them to sandboxed commands. " +
+    "For the model key, use ~/.env or the connect screen."
+  );
+}
 
 // The command and the explicit environment for one desk process. dev.ts itself
 // runs with --no-env-file, so `launching` is the shell's own environment. Each
@@ -30,10 +53,9 @@ export function deskLaunch(launching: Record<string, string | undefined>, entry 
   const home = launching.HOME || homedir();
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(launching)) {
-    if (value !== undefined) env[name] = value;
+    if (value !== undefined && isPassedOn(name)) env[name] = value;
   }
   for (const name of LAUNCH_ONLY) env[name] = launching[name] ?? "";
-  for (const name of CREDENTIALS) delete env[name];
   // Outside the repo, so no workspace inside the checkout can contain it.
   env.DESK_HOME = launching.DESK_HOME || join(home, ".desk-dev");
   env.DESK_DEV = "1";
@@ -107,13 +129,8 @@ function isUiChange(filename: string | null): boolean {
 }
 
 export function runDev(watchDir = srcDir, entry = mainPath) {
-  const exported = CREDENTIALS.filter((name) => process.env[name] !== undefined);
-  if (exported.length > 0) {
-    console.warn(
-      `desk dev: sandboxed commands can read ${exported.join(" and ")} from this process's environment. ` +
-        "desk doesn't pass it on: put it in ~/.env and unset it in your shell.",
-    );
-  }
+  const warning = exportedSecretsWarning(process.env);
+  if (warning) console.warn(warning);
   const port = Number(process.env.DESK_PORT ?? 4141); // config.ts's default
   let desk: Subprocess | undefined; // undefined while a broken edit keeps it down
   let failure: Server<undefined> | undefined;

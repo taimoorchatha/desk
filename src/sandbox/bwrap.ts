@@ -2,7 +2,9 @@
 // documentation; it has not run on Linux yet (release W adds that CI job).
 // Later mounts cover earlier ones, so the hidden and protected paths come last.
 import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 
 export const BWRAP_MISSING =
@@ -73,7 +75,10 @@ function gitBinds(workspace: string): string[] {
 
 export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[], cwd: string): string[] {
   const args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
-  for (const folder of [...homes, ...SOCKET_FOLDERS]) {
+  // With /tmp, these hold every program's temp files and every thread's temp
+  // folder. The thread's own folder, and a workspace in one, are bound back below.
+  const sharedTemp = ["/var/tmp", realish(tmpdir())];
+  for (const folder of new Set([...homes, ...SOCKET_FOLDERS, ...sharedTemp])) {
     if (isRealEntry(folder)) args.push("--tmpfs", folder);
   }
   for (const path of policy.readable) args.push("--ro-bind-try", path, path);

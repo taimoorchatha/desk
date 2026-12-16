@@ -157,7 +157,7 @@ export async function buildDesk(opts: DeskOptions = {}) {
   });
   const token = guard.redeem(guard.setupCode);
   const host = `127.0.0.1:${port}`;
-  const headers = { host, origin: `http://${host}`, cookie: `desk_session=${token}` };
+  const headers = { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` };
 
   // The drain lets running replies reach a safe point before the database closes.
   async function stop() {

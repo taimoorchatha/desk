@@ -40,7 +40,7 @@ test("/setup redeems the code once, sets the cookie and redirects home", async (
   const first = await setup(fresh.deps.guard.setupCode);
   expect(first.status).toBe(302);
   expect(first.headers.get("location")).toBe("/");
-  expect(first.headers.get("set-cookie")).toStartWith("desk_session=");
+  expect(first.headers.get("set-cookie")).toStartWith(`desk_session_${fresh.host.split(":")[1]}=`);
   expect((await setup(fresh.deps.guard.setupCode)).status).toBe(403);
   expect((await setup("wrong")).status).toBe(403);
   fresh.stop();

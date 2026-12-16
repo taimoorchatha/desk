@@ -2,7 +2,10 @@
 // profile as a -D parameter, never pasted into its text, so no path can
 // change the rules. In SBPL the last matching rule wins, so the denies at the
 // end beat the allows before them.
-import { dirname } from "node:path";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -51,6 +54,15 @@ function gitRules(workspace: string): string[] {
   ];
 }
 
+// macOS gives each user a temp folder of its own, whatever TMPDIR says: desk
+// started over ssh or from cron has no TMPDIR, so tmpdir() is /tmp, yet other
+// programs still keep their files here. Asked once, since it never changes.
+let userTemp = "";
+function userTempDir(): string {
+  if (!userTemp) userTemp = realish(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]).toString().trim());
+  return userTemp;
+}
+
 // `homes` is the home folder as given and as its real path.
 export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: string[]): string[] {
   const params: string[] = [];
@@ -64,6 +76,10 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   const literals = (paths: string[]) => paths.map((path) => `(literal ${param(path)})`).join(" ");
   const inWorkspace = [policy.workspace, ...policy.writable];
   const reachable = [...inWorkspace, ...policy.readable];
+  // Folders every program shares: other programs' temp files, every thread's
+  // temp folder, and mounted disks. Real paths, because the rules match real
+  // paths; denying the /tmp symlink itself would also block /tmp/<workspace>.
+  const shared = [...new Set([userTempDir(), ...[tmpdir(), "/tmp", "/var/tmp", "/Volumes"].map(realish)])];
 
   const rules = [
     "(version 1)",
@@ -72,7 +88,14 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
     "(allow signal (target same-sandbox))",
     // The pasteboard holds whatever the owner copied, passwords included.
     '(allow mach-lookup (require-not (global-name "com.apple.pasteboard.1")))',
-    `(allow file-read* ${homes.map((home) => `(require-not (subpath ${param(home)}))`).join(" ")})`,
+    // Filters side by side in one rule match if any does, so with a symlinked
+    // home every path would be outside one of its two names.
+    `(allow file-read* (require-all ${homes.map((home) => `(require-not (subpath ${param(home)}))`).join(" ")}))`,
+    // Before the allow below, so a workspace or thread temp folder inside one still wins.
+    `(deny file-read* ${subpaths(shared)})`,
+    // xcrun, which runs /usr/bin/git, reads its cache in the per-user temp
+    // folder. Without it every git call takes a second and prints errors.
+    `(allow file-read* (literal ${param(join(userTempDir(), "xcrun_db"))}))`,
     `(allow file-read* ${subpaths(reachable)})`,
     // Tools such as git stat each folder above the one they work in.
     `(allow file-read-metadata ${literals([...new Set(reachable.flatMap(ancestors))])})`,

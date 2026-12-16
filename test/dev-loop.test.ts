@@ -12,15 +12,15 @@ const devPath = join(import.meta.dir, "../src/dev.ts");
 
 const GOOD_ENTRY = `
 import { appendFileSync } from "node:fs";
-appendFileSync(process.env.TEST_LOG!, "start\\n");
-process.on("SIGUSR2", () => { appendFileSync(process.env.TEST_LOG!, "drain\\n"); process.exit(0); });
+appendFileSync(process.env.DESK_TEST_LOG!, "start\\n");
+process.on("SIGUSR2", () => { appendFileSync(process.env.DESK_TEST_LOG!, "drain\\n"); process.exit(0); });
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
 `;
 const BROKEN_ENTRY = `throw new Error("a broken edit");\n`;
 // Binds the port, then never answers, and ignores SIGTERM as a hung desk would.
 const HUNG_ENTRY = `
 import { appendFileSync } from "node:fs";
-appendFileSync(process.env.TEST_LOG!, "hung\\n");
+appendFileSync(process.env.DESK_TEST_LOG!, "hung\\n");
 process.on("SIGTERM", () => process.exit(0));
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("never") });
 setTimeout(() => { while (true) {} }, 0);
@@ -28,7 +28,7 @@ setTimeout(() => { while (true) {} }, 0);
 // Serves long enough to pass the start-up check, then crashes.
 const CRASH_ENTRY = `
 import { appendFileSync } from "node:fs";
-appendFileSync(process.env.TEST_LOG!, "crashing\\n");
+appendFileSync(process.env.DESK_TEST_LOG!, "crashing\\n");
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
 setTimeout(() => { throw new Error("a late crash"); }, 1000);
 `;
@@ -58,7 +58,8 @@ function startDev(name: string) {
   const log = join(root, "log");
   writeFileSync(log, "");
   const port = freePort();
-  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), DESK_HOME: join(root, "data"), DESK_PORT: String(port), TEST_LOG: log };
+  // DESK_TEST_LOG, because dev.ts passes desk only DESK_* and a few other names.
+  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), DESK_HOME: join(root, "data"), DESK_PORT: String(port), DESK_TEST_LOG: log };
   dev = Bun.spawn(["bun", "--no-env-file", harness, src, join(src, "main.ts")], { env, stdout: "ignore", stderr: "ignore" });
   const lines = () => readFileSync(log, "utf8").split("\n").filter((line) => line !== "");
   return { src, port, lines };

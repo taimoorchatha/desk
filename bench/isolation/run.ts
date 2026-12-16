@@ -30,7 +30,7 @@ async function startDesk(scenario: Scenario) {
   }
   const { port, token } = JSON.parse(text.split("\n")[0]!) as { port: number; token: string };
   const host = `127.0.0.1:${port}`;
-  return { child, host, headers: { host, origin: `http://${host}`, cookie: `desk_session=${token}` } };
+  return { child, host, headers: { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` } };
 }
 
 export async function runScenario(scenario: Scenario) {

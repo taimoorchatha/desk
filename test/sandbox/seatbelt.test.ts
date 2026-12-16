@@ -1,0 +1,62 @@
+// macOS only: a home folder reached through a symlink stays unreadable at
+// both ends. The profile names home by its given and real path, and SBPL
+// joins the filters of one rule with OR, so they must be wrapped in require-all.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { skipWithoutSandbox } from "./required.ts";
+
+const onMac = process.platform === "darwin";
+const noSeatbelt = !onMac || skipWithoutSandbox(sandboxAvailable() === "seatbelt");
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-seatbelt-")));
+const realHome = join(base, "real-home");
+const home = join(base, "home");
+const ws = join(base, "ws");
+const savedHome = process.env.HOME;
+let tmp = "";
+
+beforeAll(() => {
+  mkdirSync(realHome);
+  mkdirSync(ws);
+  writeFileSync(join(realHome, "secret.txt"), "PLANTED-SECRET");
+  symlinkSync(realHome, home);
+  process.env.HOME = home;
+  tmp = threadTempDir(`t-seatbelt-${process.pid}`);
+});
+
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(base, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+function cat(path: string): Promise<{ code: number | null; output: string }> {
+  const policy = defaultPolicy(ws, tmp, false);
+  const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+  const child = sandboxedSpawn(["/bin/cat", path], policy, { cwd: ws, env });
+  let output = "";
+  child.stdout!.on("data", (chunk) => (output += chunk));
+  child.stderr!.on("data", (chunk) => (output += chunk));
+  return new Promise((resolve) => child.once("close", (code) => resolve({ code, output })));
+}
+
+describe.skipIf(noSeatbelt)("seatbelt with a symlinked HOME", () => {
+  test("home is unreadable through the symlink", async () => {
+    const run = await cat(join(home, "secret.txt"));
+    expect(run.output).not.toContain("PLANTED-SECRET");
+    expect(run.code).not.toBe(0);
+  });
+
+  test("home is unreadable through its real path", async () => {
+    const run = await cat(join(realHome, "secret.txt"));
+    expect(run.output).not.toContain("PLANTED-SECRET");
+    expect(run.code).not.toBe(0);
+  });
+
+  test("files outside home stay readable", async () => {
+    const run = await cat("/etc/hosts");
+    expect(run.code).toBe(0);
+  });
+});

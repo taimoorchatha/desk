@@ -2,7 +2,8 @@
 // 127.0.0.1 and prints the one-time setup link that signs the browser in.
 // main.ts loads this only after the flags are in the environment.
 import type { Server } from "bun";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import type { Database } from "bun:sqlite";
+import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../package.json";
 import { createBus } from "./bus.ts";
@@ -18,7 +19,7 @@ import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
 import { createTyping } from "./peers/typing.ts";
 import { loadPeerMode, loadRules } from "./permissions/rules.ts";
-import { sandboxStatus } from "./sandbox/index.ts";
+import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
 import { migrate, openDb } from "./store/db.ts";
@@ -28,22 +29,73 @@ import index from "./web/index.html";
 // Bundled into the binary at build time, so an installed copy knows its version.
 const version = packageJson.version;
 
-// The home holds the session table and the setup code, so only the owner may read it.
-mkdirSync(config.home, { recursive: true, mode: 0o700 });
-const db = openDb(join(config.home, "desk.db"));
-migrate(db, [...coreMigrations, ...guardMigrations], join(config.home, "desk.db.backup"));
+// A second desk on the same data would cut the first one's running replies as
+// it resumed them, and take its link socket. Only a running desk answers there;
+// a socket file left by a crash refuses the connection.
+const linkPath = linkSocketPath(config.home);
+const runningDesk = await fetch("http://desk/", { unix: linkPath, signal: AbortSignal.timeout(2000) }).catch(() => null);
+if (runningDesk) {
+  console.error(`desk: desk is already running with its data in ${config.home}; run \`desk link\` to sign in to it`);
+  process.exit(1);
+}
 
-mkdirSync(config.defaults.workspace, { recursive: true });
+// The home holds the session table and the setup code, so only the owner may
+// read it. A home desk can't open is the owner's to fix, so it is reported in
+// one plain line, not a stack trace.
+try {
+  mkdirSync(config.home, { recursive: true, mode: 0o700 });
+  // mkdirSync's mode only applies when it creates the folder.
+  const othersHaveAccess = (statSync(config.home).mode & 0o077) !== 0;
+  if (othersHaveAccess) {
+    chmodSync(config.home, 0o700);
+    console.log(`desk: made ${config.home} private to you`);
+  }
+} catch (err) {
+  console.error(`desk: can't open its data in ${config.home}: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// Claimed straight after the probe, so a second desk started while this one
+// migrates or waits on its model check finds it. The handler can't run before
+// the guard below exists: nothing yields until the model check.
+try {
+  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()));
+} catch (err) {
+  console.warn(`desk: \`desk link\` won't work: ${(err as Error).message}`);
+}
+
+let db: Database;
+try {
+  db = openDb(join(config.home, "desk.db"));
+  migrate(db, [...coreMigrations, ...guardMigrations], join(config.home, "desk.db.backup"));
+} catch (err) {
+  console.error(`desk: can't open its data in ${config.home}: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// A workspace desk can't use would fail every new thread, so it is refused
+// here, in one plain line, instead.
+const workspace = config.defaults.workspace;
+try {
+  mkdirSync(workspace, { recursive: true });
+} catch (err) {
+  console.error(`desk: can't make the workspace ${workspace}: ${(err as Error).message}`);
+  process.exit(1);
+}
+const workspaceRefused = workspaceProblem(workspace);
+if (workspaceRefused) {
+  console.error(`desk: ${workspaceRefused}; pick another with --workspace`);
+  process.exit(1);
+}
 
 const node = nodeId(db);
 const clock = createClock(Date.now, newestAt(db) ?? undefined);
 const bus = createBus();
 
+// The reply loop holds the connection's model object, which the model check
+// below points at the right model, so all of this is built before the check.
 const connection = createConnection({ home: config.home, env: process.env, forceFake: config.forceFakeLlm });
-const reason = await connection.connect();
-console.log(`desk: using the ${connection.status().llm} model (${reason})`);
 const llm = connection.llm;
-
 const permissionsFile = join(config.home, "permissions.json");
 const ownerRules = () => loadRules(permissionsFile);
 const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace);
@@ -51,8 +103,6 @@ const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace)
 const typing = createTyping((thread) => replies.wake(thread));
 const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, checkpoint: snapshot, changedSince, typing: typing.isTyping };
 const replies = createReplies(replyDeps);
-// Before serving, so no request sees a reply a crash left half-finished.
-replies.resume();
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
@@ -61,38 +111,65 @@ const live = createLive({ ...deps, typing });
 
 function getStatus(req: Request, server: Server<unknown>): Response {
   const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
-  return guard.check(req, server) ?? Response.json(status);
+  const answer = guard.check(req, server) ?? Response.json(status);
+  // Never cached, sniffed or framed, refusals included: the headers package
+  // EG gives every answer from routes.ts's guarded().
+  answer.headers.set("X-Content-Type-Options", "nosniff");
+  answer.headers.set("Cache-Control", "no-store");
+  answer.headers.set("X-Frame-Options", "DENY");
+  return answer;
 }
 
-// The "/" bundle is static and holds no data, so it is served without the
-// guard; everything it fetches goes through it.
+// In dev mode Bun's hot reload swaps edits under src/web/ into the open page.
+// Its dev server answers its own /_bun/ paths (the page's code and the reload
+// socket) before desk's guard sees them, but refuses a foreign Host or Origin
+// itself. They carry only the page's code, never data.
+const development = config.dev ? { hmr: true } : false;
+
+// The port is taken before the model check, which can wait seconds on the
+// network. Until desk is ready every request but the page is told to wait, so
+// none reaches the fake model or a reply a crash left half-finished. The "/"
+// bundle is static and holds no data, so it is served without the guard;
+// everything it fetches goes through it. It is here from the start because
+// Bun sets up the dev server only for the routes of the first Bun.serve.
+let server: Server<unknown>;
 try {
-  Bun.serve({
+  server = Bun.serve({
     hostname: "127.0.0.1",
     port: config.port,
     // With development: false Bun shares a port another process already
     // serves, so a second desk would quietly answer half of the first's requests.
     reusePort: false,
-    routes: {
-      ...createRoutes(deps),
-      ...createCredentialRoutes({ guard, connection }),
-      ...createPeerRoutes({ ...deps, permissionsFile }),
-      "/api/live": live.upgrade,
-      "/api/status": { GET: getStatus },
-      "/": index,
-    },
+    routes: { "/": index },
     websocket: live.websocket,
-    // In dev mode Bun's hot reload swaps edits under src/web/ into the open page.
-    // Its dev server answers its own /_bun/ paths (the page's code and the reload
-    // socket) before desk's guard sees them, but refuses a foreign Host or Origin
-    // itself. They carry only the page's code, never data.
-    development: config.dev ? { hmr: true } : false,
-    fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
+    development,
+    fetch: (req, server) => guard.check(req, server) ?? new Response("desk is starting; try again in a moment", { status: 503 }),
   });
 } catch {
   console.error(`desk: port ${config.port} is in use; pick another with --port`);
   process.exit(1);
 }
+
+const reason = await connection.connect();
+console.log(`desk: using the ${connection.status().llm} model (${reason})`);
+
+// After the port is taken, so a desk whose port is in use exits before it
+// touches a reply. In the same turn as opening the app, so no request is
+// handled before the replies a crash left half-finished are repaired.
+replies.resume();
+server.reload({
+  routes: {
+    ...createRoutes(deps),
+    ...createCredentialRoutes({ guard, connection }),
+    ...createPeerRoutes({ ...deps, permissionsFile }),
+    "/api/live": live.upgrade,
+    "/api/status": { GET: getStatus },
+    "/": index,
+  },
+  websocket: live.websocket,
+  development,
+  fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
+});
 
 // dev.ts asks for a restart with SIGUSR2 after a code change. Outside dev mode
 // the signal is ignored, since its default action would kill desk mid-reply.
@@ -111,14 +188,7 @@ function newSetupUrl(code: string): string {
   return `http://127.0.0.1:${config.port}/setup?code=${code}`;
 }
 
-// Only once serving works: a second desk on the same port exits above, so it
-// can't overwrite the running one's code or take its link socket.
+// Only once serving works, so a desk that exits above leaves no code behind.
 const setupUrl = newSetupUrl(guard.setupCode);
-try {
-  serveLinkSocket(linkSocketPath(config.home), () => newSetupUrl(guard.newSetupCode()));
-} catch (err) {
-  console.warn(`desk: \`desk link\` won't work: ${(err as Error).message}`);
-}
-
 console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
 if (config.openBrowser) Bun.spawn(["open", setupUrl]);

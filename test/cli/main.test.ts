@@ -82,7 +82,7 @@ test("desk link prints a fresh sign-in link, and the older link stops working", 
     expect(fresh).not.toBe(setupUrl);
     expect(readFileSync(join(env.DESK_HOME!, "setup-code"), "utf8")).toBe(new URL(fresh).searchParams.get("code")!);
     expect((await fetch(setupUrl, { redirect: "manual" })).status).toBe(403);
-    expect(await signIn(fresh)).toStartWith("desk_session=");
+    expect(await signIn(fresh)).toStartWith(`desk_session_${port}=`);
   } finally {
     proc.kill();
     await proc.exited;

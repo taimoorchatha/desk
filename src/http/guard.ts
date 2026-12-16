@@ -23,7 +23,6 @@ export type Guard = {
   sessionCookie(token: string): string;
 };
 
-const COOKIE_NAME = "desk_session";
 const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
 
 function randomHex(bytes: number): string {
@@ -69,6 +68,9 @@ export function createGuard(opts: {
   const now = opts.now ?? Date.now;
   const allowedHosts = [`127.0.0.1:${opts.port}`, `localhost:${opts.port}`];
   const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
+  // Cookies ignore ports, so two desks on one host (a dev desk beside the real
+  // one, or a tunnelled box) would overwrite each other's session with one name.
+  const cookieName = `desk_session_${opts.port}`;
   let setupCode = randomHex(32);
   let setupCodeExpiresAt = now() + SETUP_CODE_LIFETIME_MS;
   let setupCodeUsed = false;
@@ -109,7 +111,7 @@ export function createGuard(opts: {
     if (isSetup) return null;
 
     // Looking up by hash leaks timing only about the hash, which reveals nothing usable about the token.
-    const token = readCookie(req.headers.get("cookie"), COOKIE_NAME);
+    const token = readCookie(req.headers.get("cookie"), cookieName);
     const hasSession = token !== null && findSession.get(sha256(token)) !== null;
     if (!hasSession) return new Response("Unauthorized", { status: 401 });
     return null;
@@ -128,7 +130,7 @@ export function createGuard(opts: {
   }
 
   function sessionCookie(token: string): string {
-    return `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
+    return `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`;
   }
 
   return {

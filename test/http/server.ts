@@ -91,7 +91,7 @@ export function startDesk(opts: StartOptions = {}) {
     fetch: () => new Response("Not found", { status: 404 }),
   });
   const token = opts.signedIn === false ? "none" : guard.redeem(guard.setupCode);
-  const headers = { host, origin: `http://${host}`, cookie: `desk_session=${token}` };
+  const headers = { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` };
 
   function api(path: string, body?: unknown): Promise<Response> {
     if (body === undefined) return fetch(`http://${host}${path}`, { headers });

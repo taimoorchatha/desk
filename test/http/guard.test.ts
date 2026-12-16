@@ -8,6 +8,7 @@ import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.t
 const PORT = 4141;
 const HOST = `127.0.0.1:${PORT}`;
 const ORIGIN = `http://${HOST}`;
+const COOKIE = `desk_session_${PORT}`;
 const server = {};
 
 let db: Database;
@@ -22,7 +23,7 @@ beforeEach(() => {
 });
 
 function request(path: string, init: { method?: string; headers?: Record<string, string> } = {}): Request {
-  const headers = { host: HOST, cookie: `desk_session=${token}`, ...init.headers };
+  const headers = { host: HOST, cookie: `${COOKIE}=${token}`, ...init.headers };
   return new Request(`http://${HOST}${path}`, { method: init.method ?? "GET", headers });
 }
 
@@ -98,13 +99,13 @@ describe("content type", () => {
 describe("session", () => {
   test("a missing, wrong or empty cookie gets 401", () => {
     expect(status(request("/api/threads", { headers: { cookie: "" } }))).toBe(401);
-    expect(status(request("/", { headers: { cookie: "desk_session=" + "0".repeat(64) } }))).toBe(401);
-    expect(status(request("/", { headers: { cookie: "desk_session=" } }))).toBe(401);
+    expect(status(request("/", { headers: { cookie: `${COOKIE}=` + "0".repeat(64) } }))).toBe(401);
+    expect(status(request("/", { headers: { cookie: `${COOKIE}=` } }))).toBe(401);
     expect(status(post("/api/threads", { cookie: "other=1" }))).toBe(401);
   });
 
   test("finds the session among other cookies", () => {
-    expect(status(request("/", { headers: { cookie: `a=1; desk_session=${token}; b=2` } }))).toBeNull();
+    expect(status(request("/", { headers: { cookie: `a=1; ${COOKIE}=${token}; b=2` } }))).toBeNull();
   });
 
   test("GET /setup needs no cookie, but nothing else under it is exempt", () => {
@@ -112,6 +113,27 @@ describe("session", () => {
     expect(status(request("/setup/x", { headers: { cookie: "" } }))).toBe(401);
     const postSetup = post("/setup", { cookie: "" });
     expect(status(postSetup)).toBe(401);
+  });
+
+  // A browser sends every 127.0.0.1 cookie to every port, so both desks see both tokens.
+  test("two desks on different ports each accept only their own cookie", () => {
+    const releaseDb = new Database(":memory:");
+    for (const migration of guardMigrations) releaseDb.exec(migration.sql);
+    const release = createGuard({ port: 4242, db: releaseDb });
+    const releaseToken = release.redeem(release.setupCode)!;
+    const releaseCookie = release.sessionCookie(releaseToken).split(";")[0]!;
+    const shared = `${COOKIE}=${token}; ${releaseCookie}`;
+    const releaseRequest = (cookie: string) =>
+      new Request("http://127.0.0.1:4242/", { headers: { host: "127.0.0.1:4242", cookie } });
+
+    expect(status(request("/", { headers: { cookie: shared } }))).toBeNull();
+    expect(release.check(releaseRequest(shared), server)).toBeNull();
+    expect(status(request("/", { headers: { cookie: releaseCookie } }))).toBe(401);
+    expect(release.check(releaseRequest(`${COOKIE}=${token}`), server)?.status).toBe(401);
+  });
+
+  test("ignores the old portless cookie name", () => {
+    expect(status(request("/", { headers: { cookie: `desk_session=${token}` } }))).toBe(401);
   });
 
   test("stores only a hash of the token", () => {
@@ -183,5 +205,5 @@ describe("setup code", () => {
 });
 
 test("session cookie is HttpOnly, SameSite=Strict, whole-site", () => {
-  expect(guard.sessionCookie("abc")).toBe("desk_session=abc; HttpOnly; SameSite=Strict; Path=/");
+  expect(guard.sessionCookie("abc")).toBe("desk_session_4141=abc; HttpOnly; SameSite=Strict; Path=/");
 });
