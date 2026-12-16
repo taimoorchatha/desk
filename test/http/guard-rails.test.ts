@@ -115,7 +115,8 @@ test("without the owner's session nothing is shown and nothing is restored", asy
 });
 
 test("no response holds the model key, or anything else the owner keeps in the file", async () => {
-  writeFileSync(file, JSON.stringify({ rules: [networkAllow], note: KEY, yolo: { key: KEY } }));
+  // The yolo section is checked strictly, so the key sits in a field it has.
+  writeFileSync(file, JSON.stringify({ rules: [networkAllow], note: KEY, yolo: { alwaysAsk: [{ tool: KEY }] } }));
   start();
   await send("PUT", "/api/settings/env-files", { workspace: "/w1", on: true });
   const get = await desk.api("/api/guard-rails");

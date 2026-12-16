@@ -25,7 +25,7 @@ import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
 import { createMachines, thisRelease } from "./machines/index.ts";
 import { createTyping } from "./peers/typing.ts";
-import { loadPeerMode, loadRules } from "./permissions/rules.ts";
+import { loadPeerMode, loadRules, loadYoloSetting } from "./permissions/rules.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
@@ -110,14 +110,17 @@ const llm = connection.llm;
 const permissionsFile = join(config.home, "permissions.json");
 const ownerRules = () => loadRules(permissionsFile);
 const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace);
+// The owner's live yolo section, for asks, YOLO's route and its open-chats
+// tracker, read where it is used as ownerRules is (yolo.md, GR-Y3).
+const yoloSetting = () => loadYoloSetting(permissionsFile);
 // When the owner stops typing in a chat, it may take in another chat's message.
 const typing = createTyping((thread) => replies.wake(thread));
-const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, checkpoint: snapshot, changedSince, typing: typing.isTyping };
+const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, yoloSetting, checkpoint: snapshot, changedSince, typing: typing.isTyping };
 const replies = createReplies(replyDeps);
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
-const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults };
+const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults, yoloSetting };
 const live = createLive({ ...deps, typing });
 // Desks on the owner's other machines, reached through SSH tunnels (cloud.md,
 // Increment 2, approved by the owner). Only the owner's answers run a step.

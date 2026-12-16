@@ -3,8 +3,9 @@
 // through the reply loop's single writer, which it is given.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
-import { alwaysRule, check, type PeerMode, threadRules } from "../permissions/rules.ts";
-import { eventsOfTypes } from "../store/events.ts";
+import { alwaysRule, check, devCheckoutProblem, type PeerMode, threadRules, type Yolo, YOLO_DEFAULTS, type YoloSetting } from "../permissions/rules.ts";
+import { sandboxStatus } from "../sandbox/index.ts";
+import { eventsOfTypes, threadMode } from "../store/events.ts";
 import type { AppendInput, EventData, OwnerAsk, PeerPending, PeerStart, PermissionDecision, PermissionRule, StoredEvent } from "../types.ts";
 import { sinceWorkspaceChange } from "../workspace/current.ts";
 
@@ -16,6 +17,8 @@ const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats
 // under either peer-mode setting: a message can't send a chat elsewhere.
 const OWNER_ONLY = new Set(["change_workspace"]);
 const OWNER_ONLY_OUTPUT = "Only the owner's own messages can move this chat to another folder.";
+const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";
+const WANTS_NETWORK = "The command asks for network access.";
 
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
@@ -29,6 +32,8 @@ export type AskDeps = {
   eventsOf: (thread: string) => StoredEvent[];
   ownerRules?: () => PermissionRule[];
   peerMode?: (workspace: string) => PeerMode;
+  // The owner's yolo section, read per call so an edit applies at once.
+  yoloSetting?: () => YoloSetting;
   append: (...inputs: AppendInput[]) => void;
   endCalls: (thread: string, reply: CallLedger, results: EventData["tool.ended"][]) => void;
 };
@@ -46,6 +51,24 @@ export function createAsks(deps: AskDeps) {
   function createdWorkspace(thread: string): string | undefined {
     const created = eventsOfTypes(deps.db, ["thread.created"], thread)[0];
     return (created?.data as EventData["thread.created"] | undefined)?.workspace;
+  }
+
+  // YOLO is the owner's consent for the owner's own work: never for work
+  // another chat asked for, never without a sandbox, and never in desk's own
+  // source while dev mode restarts on edits. The chat's mode is one row, read
+  // per call, so turning YOLO off holds from the next call; a chat that isn't
+  // in YOLO reads nothing more. Undefined means the chat asks as usual.
+  function yoloFor(thread: string, reply: AskingReply, workspace: string): Yolo | undefined {
+    // Threads have no parent yet, so each chat is its own root.
+    const { mode } = threadMode(deps.db, thread);
+    const isOwnersWork = reply.peer === undefined;
+    if (mode === "default" || !isOwnersWork) return undefined;
+    const setting = deps.yoloSetting?.() ?? YOLO_DEFAULTS;
+    const sandbox = sandboxStatus();
+    const isSandboxed = "kind" in sandbox && sandbox.kind !== null;
+    const isSafeFolder = devCheckoutProblem(workspace) === undefined;
+    const isUsable = setting.available && isSandboxed && isSafeFolder;
+    return isUsable ? { mode, alwaysAsk: setting.alwaysAsk } : undefined;
   }
 
   // Asks waiting for the owner, by askId: each resolves its call's wait.
@@ -74,7 +97,12 @@ export function createAsks(deps: AskDeps) {
   // Working for another chat's message borrows nothing (peer mode): the
   // thread's own "always" rules don't apply, a deny still denies, and any
   // other call that isn't a read asks, once, saying which chat caused it.
-  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string): Promise<boolean> {
+  // `about.unrewindable` is set for a call that may change files in a step
+  // whose snapshot failed. A normal chat runs it anyway, since its owner is
+  // watching; under YOLO rewind is the undo, so there it asks. A call that
+  // asks anyway, for the network or by the owner's own rule, says so too:
+  // otherwise its card would get a change nothing can undo approved unseen.
+  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean }): Promise<boolean> {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
@@ -95,10 +123,12 @@ export function createAsks(deps: AskDeps) {
     const peer = isOwnRules ? undefined : caused;
     // The thread's "always" answers apply only in the folder they were given in.
     const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(sinceWorkspaceChange(events)) };
-    const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace);
+    const yolo = yoloFor(thread, reply, workspace);
+    const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace, yolo);
     const { summary, asks } = verdict;
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);
-    const effect = asksForPeer ? "ask" : verdict.effect;
+    const asksUnrewindable = yolo !== undefined && about.unrewindable && verdict.effect !== "deny";
+    const effect = asksForPeer || asksUnrewindable ? "ask" : verdict.effect;
     if (effect === "allow") return true;
     if (effect === "deny") {
       refuse(DENIED_BY_RULE);
@@ -106,9 +136,15 @@ export function createAsks(deps: AskDeps) {
     }
     if (reply.stopped) return false;
 
-    let reason = asks.includes("network") ? "The command asks for network access." : `No rule allows ${call.name} here.`;
+    const wantsNetwork = asks.includes("network");
+    let reason = wantsNetwork ? WANTS_NETWORK : `No rule allows ${call.name} here.`;
     if (asksForPeer) reason = `A message from another chat caused this ${call.name}.`;
-    const decision = await askOwner(thread, reply, call, { tool: call.name, reason, summary, asks }, peer);
+    // Allowing the call also gives it the network, so the card still says that.
+    if (asksUnrewindable) reason = wantsNetwork ? `${UNREWINDABLE} ${WANTS_NETWORK}` : UNREWINDABLE;
+    const request: OwnerAsk & { asks: string[] } = { tool: call.name, reason, summary, asks };
+    // Allowed once only: no rule can stand in for a snapshot.
+    if (asksUnrewindable) request.once = true;
+    const decision = await askOwner(thread, reply, call, request, peer);
     if (decision === "deny") refuse(DENIED_BY_OWNER);
     return decision === "allow_once" || decision === "allow_always";
   }

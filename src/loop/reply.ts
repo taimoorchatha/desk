@@ -11,13 +11,14 @@ import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
-import { envFilesReadable, type PeerMode } from "../permissions/rules.ts";
+import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { appendEvent } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule } from "../types.ts";
 import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createWorkspaceContexts } from "../workspace/context.ts";
+import { type YoloEnd, yoloEndAfterStep } from "../yolo/cap.ts";
 import { createAsks } from "./asks.ts";
 import { batches, createCalls, describe } from "./calls.ts";
 import { isBefore } from "./order.ts";
@@ -34,7 +35,9 @@ import { createThreadCache } from "./thread-cache.ts";
 // typing in a thread, which holds messages from other chats back. now is
 // the time file claims lapse by. readEnvFiles is the owner's switch for a
 // workspace's .env files, read as each tool call starts so turning it off
-// applies at once; by default from $DESK_HOME/permissions.json.
+// applies at once; by default from $DESK_HOME/permissions.json. yoloSetting
+// is the owner's yolo section, read per call; desk's defaults without it.
+// freeBytes is the space left on a folder's disk, which YOLO needs.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -47,6 +50,8 @@ export type ReplyDeps = {
   retryDelaysMs?: number[];
   ownerRules?: () => PermissionRule[];
   peerMode?: (workspace: string) => PeerMode;
+  yoloSetting?: () => YoloSetting;
+  freeBytes?: (folder: string) => number;
   readEnvFiles?: (workspace: string) => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
   changedSince?: (workspace: string, commit: string) => Promise<string[]>;
@@ -72,6 +77,7 @@ type RunningReply = {
   abandoned: Promise<void>; // settles a grace period after Stop
   finished: Promise<void>;
   peer?: PeerStart; // the other chat's message this execution works for
+  yoloEnd?: YoloEnd; // YOLO's cap or the disk was reached; written with the end
 };
 type Ended = EventData["execution.ended"];
 // A reply cut short by a drain has no end yet: resume ends it after the restart.
@@ -107,7 +113,7 @@ export function createReplies(deps: ReplyDeps) {
   // Runs tool calls and is the only writer of their results.
   const { endCalls, endOpenCalls, runCall, checkpoint } = createCalls({ append, eventsOf: cache.eventsOf, readEnvFiles, checkpoint: deps.checkpoint });
   // Asks the owner about calls no rule allows; writes through append and endCalls.
-  const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, append, endCalls });
+  const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
@@ -155,12 +161,14 @@ export function createReplies(deps: ReplyDeps) {
     reply.text = "";
     if (calls.length === 0) return { executionId, outcome: "done" };
 
-    const changesThings = calls.some((call) => {
+    const changing = calls.filter((call) => {
       const def = defs.find((candidate) => candidate.name === call.name);
       const mayChangeFiles = def?.parallel === false && def.checkpoint !== false;
       return mayChangeFiles;
     });
-    const commit = changesThings ? await checkpoint(thread, reply, stepNumber, ctx.workspace) : undefined;
+    const commit = changing.length > 0 ? await checkpoint(thread, reply, stepNumber, ctx.workspace) : undefined;
+    // With no snapshot, rewind can't undo what these calls change.
+    const unrewindable = commit === undefined ? changing : [];
 
     for (const batch of batches(calls, defs)) {
       if (reply.stopped || draining) break;
@@ -173,7 +181,8 @@ export function createReplies(deps: ReplyDeps) {
       }
       // A tool that ignores Stop is abandoned after the grace period; the
       // single writer then drops its late result.
-      await Promise.race([Promise.all(batch.map((call) => runCall(asks, thread, reply, call, defs, ctx))), reply.abandoned]);
+      const runs = batch.map((call) => runCall(asks, thread, reply, call, defs, ctx, { unrewindable: unrewindable.includes(call) }));
+      await Promise.race([Promise.all(runs), reply.abandoned]);
     }
     acceptShownChanges(ctx.seen);
     const ranCommand = calls.some((call) => call.name === "run_command");
@@ -205,6 +214,7 @@ export function createReplies(deps: ReplyDeps) {
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
     const base = { thread, signal: reply.controller.signal, threads, peer };
+    const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
 
     for (let steps = 1; ; steps++) {
       if (draining) return DRAINED;
@@ -212,11 +222,22 @@ export function createReplies(deps: ReplyDeps) {
       // the next one. A folder that became a link ends the reply unasked.
       const ctx = contexts.forStep(thread, base);
       if ("problem" in ctx) return { executionId, outcome: "failed", error: ctx.problem };
+      // A drain, a crash or a step that threw skips the check after the step
+      // and leaves YOLO on at its cap. So a reply checks before its first
+      // step too, or each restart would buy one more step nobody approved.
+      if (steps === 1) {
+        reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
+        if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
+      }
       const ended = await step(thread, reply, defs, ctx, steps);
+      // YOLO's cap and the disk, after every step, the reply's last included,
+      // so YOLO never idles past its cap. Only this file ends the execution.
+      reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
       if (ended) return ended;
       // Before the step limit, so the calls this step skipped get a result.
       if (draining) return DRAINED;
       if (reply.stopped) return { executionId, outcome: "stopped" };
+      if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       if (steps >= MAX_STEPS) return { executionId, outcome: "done", error: "step limit reached" };
     }
   }
@@ -239,7 +260,9 @@ export function createReplies(deps: ReplyDeps) {
       // than ending with a tool_use that has no result.
       if (ended.outcome === "failed") endOpenCalls(thread, reply, "the reply failed before this finished; it may or may not have taken effect");
       if (ended.outcome === "stopped") endOpenCalls(thread, reply, STOPPED_OUTPUT);
-      append({ thread, type: "execution.ended", data: ended });
+      // YOLO goes off in the same transaction as the end, whichever end it is.
+      const yoloOff: AppendInput[] = reply.yoloEnd ? [{ thread, type: "perm.mode_changed", data: { mode: "default", by: reply.yoloEnd.by } }] : [];
+      append(...yoloOff, { thread, type: "execution.ended", data: ended });
     } catch (appendErr) {
       console.error("desk: could not record the end of a reply", appendErr);
     }

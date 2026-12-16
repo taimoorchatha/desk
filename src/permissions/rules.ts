@@ -1,13 +1,17 @@
 // Which tool calls run, which wait for the owner, and which are refused.
 // Rules apply in order and the last match wins: desk's own rows, then the
-// owner's file, then the thread's "always" answers. Rules change only through
+// owner's file, then the thread's "always" answers. A chat the owner put in
+// YOLO gets YOLO's rows between the owner's and the thread's, and nothing
+// here turns YOLO on (docs/spec/yolo.md). Rules change only through
 // the owner: by editing the file (a path no command or tool may write), or by
 // answering an ask in the UI. No tool can add or change a rule.
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { OutsideWorkspaceError, realish } from "../tools/paths.ts";
-import type { EventData, PermissionEffect, PermissionRule, StoredEvent } from "../types.ts";
+import { config } from "../config.ts";
+import { isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
+import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
 
 export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "*", effect: "ask" },
@@ -99,12 +103,40 @@ function fieldsOf(input: unknown): Record<string, unknown> {
   return (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 }
 
+// The six tools whose effects the sandbox keeps inside the workspace. YOLO
+// allows only these. Adding a tool here widens YOLO: a guard-rail change.
+const WORKSPACE_TOOLS = ["read_file", "list_files", "search", "write_file", "edit_file", "run_command"];
+
+// A row of the owner's yolo.alwaysAsk: a call it matches still asks under YOLO.
+export type AlwaysAskRow = { tool: string; match?: string };
+
+// The mode a call is decided under, and the owner's alwaysAsk rows. asks.ts
+// works both out per call; a caller that gives neither gets a chat that asks
+// as usual.
+export type Yolo = { mode: PermMode; alwaysAsk: AlwaysAskRow[] };
+const NO_YOLO: Yolo = { mode: "default", alwaysAsk: [] };
+
+// What YOLO adds (docs/spec/yolo.md), nothing in default mode. The network
+// row comes after the run_command row, because a rule with no `match` also
+// matches the "network" resource: without it plain YOLO would hand every
+// command the network. The owner's alwaysAsk rows come last, so they still ask.
+function yoloRows(yolo: Yolo): PermissionRule[] {
+  if (yolo.mode === "default") return [];
+  const rows: PermissionRule[] = WORKSPACE_TOOLS.map((tool) => ({ tool, effect: "allow" }));
+  const network = yolo.mode === "yolo_network" ? "allow" : "ask";
+  rows.push({ tool: "run_command", match: "network", effect: network });
+  for (const row of yolo.alwaysAsk) rows.push({ ...row, effect: "ask" });
+  return rows;
+}
+
 // The thread's rules come from the owner's "always" answers, so they can turn
-// an ask into an allow, but a deny from desk's rows or the owner's file stands.
-export function decideWithThread(owner: PermissionRule[], thread: PermissionRule[], call: PermissionCall): PermissionEffect {
+// an ask into an allow, but a deny from desk's rows or the owner's file
+// stands, whatever the mode. YOLO's rows come after the owner's, so they set
+// aside the owner's ask rules on the workspace tools.
+export function decideWithThread(owner: PermissionRule[], thread: PermissionRule[], call: PermissionCall, yolo: Yolo = NO_YOLO): PermissionEffect {
   const withoutThread = decide([...BUILTIN_RULES, ...owner], call);
   if (withoutThread === "deny") return "deny";
-  return decide([...BUILTIN_RULES, ...owner, ...thread], call);
+  return decide([...BUILTIN_RULES, ...owner, ...yoloRows(yolo), ...thread], call);
 }
 
 // The rule an "allow always" answer adds to the thread: this tool on exactly
@@ -123,12 +155,12 @@ export type Verdict = { effect: PermissionEffect; summary: string; asks: string[
 // A command that asks for network is checked as its command line and as
 // "network", so turning network on can't get past a rule on the command: a
 // deny on either refuses it, and it runs unasked only when both are allowed.
-export function check(owner: PermissionRule[], thread: PermissionRule[], tool: string, input: unknown, workspace: string): Verdict {
+export function check(owner: PermissionRule[], thread: PermissionRule[], tool: string, input: unknown, workspace: string, yolo: Yolo = NO_YOLO): Verdict {
   const summary = resourceOf(tool, input, workspace);
   const wantsNetwork = tool === "run_command" && fieldsOf(input).network === true;
   const resources = wantsNetwork ? [summary, "network"] : [summary];
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
-  const effects = resources.map((resource) => decideWithThread(owner, thread, { tool, resource, ignoreCase }));
+  const effects = resources.map((resource) => decideWithThread(owner, thread, { tool, resource, ignoreCase }, yolo));
   const asks = resources.filter((_, index) => effects[index] === "ask");
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
@@ -146,6 +178,33 @@ export function threadRules(events: StoredEvent[]): PermissionRule[] {
 export type PeerMode = "ask" | "own_rules";
 const peerMode = z.enum(["ask", "own_rules"]);
 
+// YOLO's switches, with desk's defaults where the owner's file says nothing
+// (docs/spec/yolo.md, "The owner's settings").
+export type YoloSetting = {
+  available: boolean; // false: no YOLO anywhere, and chats that have it stop using it
+  network: boolean; // false: no "YOLO + network"
+  capTokens: number; // the cap a new YOLO session starts with
+  offAfterClosedMinutes: number;
+  minFreeGB: number; // YOLO turns off when a disk it writes to has less free
+  riskCheck: boolean;
+  alwaysAsk: AlwaysAskRow[];
+};
+
+// Frozen, so no code that imports them can loosen one for every chat.
+export const YOLO_DEFAULTS: YoloSetting = Object.freeze({ available: true, network: true, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2, riskCheck: true, alwaysAsk: [] });
+
+// Strict, so a misspelt key is reported instead of silently dropping, say,
+// an alwaysAsk row the owner believes is asking.
+const yoloSection = z.strictObject({
+  available: z.boolean().optional(),
+  network: z.boolean().optional(),
+  capTokens: z.number().int().min(1).optional(),
+  offAfterClosedMinutes: z.number().min(0).optional(),
+  minFreeGB: z.number().min(0).optional(),
+  riskCheck: z.boolean().optional(),
+  alwaysAsk: z.array(z.strictObject({ tool: z.string().min(1), match: z.string().optional() })).optional(),
+});
+
 // `rules` is required: zod drops unknown keys, so a misspelt one would
 // otherwise load as no rules and silently drop a deny.
 const rulesFile = z.object({
@@ -161,6 +220,7 @@ const rulesFile = z.object({
   // Workspaces, by real path, whose .env files tools and commands may read.
   // Off unless the owner sets it here or in Settings (docs/principles.md 6).
   readEnvFiles: z.record(z.string(), z.boolean()).optional(),
+  yolo: yoloSection.optional(),
 });
 
 // The owner's rules, `{"rules": [...]}`. A missing file means none. A broken
@@ -194,6 +254,27 @@ export function envFilesReadable(file: string, workspace: string): boolean {
   } catch {
     return false;
   }
+}
+
+// A broken yolo section throws, as broken rules do: the section sits in the
+// one schema, so no call runs until the owner fixes the file.
+export function loadYoloSetting(file: string): YoloSetting {
+  return { ...YOLO_DEFAULTS, ...readOwnerFile(file).yolo };
+}
+
+// Why YOLO isn't used in this folder, if it isn't. In dev mode desk restarts
+// with any edit under its own src/, unsandboxed, within moments, and an edit
+// under src/web/ reloads into the owner's signed-in page. The owner watches a
+// normal chat; under YOLO nobody does, so there it would be a quiet way out
+// of the sandbox. The installed binary never runs a checkout, and M7's
+// restart approval lifts this.
+export function devCheckoutProblem(workspace: string): string | undefined {
+  if (!config.dev) return undefined;
+  // The folder this code runs from, two levels up from src/permissions/.
+  const checkout = realish(fileURLToPath(new URL("../..", import.meta.url)));
+  const folder = realish(workspace);
+  const overlaps = isInside(checkout, folder) || isInside(folder, checkout);
+  return overlaps ? "YOLO isn't offered in desk's own source while dev mode restarts on edits" : undefined;
 }
 
 function readOwnerFile(file: string): z.infer<typeof rulesFile> {

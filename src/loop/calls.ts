@@ -55,8 +55,9 @@ export function createCalls(deps: CallDeps) {
     endCalls(thread, reply, aborted, cancelled);
   }
 
-  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx) {
-    if (!(await asks.mayRun(thread, reply, call, ctx.workspace))) return;
+  // `about` is what the step knows about this call that the rules don't.
+  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean }) {
+    if (!(await asks.mayRun(thread, reply, call, ctx.workspace, about))) return;
     const startedAt = Date.now();
     const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
     // Read after any approval wait, so a switch turned off meanwhile holds.
