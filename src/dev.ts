@@ -44,6 +44,8 @@ const SETTLE_MS = 1000;
 const STARTUP_MS = 10_000;
 // desk drains for up to 60 s; one that hangs past that is killed.
 const DRAIN_LIMIT_MS = 70_000;
+// A desk that failed to start may be too stuck to run its SIGTERM handler.
+const KILL_LIMIT_MS = 3000;
 
 // Reloads itself every 2 s, so desk's page is back as soon as a save fixes it.
 const FAILED_PAGE =
@@ -78,21 +80,23 @@ function serveFailure(port: number): Server<undefined> {
 
 // Whether a new desk answers /api/status before it exits or time runs out.
 // Any answer counts, a 401 included: the guard answering means desk serves.
+// Each try is cut at the deadline, as a desk can take a connection and hang.
 async function answers(desk: Subprocess, port: number): Promise<boolean> {
   const deadline = Date.now() + STARTUP_MS;
   while (Date.now() < deadline) {
     if (desk.exitCode !== null || desk.signalCode !== null) return false;
-    const answered = await fetch(`http://127.0.0.1:${port}/api/status`).then(() => true, () => false);
+    const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+    const answered = await fetch(`http://127.0.0.1:${port}/api/status`, { signal }).then(() => true, () => false);
     if (answered) return true;
     await Bun.sleep(100);
   }
   return false;
 }
 
-// SIGUSR2 asks desk to drain its running replies and exit.
-async function stopDesk(desk: Subprocess) {
-  desk.kill("SIGUSR2");
-  const forced = setTimeout(() => desk.kill("SIGKILL"), DRAIN_LIMIT_MS);
+// Sends desk `signal`, and SIGKILL if it is still running after `limitMs`.
+async function stopDesk(desk: Subprocess, signal: NodeJS.Signals, limitMs: number) {
+  desk.kill(signal);
+  const forced = setTimeout(() => desk.kill("SIGKILL"), limitMs);
   await desk.exited;
   clearTimeout(forced);
 }
@@ -116,24 +120,35 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
   let settling: Timer | undefined;
   let busy = false;
   let queued = false;
+  let stopping = false; // dev.ts asked desk to exit, so its exit is no failure
 
-  async function launch() {
-    failure?.stop(true);
-    failure = undefined;
-    const { cmd, env } = deskLaunch(process.env, entry);
-    // Set at once, so stopping dev.ts during the start-up check still ends it.
-    desk = Bun.spawn(cmd, { env, stdio: ["inherit", "inherit", "inherit"] });
-    if (await answers(desk, port)) return;
-    desk.kill();
-    await desk.exited;
+  function reportFailure(message: string) {
     desk = undefined;
-    console.error("desk dev: desk failed to start after a code change; fix it and save");
+    console.error(`desk dev: ${message}; fix it and save`);
     // The port itself may be what stopped desk, if another program holds it.
     try {
       failure = serveFailure(port);
     } catch (err) {
       console.error(`desk dev: can't show the failure in the browser: ${err}`);
     }
+  }
+
+  async function launch() {
+    failure?.stop(true);
+    failure = undefined;
+    const { cmd, env } = deskLaunch(process.env, entry);
+    // Set at once, so stopping dev.ts during the start-up check still ends it.
+    const started = Bun.spawn(cmd, { env, stdio: ["inherit", "inherit", "inherit"] });
+    desk = started;
+    if (!(await answers(started, port))) {
+      await stopDesk(started, "SIGTERM", KILL_LIMIT_MS);
+      reportFailure("desk failed to start after a code change");
+      return;
+    }
+    // A desk can answer and then crash, which would leave nothing on the port.
+    void started.exited.then(() => {
+      if (!stopping) reportFailure("desk exited on its own");
+    });
   }
 
   // One restart at a time; changes during one queue exactly one more.
@@ -143,7 +158,10 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
       return;
     }
     busy = true;
-    if (desk) await stopDesk(desk);
+    // SIGUSR2 asks desk to drain its running replies and exit.
+    stopping = true;
+    if (desk) await stopDesk(desk, "SIGUSR2", DRAIN_LIMIT_MS);
+    stopping = false;
     await launch();
     busy = false;
     if (!queued) return;

@@ -17,6 +17,21 @@ process.on("SIGUSR2", () => { appendFileSync(process.env.TEST_LOG!, "drain\\n");
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
 `;
 const BROKEN_ENTRY = `throw new Error("a broken edit");\n`;
+// Binds the port, then never answers, and ignores SIGTERM as a hung desk would.
+const HUNG_ENTRY = `
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.TEST_LOG!, "hung\\n");
+process.on("SIGTERM", () => process.exit(0));
+Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("never") });
+setTimeout(() => { while (true) {} }, 0);
+`;
+// Serves long enough to pass the start-up check, then crashes.
+const CRASH_ENTRY = `
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.TEST_LOG!, "crashing\\n");
+Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
+setTimeout(() => { throw new Error("a late crash"); }, 1000);
+`;
 
 let dev: Subprocess | undefined;
 afterEach(async () => {
@@ -49,8 +64,8 @@ function startDev(name: string) {
   return { src, port, lines };
 }
 
-async function until(condition: () => boolean | Promise<boolean>) {
-  for (let tries = 0; tries < 300; tries++) {
+async function until(condition: () => boolean | Promise<boolean>, seconds = 15) {
+  for (let tries = 0; tries < seconds * 20; tries++) {
     if (await condition()) return;
     await Bun.sleep(50);
   }
@@ -96,3 +111,30 @@ test("a broken edit leaves dev.ts watching, tells the browser, and the next good
   expect(await (await fetch(page)).text()).toBe("ok");
   expect(lines()).toEqual(["start", "drain", "start"]);
 }, 20_000);
+
+async function status(port: number): Promise<number | undefined> {
+  return (await fetch(`http://127.0.0.1:${port}/`).catch(() => null))?.status;
+}
+
+test("a desk that binds the port but never answers is killed, reported, and the next good save recovers", async () => {
+  const { src, port, lines } = startDev("hung");
+  await until(() => lines().length === 1);
+
+  writeFileSync(join(src, "main.ts"), HUNG_ENTRY);
+  await until(async () => (await status(port)) === 503, 30);
+  writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
+  await until(async () => (await status(port)) === 200);
+  expect(lines()).toEqual(["start", "drain", "hung", "start"]);
+}, 50_000);
+
+test("a desk that serves and then crashes on its own is reported, and the next good save recovers", async () => {
+  const { src, port, lines } = startDev("crash");
+  await until(() => lines().length === 1);
+
+  writeFileSync(join(src, "main.ts"), CRASH_ENTRY);
+  await until(() => lines().length === 3);
+  await until(async () => (await status(port)) === 503);
+  writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
+  await until(async () => (await status(port)) === 200);
+  expect(lines()).toEqual(["start", "drain", "crashing", "start"]);
+}, 40_000);

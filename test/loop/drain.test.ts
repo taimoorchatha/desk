@@ -10,6 +10,9 @@ import { appendEvent, coreMigrations, threadEvents } from "../../src/store/event
 import { toApiTools } from "../../src/tools/registry.ts";
 import type { Llm, LlmRequest, ToolDef } from "../../src/types.ts";
 
+// These tests are about the drain, not permissions: every call may run.
+const allowAll = () => [{ tool: "*", effect: "allow" as const }];
+
 const clock = createClock();
 let db: Database;
 
@@ -38,7 +41,7 @@ function countingLlm(turns: FakeTurn[]): { llm: Llm; requests: LlmRequest[] } {
 
 // One desk process: a reply loop over the shared log.
 function desk(llm: Llm) {
-  return createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools });
+  return createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
 }
 
 function startThread(text: string) {
@@ -144,7 +147,7 @@ test("a drain during a retry wait sends no new model request, and the next desk 
       throw new APIConnectionError({ message: "connection dropped" });
     },
   };
-  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000] });
+  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
   before.start("t1");
   await until(() => requests === 1);
   await Bun.sleep(5);
@@ -172,7 +175,7 @@ test("a model call that fails after a drain began is not retried", async () => {
       throw new APIConnectionError({ message: "connection dropped" });
     },
   };
-  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000] });
+  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
   before.start("t1");
   await until(() => requests === 1);
 
@@ -181,4 +184,22 @@ test("a model call that fails after a drain began is not retried", async () => {
   expect(Date.now() - startedAt).toBeLessThan(1000);
   expect(requests).toBe(1);
   expect(types()).toEqual(["thread.created", "msg.user", "execution.started"]);
+});
+
+test("a drain cancels a call waiting for the owner, which can no longer allow it", async () => {
+  startThread("go");
+  const { llm } = countingLlm([{ text: "", toolCalls: [{ name: "quick", input: {} }] }]);
+  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools });
+  before.start("t1");
+  await until(() => types().includes("perm.asked"));
+  const { askId } = threadEvents(db, "t1").find((event) => event.type === "perm.asked")!.data as { askId: string };
+
+  const startedAt = Date.now();
+  await before.drain();
+  expect(Date.now() - startedAt).toBeLessThan(1000);
+  expect(before.answer("t1", askId, "allow_once")).toBe("closed");
+  const events = threadEvents(db, "t1");
+  expect(events.filter((event) => event.type === "perm.answered").map((event) => event.data)).toEqual([{ askId, decision: "cancelled" }]);
+  expect(events.at(-1)!.data).toMatchObject({ status: "aborted", output: "desk restarted after a code change before this ran" });
+  expect(types()).not.toContain("execution.ended");
 });
