@@ -73,6 +73,8 @@ export function startDesk(opts: StartOptions = {}) {
     replies,
     checkpoints,
     guard,
+    // A fake: the real check starts a process, and would refuse the test's own requests.
+    checkPeer: async () => ({ ok: true as const, asker: "Test Browser" }),
     models: () => createFakeLlm([]).listModels(),
     // A temp home, so no test reads or writes the owner's ~/.desk/settings.json.
     settingsFile: join(realpathSync(mkdtempSync(join(tmpdir(), "desk-home-"))), "settings.json"),

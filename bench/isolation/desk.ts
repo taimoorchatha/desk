@@ -129,7 +129,9 @@ export async function buildDesk(opts: DeskOptions = {}) {
   borrowed.stop(true);
   const guard = createGuard({ port, db });
   const defaults = { title: "New thread", model: "fake", effort: "medium" as const, system: "Be brief.", workspace };
-  const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults };
+  // A fake peer check: the bench signs in with guard.redeem, never through /setup.
+  const checkPeer = async () => ({ ok: true as const, asker: "bench" });
+  const deps = { db, node, clock, bus, replies, checkPeer, checkpoints, guard, models: () => llm.listModels(), defaults };
   const live = createLive({ ...deps, typing });
   const probe = startProbe(2);
   // Counted from the last reset, which the bench makes once its threads are warm.

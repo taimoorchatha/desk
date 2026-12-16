@@ -39,9 +39,18 @@ function status(req: Request): number | null {
 }
 
 describe("Host", () => {
-  test("allows 127.0.0.1 and localhost on our port", () => {
+  test("allows 127.0.0.1 on our port", () => {
     expect(status(request("/api/threads"))).toBeNull();
-    expect(status(request("/api/threads", { headers: { host: `localhost:${PORT}` } }))).toBeNull();
+  });
+
+  // Another user can serve localhost on [::1], so desk never answers to that
+  // name: not with a session, and not on the routes that make one.
+  test("rejects localhost with 421, on every route and with a session", () => {
+    const localhost = { host: `localhost:${PORT}` };
+    expect(status(request("/api/threads", { headers: localhost }))).toBe(421);
+    expect(status(request("/setup?code=x", { headers: localhost }))).toBe(421);
+    expect(status(post("/api/signin", localhost))).toBe(421);
+    expect(status(request("/api/threads", { headers: { host: `LOCALHOST:${PORT}` } }))).toBe(421);
   });
 
   test("rejects a DNS-rebinding host, a wrong port and a missing host with 421", () => {
@@ -59,7 +68,12 @@ describe("Host", () => {
 describe("Origin", () => {
   test("allows a same-origin JSON POST", () => {
     expect(status(post("/api/threads"))).toBeNull();
-    expect(status(post("/api/threads", { origin: `http://localhost:${PORT}` }))).toBeNull();
+  });
+
+  test("rejects a page at localhost with 403, whatever cookie it sends", () => {
+    expect(status(post("/api/threads", { origin: `http://localhost:${PORT}` }))).toBe(403);
+    const upgrade = { upgrade: "websocket", connection: "Upgrade", origin: `http://localhost:${PORT}` };
+    expect(status(request("/api/live", { headers: upgrade }))).toBe(403);
   });
 
   test("rejects cross-site, missing, null and https origins with 403", () => {
@@ -113,6 +127,33 @@ describe("session", () => {
     expect(status(request("/setup/x", { headers: { cookie: "" } }))).toBe(401);
     const postSetup = post("/setup", { cookie: "" });
     expect(status(postSetup)).toBe(401);
+  });
+
+  const SIGN_IN_ROUTES = ["/api/signin", "/api/signin/state", "/api/signin/cancel"];
+
+  test("the three sign-in POSTs need no cookie", () => {
+    for (const path of SIGN_IN_ROUTES) expect(status(post(path, { cookie: "" }))).toBeNull();
+  });
+
+  test("a sign-in route still refuses a foreign Host, a foreign or missing Origin, and a body that isn't JSON", () => {
+    for (const path of SIGN_IN_ROUTES) {
+      expect(status(post(path, { cookie: "", host: `evil.example:${PORT}` }))).toBe(421);
+      expect(status(post(path, { cookie: "", origin: "http://evil.example" }))).toBe(403);
+      expect(status(request(path, { method: "POST", headers: { cookie: "", "content-type": "application/json" } }))).toBe(403);
+      expect(status(post(path, { cookie: "", "content-type": "text/plain" }))).toBe(415);
+    }
+  });
+
+  test("only that method and that exact path are exempt", () => {
+    for (const path of SIGN_IN_ROUTES) {
+      expect(status(request(path, { headers: { cookie: "" } }))).toBe(401);
+      expect(status(post(`${path}/`, { cookie: "" }))).toBe(401);
+      expect(status(post(`${path}/x`, { cookie: "" }))).toBe(401);
+    }
+    expect(status(request("/api/signin", { method: "PUT", headers: { cookie: "", origin: ORIGIN, "content-type": "application/json" } }))).toBe(401);
+    expect(status(post("/api/signing", { cookie: "" }))).toBe(401);
+    expect(status(post("/api/sessions/revoke", { cookie: "" }))).toBe(401);
+    expect(status(post("/api/sign-out", { cookie: "" }))).toBe(401);
   });
 
   // A browser sends every 127.0.0.1 cookie to every port, so both desks see both tokens.
@@ -268,6 +309,19 @@ describe("a link's session", () => {
       ["", "link", false],
       ["Safari (WebKit)", "link", true],
     ]);
+  });
+
+  test("a session made with the desk window says so, names its browser and lasts 30 days", () => {
+    let now = Date.parse("2026-12-16T00:00:00.000Z");
+    const timed = createGuard({ port: PORT, db, now: () => now });
+    const made = timed.newWindowSession("Google Chrome");
+    expect(made).toMatch(/^[0-9a-f]{64}$/);
+    const mine = request("/", { headers: { cookie: cookieOf(made) } });
+    expect(timed.check(mine, server)).toBeNull();
+    const listed = timed.listSessions(mine).find((session) => session.current);
+    expect(listed).toMatchObject({ browser: "Google Chrome", method: "window", expiresAt: "2027-01-15T00:00:00.000Z" });
+    now += 30 * 24 * 60 * 60 * 1000;
+    expect(timed.check(mine, server)?.status).toBe(401);
   });
 
   test("migration ids never change: the expiry comes after the browser columns", () => {

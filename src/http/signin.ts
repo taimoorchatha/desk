@@ -3,13 +3,15 @@
 // there. A session needs both halves: the id, which only the page that asked
 // receives, and the owner typing that request's code into desk's own window.
 // Everything outside is passed in, so the rules run in tests without a screen.
+// The three routes the signed-out page calls are at the end.
 import { timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import type { Peer } from "./client-process.ts";
+import type { Guard } from "./guard.ts";
+import { badRequest, readBody, withSecurityHeaders } from "./routes.ts";
+import type { SignInWindow, WindowAnswer } from "./signin-dialog.ts";
 
-// Same shapes as client-process.ts's Peer and signin-dialog.ts's window
-// (packages SB and SD), kept local until they land.
-export type Peer = { ok: true; asker: string } | { ok: false; reason: "other-user" | "desk-child" | "not-found" };
-export type WindowAnswer = "timed-out" | "declined" | "no-window" | { code: string };
-export type SignInWindow = { answer: Promise<WindowAnswer>; close(): void };
+export type { Peer, SignInWindow, WindowAnswer };
 export type NoWindowReason = "no-screen" | "no-peer-check";
 
 export type SignInDeps = {
@@ -187,4 +189,47 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   return { start, state, cancel, endAll };
+}
+
+// The id travels in the body, never in a URL, so it can't reach the browser's
+// history, a log or a Referer.
+const idBody = z.object({ id: z.string().min(1).max(200) });
+
+// The guard lets these three through without a session, after its Host,
+// Origin and JSON checks: they are how a signed-out page gets one.
+export function createSignInRoutes(guard: Guard, signIn: SignIn) {
+  // "Sign out everywhere" has to include a sign-in that is half done, or a
+  // code typed a moment later would undo it.
+  guard.onSessionsEnded((_hashes, everywhere) => {
+    if (everywhere) signIn.endAll();
+  });
+
+  async function postStart(req: Request): Promise<Response> {
+    const answer = await signIn.start(req);
+    return Response.json(answer.body, { status: answer.status });
+  }
+
+  async function postState(req: Request): Promise<Response> {
+    const body = await readBody(req, idBody);
+    if (typeof body === "string") return badRequest(body);
+    const answer = signIn.state(body.id);
+    if (answer.state !== "signed-in") return Response.json(answer);
+    // The token goes out as the HttpOnly cookie only, where no script can read it.
+    return Response.json({ state: "signed-in" }, { headers: { "set-cookie": guard.sessionCookie(answer.token) } });
+  }
+
+  async function postCancel(req: Request): Promise<Response> {
+    const body = await readBody(req, idBody);
+    if (typeof body === "string") return badRequest(body);
+    signIn.cancel(body.id);
+    return Response.json({ ok: true });
+  }
+
+  const guarded = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request, server: { upgrade?: unknown }) =>
+    withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));
+  return {
+    "/api/signin": { POST: guarded(postStart) },
+    "/api/signin/state": { POST: guarded(postState) },
+    "/api/signin/cancel": { POST: guarded(postCancel) },
+  };
 }

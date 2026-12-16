@@ -106,6 +106,12 @@ test("a broken edit leaves dev.ts watching, tells the browser, and the next good
   expect(frame).toEqual({ type: "dev.failed" });
   const foreign = await fetch(page, { headers: { Host: `evil.example:${port}` } });
   expect(foreign.status).toBe(421);
+  // Another user can serve localhost on [::1], so not even this page answers to it.
+  const atLocalhost = await fetch(page, { headers: { Host: `localhost:${port}` } });
+  expect(atLocalhost.status).toBe(421);
+  const fromLocalhost = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: `http://localhost:${port}` } } as any);
+  const refused = await new Promise((resolve) => ((fromLocalhost.onopen = () => resolve("opened")), (fromLocalhost.onerror = () => resolve("refused"))));
+  expect(refused).toBe("refused");
 
   writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
   await until(async () => (await fetch(page).catch(() => null))?.status === 200);

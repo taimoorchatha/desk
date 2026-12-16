@@ -14,7 +14,7 @@ import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSettingsRoutes } from "./settings.ts";
-import { createSetupRoutes } from "./setup.ts";
+import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
 import { createWorkspaceRoutes } from "./workspace.ts";
 
@@ -46,6 +46,9 @@ export type HttpDeps = {
   replies: Replies;
   checkpoints: Checkpoints;
   guard: Guard;
+  // Says which program opened a sign-in link, or names why desk can't tell on
+  // this machine (setup.ts). Required, so no desk is built that checks nothing.
+  checkPeer: SetupDeps["checkPeer"];
   models: () => Promise<ModelInfo[]>;
   // The built-in defaults; ~/.desk/settings.json overrides them (src/http/settings.ts).
   defaults: { title: string; model: string; effort: Effort; system: string; workspace: string };
@@ -228,7 +231,7 @@ export function createRoutes(deps: HttpDeps) {
 
   return {
     ...createEnvFileRoutes({ guard, permissionsFile: join(config.home, "permissions.json") }),
-    ...createSetupRoutes(guard, { checkPeer: "self-test-not-passed" }), // serve.ts runs no self-test yet, so /setup can't check who opened a link
+    ...createSetupRoutes(guard, { checkPeer: deps.checkPeer }),
     ...createThreadRoutes(deps),
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
     "/api/threads/:id/stop": { POST: guarded(postStop) },

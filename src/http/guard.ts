@@ -59,6 +59,7 @@ export type Guard = {
   signOut(req: Request): void;
   revoke(id: string | "all"): number;
   onSessionsEnded(listener: SessionsEnded): void;
+  newWindowSession(browser: string): string; // for signin.ts, once the owner typed the code
 };
 
 const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
@@ -66,6 +67,10 @@ const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
 // write on the request path.
 const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_COOKIES_TRIED = 4;
+// How a session is made, so these can't need one. Each still passes the Host,
+// Origin and JSON checks. Method and path are matched together: a GET to a
+// sign-in path needs a session like any other request.
+const NO_SESSION = ["GET /setup", "POST /api/signin", "POST /api/signin/state", "POST /api/signin/cancel"];
 
 function randomHex(bytes: number): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -110,8 +115,11 @@ export function createGuard(opts: {
   now?: () => number;
 }): Guard {
   const now = opts.now ?? Date.now;
-  const allowedHosts = [`127.0.0.1:${opts.port}`, `localhost:${opts.port}`];
-  const allowedOrigins = allowedHosts.map((host) => `http://${host}`);
+  // Never localhost. desk listens on 127.0.0.1 alone, so another user can
+  // listen on [::1]:<port>, which browsers try first for that name. Their
+  // server would then be the origin a localhost cookie belongs to.
+  const ownHost = `127.0.0.1:${opts.port}`;
+  const ownOrigin = `http://${ownHost}`;
   // Cookies ignore ports, so two desks on one host (a dev desk beside the real
   // one, or a tunnelled box) would overwrite each other's session with one name.
   const cookieName = `desk_session_${opts.port}`;
@@ -159,14 +167,14 @@ export function createGuard(opts: {
   function check(req: Request, _server: { upgrade?: unknown }): Response | null {
     // A rebound DNS name reaches 127.0.0.1 but carries the attacker's Host.
     const host = req.headers.get("host") ?? "";
-    if (!allowedHosts.includes(host)) return new Response("Misdirected request", { status: 421 });
+    if (host !== ownHost) return new Response("Misdirected request", { status: 421 });
 
     // WebSockets skip CORS entirely, so an upgrade must prove its origin like a POST.
     const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
     const isSafeMethod = req.method === "GET" || req.method === "HEAD";
     const origin = req.headers.get("origin") ?? "";
     const needsOrigin = isUpgrade || !isSafeMethod;
-    if (needsOrigin && !allowedOrigins.includes(origin)) return new Response("Forbidden origin", { status: 403 });
+    if (needsOrigin && origin !== ownOrigin) return new Response("Forbidden origin", { status: 403 });
 
     // HTML forms can only send form or text bodies, never application/json.
     if (!isSafeMethod && !isJson(req.headers.get("content-type"))) {
@@ -174,8 +182,7 @@ export function createGuard(opts: {
     }
 
     const path = new URL(req.url).pathname;
-    const isSetup = req.method === "GET" && path === "/setup";
-    if (isSetup) return null;
+    if (NO_SESSION.includes(`${req.method} ${path}`)) return null;
 
     // The page tells "your 30 days ended" from "signed out" by this text.
     const session = lookUp(req);
@@ -288,5 +295,6 @@ export function createGuard(opts: {
     signOut,
     revoke,
     onSessionsEnded: (listener) => void sessionsEnded.push(listener),
+    newWindowSession: (browser) => newSession(browser, "window"),
   };
 }

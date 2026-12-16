@@ -1,7 +1,9 @@
 // How `desk` starts up: what it refuses, and the order it does things in.
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { askerName } from "../src/http/client-process.ts";
 import { guardMigrations } from "../src/http/guard.ts";
 import { createClock } from "../src/node/clock.ts";
 import { migrate, openDb } from "../src/store/db.ts";
@@ -96,6 +98,28 @@ test("the port answers while the model check waits, and says desk is starting", 
   }
 }, 20_000);
 
+test("the drain signal doesn't kill a desk that is still waiting on its model check", async () => {
+  const silentApi = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+  const port = freePort();
+  const { DESK_LLM, ...realModel } = env;
+  const slowEnv = { ...realModel, DESK_HOME: join(base, "slow-signal"), ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${silentApi.port}` };
+  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
+  const starting = () => fetch(`http://127.0.0.1:${port}/setup?code=x`).then((answer) => answer.status === 503, () => false);
+  try {
+    while (!(await starting()) && proc.exitCode === null) await Bun.sleep(20);
+    proc.kill("SIGUSR2");
+    await Bun.sleep(300);
+    // Its default action would have ended desk, as it would mid-reply.
+    expect(proc.exitCode).toBeNull();
+    expect(proc.signalCode).toBeNull();
+    expect(await starting()).toBe(true);
+  } finally {
+    proc.kill();
+    await proc.exited;
+    silentApi.stop(true);
+  }
+}, 20_000);
+
 test("a second desk on the same data refuses to start while the first waits on its model check", async () => {
   const silentApi = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
   const port = freePort();
@@ -167,6 +191,100 @@ test("/api/status is never cached, sniffed or framed, refusals included", async 
       expect(answer.headers.get("cache-control")).toBe("no-store");
       expect(answer.headers.get("x-frame-options")).toBe("DENY");
     }
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+// desk, run by a script that then opens desk's own link with curl: the one way
+// a test gets "a program desk itself started". With DESK_TEST_BLIND the script
+// first blocks the connection the peer check's self-test makes, as another
+// tool's sandbox around desk would.
+const DESK_AND_CHILD = `
+import { readFileSync } from "node:fs";
+if (process.env.DESK_TEST_BLIND === "1") Bun.connect = () => Promise.reject(new Error("blocked"));
+await import(${JSON.stringify(mainPath)});
+const code = readFileSync(process.env.DESK_HOME + "/setup-code", "utf8");
+const link = "http://127.0.0.1:" + process.env.DESK_PORT + "/setup?code=" + code;
+const curl = Bun.spawn(["/usr/bin/curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", link], { stdout: "pipe" });
+console.log("child got " + (await new Response(curl.stdout).text()));
+`;
+
+async function startDeskAndChild(name: string, extra: Record<string, string> = {}) {
+  const script = join(base, `${name}.ts`);
+  writeFileSync(script, DESK_AND_CHILD);
+  const port = freePort();
+  const errors = join(base, `${name}.err`);
+  const deskEnv = { ...env, DESK_HOME: join(base, name), DESK_PORT: String(port), ...extra };
+  const proc = Bun.spawn([process.execPath, "--no-env-file", script], { env: deskEnv, stdout: "pipe", stderr: Bun.file(errors) });
+  let printed = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of proc.stdout) {
+    printed += decoder.decode(chunk);
+    const childStatus = printed.match(/child got (\d+)/)?.[1];
+    if (childStatus) return { proc, port, childStatus, setupUrl: printed.match(/open (http:\S+)/)![1]!, warned: () => readFileSync(errors, "utf8") };
+  }
+  throw new Error(`desk exited before its child opened the link: ${printed}${readFileSync(errors, "utf8")}`);
+}
+
+// A POST from desk's own page, with no cookie: a signed-out browser.
+function signedOutPost(port: number, path: string, body: unknown, headers: Record<string, string> = {}) {
+  const own = { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" };
+  return fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { ...own, ...headers }, body: JSON.stringify(body) });
+}
+
+const canLookUp = process.platform === "darwin" || process.platform === "linux";
+
+test.skipIf(!canLookUp)("a link opened by a program desk itself started is refused, and still signs the owner in", async () => {
+  const { proc, port, childStatus, setupUrl, warned } = await startDeskAndChild("child");
+  try {
+    expect(warned()).toBe("");
+    expect(childStatus).toBe("403");
+    // This test started desk, so it isn't desk's child: it plays the owner's browser.
+    const cookie = await signIn(setupUrl);
+    const sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: { cookie } });
+    // The name comes from the kernel, which proves the check ran and passed.
+    expect(await sessions.json()).toMatchObject([{ browser: askerName(realpathSync(process.execPath)), method: "link", current: true }]);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+// Never POST /api/signin to a desk whose check works: this test process would
+// pass it, and desk would open its window on the screen of whoever runs the tests.
+test("the sign-in routes answer a signed-out page on a real desk, but not at localhost, and not a GET", async () => {
+  const port = freePort();
+  const { proc } = await startDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "signin-routes") });
+  try {
+    const unknown = { id: "0".repeat(64) };
+    const state = await signedOutPost(port, "/api/signin/state", unknown);
+    expect([state.status, await state.json()]).toEqual([200, { state: "gone" }]);
+    const cancel = await signedOutPost(port, "/api/signin/cancel", unknown);
+    expect([cancel.status, await cancel.json()]).toEqual([200, { ok: true }]);
+
+    for (const path of ["/api/signin", "/api/signin/state", "/api/signin/cancel"]) {
+      expect((await fetch(`http://127.0.0.1:${port}${path}`)).status).toBe(401);
+      expect((await signedOutPost(port, path, unknown, { host: `localhost:${port}` })).status).toBe(421);
+      expect((await signedOutPost(port, path, unknown, { origin: `http://localhost:${port}` })).status).toBe(403);
+    }
+    expect((await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { host: `localhost:${port}` } })).status).toBe(421);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+test("where the peer check can't see desk's own connection, desk says so, opens no window, and a link still signs in", async () => {
+  const { proc, port, childStatus, warned } = await startDeskAndChild("blind", { DESK_TEST_BLIND: "1" });
+  try {
+    expect(warned()).toContain(`desk: desk couldn't connect to its own port (${port}), so the sign-in check can't run.`);
+    expect(warned()).toContain("So desk shows no sign-in window here, and doesn't check which program opens a sign-in link. `desk link` works as before.\n");
+    // As before the check existed: the owner is never locked out, so not even desk's own child is refused.
+    expect(childStatus).toBe("302");
+    const start = await signedOutPost(port, "/api/signin", {});
+    expect([start.status, await start.json()]).toEqual([200, { window: false, machine: hostname(), reason: "no-peer-check" }]);
   } finally {
     proc.kill();
     await proc.exited;

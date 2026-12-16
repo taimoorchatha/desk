@@ -80,13 +80,14 @@ const FAILED_PAGE =
 // session, so it checks only what desk's guard checks first: Host, and Origin
 // for its socket, which tells an open page the start failed.
 function serveFailure(port: number): Server<undefined> {
-  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  // Never localhost, as in desk's guard: another user can serve that name on [::1].
+  const host = `127.0.0.1:${port}`;
   return Bun.serve({
     hostname: "127.0.0.1",
     port,
     fetch(req, server) {
-      if (!hosts.includes(req.headers.get("host") ?? "")) return new Response("Misdirected request", { status: 421 });
-      const fromPage = hosts.some((host) => req.headers.get("origin") === `http://${host}`);
+      if (req.headers.get("host") !== host) return new Response("Misdirected request", { status: 421 });
+      const fromPage = req.headers.get("origin") === `http://${host}`;
       const isLive = fromPage && new URL(req.url).pathname === "/api/live";
       if (isLive && server.upgrade(req, { data: undefined })) return undefined;
       return new Response(FAILED_PAGE, { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });

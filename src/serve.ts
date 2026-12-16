@@ -4,17 +4,21 @@
 import type { Server } from "bun";
 import type { Database } from "bun:sqlite";
 import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import packageJson from "../package.json";
 import { createBus } from "./bus.ts";
 import { changedSince, restore, snapshot } from "./checkpoints/git.ts";
 import { config } from "./config.ts";
+import { checkPeer, selfTestPeerCheck } from "./http/client-process.ts";
 import { createGuard, guardMigrations } from "./http/guard.ts";
 import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
 import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
 import { createRoutes } from "./http/routes.ts";
 import { createSessionRoutes } from "./http/sessions.ts";
+import { createSignIn, createSignInRoutes } from "./http/signin.ts";
+import { canShowWindow, showSignInWindow } from "./http/signin-dialog.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
 import { createPeerRoutes } from "./http/peers.ts";
 import { createConnection } from "./llm/connection.ts";
@@ -161,8 +165,48 @@ try {
   process.exit(1);
 }
 
-const reason = await connection.connect();
+// dev.ts asks for a restart with SIGUSR2 after a code change. Outside dev mode
+// the signal is ignored, since its default action would kill desk mid-reply.
+// Listened for before the first wait after the port opens: dev.ts may send it
+// as soon as the port answers, and until then nothing sends it.
+process.on("SIGUSR2", async () => {
+  if (!config.dev) return;
+  bus.publish({ type: "dev.restarting" });
+  await replies.drain();
+  // The next desk opens the same tunnels, so their ports must be free by then.
+  await machines.stop();
+  process.exit(0);
+});
+
+// The sign-in peer check tests itself on one connection desk opens to its own
+// port, which is why it waits until the port is taken. It runs beside the
+// model check, so it adds nothing to a start that waits on the network.
+const [reason, peerTest] = await Promise.all([connection.connect(), selfTestPeerCheck(config.port)]);
 console.log(`desk: using the ${connection.status().llm} model (${reason})`);
+// A check that can't see connections here would refuse every browser. So the
+// owner is never locked out, a link then signs in without it, as it always
+// did, and the page's button opens no window: screen 5 says to use a link.
+if (!peerTest.ok) console.warn(`desk: ${peerTest.why} So desk shows no sign-in window here, and doesn't check which program opens a sign-in link. \`desk link\` works as before.`);
+const checkAsker = (req: Request) => checkPeer(req, server);
+
+function windowProblem() {
+  if (!peerTest.ok) return "no-peer-check";
+  return canShowWindow() ? null : "no-screen";
+}
+
+// Signing in from the page's button (docs/spec/signin.md): a window on desk's
+// own screen, where the owner types the code the page shows.
+const signIn = createSignIn({
+  machine: hostname(),
+  user: userInfo().username,
+  now: Date.now,
+  after: (ms, run) => void setTimeout(run, ms),
+  randomBytes: (count) => crypto.getRandomValues(new Uint8Array(count)),
+  windowProblem,
+  checkPeer: checkAsker,
+  showWindow: (asker) => showSignInWindow({ port: config.port, asker }),
+  newSession: (asker) => guard.newWindowSession(asker),
+});
 
 // After the port is taken, so a desk whose port is in use exits before it
 // touches a reply. In the same turn as opening the app, so no request is
@@ -170,9 +214,10 @@ console.log(`desk: using the ${connection.status().llm} model (${reason})`);
 replies.resume();
 server.reload({
   routes: {
-    ...createRoutes(deps),
+    ...createRoutes({ ...deps, checkPeer: peerTest.ok ? checkAsker : "self-test-not-passed" }),
     ...createCredentialRoutes({ guard, connection }),
     ...createSessionRoutes(guard),
+    ...createSignInRoutes(guard, signIn),
     ...createPeerRoutes({ ...deps, permissionsFile }),
     ...createMachineRoutes({ guard, machines }),
     "/api/live": live.upgrade,
@@ -187,17 +232,6 @@ server.reload({
 // Once this desk holds its own port, so a tunnel can't take it first. When
 // desk exits, however it exits, each tunnel's pipe closes and its ssh ends.
 machines.startTunnels();
-
-// dev.ts asks for a restart with SIGUSR2 after a code change. Outside dev mode
-// the signal is ignored, since its default action would kill desk mid-reply.
-process.on("SIGUSR2", async () => {
-  if (!config.dev) return;
-  bus.publish({ type: "dev.restarting" });
-  await replies.drain();
-  // The next desk opens the same tunnels, so their ports must be free by then.
-  await machines.stop();
-  process.exit(0);
-});
 
 // The file always holds the newest code, until it is used.
 function newSetupUrl(code: string): string {
