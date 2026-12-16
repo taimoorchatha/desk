@@ -11,6 +11,10 @@ const docs = [
   { id: "rules", title: "Rules", file: "CLAUDE.md" },
   { id: "m1", title: "M1 spec: chat", file: "docs/spec/m1.md" },
   { id: "m2", title: "M2 spec: harness", file: "docs/spec/m2.md" },
+  { id: "m3", title: "M3 spec: safety", file: "docs/spec/m3.md" },
+  { id: "release", title: "Release v0.1", file: "docs/spec/release-v0.1.md" },
+  { id: "providers", title: "Providers", file: "docs/spec/providers.md" },
+  { id: "ui", title: "UI packages", file: "docs/spec/ui-packages.md" },
   { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
 ];

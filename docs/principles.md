@@ -25,6 +25,15 @@ Everything else is replaceable. desk ships with features, but **even the feature
 - **Data outlives code.** Unknown event types are stored and passed on untouched, so a package can be turned off and back on without losing anything.
 - **A broken package fails alone.** It's turned off and reported; desk keeps running.
 
+### 2b. Plugging in is pluggable
+The package system itself is made of packages. The core keeps only a tiny bootstrap that loads a list of packages. Everything about how packages are found, fetched, trusted and run comes from replaceable parts:
+- **Sources** (where packages come from): a local folder, a git repo, npm, a registry, a link someone shared.
+- **Runtimes** (how a package runs): in the page, in a sandboxed iframe, in a sandboxed subprocess, as WASM.
+- **Trust policies** (who may install what, and what permission prompts look like).
+- **Slot kinds** and **extension-point kinds**: new kinds of places to plug into, not just new plugins.
+
+desk ships default implementations of each, registered through the same API as everyone else. Safe mode loads only the defaults. The parts that decide trust and isolation are guard rails (principle 3): replacing them needs your signed approval.
+
 ### 3. Modifiable by you and by desk
 - **Edits go through the front door.** desk edits its config, its packages and its core through ordinary commits, tests and a version you switch to. No hidden overrides, no monkey-patching.
 - **There is always a way back.** A launcher the agent can't modify keeps the last good version, a recovery page and a safe mode with every package off.
@@ -48,7 +57,11 @@ Everything else is replaceable. desk ships with features, but **even the feature
 
 ### 7. Yours
 - **Self-hosted, with any model provider.** Your data stays on your machines, and your rules win over desk's defaults.
-- **Every way to reach a model is a provider package.** That covers API keys, cloud accounts (Bedrock, Vertex, Foundry), sign-in programs that allow third-party tools, local models, and the login you already use at work, such as Kiro with your company's identity. The core only knows the narrow `Llm` interface. A company-specific login lives in its own package, never in the core, and you can install it only where you need it.
+- **Every way to reach a model is a package,** of one of two kinds:
+  - **Model providers** implement the narrow `Llm` interface: API keys, cloud accounts (Bedrock, Vertex, Foundry), sign-in programs that allow third-party tools, and local models.
+  - **Agent backends** drive another vendor's agent over ACP when that is the only sanctioned route. Kiro with your company identity works this way: desk runs your own `kiro-cli`, and your login never leaves it.
+  - A company-specific route lives in its own package, never in the core, and you install it only where you need it.
+- **Only routes the vendor allows.** desk never impersonates another client or lifts another tool's tokens.
 - **Honest about limits.** Say what was verified and how, and what wasn't.
 
 ## How to use these

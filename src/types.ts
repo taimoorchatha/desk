@@ -42,6 +42,19 @@ export type EventData = {
   "msg.user": { text: string; clientId: string; delivery?: Delivery };
   // Stored before a tool runs, so a crash mid-call is visible on restart.
   "tool.started": { executionId: string; callId: string; name: string; input: unknown; title: string; kind: ToolKind };
+  // M3: an operator note appended to the conversation (sent as a mid-conversation
+  // role "system" message), e.g. "files were rewound to before step 4".
+  "msg.system": { text: string };
+  // M3: a tool call is waiting for the owner. Answered by exactly one perm.answered.
+  "perm.asked": { executionId: string; callId: string; askId: string; tool: string; reason: string; summary: string };
+  "perm.answered": { askId: string; decision: PermissionDecision };
+  // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
+  "perm.rule": { rule: PermissionRule };
+  // M3: a snapshot of the workspace taken before a step's tools ran.
+  "checkpoint.created": { executionId: string; step: number; commit: string };
+  "checkpoint.restored": { checkpointEventId: string; files: string[] };
+  // M3: blanks another event's data everywhere it is shown or sent (secrets leak).
+  "event.redacted": { target: string; reason: string };
   // Exactly one per tool.started. `output` is what the model sees, already capped.
   "tool.ended": {
     executionId: string;
@@ -54,6 +67,9 @@ export type EventData = {
   "execution.started": { executionId: string };
   "msg.assistant": {
     executionId: string;
+    // Which provider package produced it (absent = "anthropic"). Reasoning blocks
+    // are only ever sent back to the provider that made them.
+    provider?: string;
     model: string;
     content: Anthropic.ContentBlock[]; // exactly as the API returned it
     stopReason: string | null;
@@ -113,6 +129,28 @@ export type ToolDef<Input = any> = {
   parallel: boolean; // true only for tools that change nothing
   title(input: Input): string; // one line for the timeline, e.g. "read src/main.ts"
   run(input: Input, ctx: ToolCtx): Promise<ToolResult>;
+};
+
+// ---------- Permissions and sandbox (M3) ----------
+
+export type PermissionEffect = "allow" | "ask" | "deny";
+// "cancelled" is written by Stop or a restart while the ask was still open.
+export type PermissionDecision = "allow_once" | "allow_always" | "deny" | "cancelled";
+
+// `match` is a glob on the call's resource: a workspace-relative path for file
+// tools, the command line for run_command, "network" for network access.
+export type PermissionRule = { tool: string; match?: string; effect: PermissionEffect };
+
+// All paths are real paths (symlinks resolved). Your home folder is unreadable
+// by default: commands see the workspace, the toolchain folders in `readable`,
+// and the system outside home. A denied path is denied by its given and real path.
+export type SandboxPolicy = {
+  workspace: string; // read-write
+  writable: string[]; // extra read-write folders (the per-thread temp dir)
+  readable: string[]; // read-only folders inside home (toolchains: ~/.bun, ~/.cargo, ...)
+  hidden: string[]; // never readable or writable, even outside home or inside the workspace
+  protected: string[]; // readable, never writable (desk's own guard-rail files)
+  network: boolean; // outbound IP only; unix sockets and localhost stay closed either way
 };
 
 // ---------- Models ----------

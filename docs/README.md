@@ -7,6 +7,10 @@
 | Shared contracts (types) | [`src/types.ts`](../src/types.ts) |
 | M1 spec: chat (done) | [`spec/m1.md`](spec/m1.md) |
 | M2 spec: harness | [`spec/m2.md`](spec/m2.md) |
+| M3 spec: safety | [`spec/m3.md`](spec/m3.md) |
+| Release v0.1 spec: something shareable | [`spec/release-v0.1.md`](spec/release-v0.1.md) |
+| Providers and agent backends (incl. Kiro at work) | [`spec/providers.md`](spec/providers.md) |
+| UI packages: slots and sharing | [`spec/ui-packages.md`](spec/ui-packages.md) |
 | Golden-path UAT flows | [`uat/golden-path.md`](uat/golden-path.md) |
 | UAT run log | [`uat/runs.md`](uat/runs.md) |
 | Roadmap, M2 to M11 | [milestones](https://github.com/taimoorchatha/desk/milestones) |
