@@ -12,7 +12,13 @@ export function linkSocketPath(home: string): string {
   return join(home, "link.sock");
 }
 
-export function serveLinkSocket(path: string, freshLink: () => string) {
+// `machines` answers /machines/... with the handlers the browser reaches
+// behind the guard (cloud.md, Increment 2, approved by the owner). Machine
+// actions are owner actions, and this socket is the owner-only channel:
+// `desk remote` comes in here, as `desk link` does.
+type MachinesDoor = (req: Request, path: string) => Response | Promise<Response>;
+
+export function serveLinkSocket(path: string, freshLink: () => string, machines?: MachinesDoor) {
   // A socket file left by a desk that crashed would refuse the bind.
   rmSync(path, { force: true });
   // Created 0600 rather than chmod-ed after, so it is never open to others.
@@ -21,7 +27,10 @@ export function serveLinkSocket(path: string, freshLink: () => string) {
     return Bun.serve({
       unix: path,
       fetch(req) {
-        const isLinkRequest = req.method === "POST" && new URL(req.url).pathname === "/link";
+        const { pathname } = new URL(req.url);
+        const isMachines = pathname === "/machines" || pathname.startsWith("/machines/");
+        if (machines && isMachines) return machines(req, pathname.slice("/machines".length));
+        const isLinkRequest = req.method === "POST" && pathname === "/link";
         if (!isLinkRequest) return new Response("Not found", { status: 404 });
         return new Response(freshLink());
       },

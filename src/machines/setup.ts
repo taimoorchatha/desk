@@ -49,6 +49,7 @@ const MAX_LINES = 200;
 // proves your key works, and read supplies the facts later commands use.
 const UNSKIPPABLE = ["config", "login", "read"];
 const UPLOAD_MS = 30 * 60_000; // about 100 MB over a slow home uplink
+const UNCHECKED = "maybe a service, a binary and data on the box, which desk couldn't check";
 
 function parseJson<T>(shape: z.ZodType<T>, text: string, what: string): T {
   let value: unknown = null;
@@ -149,9 +150,7 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
     return "ok";
   }
 
-  // Runs the box's checks first, while desk's known_hosts still trusts the box;
-  // forgetting the machine clears that line.
-  async function leftovers(step: Step): Promise<Outcome> {
+  async function boxLeftovers(step: Step): Promise<string[]> {
     const [status, binary] = boxWords(step);
     const left: string[] = [];
     const statusAnswer = await remote(status!);
@@ -160,6 +159,13 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
     if (statusAnswer.exitCode === 0) isServiceGone = !parseJson(statusShape, statusAnswer.stdout, "service status --json").installed;
     if (!isServiceGone) left.push("the service");
     if ((await remote(binary!)).exitCode !== 1) left.push(INSTALLED_DESK);
+    return left;
+  }
+
+  // Runs the box's checks first, while desk's known_hosts still trusts the box;
+  // forgetting the machine clears that line. A box whose key changed isn't asked.
+  async function leftovers(step: Step): Promise<Outcome> {
+    const left = facts.keyChanged ? [UNCHECKED] : await boxLeftovers(step);
     if (deps.tunnelUp()) left.push("the tunnel");
     await deps.forget();
     if (deps.listed()) left.push("the machine's record and its known_hosts line");

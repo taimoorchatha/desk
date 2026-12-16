@@ -3,8 +3,9 @@
 // It imports nothing of desk's, so it runs before config.ts reads the environment.
 
 export type Command = {
-  action: "serve" | "doctor" | "link" | "service" | "help" | "version";
+  action: "serve" | "doctor" | "link" | "service" | "remote" | "help" | "version";
   service?: "install" | "uninstall" | "status";
+  remote?: { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
   json?: boolean;
   tunnel?: boolean;
   port?: number;
@@ -21,6 +22,12 @@ Commands:
   service install    keep desk running as your user service, through logouts and reboots
   service uninstall  stop the service and remove it
   service status     say whether the service is installed and running (--json for a machine)
+  remote add HOST    set desk up on [user@]host, a machine you reach over SSH, one shown step
+                     at a time (--name NAME: what to call it here)
+  remote ls          list the desks on your other machines, reached through SSH tunnels
+  remote open NAME   sign this browser in to the desk on machine NAME
+  remote update NAME install this desk's version there
+  remote remove NAME take desk off that machine, and forget it here
 
 Options:
   --port N           serve on port N (default 4141, or DESK_PORT)
@@ -50,6 +57,32 @@ export function parseArgs(args: string[]): Command | string {
       if (!isAction) return `service needs install, uninstall or status, got "${action ?? ""}"`;
       command.action = "service";
       command.service = action;
+      continue;
+    }
+
+    // `desk remote` (cloud.md, Increment 2, approved by the owner).
+    if (arg === "remote") {
+      if (command.action !== "serve") return `give one command at a time, not both ${command.action} and ${arg}`;
+      i += 1;
+      const verb = args[i];
+      const isVerb = verb === "add" || verb === "ls" || verb === "open" || verb === "update" || verb === "remove";
+      if (!isVerb) return `remote needs add, ls, open, update or remove, got "${verb ?? ""}"`;
+      command.action = "remote";
+      command.remote = { verb };
+      if (verb === "ls") continue;
+      // Taken as written, even with a leading dash: a destination is checked
+      // before any use, so it is refused rather than read as an option.
+      i += 1;
+      if (args[i] === undefined) return `remote ${verb} needs ${verb === "add" ? "[user@]host" : "a machine's name"}`;
+      command.remote.target = args[i];
+      continue;
+    }
+
+    if (arg === "--name") {
+      i += 1;
+      if (!args[i]) return "--name needs a name";
+      if (command.remote?.verb !== "add") return "--name goes only after remote add [user@]host";
+      command.remote.name = args[i];
       continue;
     }
 

@@ -124,3 +124,9 @@ test("remove offers to delete the data only as its own step, Skip by default", (
   expect(data).toMatchObject({ defaultSkip: true, commands: [["ssh", "alice@box", "rm", "-rf", ".desk"]] });
   expect(data.why).toContain("gone for good");
 });
+
+test("a remove of a box whose key changed has no step that asks the box anything", () => {
+  const steps = setupPlan("remove", { ...base, keyChanged: true });
+  expect(steps.map((step) => [step.id, step.commands])).toEqual([["tunnel-stop", []], ["leftovers", []]]);
+  expect(steps[1]!.title).toBe("Forget the machine here");
+});

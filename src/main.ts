@@ -58,4 +58,18 @@ if (command.action === "service") {
   process.exit(await runService(command.service!, { port: config.port, workspace, json: command.json === true }));
 }
 
+// `desk remote` (cloud.md, Increment 2, approved by the owner): asks the
+// running desk, over link.sock, about the desks on the owner's other machines.
+if (command.action === "remote") {
+  const { linkSocketPath } = await import("./http/link.ts");
+  const { runRemoteCommand } = await import("./cli/remote.ts");
+  try {
+    await runRemoteCommand(command.remote!, linkSocketPath(config.home));
+    process.exit(0);
+  } catch (err) {
+    console.error(`desk: ${(err as Error).message}`);
+    process.exit(1);
+  }
+}
+
 await import("./serve.ts");

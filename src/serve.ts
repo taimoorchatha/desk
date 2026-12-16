@@ -12,11 +12,13 @@ import { config } from "./config.ts";
 import { createGuard, guardMigrations } from "./http/guard.ts";
 import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
+import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
 import { createRoutes } from "./http/routes.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
 import { createPeerRoutes } from "./http/peers.ts";
 import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
+import { createMachines, thisRelease } from "./machines/index.ts";
 import { createTyping } from "./peers/typing.ts";
 import { loadPeerMode, loadRules } from "./permissions/rules.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
@@ -60,7 +62,7 @@ try {
 // migrates or waits on its model check finds it. The handler can't run before
 // the guard below exists: nothing yields until the model check.
 try {
-  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()));
+  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()), (req, path) => machinesDoor(req, path));
 } catch (err) {
   console.warn(`desk: \`desk link\` won't work: ${(err as Error).message}`);
 }
@@ -111,6 +113,10 @@ const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
 const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults };
 const live = createLive({ ...deps, typing });
+// Desks on the owner's other machines, reached through SSH tunnels (cloud.md,
+// Increment 2, approved by the owner). Only the owner's answers run a step.
+const machines = createMachines({ db, node, clock, home: config.home, laptopPort: config.port, version, release: thisRelease() });
+const machinesDoor = machinesHandler(machines);
 
 function getStatus(req: Request, server: Server<unknown>): Response {
   const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
@@ -165,6 +171,7 @@ server.reload({
     ...createRoutes(deps),
     ...createCredentialRoutes({ guard, connection }),
     ...createPeerRoutes({ ...deps, permissionsFile }),
+    ...createMachineRoutes({ guard, machines }),
     "/api/live": live.upgrade,
     "/api/status": { GET: getStatus },
     "/": index,
@@ -174,12 +181,18 @@ server.reload({
   fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
 });
 
+// Once this desk holds its own port, so a tunnel can't take it first. When
+// desk exits, however it exits, each tunnel's pipe closes and its ssh ends.
+machines.startTunnels();
+
 // dev.ts asks for a restart with SIGUSR2 after a code change. Outside dev mode
 // the signal is ignored, since its default action would kill desk mid-reply.
 process.on("SIGUSR2", async () => {
   if (!config.dev) return;
   bus.publish({ type: "dev.restarting" });
   await replies.drain();
+  // The next desk opens the same tunnels, so their ports must be free by then.
+  await machines.stop();
   process.exit(0);
 });
 

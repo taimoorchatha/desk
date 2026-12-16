@@ -28,6 +28,7 @@ export type Facts = {
   linger?: boolean;
   release?: ReleaseFound | ReleaseMissing;
   leftovers?: string[]; // what a remove found still there
+  keyChanged?: boolean; // the box answers with a key other than the pinned one
 };
 
 export const INSTALLED_DESK = ".local/bin/desk";
@@ -130,7 +131,10 @@ function addPlan(facts: Facts): Step[] {
   return steps;
 }
 
+const KEY_CHANGED_WHY = "The box answers with a different host key than the one you trusted, so desk won't log in to it to check or clean up. This forgets the machine and its pinned key here.";
+
 function leftoversWhy(facts: Facts): string {
+  if (!facts.leftovers && facts.keyChanged) return KEY_CHANGED_WHY;
   if (!facts.leftovers) return "desk checks for a service, a binary, a tunnel or a known_hosts line left behind.";
   if (facts.leftovers.length === 0) return "Nothing is left.";
   return `Still there: ${facts.leftovers.join(", ")}.`;
@@ -140,8 +144,13 @@ function leftoversWhy(facts: Facts): string {
 // is its own step, Skip by default, and auto never runs it.
 function removePlan(facts: Facts): Step[] {
   const desk = deskOnBox(facts);
+  const tunnelStop: Step = { id: "tunnel-stop", title: "Stop the tunnel", why: "This laptop stops reaching the box's desk.", kind: "run", commands: [] };
+  // A box whose key changed is asked nothing. Otherwise the only way to forget
+  // a box that was destroyed, or has someone in the middle, would be to trust
+  // a stranger's key first.
+  if (facts.keyChanged) return [tunnelStop, { id: "leftovers", title: "Forget the machine here", why: leftoversWhy(facts), kind: "run", commands: [] }];
   return [
-    { id: "tunnel-stop", title: "Stop the tunnel", why: "This laptop stops reaching the box's desk.", kind: "run", commands: [] },
+    tunnelStop,
     { id: "uninstall", title: "Remove the service", why: "desk stops running on the box.", kind: "run", commands: [onBox(facts, desk, "service", "uninstall")] },
     { id: "rm-binary", title: "Delete the desk binary", why: "Skip keeps it on the box.", kind: "run", commands: [onBox(facts, "rm", "-f", INSTALLED_DESK)] },
     { id: "rm-data", title: "Delete desk's data on the box", why: "The box's threads would be gone for good: desk has no backup to copy down yet. Skip keeps them.", kind: "run", commands: [onBox(facts, "rm", "-rf", ".desk")], defaultSkip: true },
