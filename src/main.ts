@@ -31,19 +31,31 @@ if (command.action === "doctor") {
   const { createConnection } = await import("./llm/connection.ts");
   const connection = config.forceFakeLlm ? null : createConnection({ home: config.home, env: process.env, forceFake: false });
   const checks = await doctor({ connection, home: config.home, port: config.port });
-  for (const check of checks) console.log(formatCheck(check));
+  if (command.json) console.log(JSON.stringify(checks));
+  else for (const check of checks) console.log(formatCheck(check));
   process.exit(checks.every((check) => check.ok) ? 0 : 1);
 }
 
 if (command.action === "link") {
   const { linkSocketPath, requestLink } = await import("./http/link.ts");
   try {
-    console.log(await requestLink(linkSocketPath(config.home)));
+    const link = await requestLink(linkSocketPath(config.home));
+    // The third way in (cloud.md, Increment 2): how to reach this desk from a laptop through ssh.
+    const { tunnelText } = await import("./service/tunnel.ts");
+    console.log(command.tunnel ? tunnelText(link) : link);
     process.exit(0);
   } catch (err) {
     console.error(`desk: ${(err as Error).message}`);
     process.exit(1);
   }
+}
+
+// `desk service` (cloud.md, Increment 2, approved by the owner): keeps desk
+// running on a box the owner reaches through an SSH tunnel.
+if (command.action === "service") {
+  const { runService } = await import("./service/index.ts");
+  const workspace = command.workspace === undefined ? undefined : config.defaults.workspace;
+  process.exit(await runService(command.service!, { port: config.port, workspace, json: command.json === true }));
 }
 
 await import("./serve.ts");

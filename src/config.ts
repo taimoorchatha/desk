@@ -41,6 +41,9 @@ export const config = {
   maxTokens,
   // Set by dev.ts (`bun run dev`): SIGUSR2 then drains and exits for a restart.
   dev: env.DESK_DEV === "1",
+  // Set by `desk service`'s unit (cloud.md, Increment 2): its log is kept by
+  // journald or launchd, so serve.ts never prints a live sign-in link there.
+  service: env.DESK_SERVICE === "1",
   defaults: {
     title: "New thread",
     model: "claude-opus-5-5",

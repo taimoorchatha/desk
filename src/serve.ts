@@ -193,5 +193,8 @@ function newSetupUrl(code: string): string {
 
 // Only once serving works, so a desk that exits above leaves no code behind.
 const setupUrl = newSetupUrl(guard.setupCode);
-console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
+// A service's output is kept in journald or launchd's log, so in service mode
+// it never holds a live code (the owner's call in cloud.md, reversible here).
+if (config.service) console.log("desk: running as a service; run `desk link` for a sign-in link");
+else console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
 if (config.openBrowser) Bun.spawn(["open", setupUrl]);

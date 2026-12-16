@@ -24,6 +24,42 @@ test("bad flags are refused with the reason", () => {
   expect(parseArgs(["--colour"])).toBe('unknown command or option "--colour"');
 });
 
+test("desk service takes install, uninstall or status, and --json only with status", () => {
+  expect(parseArgs(["service", "install", "--port", "14151"])).toEqual({ action: "service", service: "install", port: 14151 });
+  expect(parseArgs(["service", "status", "--json"])).toEqual({ action: "service", service: "status", json: true });
+  expect(parseArgs(["service"])).toBe('service needs install, uninstall or status, got ""');
+  expect(parseArgs(["service", "start"])).toBe('service needs install, uninstall or status, got "start"');
+  expect(parseArgs(["link", "service", "status"])).toBe("give one command at a time, not both link and service");
+  expect(parseArgs(["service", "install", "--json"])).toBe("--json goes only with doctor or service status");
+  expect(parseArgs(["link", "--tunnel"])).toEqual({ action: "link", tunnel: true });
+  expect(parseArgs(["doctor", "--tunnel"])).toBe("--tunnel goes only with link");
+});
+
+test("desk service install refuses to run desk from a checkout", () => {
+  const run = runDesk(["service", "install"], env);
+  expect(run).toEqual({ code: 1, stdout: "desk: install the desk binary first; a service can't run desk from a checkout\n", stderr: "" });
+});
+
+test("in service mode desk never prints a live sign-in link, and desk link still works", async () => {
+  const port = freePort();
+  const mainPath = join(import.meta.dir, "../../src/main.ts");
+  const serviceEnv = { ...env, DESK_HOME: join(base, "service"), DESK_SERVICE: "1" };
+  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: serviceEnv, stdout: "pipe" });
+  try {
+    let printed = "";
+    for await (const chunk of proc.stdout) {
+      printed += new TextDecoder().decode(chunk);
+      if (printed.includes("desk link")) break;
+    }
+    expect(printed).toContain("desk: running as a service; run `desk link` for a sign-in link\n");
+    expect(printed).not.toContain("/setup?code=");
+    expect(runDesk(["link"], serviceEnv).stdout).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
 test("desk --version prints the version from package.json", () => {
   expect(runDesk(["--version"], env)).toEqual({ code: 0, stdout: `desk ${packageJson.version}\n`, stderr: "" });
 });

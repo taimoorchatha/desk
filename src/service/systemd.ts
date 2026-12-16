@@ -1,0 +1,82 @@
+// The Linux half of `desk service`: a systemd user unit. With linger on, the
+// owner's user manager starts at boot, so desk runs with nobody logged in.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { type Host, type InstallOptions, type PlatformStatus, SERVICE_ENV } from "./index.ts";
+
+const SYSTEMCTL = "/usr/bin/systemctl";
+const LOGINCTL = "/usr/bin/loginctl";
+const UNIT = "desk.service";
+
+export function unitPath(env: Record<string, string | undefined>): string {
+  const configHome = env.XDG_CONFIG_HOME || join(env.HOME!, ".config");
+  return join(configHome, "systemd", "user", UNIT);
+}
+
+export function unitText(execPath: string, options: InstallOptions): string {
+  const workspace = options.workspace === undefined ? "" : ` --workspace ${options.workspace}`;
+  const environment = Object.entries(SERVICE_ENV).map(([name, value]) => `Environment=${name}=${value}`);
+  return [
+    "[Unit]",
+    "Description=desk, a self-hosted AI agent workspace",
+    "",
+    "[Service]",
+    `ExecStart=${execPath} --port ${options.port}${workspace}`,
+    "Restart=on-failure",
+    ...environment,
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+    "",
+  ].join("\n");
+}
+
+function lingerOn(host: Host): boolean {
+  const answer = host.run([LOGINCTL, "show-user", host.user, "--property=Linger"]);
+  return answer.stdout.trim() === "Linger=yes";
+}
+
+export function status(host: Host): PlatformStatus {
+  const path = unitPath(host.env);
+  const installed = existsSync(path);
+  const port = installed ? readFileSync(path, "utf8").match(/^ExecStart=\S+ --port (\d+)/m)?.[1] : undefined;
+  const running = installed && host.run([SYSTEMCTL, "--user", "is-active", "--quiet", UNIT]).code === 0;
+  return { installed, running, port: port === undefined ? null : Number(port), linger: lingerOn(host) };
+}
+
+export function install(host: Host, options: InstallOptions, wasInstalled: boolean): number {
+  // Without linger the user manager, and desk with it, stops at logout. Turning
+  // it on needs root, so the owner runs it; desk never asks for sudo.
+  if (!lingerOn(host)) {
+    host.print(`desk: the service would stop when you log out. Run this once, then install again:\n  sudo loginctl enable-linger ${host.user}`);
+    return 4;
+  }
+  const path = unitPath(host.env);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, unitText(host.execPath, options));
+  const steps = [["daemon-reload"], ["enable", "--now", UNIT]];
+  // enable --now leaves a running service on its old unit.
+  if (wasInstalled) steps.push(["restart", UNIT]);
+  for (const step of steps) {
+    const result = host.run([SYSTEMCTL, "--user", ...step]);
+    if (result.code !== 0) {
+      host.print(`desk: systemctl --user ${step.join(" ")} failed: ${result.stderr.trim()}`);
+      return 1;
+    }
+  }
+  host.print(`desk: the service runs desk on 127.0.0.1:${options.port}, and starts again after a reboot`);
+  return 0;
+}
+
+export function uninstall(host: Host): number {
+  const path = unitPath(host.env);
+  if (!existsSync(path)) {
+    host.print("desk: no service is installed");
+    return 0;
+  }
+  host.run([SYSTEMCTL, "--user", "disable", "--now", UNIT]);
+  rmSync(path);
+  host.run([SYSTEMCTL, "--user", "daemon-reload"]);
+  host.print("desk: the service is stopped and removed");
+  return 0;
+}

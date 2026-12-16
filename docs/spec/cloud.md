@@ -670,7 +670,7 @@ The steps of an add, in order. A step that finds nothing to do says so and passe
 | release | run, then you-run | (local) find and hash the binary | missing: the line to build or fetch it (FC) |
 | upload | run | `mkdir -p .local/bin`, `dd of=.local/bin/.desk-upload-<16 hex> bs=1048576` with the binary on stdin | |
 | check | run | `sha256sum .local/bin/.desk-upload-<hex>` (`shasum -a 256` on macOS), then `chmod 755` and `mv -f` to `.local/bin/desk` | a mismatch runs `rm -f` on the upload and stops: "checksum mismatch, nothing installed" |
-| service | run | `.local/bin/desk service install --port 14151` | port taken there (exit 3): the next free port, shown again, waits again |
+| service | run | `.local/bin/desk service install --port 14151` | port taken there (exit 3): the next free port, shown again, waits again. A desk run by hand there (exit 5): stop it first, then Run again |
 | doctor | run | `.local/bin/desk doctor --json` | ready when every check but `model` is ok |
 | tunnel | run | (local) `ssh -L 127.0.0.1:14151:127.0.0.1:14151 alice@box cat` | see FD |
 | open | open | `ssh alice@box .local/bin/desk link` | only the code is kept |
@@ -728,6 +728,8 @@ Every commit is at most 150 lines of code and 150 of tests. Tests never ssh to a
      - The unit is `desk.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config`): `ExecStart=<process.execPath> --port N`, `Restart=on-failure`, and the fixed environment above.
      - It refuses from a checkout ("install the desk binary first"), and refuses a path outside the character set above.
      - It checks the port is free on 127.0.0.1 before writing anything (exit 3). With linger off it prints `sudo loginctl enable-linger <user>` and exits 4, before writing anything.
+     - A desk started by hand that already answers on `~/.desk/link.sock`, while the service isn't running, makes it exit 5 before writing anything: only one desk runs on a data folder, so the service would restart forever beside it. It says to stop that desk first.
+     - Over SSH, the tunnel text it prints uses only a link for the port it installed.
      - Then `systemctl --user daemon-reload` and `enable --now`. Installing again rewrites the unit and restarts it.
      - `status --json` prints `{installed, running, port, version, linger}`.
   3. **macOS.** `~/Library/LaunchAgents/dev.desk.plist` with `KeepAlive`, loaded with `launchctl bootstrap` (which domain works over SSH with nobody at the screen is in Checked).

@@ -10,6 +10,7 @@ import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
 import type { Connection } from "../llm/connection.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
+import { serviceStatus, thisHost } from "../service/index.ts";
 import type { Llm } from "../types.ts";
 
 export type Check = { name: string; ok: boolean; detail: string; fix?: string };
@@ -18,7 +19,7 @@ const MIN_BUN = "1.4.5";
 
 // A compiled desk runs from /$bunfs/ and is built never to read ~/.env; only
 // `bun run dev` in a checkout loads it.
-function isCompiled(moduleDir: string): boolean {
+export function isCompiled(moduleDir: string): boolean {
   return moduleDir.startsWith("/$bunfs/");
 }
 
@@ -141,6 +142,21 @@ export async function checkPort(port: number, home: string): Promise<Check> {
   return { name, ok: false, detail: `another desk (data in a different folder) is serving ${port}`, fix: "pick another port with --port." };
 }
 
+// No service is fine: desk then runs while someone starts it. One that's
+// installed must be up, and on Linux must outlive the owner's logout.
+export function checkService(host = thisHost()): Check {
+  const name = "service";
+  const status = serviceStatus(host);
+  if (!status?.installed) return { name, ok: true, detail: "not installed, so desk runs only while you start it" };
+  if (!status.running) {
+    return { name, ok: false, detail: `installed on port ${status.port}, but not running`, fix: `run \`desk service install --port ${status.port}\` again.` };
+  }
+  if (status.linger === false) {
+    return { name, ok: false, detail: "running, but it stops when you log out", fix: `run \`sudo loginctl enable-linger ${host.user}\`.` };
+  }
+  return { name, ok: true, detail: `running on port ${status.port}` };
+}
+
 // DESK_HOME holds the session table and the setup code, so only the owner may read it.
 export function checkDataFolder(home: string): Check {
   const name = "data folder";
@@ -229,6 +245,7 @@ export async function doctor(settings: { connection: Connection | null; home: st
     await checkSandbox(),
     settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
     await checkPort(settings.port, settings.home),
+    checkService(),
     checkDataFolder(settings.home),
     checkWorkspace(),
     checkBun(),

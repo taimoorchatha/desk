@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
-import { checkBun, checkCredentials, checkDataFolder, checkDiskSpace, checkExportedSecrets, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, checkWorkspace, formatCheck, modelFix } from "../../src/cli/doctor.ts";
+import { checkBun, checkCredentials, checkDataFolder, checkDiskSpace, checkExportedSecrets, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, checkService, checkWorkspace, formatCheck, modelFix } from "../../src/cli/doctor.ts";
 import { config } from "../../src/config.ts";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
 import { createConnection } from "../../src/llm/connection.ts";
@@ -10,6 +10,7 @@ import { createFakeLlm } from "../../src/llm/fake.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import type { Llm } from "../../src/types.ts";
 import { fakeApi, GOOD_KEY, useFakeHome } from "../llm/fake-api.ts";
+import { fakeHost } from "../service/host.ts";
 import { freePort, runDesk, tempHome } from "./run.ts";
 
 const { base, env } = tempHome();
@@ -192,11 +193,46 @@ test("desk doctor prints one line per check and fails if any check fails", () =>
   const run = runDesk(["doctor", "--port", String(freePort())], env);
   const lines = run.stdout.trim().split("\n");
   const names = lines.map((line) => line.slice(6).split(":")[0]);
-  expect(names).toEqual(["sandbox", "model", "port", "data folder", "workspace", "bun", "ripgrep", "git", "disk space", "exported secrets"]);
+  expect(names).toEqual(["sandbox", "model", "port", "service", "data folder", "workspace", "bun", "ripgrep", "git", "disk space", "exported secrets"]);
   const allOk = lines.every((line) => line.startsWith("ok  "));
   expect(run.code).toBe(allOk ? 0 : 1);
   const leaky = runDesk(["doctor", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_do-not-print-me" });
   expect(leaky.code).toBe(1);
   expect(leaky.stdout).toContain("FAIL  exported secrets: STRIPE_SECRET. To fix:");
   expect(leaky.stdout + leaky.stderr).not.toContain("sk_live_do-not-print-me");
+}, 40_000);
+
+test("the service check passes with no service, and wants an installed one running and lingering", () => {
+  const homes: string[] = [];
+  const machine = (running: number, linger: string) => {
+    const fake = fakeHost("linux", { "is-active": { code: running }, "show-user": { stdout: `Linger=${linger}\n` } });
+    homes.push(fake.home);
+    return fake;
+  };
+  const stopped = machine(3, "yes");
+  expect(checkService(stopped.host)).toEqual({ name: "service", ok: true, detail: "not installed, so desk runs only while you start it" });
+  const unit = join(stopped.home, "config", "systemd", "user", "desk.service");
+  mkdirSync(join(unit, ".."), { recursive: true });
+  writeFileSync(unit, "ExecStart=/opt/desk --port 14151\n");
+  expect(formatCheck(checkService(stopped.host))).toBe(
+    "FAIL  service: installed on port 14151, but not running. To fix: run `desk service install --port 14151` again.",
+  );
+  const noLinger = { ...machine(0, "no").host, env: stopped.host.env };
+  expect(checkService(noLinger)).toMatchObject({ ok: false, detail: "running, but it stops when you log out", fix: "run `sudo loginctl enable-linger alice`." });
+  const running = { ...machine(0, "yes").host, env: stopped.host.env };
+  expect(checkService(running)).toEqual({ name: "service", ok: true, detail: "running on port 14151" });
+  for (const home of homes) rmSync(home, { recursive: true, force: true });
+});
+
+test("desk doctor --json prints every check as {name, ok, detail, fix?}", () => {
+  const run = runDesk(["doctor", "--json", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_x" });
+  expect(run.code).toBe(1);
+  const checks = JSON.parse(run.stdout) as Record<string, unknown>[];
+  expect(checks.map((check) => check.name)).toContain("service");
+  for (const check of checks) {
+    const keys = Object.keys(check).sort();
+    expect(keys.join(",")).toMatch(/^detail,(fix,)?name,ok$/);
+    expect(typeof check.ok).toBe("boolean");
+  }
+  expect(checks.find((check) => check.name === "exported secrets")).toMatchObject({ ok: false, detail: "STRIPE_SECRET" });
 }, 40_000);
