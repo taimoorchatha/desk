@@ -58,7 +58,7 @@ test("replace_all changes every occurrence", async () => {
   const c = ctx();
   const abs = seenFile(c, "all.ts", "x();\nx();\n");
   const result = await edit(c, { path: "all.ts", old_text: "x();", new_text: "y();", replace_all: true });
-  expect(result.output).toBe("Edited all.ts: replaced 2 occurrence(s)");
+  expect(result.output).toStartWith("Edited all.ts: replaced 2 occurrence(s)\n");
   expect(readFileSync(abs, "utf8")).toBe("y();\ny();\n");
 });
 
@@ -151,7 +151,7 @@ test("pasted line numbers are removed when they check out, from new_text too", a
   const c = ctx();
   const abs = seenFile(c, "num.ts", "a\nb\nc\nd\n");
   const result = await edit(c, { path: "num.ts", old_text: "2\tb\n3\tc", new_text: "2\tB\n3\tC" });
-  expect(result.output).toBe("Edited num.ts: replaced 1 occurrence(s)\nRemoved read_file line numbers from old_text before matching.");
+  expect(result.output).toStartWith("Edited num.ts: replaced 1 occurrence(s)\nRemoved read_file line numbers from old_text before matching.\n");
   expect(readFileSync(abs, "utf8")).toBe("a\nB\nC\nd\n");
 });
 
@@ -224,7 +224,7 @@ test("an ambiguous edit lists where each match starts, and line picks one", asyn
   const wrong = await edit(c, { ...input, line: 3 });
   expect(wrong.output).toContain("None starts at line 3.");
   const result = await edit(c, { ...input, line: 4 });
-  expect(result.output).toBe("Edited blocks.ts: replaced 1 occurrence(s)");
+  expect(result.output).toStartWith("Edited blocks.ts: replaced 1 occurrence(s)\n");
   expect(readFileSync(abs, "utf8")).toBe("if (a) {\n  go();\n}\nif (a) {\n  stop();\n}\n");
 });
 
@@ -232,7 +232,7 @@ test("a wrong line on a unique match still applies, with a note", async () => {
   const c = ctx();
   const abs = seenFile(c, "unique.ts", "a\nb\nc\n");
   const result = await edit(c, { path: "unique.ts", old_text: "c", new_text: "C", line: 1 });
-  expect(result.output).toBe("Edited unique.ts: replaced 1 occurrence(s)\nline 1 was given, but the only match starts at line 3.");
+  expect(result.output).toStartWith("Edited unique.ts: replaced 1 occurrence(s)\nline 1 was given, but the only match starts at line 3.\n");
   expect(readFileSync(abs, "utf8")).toBe("a\nb\nC\n");
 });
 
@@ -298,7 +298,7 @@ test("overlapping matches count as separate places, and line picks one", async (
   const ambiguous = await edit(c, input);
   expect(ambiguous.output).toStartWith("old_text matches 2 places in overlap.txt, starting at lines 1, 2.");
   const picked = await edit(c, { ...input, line: 2 });
-  expect(picked.output).toBe("Edited overlap.txt: replaced 1 occurrence(s)");
+  expect(picked.output).toStartWith("Edited overlap.txt: replaced 1 occurrence(s)\n");
   expect(readFileSync(abs, "utf8")).toBe("x\nY\nY\n");
 });
 
@@ -306,6 +306,124 @@ test("replace_all counts the replacements it makes, not overlapping matches", as
   const c = ctx();
   const abs = seenFile(c, "overlap-all.txt", "x\nx\nx\n");
   const result = await edit(c, { path: "overlap-all.txt", old_text: "x\nx\n", new_text: "Y\n", replace_all: true });
-  expect(result.output).toBe("Edited overlap-all.txt: replaced 1 occurrence(s)");
+  expect(result.output).toStartWith("Edited overlap-all.txt: replaced 1 occurrence(s)\n");
   expect(readFileSync(abs, "utf8")).toBe("Y\nx\n");
+});
+
+test("three edits given out of order apply in one write and one diff", async () => {
+  const c = ctx();
+  const before = "a = 1\nb = 2\nc = 3\nd = 4\n";
+  const abs = seenFile(c, "multi.ts", before);
+  const writes = spyOn(paths, "writeChecked");
+  const edits = [
+    { old_text: "d = 4", new_text: "d = 40" },
+    { old_text: "a = 1", new_text: "a = 10\nz = 0" },
+    { old_text: "b = 2\n", new_text: "" },
+  ];
+  try {
+    const result = await edit(c, { path: "multi.ts", edits });
+    const after = "a = 10\nz = 0\nc = 3\nd = 40\n";
+    expect(result.output).toBe("Edited multi.ts (3 edits): replaced 3 occurrence(s)\n1\ta = 10\n2\tz = 0\n3\tc = 3\n4\td = 40");
+    expect(readFileSync(abs, "utf8")).toBe(after);
+    expect(result.display).toEqual({ type: "diff", path: "multi.ts", before, after });
+    expect(writes).toHaveBeenCalledTimes(1);
+  } finally {
+    writes.mockRestore();
+  }
+});
+
+test("overlapping edits write nothing and are named", async () => {
+  const c = ctx();
+  const abs = seenFile(c, "clash.ts", "a\nb\nc\n");
+  const edits = [{ old_text: "c", new_text: "C" }, { old_text: "a\nb", new_text: "x" }, { old_text: "b\nc", new_text: "y" }];
+  const result = await edit(c, { path: "clash.ts", edits });
+  expect(result).toEqual({ output: "Edits 2 and 3 overlap in clash.ts at line 2, so nothing was written. Make them one edit.", isError: true });
+  expect(readFileSync(abs, "utf8")).toBe("a\nb\nc\n");
+});
+
+test("a missing edit writes nothing, names the edit and says which would have applied", async () => {
+  const c = ctx();
+  const abs = seenFile(c, "partial.ts", "a\nb\nc\n");
+  const edits = [{ old_text: "a", new_text: "A" }, { old_text: "zzz", new_text: "Z" }, { old_text: "c", new_text: "C" }];
+  const result = await edit(c, { path: "partial.ts", edits });
+  expect(result.isError).toBe(true);
+  expect(result.output).toStartWith("Edit 2 of 3: old_text was not found in partial.ts.");
+  expect(result.output).toEndWith("\nNothing was written. Edits 1, 3 would have applied.");
+  expect(readFileSync(abs, "utf8")).toBe("a\nb\nc\n");
+  const same = await edit(c, { path: "partial.ts", edits: [edits[0], { old_text: "b", new_text: "b" }] });
+  expect(same.output).toBe("Edit 2 of 2: old_text and new_text are the same, so the edit would change nothing.");
+});
+
+test("a missing edit beside two overlapping ones says they overlap, not that they would apply", async () => {
+  const c = ctx();
+  const abs = seenFile(c, "both.ts", "a\nb\nc\n");
+  const edits = [{ old_text: "a\nb", new_text: "x" }, { old_text: "zzz", new_text: "Z" }, { old_text: "b\nc", new_text: "y" }];
+  const result = await edit(c, { path: "both.ts", edits });
+  expect(result.output).toStartWith("Edit 2 of 3: old_text was not found in both.ts.");
+  expect(result.output).toEndWith("\nNothing was written. Edits 1 and 3 also overlap at line 2.");
+  expect(readFileSync(abs, "utf8")).toBe("a\nb\nc\n");
+});
+
+test("edits together with old_text, or neither, is invalid input", () => {
+  const edits = [{ old_text: "a", new_text: "b" }];
+  expect(() => editFileTool.parse({ path: "a.ts", old_text: "a", new_text: "b", edits })).toThrow("not both");
+  expect(() => editFileTool.parse({ path: "a.ts", line: 2, edits })).toThrow("not both");
+  expect(() => editFileTool.parse({ path: "a.ts" })).toThrow("old_text and new_text are required");
+  expect(() => editFileTool.parse({ path: "a.ts", edits: [] })).toThrow(/edits/);
+  expect(editFileTool.parse({ path: "a.ts", edits })).toEqual({ path: "a.ts", edits });
+});
+
+test("line numbers, CRLF, line and replace_all work in each edit", async () => {
+  const c = ctx();
+  const abs = seenFile(c, "each.txt", "x\r\none\r\ntwo\r\nx\r\nx\r\n");
+  const edits = [
+    { old_text: "2\tone\n3\ttwo", new_text: "2\tuno\n3\tdos" },
+    { old_text: "x", new_text: "X", line: 4 },
+    { old_text: "x\r\n", new_text: "", replace_all: false, line: 5 },
+  ];
+  const result = await edit(c, { path: "each.txt", edits });
+  expect(result.output).toStartWith("Edited each.txt (3 edits): replaced 3 occurrence(s)\nEdit 1: Removed read_file line numbers from old_text before matching.\n");
+  expect(readFileSync(abs, "utf8")).toBe("x\r\nuno\r\ndos\r\nX\r\n");
+});
+
+test("the result shows the changed lines at the numbers a fresh read_file gives", async () => {
+  const c = ctx();
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
+  seenFile(c, "snippet.ts", `${lines.join("\n")}\n`);
+  const edits = [
+    { old_text: "line 5\n", new_text: "five\nfive and a half\n" },
+    { old_text: "line 20\nline 21\n", new_text: "" },
+    { old_text: "line 7", new_text: "seven" },
+  ];
+  const result = await edit(c, { path: "snippet.ts", edits });
+  const [header, ...rows] = result.output.split("\n");
+  expect(header).toBe("Edited snippet.ts (3 edits): replaced 3 occurrence(s)");
+  expect(rows).toEqual([
+    "3\tline 3", "4\tline 4", "5\tfive", "6\tfive and a half", "7\tline 6", "8\tseven", "9\tline 8", "10\tline 9",
+    "...",
+    "19\tline 18", "20\tline 19", "21\tline 22", "22\tline 23", "23\tline 24",
+  ]);
+  const read = (await readFileTool.run({ path: "snippet.ts" }, c)).output.split("\n");
+  for (const row of rows.filter((row) => row !== "...")) expect(read).toContain(row);
+});
+
+test("a replace_all touching 30 places shows at most 40 lines and counts the rest", async () => {
+  const c = ctx();
+  seenFile(c, "many-places.ts", "pad\npad\nx\n".repeat(30));
+  const result = await edit(c, { path: "many-places.ts", old_text: "x\n", new_text: "a\nb\nc\nd\ne\nf\n", replace_all: true });
+  const numbered = result.output.split("\n").filter((row) => /^\d+\t/.test(row));
+  // Regions of 10, 8, 8 and 8 lines, since neighbours share their context; a fifth would pass 40.
+  expect(numbered).toHaveLength(34);
+  expect(result.output).toEndWith("\n(… 26 more changes)");
+});
+
+test("a change longer than 40 lines is cut, and long lines are clipped", async () => {
+  const c = ctx();
+  seenFile(c, "long.ts", "top\nend\n");
+  const newText = `${"y".repeat(2500)}\n${"z\n".repeat(59)}`;
+  const result = await edit(c, { path: "long.ts", old_text: "top\n", new_text: newText });
+  const rows = result.output.split("\n");
+  expect(rows[1]).toBe(`1\t${"y".repeat(2000)}… [500 more characters on this line]`);
+  expect(rows.at(-2)).toBe("40\tz");
+  expect(rows.at(-1)).toBe("(… lines 41-61 not shown)");
 });
