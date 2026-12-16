@@ -1,24 +1,28 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { changedSince, defaultStoreRoot, restore, shadowDir, snapshot, type SpawnFn } from "../../src/checkpoints/git.ts";
 import { config } from "../../src/config.ts";
+import * as sandbox from "../../src/sandbox/index.ts";
 import type { SandboxPolicy } from "../../src/types.ts";
 
 // Everything lives under a temp folder that stands in for HOME; the real home is never touched.
 const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-ckpt-home-")));
 const storeRoot = join(fakeHome, ".desk-checkpoints");
-afterAll(() => rmSync(fakeHome, { recursive: true, force: true }));
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 
-// Package P's sandboxedSpawn once it is merged; until then a plain spawn, so
-// these tests cover git's behaviour and the policy git.ts asks for.
-const sandboxModule = "../../src/sandbox/index.ts";
-const sandbox = await import(sandboxModule).catch(() => undefined);
 const plainSpawn: SpawnFn = (argv, _policy, options) =>
   spawn(argv[0]!, argv.slice(1), { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
-const testSpawn: SpawnFn = sandbox?.sandboxedSpawn ?? plainSpawn;
+const testSpawn: SpawnFn = sandbox.sandboxAvailable() ? sandbox.sandboxedSpawn : plainSpawn;
 
 let workspaceCount = 0;
 function newWorkspace(): string {
@@ -86,9 +90,22 @@ test("a git planted in the workspace on desk's PATH never runs", async () => {
   expect(read(ws, "a.txt")).toBe("one\n");
 });
 
-test("without a spawn function git never runs unsandboxed", async () => {
+// The shadow repo is under a hidden path (~/.desk-checkpoints), which a
+// model command's policy would refuse as a writable folder.
+test.skipIf(!sandbox.sandboxAvailable())("without a spawn function git runs through sandboxedSpawn", async () => {
   const ws = newWorkspace();
-  await expect(snapshot(ws, { storeRoot })).rejects.toThrow("sandboxedSpawn");
+  write(ws, "a.txt", "one\n");
+  const watched = spyOn(sandbox, "sandboxedSpawn");
+  try {
+    const commit = await snapshot(ws, { storeRoot });
+    write(ws, "a.txt", "two\n");
+    expect(await restore(ws, commit, { storeRoot })).toEqual(["a.txt"]);
+    expect(read(ws, "a.txt")).toBe("one\n");
+    expect(watched).toHaveBeenCalled();
+    expect(sandbox.hiddenPaths()).toContain(storeRoot);
+  } finally {
+    watched.mockRestore();
+  }
 });
 
 test("an edit, a new file and a deleted file are all restored", async () => {

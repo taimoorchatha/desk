@@ -1,9 +1,9 @@
 // read_file: numbered lines of one text file in the workspace. It records the
 // file's hash in ctx.seen, which is what lets a later edit refuse a stale file.
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { z } from "zod";
 import type { ToolDef } from "../types.ts";
-import { fileHash, insideWorkspace, shown } from "./paths.ts";
+import { fileHash, insideWorkspace, readChecked, shown } from "./paths.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_LIMIT = 2000;
@@ -50,7 +50,7 @@ export const readFileTool: ToolDef<Input> = {
       return { output: `${name} is ${stats.size} bytes, over the 2 MB limit. Use search to find the part you need.`, isError: true };
     }
 
-    const bytes = readFileSync(path);
+    const bytes = readChecked(path);
     if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
       return { output: `${name} looks like a binary file, so it can't be read as text.`, isError: true };
     }

@@ -8,7 +8,7 @@ export type LlmMode = "anthropic" | "fake";
 
 const CANNED_REPLY =
   "Hello! This is desk's **fake model**, so this reply is canned. " +
-  "To talk to Claude, set `ANTHROPIC_API_KEY` (or run `ant auth login`), unset `DESK_LLM`, and restart desk.";
+  "To talk to Claude, put `ANTHROPIC_API_KEY` in `~/.env` (or run `ant auth login`), unset `DESK_LLM`, and restart desk.";
 
 export function createCannedLlm(): Llm {
   // Chunked and slowed down so the fake still shows streaming in the UI.

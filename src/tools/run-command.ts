@@ -1,46 +1,18 @@
-// run_command: a shell command in the workspace, in its own process group so a
-// timeout or Stop kills everything it started. There is no sandbox until M3;
-// the environment allow-list only stops accidental leaks of secrets.
-import { spawn } from "node:child_process";
+// run_command: a shell command in the workspace, confined by the OS sandbox.
+// When it ends, by itself, by timeout or by Stop, everything it started is
+// killed. The environment allow-list keeps desk's own secrets out of it.
 import type { Readable } from "node:stream";
 import { z } from "zod";
+import { defaultPolicy, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
 
 const DEFAULT_TIMEOUT_S = 120;
 const MAX_TIMEOUT_S = 600;
-const KILL_GRACE_MS = 3000;
 const PIPE_WAIT_MS = 1000;
 const KEEP_BYTES = 32 * 1024;
 // The only variables any spawned tool sees (run_command and search's rg), so
 // no credential such as ANTHROPIC_API_KEY reaches a child process.
 export const ALLOWED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
-
-// Groups whose shell is still running (or being killed). They are not in
-// desk's process group, so Ctrl-C in the terminal never reaches them.
-const liveGroups = new Set<number>();
-
-function signalGroup(pid: number, signal: NodeJS.Signals) {
-  try {
-    process.kill(-pid, signal);
-  } catch {} // the group is already gone
-}
-
-process.on("exit", () => {
-  for (const pid of liveGroups) signalGroup(pid, "SIGKILL");
-});
-// Listening for a signal replaces Bun's default exit, so exit here; the exit
-// handler above then kills the groups.
-process.on("SIGINT", () => process.exit(130));
-process.on("SIGTERM", () => process.exit(143));
-
-// SIGTERM lets commands clean up; SIGKILL follows for anything that ignores it.
-function stopGroup(pid: number) {
-  signalGroup(pid, "SIGTERM");
-  setTimeout(() => {
-    signalGroup(pid, "SIGKILL");
-    liveGroups.delete(pid);
-  }, KILL_GRACE_MS).unref();
-}
 
 // Keeps only the first and last KEEP_BYTES of a stream, so a command that
 // prints gigabytes costs a fixed amount of memory.
@@ -72,19 +44,26 @@ export function allowedEnv(): Record<string, string> {
   return env;
 }
 
-const runInput = z.object({ command: z.string().min(1), timeout_s: z.number().positive().optional() });
+const runInput = z.object({
+  command: z.string().min(1),
+  timeout_s: z.number().positive().optional(),
+  network: z.boolean().optional(),
+});
 type RunInput = z.infer<typeof runInput>;
 
 export const runCommandTool: ToolDef<RunInput> = {
   name: "run_command",
   description:
     "Run a shell command (/bin/sh -c) in the workspace folder, e.g. to build, test or use git; long output " +
-    "keeps its start and end. To read, list, search or edit files, use the file tools instead.",
+    "keeps its start and end. To read, list, search or edit files, use the file tools instead. It runs in a " +
+    "sandbox: it can write only in the workspace and $TMPDIR, can't read most of the home folder, and has " +
+    "no network unless network is true.",
   inputSchema: {
     type: "object",
     properties: {
       command: { type: "string", description: "The shell command to run" },
       timeout_s: { type: "number", description: "Seconds before it is killed; default 120, at most 600" },
+      network: { type: "boolean", description: "Allow internet access (never localhost); default false" },
     },
     required: ["command"],
   },
@@ -99,30 +78,27 @@ export const runCommandTool: ToolDef<RunInput> = {
   async run(input, ctx) {
     if (ctx.signal.aborted) return { output: "Stopped before it started.", isError: true };
     const timeoutS = Math.min(input.timeout_s ?? DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S);
-    const child = spawn("/bin/sh", ["-c", input.command], {
-      cwd: ctx.workspace,
-      env: allowedEnv(),
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const threadTmp = threadTempDir(ctx.thread);
+    const policy = defaultPolicy(ctx.workspace, threadTmp, input.network === true);
+    const env = { ...allowedEnv(), TMPDIR: threadTmp };
+    const child = sandboxedSpawn(["/bin/sh", "-c", input.command], policy, { cwd: ctx.workspace, env });
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
       child.once("exit", (code, signal) => resolve({ code, signal }));
       child.once("error", reject);
     });
     const pipesClosed = new Promise((resolve) => child.once("close", resolve));
-    const stdout = capture(child.stdout);
-    const stderr = capture(child.stderr);
+    const stdout = capture(child.stdout!);
+    const stderr = capture(child.stderr!);
     const pid = child.pid;
     if (pid === undefined) {
       await exited; // rejects with the spawn error
       throw new Error("/bin/sh did not start");
     }
-    liveGroups.add(pid);
 
     let stoppedBy: "timeout" | "abort" | undefined;
     const stop = (reason: "timeout" | "abort") => {
       stoppedBy = reason;
-      stopGroup(pid);
+      killTree(pid);
     };
     const onAbort = () => stop("abort");
     const timer = setTimeout(() => stop("timeout"), timeoutS * 1000);
@@ -130,11 +106,10 @@ export const runCommandTool: ToolDef<RunInput> = {
     const { code, signal } = await exited;
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", onAbort);
-    if (!stoppedBy) liveGroups.delete(pid);
     // A background process can hold the pipes open after the shell exits.
     await Promise.race([pipesClosed, Bun.sleep(PIPE_WAIT_MS)]);
-    child.stdout.destroy();
-    child.stderr.destroy();
+    child.stdout!.destroy();
+    child.stderr!.destroy();
     let summary = code === null ? `Killed by ${signal}.` : `Exit code ${code}.`;
     if (stoppedBy === "timeout") summary = `Timed out after ${timeoutS} s and was killed.`;
     if (stoppedBy === "abort") summary = "Stopped by the user and killed.";

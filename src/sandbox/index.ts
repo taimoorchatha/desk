@@ -1,0 +1,182 @@
+// The OS sandbox every model command runs in, and the path rules the file
+// tools share with it. Home is unreadable by default; hidden paths are never
+// readable or writable; protected paths are readable but never writable.
+// See docs/spec/m3.md, "The sandbox model".
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { config, userHome } from "../config.ts";
+import { isInside, realish } from "../tools/paths.ts";
+import type { SandboxPolicy } from "../types.ts";
+import { BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
+import { killLeftovers, killTree } from "./processes.ts";
+import { SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
+
+export { killTree };
+
+// desk's own checkout: the code that is running now. All of it is protected:
+// dev mode reloads src/ within about 100 ms, and node_modules, test/ and
+// scripts/ run unsandboxed the next time the owner starts or tests desk.
+const checkout = resolve(import.meta.dir, "../..");
+
+// Toolchain folders in home that commands may read.
+const READABLE_IN_HOME = [".bun", ".cargo", ".rustup", ".nvm", ".npm", ".cache", ".local/bin", ".local/share/pnpm", ".gitconfig"];
+if (process.platform === "darwin") READABLE_IN_HOME.push("Library/Caches");
+
+// Each path as given and as its real path, so a ~/.ssh that is a symlink into
+// a dotfiles repo is matched at both ends.
+function bothEnds(paths: string[]): string[] {
+  return [...new Set(paths.flatMap((path) => [path, realish(path)]))];
+}
+
+// DESK_HOME, the checkpoint store, every ~/.desk* entry and DESK_HIDE.
+export function hiddenPaths(): string[] {
+  const home = userHome();
+  const deskEntries = readdirSync(home).filter((name) => name.startsWith(".desk"));
+  const fixed = [config.home, ".desk", ".desk-dev", ".desk-checkpoints"].map((path) => resolve(home, path));
+  return bothEnds([...fixed, ...deskEntries.map((name) => join(home, name)), ...config.hide]);
+}
+
+// desk's checkout and the owner's permission rules. `.env*` files are
+// protected too, by name, wherever they are (see isProtected).
+export function protectedPaths(): string[] {
+  const rules = [join(config.home, "permissions.json"), join(userHome(), ".desk", "permissions.json")];
+  return bothEnds([checkout, ...rules]);
+}
+
+function isUnderAny(path: string, roots: string[]): boolean {
+  const candidates = [path, realish(path)];
+  return candidates.some((candidate) => roots.some((root) => isInside(root, candidate)));
+}
+
+// `hidden` can be passed in by a caller that checks many paths at once.
+export function isHidden(path: string, hidden = hiddenPaths()): boolean {
+  return isUnderAny(path, hidden);
+}
+
+// The seatbelt profile's git rules (see seatbelt.ts), for the file tools.
+const GIT_CONTROL = [/\/\.git$/i, /\/\.git\/(.+\/)?(config|config\.worktree|commondir)$/i, /\/\.git\/(.+\/)?hooks(\/|$)/i];
+const GIT_HEADS = [/\/\.git(\/worktrees\/[^/]+)?\/(logs\/)?(refs\/remotes\/[^/]+\/)?head$/i, /\/\.git\/modules\/.+\/head$/i];
+
+// A HEAD outside a git folder's own places could make its folder a repo.
+function isStrayHead(path: string): boolean {
+  const isHead = basename(path).toLowerCase() === "head";
+  return isHead && !GIT_HEADS.some((rule) => rule.test(path));
+}
+
+// The checks ignore case because macOS file systems do: `.ENV.local` is the
+// file a loader opens as `.env.local`.
+export function isProtected(path: string): boolean {
+  const candidates = [path, realish(path)];
+  const isEnvFile = candidates.some((candidate) => basename(candidate).toLowerCase().startsWith(".env"));
+  const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(candidate)));
+  const isStray = candidates.some(isStrayHead);
+  return isEnvFile || isGitControl || isStray || isUnderAny(path, protectedPaths());
+}
+
+// Why `folder` can't be a workspace or writable folder, or undefined when it
+// can. A command can rename any folder it may write, which would move a hidden
+// path out from under its deny rule, so a folder holding one is refused.
+export function workspaceProblem(folder: string, hidden = hiddenPaths()): string | undefined {
+  const real = realish(folder);
+  const isRootOrHome = real === "/" || real === realish(userHome());
+  if (isRootOrHome) return `${folder} can't be a workspace: it is / or your home folder`;
+  for (const path of hidden) {
+    const overlaps = isInside(path, real) || isInside(real, path);
+    if (overlaps) return `${folder} can't be a workspace: it overlaps ${path}, which desk keeps hidden`;
+  }
+  return undefined;
+}
+
+// The per-thread temp folder, passed to commands as TMPDIR.
+export function threadTempDir(thread: string): string {
+  const folder = join(tmpdir(), `desk-${thread}`);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return realpathSync(folder);
+}
+
+export function defaultPolicy(workspace: string, threadTmp: string, network: boolean): SandboxPolicy {
+  const home = userHome();
+  const readable = [...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable];
+  const policy: SandboxPolicy = {
+    workspace: realish(workspace),
+    writable: [realish(threadTmp)],
+    readable: bothEnds(readable),
+    hidden: hiddenPaths(),
+    protected: protectedPaths(),
+    network,
+  };
+  for (const folder of [policy.workspace, ...policy.writable]) {
+    const problem = workspaceProblem(folder);
+    if (problem) throw new Error(problem);
+  }
+  return policy;
+}
+
+export function sandboxAvailable(): "seatbelt" | "bwrap" | undefined {
+  if (process.platform === "darwin" && existsSync(SANDBOX_EXEC)) return "seatbelt";
+  if (process.platform === "linux" && Bun.which("bwrap")) return "bwrap";
+  return undefined;
+}
+
+// What /api/status reports. kind null means commands are refused.
+export function sandboxStatus(): { kind: "seatbelt" | "bwrap" | null } | { unsandboxed: true } {
+  if (config.unsandboxed) return { unsandboxed: true };
+  return { kind: sandboxAvailable() ?? null };
+}
+
+// argv wrapped in the sandbox, or argv itself when the owner started desk
+// with DESK_UNSANDBOXED=1.
+function wrap(argv: string[], policy: SandboxPolicy, cwd: string): string[] {
+  if (config.unsandboxed) return argv;
+  const kind = sandboxAvailable();
+  const homes = bothEnds([userHome()]);
+  if (kind === "seatbelt") return seatbeltArgs(argv, policy, homes);
+  if (kind === "bwrap") return bwrapArgs(argv, policy, homes, cwd);
+  if (process.platform === "linux") throw new Error(BWRAP_MISSING);
+  throw new Error(
+    "desk found no sandbox for commands on this machine, so it won't run them. " +
+      "Start desk with DESK_UNSANDBOXED=1 to run commands without one.",
+  );
+}
+
+// Processes still running, killed with their trees if desk exits first.
+const live = new Set<number>();
+process.on("exit", () => {
+  for (const pid of live) killTree(pid);
+});
+// Listening for a signal replaces Bun's default exit, so exit here; the exit
+// handler above then cleans up.
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+
+// Runs argv confined by the policy, in its own session, with stdout and
+// stderr piped. When it exits or the signal fires, everything it started is
+// killed. Throws when the policy's folders are refused or no sandbox exists.
+export function sandboxedSpawn(
+  argv: string[],
+  policy: SandboxPolicy,
+  opts: { cwd: string; env: Record<string, string>; signal?: AbortSignal },
+): ChildProcess {
+  // Only the policy's own hidden paths have deny rules a rename could escape,
+  // so checkpoint git, which hides nothing, may write its shadow repo.
+  for (const folder of [policy.workspace, ...policy.writable]) {
+    const problem = workspaceProblem(folder, policy.hidden);
+    if (problem) throw new Error(problem);
+  }
+  const [command, ...args] = wrap(argv, policy, opts.cwd);
+  const child = spawn(command!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const pid = child.pid;
+  if (pid === undefined) return child; // it failed to start; the child emits "error"
+  live.add(pid);
+  const onAbort = () => killTree(pid);
+  opts.signal?.addEventListener("abort", onAbort);
+  if (opts.signal?.aborted) onAbort();
+  child.once("exit", () => {
+    live.delete(pid);
+    opts.signal?.removeEventListener("abort", onAbort);
+    killLeftovers(pid);
+  });
+  return child;
+}

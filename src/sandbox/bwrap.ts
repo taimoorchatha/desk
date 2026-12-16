@@ -1,0 +1,94 @@
+// Linux: the bubblewrap command line for a policy. Written from bwrap's
+// documentation; it has not run on Linux yet (release W adds that CI job).
+// Later mounts cover earlier ones, so the hidden and protected paths come last.
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import type { SandboxPolicy } from "../types.ts";
+
+export const BWRAP_MISSING =
+  "desk runs commands inside bubblewrap (bwrap), which isn't installed. Install it with " +
+  "`sudo apt install bubblewrap` (Debian, Ubuntu) or `sudo dnf install bubblewrap` (Fedora), " +
+  "or start desk with DESK_UNSANDBOXED=1 to run commands without a sandbox.";
+
+// Path-based unix sockets ignore network namespaces, so the folders that hold
+// agent and docker sockets are always covered. ssh-agent lives in /tmp, gpg-agent
+// and keyrings in /run/user/$UID.
+const SOCKET_FOLDERS = ["/tmp", `/run/user/${process.getuid?.()}`];
+const DOCKER_SOCKETS = ["/var/run/docker.sock", "/run/docker.sock"];
+
+// bwrap can't glob, so only the .env files that already exist at the top of
+// the workspace are protected.
+function envFiles(workspace: string): string[] {
+  const names = readdirSync(workspace).filter((name) => name.startsWith(".env"));
+  return names.map((name) => join(workspace, name));
+}
+
+// A symlink is skipped: bwrap follows it, and its real path is in the list too.
+function isRealEntry(path: string): boolean {
+  return existsSync(path) && !lstatSync(path).isSymbolicLink();
+}
+
+// The git folders of linked worktrees and submodules under `gitDir`. A
+// submodule's name can hold slashes, so its folder is the first one down
+// modules/ that has a HEAD; it can have submodules and worktrees of its own.
+function nestedGitDirs(gitDir: string): string[] {
+  const found: string[] = [];
+  for (const tree of ["worktrees", "modules"]) {
+    const folder = join(gitDir, tree);
+    if (isRealEntry(folder)) found.push(...gitDirsUnder(folder));
+  }
+  return found;
+}
+
+function gitDirsUnder(folder: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const path = join(folder, entry.name);
+    if (existsSync(join(path, "HEAD"))) found.push(path, ...nestedGitDirs(path));
+    else found.push(...gitDirsUnder(path));
+  }
+  return found;
+}
+
+// As with .env files, only the git control files that exist now, in the
+// workspace's .git and in every git folder under it (see seatbelt.ts). Each git folder is
+// first bound onto itself because a mount point can't be renamed or removed,
+// so it can't be swapped for one with a new config. A .git file, a linked
+// worktree's pointer to its git folder, is read-only.
+function gitBinds(workspace: string): string[] {
+  const dotGit = join(workspace, ".git");
+  if (!isRealEntry(dotGit)) return [];
+  if (!lstatSync(dotGit).isDirectory()) return ["--ro-bind", dotGit, dotGit];
+  const binds: string[] = [];
+  for (const gitDir of [dotGit, ...nestedGitDirs(dotGit)]) {
+    binds.push("--bind", gitDir, gitDir);
+    for (const name of ["config", "config.worktree", "commondir", "hooks"]) {
+      const path = join(gitDir, name);
+      if (existsSync(path)) binds.push("--ro-bind", path, path);
+    }
+  }
+  return binds;
+}
+
+export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[], cwd: string): string[] {
+  const args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+  for (const folder of [...homes, ...SOCKET_FOLDERS]) {
+    if (isRealEntry(folder)) args.push("--tmpfs", folder);
+  }
+  for (const path of policy.readable) args.push("--ro-bind-try", path, path);
+  for (const path of [policy.workspace, ...policy.writable]) args.push("--bind", path, path);
+  for (const path of policy.hidden.filter(isRealEntry)) {
+    if (lstatSync(path).isDirectory()) args.push("--tmpfs", path);
+    else args.push("--ro-bind", "/dev/null", path);
+  }
+  // A bind mount moves with its folder, so renaming a parent can't free the file.
+  for (const path of [...policy.protected, ...envFiles(policy.workspace)].filter(isRealEntry)) {
+    args.push("--ro-bind", path, path);
+  }
+  args.push(...gitBinds(policy.workspace));
+  for (const socket of DOCKER_SOCKETS.filter(existsSync)) args.push("--ro-bind", "/dev/null", socket);
+  args.push("--unshare-pid", "--die-with-parent", "--new-session");
+  if (!policy.network) args.push("--unshare-net");
+  return [...args, "--chdir", cwd, "--", ...argv];
+}

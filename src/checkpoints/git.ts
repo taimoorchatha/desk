@@ -3,19 +3,15 @@
 // outside the workspace and DESK_HOME, and git runs in the sandbox with only
 // the workspace and the shadow repo writable. Nothing the owner's global git
 // config or the workspace says can steer git.
-import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
+import { sandboxedSpawn } from "../sandbox/index.ts";
 import type { SandboxPolicy } from "../types.ts";
 
-// The signature of sandboxedSpawn in src/sandbox/ (package P).
-export type SpawnFn = (
-  argv: string[],
-  policy: SandboxPolicy,
-  options: { cwd: string; env: Record<string, string>; signal?: AbortSignal },
-) => ChildProcess;
+// sandboxedSpawn's signature, so a test can watch or wrap the calls.
+export type SpawnFn = typeof sandboxedSpawn;
 
 export type CheckpointDeps = { spawn?: SpawnFn; storeRoot?: string };
 
@@ -30,12 +26,6 @@ const ATTRIBUTES = "* -filter -diff -merge -text -eol -ident -working-tree-encod
 // stageAll also leaves them out with pathspecs, which nothing can override.
 const IGNORED_FOLDERS = ["node_modules", "dist", "build", ".venv"];
 const EXCLUDES = IGNORED_FOLDERS.map((folder) => `${folder}/\n`).join("");
-
-// git must never run outside the sandbox, so until src/sandbox/ is merged a
-// caller has to pass the spawn function itself.
-function sandboxMissing(): ChildProcess {
-  throw new Error("checkpoints need sandboxedSpawn from src/sandbox/, which isn't merged yet");
-}
 
 export function defaultStoreRoot(): string {
   return join(homedir(), ".desk-checkpoints");
@@ -110,7 +100,7 @@ async function open(workspace: string, deps: CheckpointDeps): Promise<Repo> {
   const real = realpathSync(workspace);
   const shadow = shadowDir(real, realpathSync(storeRoot));
   mkdirSync(shadow, { recursive: true, mode: 0o700 });
-  const repo = { workspace: real, shadow, spawn: deps.spawn ?? sandboxMissing };
+  const repo = { workspace: real, shadow, spawn: deps.spawn ?? sandboxedSpawn };
   if (!existsSync(join(shadow, "HEAD"))) await git(repo, ["init", "--quiet"]);
   mkdirSync(join(shadow, "info"), { recursive: true });
   writeFileSync(join(shadow, "info", "attributes"), ATTRIBUTES);

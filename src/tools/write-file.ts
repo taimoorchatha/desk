@@ -1,10 +1,10 @@
 // write_file: create a file or replace one the model has already seen. The
 // stale check and the diff are shared with edit_file, so both refuse the same way.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import type { ToolDef, ToolDisplay } from "../types.ts";
-import { OutsideWorkspaceError, fileHash, insideWorkspace, shown } from "./paths.ts";
+import { OutsideWorkspaceError, fileHash, insideWorkspace, readChecked, shown, writeChecked } from "./paths.ts";
 
 const DIFF_LIMIT_BYTES = 200 * 1024;
 
@@ -14,7 +14,7 @@ const DIFF_LIMIT_BYTES = 200 * 1024;
 export function staleReason(abs: string, shownPath: string, seen: Map<string, string>): string | undefined {
   if (!existsSync(abs)) return undefined;
   if (!statSync(abs).isFile()) return `${shownPath} is not a regular file`;
-  const isFresh = seen.get(abs) === fileHash(readFileSync(abs));
+  const isFresh = seen.get(abs) === fileHash(readChecked(abs));
   if (isFresh) return undefined;
   return `${shownPath}: read it first, it changed since you saw it`;
 }
@@ -63,7 +63,7 @@ export const writeFileTool: ToolDef<WriteInput> = {
   async run(input, ctx) {
     let abs: string;
     try {
-      abs = insideWorkspace(ctx.workspace, input.path);
+      abs = insideWorkspace(ctx.workspace, input.path, "write");
     } catch (error) {
       if (error instanceof OutsideWorkspaceError) return { output: error.message, isError: true };
       throw error;
@@ -73,9 +73,9 @@ export const writeFileTool: ToolDef<WriteInput> = {
     if (refusal) return { output: refusal, isError: true };
 
     const existed = existsSync(abs);
-    const before = existed ? readFileSync(abs, "utf8") : "";
+    const before = existed ? readChecked(abs).toString("utf8") : "";
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, input.content);
+    writeChecked(abs, input.content);
     ctx.seen.set(abs, fileHash(input.content));
 
     const verb = existed ? "Wrote" : "Created";

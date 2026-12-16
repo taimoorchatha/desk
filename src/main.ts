@@ -11,6 +11,7 @@ import { createRoutes } from "./http/routes.ts";
 import { createAnthropicLlm } from "./llm/anthropic.ts";
 import { chooseLlm } from "./llm/choose.ts";
 import { createReplies } from "./loop/reply.ts";
+import { sandboxStatus } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
 import { migrate, openDb } from "./store/db.ts";
@@ -40,7 +41,7 @@ const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModel
 const live = createLive(deps);
 
 function getStatus(req: Request, server: Server<unknown>): Response {
-  return guard.check(req, server) ?? Response.json({ llm: mode, defaultWorkspace: config.defaults.workspace });
+  return guard.check(req, server) ?? Response.json({ llm: mode, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() });
 }
 
 // The "/" bundle is static and holds no data, so it is served without the

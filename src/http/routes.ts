@@ -5,6 +5,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
+import { workspaceProblem } from "../sandbox/index.ts";
 import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import { expandHome } from "../tools/paths.ts";
@@ -66,6 +67,8 @@ function workspaceFolder(input: string): string | Response {
   if (!isAbsolute(expanded)) return badRequest(`workspace must be an absolute path, got "${input}"`);
   const isFolder = existsSync(expanded) && statSync(expanded).isDirectory();
   if (!isFolder) return badRequest(`workspace ${expanded} is not an existing folder`);
+  const problem = workspaceProblem(expanded);
+  if (problem) return badRequest(problem);
   return realpathSync(expanded);
 }
 

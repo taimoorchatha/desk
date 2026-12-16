@@ -13,6 +13,12 @@ const mainPath = join(srcDir, "main.ts");
 // .env file into a workspace, so these must come only from the launching shell.
 const LAUNCH_ONLY = ["DESK_UNSANDBOXED", "DESK_HIDE", "DESK_READABLE", "DESK_HOME"];
 
+// On macOS a sandboxed command can read the environment a process started
+// with, desk's included, through sysctl KERN_PROCARGS2, and no seatbelt rule
+// stops it. bun loads ~/.env into memory only, where no other process can see
+// it, so credentials come from there and never from the launching shell.
+const CREDENTIALS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
 // The command and the explicit environment for one desk process. dev.ts itself
 // runs with --no-env-file, so `launching` is the shell's own environment. Each
 // launch-only setting is set, empty when the shell has none, because
@@ -25,6 +31,7 @@ export function deskLaunch(launching: Record<string, string | undefined>, entry 
     if (value !== undefined) env[name] = value;
   }
   for (const name of LAUNCH_ONLY) env[name] = launching[name] ?? "";
+  for (const name of CREDENTIALS) delete env[name];
   // Outside the repo, so no workspace inside the checkout can contain it.
   env.DESK_HOME = launching.DESK_HOME || join(home, ".desk-dev");
   return { cmd: ["bun", `--env-file=${join(home, ".env")}`, entry], env };
@@ -36,6 +43,13 @@ function startDesk(): Subprocess {
 }
 
 function runDev() {
+  const exported = CREDENTIALS.filter((name) => process.env[name] !== undefined);
+  if (exported.length > 0) {
+    console.warn(
+      `desk dev: sandboxed commands can read ${exported.join(" and ")} from this process's environment. ` +
+        "desk doesn't pass it on: put it in ~/.env and unset it in your shell.",
+    );
+  }
   let desk = startDesk();
   let pending: Timer | undefined;
 

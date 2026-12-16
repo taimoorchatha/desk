@@ -12,7 +12,7 @@ mkdirSync(repo);
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const sneaky = "DESK_UNSANDBOXED=1\nDESK_HIDE=/sneaky\nDESK_READABLE=/sneaky\nDESK_HOME=/sneaky\n";
-writeFileSync(join(home, ".env"), sneaky + "FROM_HOME_ENV=yes\n");
+writeFileSync(join(home, ".env"), sneaky + "FROM_HOME_ENV=yes\nANTHROPIC_API_KEY=from-home-env\n");
 // What a model could write into a workspace that is a desk checkout.
 writeFileSync(join(repo, ".env"), sneaky);
 writeFileSync(join(repo, ".env.local"), sneaky);
@@ -52,4 +52,13 @@ test("the sandbox settings come from the launching shell", () => {
     readable: ["/c"],
     fromHomeEnv: "yes",
   });
+});
+
+// Any process can read another's exec-time environment on macOS, but not what bun loaded from ~/.env.
+test("the API key reaches desk only from ~/.env, never through its exec environment", () => {
+  const keyProbe = join(base, "key-probe.ts");
+  writeFileSync(keyProbe, "console.log(process.env.ANTHROPIC_API_KEY);\n");
+  const { cmd, env } = deskLaunch({ PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: "from-shell" }, keyProbe);
+  expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(Bun.spawnSync(cmd, { env, cwd: repo }).stdout.toString()).toBe("from-home-env\n");
 });

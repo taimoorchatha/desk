@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolCtx } from "../../src/types.ts";
+import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
 
 const ws = realpathSync(mkdtempSync(join(tmpdir(), "desk-run-")));
@@ -99,4 +100,29 @@ test("parse refuses an empty command and a bad timeout", () => {
   expect(() => runCommandTool.parse({ command: "" })).toThrow(/command/);
   expect(() => runCommandTool.parse({ command: "ls", timeout_s: -1 })).toThrow(/timeout_s/);
   expect(runCommandTool.title({ command: "npm test\necho done" })).toBe("run npm test");
+});
+
+test("commands run sandboxed, with the thread's own TMPDIR", async () => {
+  const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-run-home-")));
+  writeFileSync(join(fakeHome, "secret"), "HOME-SECRET");
+  const savedHome = process.env.HOME;
+  process.env.HOME = fakeHome;
+  try {
+    const result = await run({ command: 'cat ~/secret; echo "tmp=$TMPDIR"' });
+    expect(result.output).not.toContain("HOME-SECRET");
+    expect(result.output).toContain(`tmp=${realpathSync(join(tmpdir(), "desk-t"))}\n`);
+  } finally {
+    process.env.HOME = savedHome;
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test("a workspace that is the home folder is refused before anything runs", async () => {
+  const result = await runTool([runCommandTool], { name: "run_command", input: { command: "true" } }, { ...ctx(), workspace: homedir() });
+  expect(result).toEqual({ status: "error", output: `${homedir()} can't be a workspace: it is / or your home folder` });
+});
+
+test("network is an optional boolean", () => {
+  expect(runCommandTool.parse({ command: "curl x", network: true })).toEqual({ command: "curl x", network: true });
+  expect(() => runCommandTool.parse({ command: "ls", network: "yes" })).toThrow(/network/);
 });

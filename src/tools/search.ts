@@ -5,7 +5,8 @@ import { statSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, matchesGlob, relative } from "node:path";
 import { z } from "zod";
-import type { ToolDef } from "../types.ts";
+import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
 import { insideWorkspace, shown } from "./paths.ts";
 import { allowedEnv } from "./run-command.ts";
@@ -26,18 +27,25 @@ type Match = { file: string; line: number; text: string };
 type RgMessage = { type: string; data: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } };
 
 // Reads rg's JSON lines as they arrive and kills it once there are more
-// matches than we will show, so a huge result never sits in memory.
-async function runRg(input: Input, root: string, cwd: string, signal: AbortSignal) {
+// matches than we will show, so a huge result never sits in memory. rg runs
+// in the sandbox with network off, like any command.
+async function runRg(input: Input, root: string, ctx: ToolCtx) {
   const glob = input.glob;
   const args = ["rg", "--json", "--no-config", "--max-count=200", "-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), "--", root];
+  const policy = defaultPolicy(ctx.workspace, threadTempDir(ctx.thread), false);
   // The allow-list also keeps out RIPGREP_CONFIG_PATH (--no-config covers that too).
-  const proc = Bun.spawn(args, { cwd, env: allowedEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe", signal });
-  const stderr = new Response(proc.stderr).text();
+  const proc = sandboxedSpawn(args, policy, { cwd: ctx.workspace, env: allowedEnv(), signal: ctx.signal });
+  const closed = new Promise<number | null>((resolve, reject) => {
+    proc.once("close", resolve);
+    proc.once("error", reject);
+  });
+  let stderr = "";
+  proc.stderr!.on("data", (chunk) => (stderr += chunk));
 
   const matches: Match[] = [];
   const decoder = new TextDecoder();
   let pending = "";
-  for await (const chunk of proc.stdout) {
+  for await (const chunk of proc.stdout!) {
     pending += decoder.decode(chunk, { stream: true });
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
@@ -52,9 +60,9 @@ async function runRg(input: Input, root: string, cwd: string, signal: AbortSigna
       break;
     }
   }
-  const exitCode = await proc.exited;
-  signal.throwIfAborted();
-  return { matches, exitCode, stderr: await stderr };
+  const exitCode = await closed;
+  ctx.signal.throwIfAborted();
+  return { matches, exitCode, stderr };
 }
 
 // The fallback when rg is missing. walkFiles already leaves out symlinks and
@@ -127,7 +135,7 @@ export const searchTool: ToolDef<Input> = {
     if (!searchable) return { output: `${input.path} is not a file or folder, so it can't be searched.`, isError: true };
     if (!Bun.which("rg")) return { output: formatMatches(await scanFiles(input, root, ctx.signal), input, ctx.workspace) };
 
-    const rg = await runRg(input, root, ctx.workspace, ctx.signal);
+    const rg = await runRg(input, root, ctx);
     // rg exits 2 on any error, even one unreadable file among good matches.
     const failed = rg.exitCode === 2 && rg.matches.length === 0;
     if (failed) return { output: `search failed: ${rg.stderr.trim()}`, isError: true };

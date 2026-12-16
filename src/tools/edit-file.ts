@@ -1,9 +1,9 @@
 // edit_file: replace exact text in a file the model has seen. An exact match
 // is required; a miss reports how close it came instead of guessing a fix.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { z } from "zod";
 import type { ToolDef } from "../types.ts";
-import { OutsideWorkspaceError, fileHash, insideWorkspace, shown } from "./paths.ts";
+import { OutsideWorkspaceError, fileHash, insideWorkspace, readChecked, shown, writeChecked } from "./paths.ts";
 import { diffDisplay, staleReason } from "./write-file.ts";
 
 // Lines of the file that equal a line of old_text once surrounding whitespace
@@ -49,7 +49,7 @@ export const editFileTool: ToolDef<EditInput> = {
   async run(input, ctx) {
     let abs: string;
     try {
-      abs = insideWorkspace(ctx.workspace, input.path);
+      abs = insideWorkspace(ctx.workspace, input.path, "write");
     } catch (error) {
       if (error instanceof OutsideWorkspaceError) return { output: error.message, isError: true };
       throw error;
@@ -59,7 +59,7 @@ export const editFileTool: ToolDef<EditInput> = {
     const refusal = staleReason(abs, shownPath, ctx.seen);
     if (refusal) return { output: refusal, isError: true };
 
-    const bytes = readFileSync(abs);
+    const bytes = readChecked(abs);
     const before = bytes.toString("utf8");
     // Decoding replaces invalid bytes with U+FFFD, so writing the text back
     // would silently corrupt the rest of the file.
@@ -87,7 +87,7 @@ export const editFileTool: ToolDef<EditInput> = {
     }
 
     const after = pieces.join(input.new_text);
-    writeFileSync(abs, after);
+    writeChecked(abs, after);
     ctx.seen.set(abs, fileHash(after));
     return {
       output: `Edited ${shownPath}: replaced ${matches} occurrence(s)`,

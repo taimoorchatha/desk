@@ -70,9 +70,12 @@ test("a named workspace is stored as its real path", async () => {
   expect(threadEvents(desk.db, id)[0]!.data).toMatchObject({ workspace: real });
 });
 
-test("a leading ~ means the home folder", async () => {
-  const id = await newThread({ workspace: "~" });
-  expect(threadEvents(desk.db, id)[0]!.data).toMatchObject({ workspace: homedir() });
+test("a leading ~ means the home folder, which can't be a workspace, nor can /", async () => {
+  const home = await desk.api("/api/threads", { workspace: "~" });
+  expect(home.status).toBe(400);
+  expect(await home.text()).toBe(`${homedir()} can't be a workspace: it is / or your home folder`);
+  const root = await desk.api("/api/threads", { workspace: "/" });
+  expect(await root.text()).toBe("/ can't be a workspace: it is / or your home folder");
 });
 
 test("a relative or missing workspace is a 400", async () => {
