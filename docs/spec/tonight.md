@@ -758,11 +758,11 @@ EY runs as specified above, with these additions:
 
 ## Owner branches ready to approve
 
-Each is built, tested and (for O1 to O3) adversarially reviewed, but edits a guard-rail file, so it waits for the owner. They are local branches (not pushed); rebase onto main before merging.
+**Merged 2026-12-16 (7eb7cba), approved by the owner,** after a rebase and a check that each fix still holds. O1 keeps the four SDK names below on the allow-list (commit 971627a).
 
 | Branch | Item | What it does |
 |---|---|---|
-| `owner/o1-env-allowlist` | O1 | dev.ts launches desk with an allow-listed environment, so exported secrets in your shell can't reach sandboxed commands. Note: it drops XDG_CONFIG_HOME, ANTHROPIC_CONFIG_DIR, ANTHROPIC_PROFILE and ANTHROPIC_BASE_URL; add them if you use them. |
+| `owner/o1-env-allowlist` | O1 | dev.ts launches desk with an allow-listed environment, so exported secrets in your shell can't reach sandboxed commands. XDG_CONFIG_HOME, ANTHROPIC_CONFIG_DIR, ANTHROPIC_PROFILE and ANTHROPIC_BASE_URL still pass through. |
 | `owner/o2-sandbox-temp` | O2 | The sandbox can't read $TMPDIR, /private/tmp, /tmp, /var/tmp, other threads' temp folders or /Volumes; the workspace and the thread's own temp folder stay readable. Closes #18. |
 | `owner/o3-one-desk-per-home` | O3, O12, O13 | A second desk on the same data refuses to start before it can cut the first one's replies; DESK_HOME is made 0700; plainer start-up errors. Two O13 items couldn't be done in Bun 1.4.5 (see the branch's commits). |
 | `owner/n9-cookie-per-port` | N9 | The session cookie is named per port, so two desks on one machine stop signing each other out (UAT bug #3). Everyone signs in once more after it. |

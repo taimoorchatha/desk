@@ -450,3 +450,203 @@ Read 2026-12-16 by the two research notes this spec is built from. Prices and li
 16. **Smaller fixes:** M7's `desk update` downloads with `gh`, which a box doesn't have, so the box update now uploads and switches with `--from` (FC commit 3); the 100 MB upload makes "about a minute" optimistic (G135); the AWS cost is broken down and excludes model use; "never paused" is now "not paused when idle", as the source says; FN never uses `tailscale funnel` or a public share, and the box's tailnet tag can't open connections to your devices; a restored backup always gets a new identity; Sources added.
 
 Left open for the owner: open questions 13 (two laptops) and 14 (which threads a box holds), and the network filter in finding 5.
+
+## Referrals (research, owner to decide)
+
+You asked whether desk could earn commissions when it helps someone set up a server. Short answer: a little, mostly as account credit, not cash. Read 2026-12-16 from each program's own pages. Amounts change; re-read before building.
+
+| Provider | Program? | Referrer gets | New user gets | Window and conditions | Self-referral, embedding, disclosure |
+|---|---|---|---|---|---|
+| exe.dev | Yes, "invite rewards" | Credits, extra memory or extra disk, whichever you pick; amounts not published | The same reward, plus the 7-day trial | Granted only after the new user upgrades to paid; no expiry stated | Docs and terms silent on all three; terms let exe.dev judge promo eligibility by device, payment method and email |
+| DigitalOcean | Yes | $25 credit, no cap; never cash | Standard signup credit | After they pay for $25 of usage; no window stated; teams in an organization excluded | Referral docs silent; promo terms void credits on accounts "created solely" to get them |
+| Akamai (Linode) | Yes | $25 non-expiring credit | $100 for 60 days, card required | After 90 days active and $25 spent; you must spend $25 first to get a link | Silent on self-referral and disclosure; links may go "on your website and social media" |
+| Vultr | Yes, cash payouts | Not confirmed: vultr.com refused automated reads, and third-party figures disagree ($25 to $100) | Not confirmed | User active 30+ days; paid on the 1st and 15th | Not read |
+| Hetzner | No | Programme discontinued (Hetzner FAQ); old links earn nothing | | | |
+| Fly.io | No | "We do not" (staff, March 2024) | | | |
+| Render | No public programme found | | | | |
+| Railway | Yes, cash or credit | 15% of invoices for 12 months, cash via Stripe ($100 minimum); template authors 25% of deploys | $20 credit | Only signups through the link | Silent on self-referral, embedding and disclosure |
+| AWS | No, confirmed | Partner terms 8.9: no "revenue sharing, commission fees, or similar arrangement". Amazon Associates covers no services except Home Services, and bans its links in "any client-side software". Marketplace charges sellers 1.5% to 3%, it pays nothing | | | |
+| Tailscale | No commission | Insiders get a discount code to share; reselling and referral partnerships are for businesses | A discount | | Insider Code of Conduct, not public |
+| Anthropic API | No | Nothing for API sign-ups. Claude subscriptions have a referral credit: usage credit only, no cash, earned when the referred person pays; they can't be a current or past subscriber. The Claude Partner Network gives approved firms referral credit | | | |
+
+What this means:
+- **Credit goes to whoever owns the link,** so a link built into desk pays the desk project's account, not the person setting up. Only Railway and Vultr pay cash, and desk plans neither.
+- **Syncing your own second machine earns nothing.** A referral counts only when someone else opens a new account through the link.
+- **No programme says whether software may carry a link by default.** Silence isn't permission: ask exe.dev, DigitalOcean and Akamai in writing first.
+- **Disclosure is the law anyway.** The FTC's Endorsement Guides need a clear note next to the link; "paid link" is enough, a note behind "more" is not.
+
+Recommendation, to keep desk honest:
+1. **A package, `referrals`, off with one switch.** The owner of a desk install can turn it off or put in their own code, in settings like any package. It sends nothing home: the provider tracks the sign-up, not desk.
+2. **Shown where you press Create, never hidden.** One line by the link: "This sign-up link gives you <reward> and gives the desk project <reward>. [Turn off]". The plain sign-up link sits beside it.
+3. **It never changes which provider desk recommends.** The provider-choice code takes no referral input, a test checks that the ranking is the same with the package on and off, and providers with no programme (AWS, Hetzner, Fly.io) are offered exactly as before.
+4. **The model never sees the link.** Only the owner presses Create (open question 4), so the link lives in that screen and never in a prompt or a tool result.
+5. **Start with exe.dev only,** because it's the first provider and both sides get the reward. Add DigitalOcean and Akamai only after they agree in writing. Expect credits that pay part of desk's own hosting, not income.
+
+Sources: https://exe.dev/docs/invites, https://exe.dev/docs/terms-of-service, https://docs.digitalocean.com/platform/teams/how-to/refer-others/, https://www.digitalocean.com/referral-program, https://www.digitalocean.com/legal/promotional-credit-terms, https://techdocs.akamai.com/cloud-computing/docs/referral-program, https://www.vultr.com/company/referral-program/ (search summary only), https://docs.hetzner.com/cloud/general/faq/, https://community.fly.io/t/fly-io-affiliate-program/18859, https://railway.com/affiliate-program, https://docs.railway.com/community/affiliate-program, https://blog.railway.com/p/open-source-partner-program, https://aws.amazon.com/partners/terms-and-conditions/, https://affiliate-program.amazon.com/help/operating/policies, https://docs.aws.amazon.com/marketplace/latest/userguide/listing-fees.html, https://tailscale.com/insiders-program, https://assets.claude.com/8d3039873a8e1adae8b98e487f696b3a524c437b.pdf (Claude Promotional Credit Offer Terms, effective 2026-05-19), https://www.anthropic.com/news/services-track-partner-hub, https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides-what-people-are-asking.
+
+## Incremental plan (owner, 2026-12-16)
+
+The owner: "let's work on this incrementally, so at the very least, a person can sync another machine to our local desk and have those in sync. maybe we can get some commissions on that. so there would be a global event log? and if it's not set up over there, we can use desk to help them set it up as well. and then we can work on the exe.dev integration or aws integration."
+
+The owner approved C0's core change: threads are ordered by a clock every machine shares instead of the local cursor, with a machine identity and an origin on every event. M4's `desk service install` is pulled forward.
+
+This section replaces the Milestones order and "Build order" above for C0 to C4. Each package's detail above still stands except where this section changes it. Commissions are covered by "Referrals" above: syncing your own second machine earns nothing, and exe.dev's invite credit is the first candidate, in Increment 4.
+
+### Is there a global event log?
+
+**No single log that every machine writes into, and no server in the middle.** Each desk keeps its own log. Every event has said since M1 which machine wrote it (`origin`) and its number there (`originSeq`). Sync copies each machine's own events to the machines it's paired with. After a sync, every paired machine holds the same events for every shared thread: one history, kept in several copies.
+
+- **Nothing to merge.** Each thread is written by one machine at a time, its home. Another machine holds a read-only copy and, from Increment 5, sends its commands to the home.
+- **The same order everywhere.** The thread clock (FA1) makes every copy put a thread's events in the same order, so every copy would build the same request.
+- **Not everything travels.** Threads kept on one machine (FA3) never leave it.
+- **Two laptops** each pair with the servers directly. Each sees the servers' threads but not the other laptop's (open question 13).
+
+### The increments
+
+| # | You get | Packages | Needs | Guard-rail files edited |
+|---|---|---|---|---|
+| 1 | Nothing you can see. The log is ready for a second machine. | FA1, FA2 | nothing | `src/serve.ts` (FA2, two lines) |
+| 2 | desk installs itself on another machine you reach over SSH, keeps it running, and opens it in a tab. Each step shows its command and waits for your yes. | FT, FB, FC, FD, FU | 1 | `src/main.ts`, `test/sandbox/audit.test.ts`, `src/sandbox/index.ts`, `src/http/guard.ts` (N9, then SH), `src/serve.ts` |
+| 3 | Sync. Each machine shows the other's threads, read-only, with a badge, and they read offline. | FA3, FH, FI, FJ commit 1, FK | 1, 2 | `src/http/link.ts`, `src/main.ts`, `src/serve.ts`, `test/sandbox/audit.test.ts` |
+| 4 | One command on exe.dev, then AWS. | FE, FF, FG | 2 | `test/sandbox/audit.test.ts`; FG is an auth change, so its route needs the owner's yes |
+| 5 | Run a thread on the other machine from this laptop's tab. | FL, FM, FJ commits 2 and 3; FN optional | 3 | none; FN edits `src/http/guard.ts` |
+
+- **Why 4 comes before 5.** The owner put exe.dev and AWS straight after sync. Neither needs the other: Increment 4 needs only Increment 2, and Increment 5 needs Increment 3. C5 (moves) and C6 (extras) follow unchanged.
+- **Guard-rail files** are those in tonight.md's rule. A package that edits one is built on an `owner/` branch, like O1 to O3, and merges only with the owner's yes.
+
+### Increment 1: the log ready for a second machine
+
+Two commits. The owner sees no change, and every existing log keeps working as it is.
+
+#### FA1: threads ordered by their clock (1 commit, core)
+
+- **The order key is `(epoch, at, origin, originSeq)`.**
+  - `epoch` comes first, so after a hand-off (C5) the new home's events follow the old home's whatever the two clocks say.
+  - `at` is the hybrid logical clock (`src/node/clock.ts`) that every event has carried since M1.
+  - `origin`, then `originSeq`, break a tie. Only two clocks writing at once can make one, and every copy breaks it the same way.
+- **Why not `(epoch, originSeq)`, as FA commit 1 above says.** `originSeq` counts per machine, so it orders one machine's events only. One machine can hold two origins in one thread and one epoch: FA2 gives a copied database a new id, and M7's Restore does the same. Old origin's #500 would sort after new origin's #1. The clock keeps them in order, because it starts from the newest stamp stored, whoever wrote it.
+- **What changes:**
+  - New `src/loop/order.ts`, pure with no Bun APIs, so Increment 3's read-only view can use it in the browser:
+    - `compareEvents(a, b)` by the key;
+    - `isBefore(a, b)`;
+    - `threadOrder(events)`: one pass that returns the same array when it's already in order, which it always is on the home, and a sorted copy otherwise. The request path gains one linear pass, not a sort.
+  - `src/loop/request.ts`:
+    - `conversationOrder`, `threadSettings` and `buildRequest` take `threadOrder(events)` first;
+    - the cursor comparisons become `isBefore`: stale thinking (line 120), effort changes (184, fed by 195) and notes (198);
+    - effort changes and notes are picked from the ordered array.
+  - `src/loop/reply.ts:343`: `last.cursor > started.cursor` becomes `isBefore(started, last)`.
+- **What keeps `cursor`.** It stays this machine's arrival number, for things that never reach the model:
+  - the live replay (`live.ts`) and `/api/log?after`;
+  - the thread cache's freshness check (`thread-cache.ts`);
+  - `rebuildProjections`;
+  - claims across threads (`claim-state.ts:27`), since claims never leave a machine.
+- **What doesn't change:** `appendEvent`, `src/types.ts`, the schema, the thread cache, and asks, claims and peers. Those run only on a thread's home, where arrival order is thread order. Received events fire nothing (decision 11).
+- **How existing logs migrate: nothing is rewritten and there is no migration.** Every event since M1 already carries `origin`, `originSeq`, `epoch: 0` and `at`. On one machine the clock order equals the arrival order:
+  - `serve.ts:39` makes one clock per process, started after the newest stored stamp, so a restart or a clock set back still ticks later;
+  - every `appendEvent` ticks it inside its IMMEDIATE transaction, so commit order is tick order;
+  - the counter breaks ties within a millisecond.
+  - **The one exception** is two desks on one `DESK_HOME`, each with its own clock, which O3 stops. Checked 2026-12-16 on copies of the owner's logs: `~/.desk` is empty; `~/.desk-dev` has 160 events in 3 threads from one origin, with none out of order. Before merging, the builder runs the same check on fresh copies (a throwaway script, not committed) and puts the counts in the commit body. If any thread is out of order, stop and report.
+- **How request N stays a prefix of N+1 on one machine.** With one epoch and the clock in arrival order, `threadOrder` returns its input unchanged, and each `isBefore` gives the answer the cursor comparison it replaces gave. So every request is byte-for-byte what today's builder makes, and today's prefix tests carry over unchanged.
+- **Tests:**
+  - **order:** epoch beats the clock; the clock beats origin; a tie goes by origin, then sequence; `threadOrder` returns the same array object when it's already in order.
+  - **Shuffled arrival:** for the cases in `request.test.ts`, build once in log order and once from a shuffled copy, and get identical JSON. The cases are a thinking drop after a redaction, a note, a queued message, a steer and an effort change.
+  - **New identity:** a thread written by `node-a`, then by `node-b` from sequence 1 in the same epoch, builds the same request as the same thread written by `node-a` alone.
+  - **Prefix:** after each exchange, request N's messages are a prefix of N+1's.
+  - The existing request, notes, redaction and reply tests pass unchanged.
+- **Size (estimate):** about 40 lines of code and 120 of tests.
+
+#### FA2: the machine key, and a copied database gets a new identity (1 commit)
+
+- **The key.** New `src/node/key.ts`, `adoptMachineKey(db, home)`. At first start it makes an Ed25519 key pair with WebCrypto. Checked: Bun 1.4.5 makes one, exports a 32-byte raw public key and a PKCS#8 private key, and signs and verifies.
+  - The private key goes in `<home>/node/key`, the folder 0700 and the file 0600, written to a temporary name and then renamed.
+  - The public key is recorded in `desk.db`, in a one-row table `node_key` that `key.ts` creates as `identity.ts` creates `node`.
+  - `<home>` is `DESK_HOME`, already hidden from sandboxed commands. `desk.db.backup` and M7's backups copy the database, never the key.
+- **Every start:**
+
+  | `desk.db` records a key | Key file | What desk does |
+  |---|---|---|
+  | no | no | First start after FA2, or a fresh install: make the key, record it, keep the node id |
+  | no | yes | A database from before FA2 beside a key: record the file's key, keep the id |
+  | yes | same key | Normal start |
+  | yes | missing | A copied database: a new node id and a new key |
+  | yes | a different key | A copied database on a machine with its own desk: a new node id, and record the file's key |
+  | | can't be read | Refuse to start: "the machine key at <path> can't be read; move it aside to give this desk a new identity" |
+
+- **A new identity** replaces the id in the `node` table, which isn't the log. Events already written keep their origin; the next one is the new origin's #1, and FA1 sorts it after them. desk prints "this database was copied from another machine; this desk now writes as <id>".
+- **Wiring:** `src/serve.ts` calls `await adoptMachineKey(db, config.home)` just before `nodeId(db)` (line 38), and prints the line above when the identity is new. These two lines are Increment 1's only guard-rail edit. `nodeId` keeps its signature, because the isolation bench loads it from older commits.
+- **Not done here:** signing anything. Increment 3's handshake is the first use. FA2 lands now because Increment 2 is the first time a database can reach a second machine. Two machines writing under one id would make two different events with the same `(origin, originSeq)`, which sync could never untangle.
+- **The limit:** a database copied before FA2 lands can't be told apart, since it records no key. FI's copy check catches it at the first sync (Increment 3).
+- **Tests:**
+  - a fresh start writes the key once, 0600, and the id survives reopening;
+  - a database from before FA2 keeps its id and gains the record;
+  - `desk.db` copied without the key file gets a new id, its old events keep their origin, and the next append is the new origin's #1;
+  - a database copied next to a different key gets a new id;
+  - an unreadable key file refuses with the text above;
+  - the key file's bytes appear nowhere in `desk.db`.
+- **Size (estimate):** about 60 lines of code and 90 of tests, plus 2 in `serve.ts`.
+
+#### When Increment 1 is built
+
+- **FA1** owns new `src/loop/order.ts`, `src/loop/request.ts`, `src/loop/reply.ts` (line 343 only), new `test/loop/order.test.ts` and `test/loop/request.test.ts`.
+  - CB·CD owns `reply.ts` in wave 3, which is being built now. So FA1 goes first in wave 4, where none of its files has another owner.
+  - workspace-change.md's WA (wave 6b) builds on FA1. Its owner note uses the note rule FA1 rewrites, and its prefix tests run on top unchanged.
+- **FA2** owns new `src/node/key.ts`, `src/serve.ts`, and new `test/node/key.test.ts`.
+  - No package owns these in any wave, so it can start now, on `owner/fa2-machine-key`.
+  - O3's branch also edits `serve.ts`; whichever merges second rebases.
+- **Golden path G155:** copy `~/.desk/desk.db` (without `node/`) into a new `DESK_HOME` and start desk there. It prints that it took a new identity, an old thread replies, and the new events carry the new origin.
+- `docs/spec/branches.md` doesn't exist. Forks (M6) make a new thread whose `parent` points into another, and FA1 orders events within one thread only, so forks aren't affected.
+
+### Increment 2: set up another machine from desk
+
+`desk cloud add ssh me@box`, or Settings → Machines → Add, sets up desk on any machine you reach over SSH. It installs the checked binary, runs it as a service, checks it with `desk doctor`, and opens it in a new tab through a private tunnel. There is no sync yet. Linux comes first; a Mac with Remote Login is FT commit 2's target.
+
+- **FT: `desk service install`, M4's, pulled forward (3 commits).**
+  1. **Linux:** a systemd user unit, with `desk service install [--port N] [--workspace P]`, `uninstall` and `status`.
+     - The unit runs the installed binary (`process.execPath`) with `Restart=on-failure`, `DESK_NO_OPEN=1` and O1's environment allow-list.
+     - It refuses from a checkout: "install the desk binary first".
+     - If linger is off, it names the root step, `sudo loginctl enable-linger $USER`, and stops there.
+  2. **macOS:** a launchd agent, `~/Library/LaunchAgents/dev.desk.plist` with `KeepAlive`, loaded with `launchctl bootstrap gui/<uid>`.
+  3. **doctor's service check:** installed, running, and linger on.
+  - **Owner question:** today serve.ts prints the setup link at start, and a service's log keeps it. signin.md's peer check makes a logged code useless to other users. Should service mode stop printing it anyway? Recommendation: yes.
+- **FB, FC and FD,** as written above: the machines core, install and friends, then connect, `desk cloud` and the Settings card. FC's install calls FT's command on the box.
+- **FU: the guided setup (2 commits).** This is how "desk helps set it up over there".
+  1. **Steps with their commands.**
+     - `setupPlan(machine)` returns a fixed list of steps, `{id, title, why, argv, root?}`, from FB's and FC's code. The model never writes a step.
+     - The list in order: check SSH (`ssh -G`, then `ssh -o BatchMode=yes <dest> true`); read the machine (`uname -sm`, systemd or launchd, a free port); the root steps; upload and check the binary; `desk service install --port <port>`; `desk doctor`; the tunnel and `desk link`.
+     - Add shows the whole list first. Then each step is a card with its title, why it's needed, and its exact command as plain text, with Run, Skip and Stop. Output streams in as text.
+     - **Root steps on a machine you brought** (`bwrap`, linger) are never run by desk. The card shows the command for you to run in your own terminal, and "I ran it" checks again.
+     - **The guard rail:** every step waits for your click by default. The card offers "Run the remaining steps without asking". Only your click turns that on, a badge shows while it's on, and it ends with that setup.
+     - Each finished step is a `machine.step {machine, step, exitCode, ms}` event in the system thread `desk`. Output is shown live, never stored.
+     - `desk cloud add` in a terminal prints the same steps and asks y/n for each.
+  2. **Ask desk about a failed step.** A failed card has "Ask desk about this". It opens a new thread with a draft message holding the step's title, command and last 50 lines of output. You read it and press Send. The model can explain and suggest. It has no machine tools (decision 7) and can't run a step; you run it again from the card.
+- **Its guard-rail edits, each on an `owner/` branch:**
+  - `src/main.ts`: the `desk service` and `desk cloud` commands (FT, FD);
+  - `test/sandbox/audit.test.ts`: the spawn sites of `launchctl`, `systemctl` and `loginctl` (FT) and of `src/machines/ssh.ts` (FB);
+  - `src/sandbox/index.ts`: `src/machines/ssh.ts` joins `GUARD_RAILS` (recommended), since it runs commands on your other machines;
+  - `src/serve.ts`: starting each machine's tunnel when desk starts (FD);
+  - `src/http/guard.ts`: N9, then SH (below).
+- **Before FD's direct tab:** N9 (the cookie name per port, branch `owner/n9-cookie-per-port`) is the cookie change decision 1 calls for. signin.md asks for SH (a second, origin-scoped token) too (its open question 5).
+- **Golden paths:** G130 to G134. Also **G156**: after `desk service install`, log out and back in, or reboot; desk answers on its port. And **G157**: add a box whose user can't run `bwrap`. The root step shows its command, desk doesn't run it, and after you run it, "I ran it" goes on.
+
+### Increment 3: sync
+
+You pair the machines. Each shows the other's threads in its sidebar with a badge, read-only, and reads them offline. Sync runs both ways, and each machine sends only events it wrote.
+
+- **FA3: the clock across machines, and threads kept on one machine (1 to 2 commits),** moved here from FA commit 3:
+  - `clock.observe(at)` advances the clock on a received event, at most 5 minutes past the wall clock;
+  - `newestAt` becomes the newest of each origin's last stamp: one indexed lookup per origin through `UNIQUE (origin, origin_seq)`, so a received stamp never makes this machine's next stamp sort before its own last one;
+  - local-only threads write under `<node>:local`, with a per-workspace "keep on this machine" setting.
+  - **Why it moved:** until sync, no machine receives another's events, so `observe` would have no caller. It rewrites nothing stored, and a thread's scope is fixed when it's created. So it only has to merge before the first pairing.
+- **FH:** pairing and the link, as written.
+- **FI:** copied logs, as written, plus the copy check from FP commit 3. Two different event ids at one `(origin, originSeq)` stop the link with "looks like a copy", instead of failing on the unique index. This also catches a database copied before FA2.
+- **FJ commit 1:** redactions apply on insert. It's needed from the first sync, or a redaction that reaches a copy before its target would leave the secret there. FJ commits 2 and 3 move to Increment 5.
+- **FK:** the sidebar badge and the read-only view. The mirror's timeline uses FA1's `threadOrder`, since a copy's arrival order can differ.
+- **Golden paths:** G139, G141 and G142. G153 waits for FJ commit 3 in Increment 5. Until then, a redaction doesn't rewrite the laptop's backups of a box (FC commit 3), and the redaction notice says so.
+
+### Increment 4: exe.dev, then AWS
+
+FE, then FF, then FG, as written. FE gains the exe.dev invite link from "Referrals", as a package that's off with one switch. Golden paths: G135 to G138 and G150 to G152.
+
+### Increment 5: run on the other machine
+
+FL and FM, as written, with FJ commits 2 and 3 (a laptop's redaction of a server thread while the server is offline; deletion everywhere). FN stays optional. Golden paths: G140, G143 to G145, and G153.
