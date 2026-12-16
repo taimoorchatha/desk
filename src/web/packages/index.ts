@@ -5,6 +5,7 @@ import { chat } from "./chat.tsx";
 import { chatView } from "./chat-view/index.ts";
 import { connect } from "./connect.tsx";
 import { envFiles } from "./env-files/index.tsx";
+import { guardRails } from "./guard-rails/index.ts";
 import { machines } from "./machines/index.ts";
 import { panes } from "./panes/shell.tsx";
 import { peers } from "./peers/package.ts";
@@ -17,7 +18,7 @@ import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
 import { workspace } from "./workspace/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails];
 
 registerPackages(builtinPackages);
 // In dev mode an edit to a package runs this module again: the old versions

@@ -1,0 +1,5 @@
+/* Settings → Guard rails. A loosened row is marked like the .env mark: it says a guard rail is down. */
+.guard-rails ul { list-style: none; padding: 0; }
+.guard-rail { margin: 12px 0; font-size: 13px; }
+.guard-rail p { margin: 2px 0; }
+.guard-rail .badge.loosened { color: var(--text); background: var(--warn-bg); }
