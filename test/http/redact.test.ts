@@ -93,3 +93,23 @@ test("a bad body or an event type that can't be redacted is a 400", async () => 
   expect((await postRedact({ eventId: created.id, reason: "x" })).status).toBe(400);
   expect(threadEvents(desk.db, thread).some((event) => event.type === "event.redacted")).toBe(false);
 });
+
+// The rename field starts from the automatic title, so an owner's rename can
+// carry the secret the first message leaked.
+test("redacting an owner's rename blanks it and every title before it, but not later ones", async () => {
+  const renamed = () => threadEvents(desk.db, thread).filter((event) => event.type === "thread.renamed");
+  await desk.api(`/api/threads/${thread}/messages`, { text: `my key is ${SECRET}`, clientId: "c1" });
+  await desk.api(`/api/threads/${thread}/rename`, { title: `my key is ${SECRET} (work)` });
+  const ownerRename = renamed()[1]!;
+
+  expect((await postRedact({ eventId: ownerRename.id, reason: "leak" })).status).toBe(200);
+  const titles = renamed().map((event) => event.data);
+  expect(titles).toEqual([{ title: "[redacted]", auto: true }, { title: "[redacted]" }]);
+  expect(JSON.stringify(titles)).not.toContain(SECRET);
+  const listed = (await (await desk.api("/api/threads")).json()) as { id: string; title: string }[];
+  expect(listed.find((each) => each.id === thread)?.title).toBe("[redacted]");
+
+  await desk.api(`/api/threads/${thread}/rename`, { title: "Clean" });
+  expect((await postRedact({ eventId: ownerRename.id, reason: "again" })).status).toBe(200);
+  expect(renamed().at(-1)!.data).toEqual({ title: "Clean" });
+});

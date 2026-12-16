@@ -38,6 +38,8 @@ export type EventData = {
   "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };
+  // The owner moved the thread out of the list, or back. Only while it is idle.
+  "thread.archived": { archived: boolean };
   // The thread works in another folder from here on (docs/spec/workspace-change.md).
   // by "model": the owner approved the model's change_workspace call (callId).
   // Both are real paths. The request builder never reads it.
@@ -202,6 +204,7 @@ export type ThreadSummary = {
   updatedAt: string; // HLC of the newest event
   running: boolean;
   workspace?: string; // the folder it works in now; absent for a thread from before M2
+  archived?: boolean; // absent means not archived
 };
 
 // ---------- Tools (M2) ----------

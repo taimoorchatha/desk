@@ -104,6 +104,14 @@ test("the threads projection matches the log", () => {
   expect(listThreads(db)[1]!.title).toBe("Renamed");
 });
 
+test("thread.archived sets and clears the summary's archived flag", () => {
+  createThread("t1", "One");
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.archived", data: { archived: true } });
+  expect(listThreads(db)[0]!.archived).toBe(true);
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.archived", data: { archived: false } });
+  expect(listThreads(db)[0]).not.toHaveProperty("archived");
+});
+
 test("a failed append leaves no event and no projection change", () => {
   createThread("t1", "One");
   expect(() => createThread("t1", "Duplicate")).toThrow();

@@ -1,4 +1,5 @@
-// Listing threads, starting new ones, and naming one from its first message.
+// Listing threads, starting new ones, naming one from its first message, and
+// the owner renaming one.
 import { z } from "zod";
 import { effortFor } from "../settings/file.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
@@ -25,6 +26,9 @@ const newThreadBody = z.object({
   workspace: z.string().min(1).optional(),
 });
 
+const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
+const archiveBody = z.object({ archived: z.boolean() });
+
 // A thread still under the default title takes one from the owner's first
 // message: the built-in default or the settings' one. Only the one threads
 // row and the small settings file are read unless the title is a default.
@@ -45,6 +49,13 @@ export function autoTitle(deps: HttpDeps, thread: string, text: string): EventDa
 }
 
 export function createThreadRoutes(deps: HttpDeps) {
+  const findThread = deps.db.query<{ title: string; archived: number }, [string]>("SELECT title, archived FROM threads WHERE id = ?");
+
+  function append(thread: string, type: keyof EventData, data: unknown) {
+    const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type, data });
+    deps.bus.publish({ type: "event", event });
+  }
+
   function getThreads(): Response {
     const threads = listThreads(deps.db).map((t) => ({ ...t, running: deps.replies.isRunning(t.id) }));
     return Response.json(threads);
@@ -107,7 +118,43 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json({ id: thread });
   }
 
-  const guarded = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request, server: Server) =>
-    withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
-  return { "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) } };
+  // A title is only a label: no reply reads it, so a rename is fine mid-reply.
+  // The same title again changes nothing.
+  async function postRename(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, renameBody);
+    if (typeof body === "string") return badRequest(body);
+    // Read after the body arrives, in the append's turn: another request may
+    // have renamed the thread while this body was on its way.
+    const current = findThread.get(thread)!;
+    if (body.title !== current.title) append(thread, "thread.renamed", { title: body.title });
+    return Response.json({ ok: true });
+  }
+
+  // Archiving is refused while the thread replies, so nothing out of sight is
+  // working; restoring never is.
+  // AB has no function to release a chat's claims or withdraw its waiting
+  // messages yet; claims lapse 10 minutes after the last reply anyway.
+  async function postArchive(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, archiveBody);
+    if (typeof body === "string") return badRequest(body);
+    const archivesRunning = body.archived && deps.replies.isRunning(thread);
+    if (archivesRunning) return new Response("Stop the reply before archiving this thread", { status: 409 });
+    // Read after the body arrives, as in postRename.
+    const isArchived = findThread.get(thread)!.archived === 1;
+    if (body.archived !== isArchived) append(thread, "thread.archived", { archived: body.archived });
+    return Response.json({ ok: true });
+  }
+
+  function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
+    return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
+  }
+  return {
+    "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) },
+    "/api/threads/:id/rename": { POST: guarded(postRename) },
+    "/api/threads/:id/archive": { POST: guarded(postArchive) },
+  };
 }

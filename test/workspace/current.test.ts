@@ -88,7 +88,7 @@ test("a database from before the column is filled in from each thread's first ev
   insert.run("t1");
   insert.run("old");
 
-  expect(migrate(older, coreMigrations)).toEqual(["core-006-thread-workspace"]);
+  expect(migrate(older, coreMigrations)).toContain("core-006-thread-workspace");
   expect(threadWorkspace(older, "t1")).toBe("/w1");
   expect(threadWorkspace(older, "old")).toBeUndefined();
 });

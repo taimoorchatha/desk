@@ -11,7 +11,7 @@ import { appendEvent, threadEvents } from "./events.ts";
 export const REDACTED = "[redacted]";
 // The text fields of packages' events, by type; a dotted name reaches inside.
 export const redactFields: Record<string, string[]> = { ...peerRedactFields };
-export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", ...Object.keys(redactFields)];
+export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 
 type Reply = EventData["msg.assistant"];
 type Started = EventData["tool.started"];
@@ -113,6 +113,14 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
     for (const event of events) {
       const isAutoTitle = event.type === "thread.renamed" && (event.data as EventData["thread.renamed"]).auto;
       if (isAutoTitle) rewrites.set(event.id, { title: REDACTED, auto: true });
+    }
+  }
+  // The rename field starts from the current title, so the titles before this
+  // one likely hold the same secret: they go too. Later titles stay.
+  if (target.type === "thread.renamed") {
+    for (const event of events) {
+      if (event.type === "thread.renamed") rewrites.set(event.id, { ...(event.data as EventData["thread.renamed"]), title: REDACTED });
+      if (event.id === target.id) break;
     }
   }
   if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));

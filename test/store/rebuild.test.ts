@@ -64,12 +64,17 @@ async function mixedWorkload() {
   await desk.api(`/api/threads/${b}/messages`, { text: "thanks", clientId: "c2" });
   await idle();
   await desk.api(`/api/threads/${b}/settings`, { model: "claude-opus-5-5" });
+  await desk.api(`/api/threads/${a}/archive`, { archived: true });
 
   // Redacting A's first message blanks the title it gave A; B's released one belongs to A.
   const ownFirst = threadEvents(desk.db, a).find((event) => event.type === "msg.user")!;
   const released = threadEvents(desk.db, b).find((event) => event.type === "msg.user")!;
   expect((await desk.api(`/api/threads/${a}/redact`, { eventId: ownFirst.id, reason: "leak" })).status).toBe(200);
   expect((await desk.api(`/api/threads/${b}/redact`, { eventId: released.id, reason: "leak" })).status).toBe(200);
+  // The owner's rename of B is redacted too, which blanks B's row title.
+  await desk.api(`/api/threads/${b}/rename`, { title: "Chat B, key sk-1" });
+  const ownerRename = threadEvents(desk.db, b).findLast((event) => event.type === "thread.renamed")!;
+  expect((await desk.api(`/api/threads/${b}/redact`, { eventId: ownerRename.id, reason: "leak" })).status).toBe(200);
   // B moves twice; the row holds only the last folder.
   const first = desk.deps.defaults.workspace;
   appendEvent(desk.db, "node-test", desk.deps.clock, { thread: b, type: "thread.workspace_changed", data: { workspace: "/w2", previous: first, by: "owner" } });
@@ -80,8 +85,8 @@ async function mixedWorkload() {
 test("the projection tables rebuilt from the log equal the live ones", async () => {
   const { a, b, released } = await mixedWorkload();
   const live = projections(desk.db);
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace }));
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, workspace: "/w3" }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace, archived: 1 }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, title: "[redacted]", workspace: "/w3" }));
   expect(live.clientIds.map((row: any) => [row.thread, row.client_id])).toEqual([
     [a, "c1"],
     [b, "c2"],
@@ -90,7 +95,7 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   expect(live.permModes).toEqual([expect.objectContaining({ thread: a, mode: "yolo", cap: 1000, spent: expect.any(Number) })]);
   expect((live.permModes[0] as { spent: number }).spent).toBeGreaterThan(0);
 
-  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale'");
+  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale', archived = 0");
   desk.db.run("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES ('ghost', 'x', 'y', 'z', '/ghost')");
   desk.db.run("DELETE FROM client_ids");
   desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default'");

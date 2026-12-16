@@ -78,6 +78,18 @@ test("execution events toggle running and rename changes the title", () => {
   expect(store.get().threads.get("a")?.title).toBe("New");
 });
 
+test("thread.archived marks the summary and notifies the list", () => {
+  const store = createStore();
+  store.apply(created("a"));
+  store.apply(synced);
+  const seen = recordNotifications(store, ["threads"]);
+  store.apply(event("a", "thread.archived", { archived: true }));
+  expect(store.get().threads.get("a")?.archived).toBe(true);
+  expect(seen).toEqual(["threads"]);
+  store.apply(event("a", "thread.archived", { archived: false }));
+  expect(store.get().threads.get("a")?.archived).toBe(false);
+});
+
 test("msg.assistant clears the live entry", () => {
   const store = createStore();
   store.apply(synced);

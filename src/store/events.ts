@@ -77,6 +77,12 @@ export const coreMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Whether the owner archived a thread, so the list reads it from the row.
+    // No thread could be archived before this.
+    id: "core-007-thread-archived",
+    sql: "ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;",
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -142,6 +148,10 @@ function project(db: Database, event: DeskEvent): void {
   if (event.type === "thread.renamed") {
     const data = event.data as EventData["thread.renamed"];
     db.query("UPDATE threads SET title = ? WHERE id = ?").run(data.title, event.thread);
+  }
+  if (event.type === "thread.archived") {
+    const data = event.data as EventData["thread.archived"];
+    db.query("UPDATE threads SET archived = ? WHERE id = ?").run(data.archived ? 1 : 0, event.thread);
   }
   db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(event.at, event.thread);
 }
@@ -249,10 +259,16 @@ export function newestAt(db: Database): string | null {
 }
 
 export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
-  type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null };
-  const rows = db.query<Row, []>("SELECT id, title, model, updated_at AS updatedAt, workspace FROM threads ORDER BY updated_at DESC").all();
-  // A thread from before M2 has no folder, and its summary no workspace key.
-  return rows.map(({ workspace, ...summary }) => (workspace === null ? summary : { ...summary, workspace }));
+  type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null; archived: number };
+  const sql = "SELECT id, title, model, updated_at AS updatedAt, workspace, archived FROM threads ORDER BY updated_at DESC";
+  // A thread from before M2 has no folder, and its summary no workspace key;
+  // only an archived thread's summary has the archived key.
+  return db.query<Row, []>(sql).all().map(({ workspace, archived, ...row }) => {
+    const summary: Omit<ThreadSummary, "running"> = row;
+    if (workspace !== null) summary.workspace = workspace;
+    if (archived === 1) summary.archived = true;
+    return summary;
+  });
 }
 
 // The folder a thread works in now: one row, read before every step.

@@ -1,44 +1,50 @@
-// The thread list: desk's name, New thread, every thread with its marks, a
-// Settings link and desk's version.
+// The thread list: desk's name, New thread, every thread with its marks, the
+// archived ones folded away at the bottom, a Settings link and desk's version.
+// On a narrow screen everything below New thread is a drawer under the bar,
+// opened by its Threads button and closed again by picking a link.
+import { useState, type MouseEvent } from "react";
+import type { ThreadSummary } from "../../../types.ts";
 import { Logo } from "../../logo.tsx";
-import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
-import { useThreadLabel, useThreads, type Store } from "../../store.ts";
+import type { ThreadsPanelProps } from "../../slots.tsx";
+import { useThreads } from "../../store.ts";
 import { NewThread } from "./new-thread.tsx";
+import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const pick = (thread: string, e: MouseEvent) => {
+    setDrawerOpen(false);
+    onThreadClick?.(thread, e);
+  };
+  const listed = threads.filter((thread) => !thread.archived);
+  const archived = threads.filter((thread) => thread.archived);
+  const row = (thread: ThreadSummary) => (
+    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === active} onThreadClick={pick} />
+  );
 
   return (
-    <nav className="sidebar">
+    <nav className={drawerOpen ? "sidebar open" : "sidebar"} aria-label="Threads">
       <div className="brand">
         <Logo />
         <span>desk</span>
       </div>
       <NewThread defaultWorkspace={defaultWorkspace} />
-      <ul>
-        {threads.map((thread) => (
-          <li key={thread.id} className={thread.id === active ? "active" : undefined}>
-            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}>
-              <ThreadLabel store={store} id={thread.id} />
-              {thread.workspace && <span className="thread-folder" title={thread.workspace}>{folderName(thread.workspace)}</span>}
-            </a>
-            {thread.running && <span className="running" title="Replying" />}
-            <Slot name="thread.mark" props={{ thread: thread.id }} />
-          </li>
-        ))}
-      </ul>
-      <a className="settings-link" href="#settings">Settings</a>
-      {version && <footer className="version">desk {version}</footer>}
+      <button className="drawer-toggle" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
+        Threads
+      </button>
+      <div className="drawer">
+        <ul>{listed.map(row)}</ul>
+        {archived.length > 0 && (
+          <details className="archived">
+            <summary>Archived ({archived.length})</summary>
+            <ul>{archived.map(row)}</ul>
+          </details>
+        )}
+        <a className="settings-link" href="#settings" onClick={() => setDrawerOpen(false)}>Settings</a>
+        {version && <footer className="version">desk {version}</footer>}
+      </div>
     </nav>
   );
-}
-
-function folderName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
-}
-
-// Its own component, so each row's label hears only its own thread.
-function ThreadLabel({ store, id }: { store: Store; id: string }) {
-  return useThreadLabel(store, id);
 }

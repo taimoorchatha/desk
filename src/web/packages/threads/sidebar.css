@@ -1,2 +1,26 @@
 /* The folder a chat works in, under its title. */
 .sidebar li .thread-folder { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+/* Each row's menu, and renaming in place. */
+.sidebar li { position: relative; }
+.sidebar .row-menu-toggle { flex: none; width: auto; padding: 0 4px; border: 0; background: none; color: var(--muted); line-height: 1; }
+.sidebar .row-menu { position: absolute; z-index: 10; top: 100%; right: 0; display: flex; flex-direction: column; min-width: 120px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.sidebar .row-menu button { border: 0; text-align: left; padding: 4px 8px; font-size: 13px; }
+.sidebar .row-menu button:hover { background: var(--sunken); }
+.sidebar .row-menu span { padding: 4px 8px; font-size: 13px; color: var(--muted); }
+.sidebar input.rename { flex: 1; min-width: 0; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+.sidebar li .error { position: absolute; top: 100%; left: 8px; z-index: 10; padding: 2px 6px; background: var(--surface); }
+/* Archived threads, folded at the bottom of the list. */
+.sidebar .archived { margin-top: var(--gap); }
+.sidebar .archived summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.sidebar .archived ul { margin-top: 4px; }
+/* Read by screen readers only, such as the running dot's "replying". */
+.sidebar .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* On a narrow screen the list is a drawer under the bar, full width and vertical. */
+.sidebar .drawer-toggle { display: none; }
+@media (max-width: 640px) {
+  .sidebar .brand { padding: 0; }
+  .sidebar .drawer-toggle { display: block; margin-left: auto; padding: 6px 10px; }
+  .sidebar .drawer-toggle[aria-expanded="true"] { background: var(--sunken); }
+  .sidebar .drawer { display: none; flex-basis: 100%; max-height: calc(100dvh - 72px); overflow-y: auto; }
+  .sidebar.open .drawer { display: block; }
+}

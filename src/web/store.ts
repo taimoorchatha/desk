@@ -114,6 +114,7 @@ export function createStore() {
 
     const change: Partial<ThreadSummary> = { updatedAt: event.at };
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
+    if (event.type === "thread.archived") change.archived = (event.data as EventData["thread.archived"]).archived;
     if (event.type === "thread.workspace_changed") change.workspace = (event.data as EventData["thread.workspace_changed"]).workspace;
     // The redaction may have blanked the rename the title came from.
     if (event.type === "event.redacted") change.title = titleOf(list);

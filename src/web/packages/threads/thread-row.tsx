@@ -1,0 +1,141 @@
+// One row of the thread list: the label and folder, the running dot, other
+// packages' marks, and a menu to rename, archive, restore or redact the title. A
+// double-click on the label renames it in place: Enter saves, Esc cancels.
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { REDACTED } from "../../../store/redact.ts";
+import type { StoredEvent, ThreadSummary } from "../../../types.ts";
+import { postJson } from "../../api.ts";
+import { Slot } from "../../slots.tsx";
+import { useThreadLabel, type Store } from "../../store.ts";
+
+type RowProps = { store: Store; thread: ThreadSummary; active: boolean; onThreadClick?: (thread: string, e: MouseEvent) => void };
+
+export function ThreadRow({ store, thread, active, onThreadClick }: RowProps) {
+  const label = useThreadLabel(store, thread.id);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmingRedact, setConfirmingRedact] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rowRef = useRef<HTMLLIElement>(null);
+
+  // A click outside closes the menu.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (!rowRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [menuOpen]);
+
+  function startRename() {
+    setMenuOpen(false);
+    setError(null);
+    setDraft(label ?? "");
+  }
+
+  function cancelRename() {
+    setError(null);
+    setDraft(null);
+  }
+
+  // The new title shows when its event comes back over the live socket.
+  async function saveRename(title: string) {
+    const isUnchanged = title === "" || title === label;
+    if (isUnchanged) return setDraft(null);
+    try {
+      await postJson(`/api/threads/${thread.id}/rename`, { title });
+      setDraft(null);
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  // The row moves between the list and Archived when the event comes back.
+  async function setArchived(archived: boolean) {
+    setMenuOpen(false);
+    try {
+      await postJson(`/api/threads/${thread.id}/archive`, { archived });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  // The server blanks this rename and every title before it, and the row
+  // relabels when its event.redacted comes back.
+  async function redactTitle(rename: StoredEvent) {
+    setMenuOpen(false);
+    try {
+      await postJson(`/api/threads/${thread.id}/redact`, { eventId: rename.id, reason: "" });
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  function toggleMenu() {
+    setError(null);
+    setConfirmingRedact(false);
+    setMenuOpen(!menuOpen);
+  }
+
+  // Esc is taken here, so it never also stops a reply.
+  function renameKeys(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      return cancelRename();
+    }
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    void saveRename(draft!.trim());
+  }
+
+  const name =
+    draft === null ? (
+      <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)} onDoubleClick={startRename}>
+        {label}
+        {thread.workspace && <span className="thread-folder" title={thread.workspace}>{folderName(thread.workspace)}</span>}
+      </a>
+    ) : (
+      // Leaving the field without Enter keeps the old name.
+      <input className="rename" aria-label="Thread name" value={draft} maxLength={200} autoFocus
+        onChange={(e) => setDraft(e.target.value)} onKeyDown={renameKeys} onBlur={cancelRename} />
+    );
+  // Read when the menu opens, which re-renders the row. A title that never
+  // came from a rename, or one already blanked, has nothing to redact.
+  const newestRename = store.get().events.get(thread.id)?.findLast((event) => event.type === "thread.renamed");
+  const canRedactTitle = newestRename !== undefined && label !== REDACTED;
+  // Redacting can't be undone, so the menu asks first.
+  const menu = confirmingRedact ? (
+    <div className="row-menu" role="menu">
+      <span>Blank this title and the ones before it, for good?</span>
+      <button role="menuitem" onClick={() => redactTitle(newestRename!)}>Redact for good</button>
+      <button role="menuitem" onClick={() => setConfirmingRedact(false)}>Cancel</button>
+    </div>
+  ) : (
+    <div className="row-menu" role="menu">
+      <button role="menuitem" onClick={startRename}>Rename</button>
+      <button role="menuitem" onClick={() => setArchived(!thread.archived)}>{thread.archived ? "Restore" : "Archive"}</button>
+      {canRedactTitle && <button role="menuitem" onClick={() => setConfirmingRedact(true)}>Redact title</button>}
+    </div>
+  );
+  return (
+    <li ref={rowRef} className={active ? "active" : undefined}>
+      {name}
+      {thread.running && (
+        <span className="running" title="Replying">
+          <span className="visually-hidden">replying</span>
+        </span>
+      )}
+      <Slot name="thread.mark" props={{ thread: thread.id }} />
+      <button className="row-menu-toggle" aria-label="Thread actions" aria-expanded={menuOpen} onClick={toggleMenu}>
+        ⋯
+      </button>
+      {menuOpen && menu}
+      {error && <span className="error" role="alert">{error}</span>}
+    </li>
+  );
+}
+
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}

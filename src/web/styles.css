@@ -86,10 +86,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 
 @media (max-width: 640px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); padding: 8px; display: flex; gap: 8px; align-items: center; }
+  /* The list wraps under the bar as the threads package's drawer (packages/threads/sidebar.css). */
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .sidebar button { width: auto; flex: none; }
-  .sidebar ul { display: flex; gap: 4px; margin: 0; overflow-x: auto; }
-  .sidebar li { max-width: 160px; }
 }
 
 /* The tool timeline package (src/web/packages/tools.tsx) and usage lines. */
