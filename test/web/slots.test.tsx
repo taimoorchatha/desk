@@ -107,3 +107,9 @@ test("a panel renders only for its kind", () => {
   );
   expect(renderToStaticMarkup(<Slot name="panel" keyedBy="test-notes" />)).toBe("<p>notes panel</p>");
 });
+
+test("turning off a package keeps the core slots that start with its name", () => {
+  register(definePackage({ id: "tool", slots: { "tool.renderer": { name: "test-tool", render: () => <p>tool</p> } } }));
+  unregister("tool");
+  expect(isDefined("tool.renderer")).toBe(true);
+});

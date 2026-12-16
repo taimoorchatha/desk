@@ -14,7 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { ShellProps } from "../../app.tsx";
-import { definePackage } from "../../slots.tsx";
+import { definePackage, Slot } from "../../slots.tsx";
 import { useSynced, useThreads } from "../../store.ts";
 import { layoutForKey } from "./keys.ts";
 import {
@@ -38,7 +38,7 @@ import {
 } from "./layout.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
 
-type Ctx = Pick<ShellProps, "store" | "Chat"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
+type Ctx = Pick<ShellProps, "store"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
 
 function threadFromHash(): string | null {
   if (typeof location === "undefined") return null;
@@ -70,7 +70,7 @@ function initialLayout(): Layout {
   return thread ? openThread(loadLayout(), thread) : loadLayout();
 }
 
-function PaneShell({ store, status, banner, Sidebar, Chat }: ShellProps) {
+function PaneShell({ store, status, banner }: ShellProps) {
   const [layout, setLayout] = useState(initialLayout);
   const synced = useSynced(store);
   const current = activeThread(layout);
@@ -126,15 +126,13 @@ function PaneShell({ store, status, banner, Sidebar, Chat }: ShellProps) {
     setLayout((now) => (beside ? openBeside(now, thread) : openThread(now, thread)));
   }
 
-  const ctx: Ctx = { store, Chat, layout, setLayout };
+  const ctx: Ctx = { store, layout, setLayout };
   return (
     <div className="app">
-      <Sidebar
-        store={store}
-        active={current}
-        defaultWorkspace={status?.defaultWorkspace ?? ""}
-        version={status?.version ?? ""}
-        onThreadClick={onThreadClick}
+      <Slot
+        name="panel"
+        keyedBy="threads"
+        props={{ store, active: current, defaultWorkspace: status?.defaultWorkspace ?? "", version: status?.version ?? "", onThreadClick }}
       />
       <main className="chat">
         {banner}
@@ -219,7 +217,7 @@ function startResize(e: PointerEvent<HTMLElement>, split: Split, box: Box, setLa
 const DRAG_TYPE = "application/x-desk-tab";
 
 function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProperties }) {
-  const { store, Chat, layout, setLayout } = ctx;
+  const { store, layout, setLayout } = ctx;
   const threads = useThreads(store);
   const [dropEdge, setDropEdge] = useState<Edge | null>(null);
   const shown = leaf.tabs[leaf.active]!.thread;
@@ -277,7 +275,7 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
         })}
       </div>
       {/* Only the focused pane's composer takes the caret, so keyboard focus and the focused pane agree. */}
-      <Chat key={shown} store={store} thread={shown} autoFocus={isFocused} />
+      <Slot key={shown} name="panel" keyedBy="chat" props={{ store, thread: shown, autoFocus: isFocused }} />
     </section>
   );
 }

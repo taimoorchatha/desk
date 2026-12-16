@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
@@ -6,9 +6,17 @@ import { tryConnect } from "../../src/web/packages/connect.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
+// The pane shell reads the window's width and clears the URL's hash while no
+// chat is open; without these it would crash, and the page with it.
 const realFetch = globalThis.fetch;
+beforeEach(() => {
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).history = { replaceState() {} };
+});
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete (globalThis as any).matchMedia;
+  delete (globalThis as any).history;
 });
 
 // Answers every request with one response, and records what was posted.
@@ -65,7 +73,7 @@ test("Check again that still finds no model says so; one that finds a model succ
 
 async function hashAfterStart(llm: string, hash: string): Promise<string> {
   answerWith(() => Response.json({ llm, defaultWorkspace: "/w" }));
-  const location = { hash };
+  const location = { hash, pathname: "/", search: "" };
   (globalThis as any).location = location;
   const dom = installDom();
   try {
@@ -74,6 +82,9 @@ async function hashAfterStart(llm: string, hash: string): Promise<string> {
     await act(async () => {
       root.render(<App store={createStore()} />);
     });
+    // The shell drew its page, rather than its failure.
+    expect(dom.container.textContent).toContain("New thread");
+    expect(dom.container.textContent).not.toContain("failed:");
     await act(async () => {
       root.unmount();
     });
@@ -94,10 +105,7 @@ test("a working model, or a link to another page, doesn't", async () => {
 
 test("it does so even when the pane shell reopens a saved chat first", async () => {
   const layout = { root: { type: "leaf", id: "p1", tabs: [{ kind: "chat", thread: "t1" }], active: 0 }, main: "p1", focused: "p1" };
-  const browser = {
-    localStorage: { getItem: () => JSON.stringify(layout), setItem() {} },
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  };
+  const browser = { localStorage: { getItem: () => JSON.stringify(layout), setItem() {} } };
   Object.assign(globalThis, browser);
   try {
     expect(await hashAfterStart("fake", "")).toBe("#connect");

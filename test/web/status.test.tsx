@@ -2,6 +2,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { App } from "../../src/web/app.tsx";
+import { connect } from "../../src/web/packages/connect.tsx";
+import { definePackage, register, unregister, type StatusItemProps } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -12,7 +14,8 @@ afterEach(() => {
 });
 
 async function renderWithStatus(status: Response): Promise<string> {
-  spyOn(globalThis, "fetch").mockResolvedValue(status);
+  // Each request gets its own copy: the model list is fetched too, in a file run alone.
+  spyOn(globalThis, "fetch").mockImplementation((async () => status.clone()) as any);
   (globalThis as any).location = { hash: "", pathname: "/", search: "" };
   // The pane shell clears the URL's hash while no chat is open.
   (globalThis as any).history = { replaceState() {} };
@@ -53,4 +56,49 @@ test("a desk started unsandboxed shows a red banner that says so", async () => {
 test("a sandboxed desk shows no such banner", async () => {
   const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { kind: "seatbelt" } };
   expect(await renderWithStatus(Response.json(status))).not.toContain("Unsandboxed");
+});
+
+test("on the fake model, connect's status item shows a banner and opens the connect screen once", async () => {
+  const status = { llm: "fake", version: "1", defaultWorkspace: "/w", sandbox: { kind: "seatbelt" } };
+  expect(await renderWithStatus(Response.json(status))).toContain("Fake model: replies are canned. Connect a model");
+  expect(location.hash).toBe("#connect");
+});
+
+test("with connect off, desk stays on the fake model without its banner, and other status items show", async () => {
+  const OwnItem = ({ status }: StatusItemProps) => <p>{`own item, ${status?.llm}`}</p>;
+  unregister(connect.id);
+  register(definePackage({ id: "test-status", slots: { status: { render: OwnItem } } }));
+  try {
+    const text = await renderWithStatus(Response.json({ llm: "fake", version: "1", defaultWorkspace: "/w" }));
+    expect(text).toContain("own item, fake");
+    expect(text).not.toContain("Fake model");
+    expect(location.hash).toBe("");
+  } finally {
+    unregister("test-status");
+    register(connect);
+  }
+});
+
+// The banner remounts as a page opens and closes, so leaving the connect
+// screen for the fake model must not send desk back to it.
+test("leaving the connect screen for the fake model stays there", async () => {
+  spyOn(globalThis, "fetch").mockImplementation((async () => Response.json({ llm: "fake", version: "1", defaultWorkspace: "/w" })) as any);
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  (globalThis as any).history = { replaceState() {} };
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={createStore()} />));
+    expect(location.hash).toBe("#connect");
+    for (const hash of ["#connect", ""]) {
+      location.hash = hash;
+      await act(async () => window.dispatchEvent(new Event("hashchange")));
+    }
+    expect(location.hash).toBe("");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
 });

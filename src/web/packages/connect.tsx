@@ -1,10 +1,11 @@
 // The connect screen, a page at #connect: paste an Anthropic API key, sign in
 // with `ant auth login`, or carry on with the canned fake model. The key goes
 // to the server once and is never shown again; leaving the page makes the app
-// read the status afresh.
-import { useState, type FormEvent } from "react";
+// read the status afresh. While desk runs on the fake model, a banner says so.
+import { useEffect, useState, type FormEvent } from "react";
 import { refreshModels } from "../models.ts";
-import { definePackage } from "../slots.tsx";
+import { definePackage, type StatusItemProps } from "../slots.tsx";
+import type { Store } from "../store.ts";
 
 const CREDITS_URL = "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers";
 
@@ -76,7 +77,34 @@ export function ConnectScreen() {
   );
 }
 
+// Whether each desk page opened on its bare URL and hasn't been sent here yet.
+// It is read at the first render, because a shell may put a saved chat in the
+// URL before the status arrives, and kept per store rather than in a ref,
+// because the banner remounts whenever a page opens or closes.
+const openedPlain = new WeakMap<Store, boolean>();
+
+// Opening desk with no working model shows the connect page first; a link
+// straight to a thread or page goes there instead.
+function useConnectOnStart(store: Store, status: StatusItemProps["status"]) {
+  if (!openedPlain.has(store)) openedPlain.set(store, location.hash === "");
+  useEffect(() => {
+    if (status === null || !openedPlain.get(store)) return;
+    openedPlain.set(store, false);
+    if (status.llm === "fake") location.hash = "#connect";
+  }, [store, status]);
+}
+
+function FakeModelBanner({ store, status, page }: StatusItemProps) {
+  useConnectOnStart(store, status);
+  if (status?.llm !== "fake" || page) return null;
+  return (
+    <div className="banner">
+      Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.
+    </div>
+  );
+}
+
 export const connect = definePackage({
   id: "connect",
-  slots: { page: { path: "connect", render: ConnectScreen } },
+  slots: { page: { path: "connect", render: ConnectScreen }, status: { render: FakeModelBanner } },
 });

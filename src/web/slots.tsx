@@ -63,6 +63,8 @@ const slotDefs = new Map<string, SlotDef>([
 ]);
 const contributions = new Map<string, { packageId: string; contribution: Contribution }[]>();
 const registered = new Set<string>();
+// The package that defined each package-defined slot; core slots aren't here.
+const definedBy = new Map<string, string>();
 
 export function definePackage(pkg: DeskPackage): DeskPackage {
   return pkg;
@@ -77,7 +79,10 @@ export function register(pkg: DeskPackage): void {
     if (slotDefs.has(name)) throw new Error(`${pkg.id} may not redefine the slot ${name}`);
   }
   registered.add(pkg.id);
-  for (const [name, def] of Object.entries(pkg.defines ?? {})) slotDefs.set(name, def);
+  for (const [name, def] of Object.entries(pkg.defines ?? {})) {
+    slotDefs.set(name, def);
+    definedBy.set(name, pkg.id);
+  }
   for (const [name, given] of Object.entries(pkg.slots ?? {})) {
     const list = contributions.get(name) ?? [];
     for (const contribution of [given].flat()) list.push({ packageId: pkg.id, contribution });
@@ -90,9 +95,11 @@ export function register(pkg: DeskPackage): void {
 export function unregister(id: string): void {
   if (!registered.delete(id)) return;
   for (const [name, list] of contributions) contributions.set(name, list.filter((each) => each.packageId !== id));
-  // register makes a package name each slot it defines "<id>.<something>".
-  for (const name of [...slotDefs.keys()]) {
-    if (name.startsWith(`${id}.`)) slotDefs.delete(name);
+  // Only the slots it defined: a package named "chat" leaves the core's chat.header.
+  for (const [name, owner] of definedBy) {
+    if (owner !== id) continue;
+    slotDefs.delete(name);
+    definedBy.delete(name);
   }
 }
 

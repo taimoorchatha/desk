@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App, type ShellProps } from "../../src/web/app.tsx";
 import { builtinPackages } from "../../src/web/packages/index.ts";
-import { definePackage, register, unregister, type ComposerActionProps } from "../../src/web/slots.tsx";
+import { definePackage, register, Slot, unregister, type ChatPanelProps, type ComposerActionProps, type ThreadsPanelProps } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 
@@ -24,10 +24,10 @@ const created = event("thread.created", { title: "Shell thread", model: "m", eff
 
 // The registry is shared by every test file, so the test shell is always turned off again.
 test("a package in the shell slot draws the page, and without it desk shows the single chat view", () => {
-  function TestShell({ Chat, store }: ShellProps) {
+  function TestShell({ store }: ShellProps) {
     return (
       <div className="test-shell">
-        <Chat store={store} thread="t1" />
+        <Slot name="panel" keyedBy="chat" props={{ store, thread: "t1" }} />
       </div>
     );
   }
@@ -52,6 +52,49 @@ test("with no shell package, the single chat view shows the sidebar and the hash
     expect(html).toContain("Hello from one view");
   } finally {
     if (panes) register(panes);
+  }
+});
+
+test("a chat is whatever fills the chat panel, in the panes and in the single view", () => {
+  const chatView = builtinPackages.find((pkg) => pkg.id === "chat-view")!;
+  const panes = builtinPackages.find((pkg) => pkg.id === "panes")!;
+  const OwnChat = ({ thread, autoFocus }: ChatPanelProps) => <p>{`own chat of ${thread}, focus ${autoFocus}`}</p>;
+  unregister(chatView.id);
+  register(definePackage({ id: "test-chat", slots: { panel: { kind: "chat", render: OwnChat } } }));
+  try {
+    const inPanes = render([created]);
+    expect(inPanes).toContain("own chat of t1, focus true");
+    expect(inPanes).not.toContain("Message desk");
+    unregister(panes.id);
+    expect(render([created])).toContain("own chat of t1, focus undefined");
+  } finally {
+    unregister("test-chat");
+    register(chatView);
+    // Unregistering a package that isn't registered changes nothing.
+    unregister(panes.id);
+    register(panes);
+  }
+});
+
+test("the thread list is whatever fills the threads panel, on a page, in the panes and in the single view", () => {
+  const threads = builtinPackages.find((pkg) => pkg.id === "threads")!;
+  const panes = builtinPackages.find((pkg) => pkg.id === "panes")!;
+  const OwnList = ({ active, defaultWorkspace }: ThreadsPanelProps) => <p>{`own list, ${active} open, new in ${defaultWorkspace}`}</p>;
+  unregister(threads.id);
+  register(definePackage({ id: "test-list", slots: { panel: { kind: "threads", render: OwnList } } }));
+  try {
+    const inPanes = render([created]);
+    expect(inPanes).toContain("own list, t1 open");
+    expect(inPanes).not.toContain('class="sidebar"');
+    (globalThis as any).location = { hash: "#settings" };
+    expect(renderToStaticMarkup(<App store={createStore()} />)).toContain("own list, null open");
+    unregister(panes.id);
+    expect(render([created])).toContain("own list, t1 open");
+  } finally {
+    unregister("test-list");
+    register(threads);
+    unregister(panes.id);
+    register(panes);
   }
 });
 
