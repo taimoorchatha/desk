@@ -1,9 +1,11 @@
+import { deskFetch } from "../../api.ts";
+
 // Calls the machines routes (docs/spec/cloud.md, FV). A body makes it a POST.
 // A refusal throws one plain line for the page: the server's own text for a
 // 4xx, and that desk itself failed for a 5xx.
 export async function call(path: string, body?: unknown): Promise<any> {
   const init = body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(path, init);
+  const res = await deskFetch(path, init);
   const text = await res.text();
   if (res.status >= 500) throw new Error(`desk failed (${res.status}): ${text}`);
   if (!res.ok) throw new Error(text || `desk refused (${res.status})`);

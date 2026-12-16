@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { claimLapsesAt, latestClaims } from "../../../peers/claim-state.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useStore, useThreads } from "../../store.ts";
 
@@ -49,7 +50,7 @@ export function ClaimMarks({ thread }: ChatHeaderProps) {
   // The holder's claim goes, so this chat's next write isn't refused.
   async function release(holder: string, path: string) {
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ release: path }) };
-    const res = await fetch(`/api/threads/${holder}/peers`, init).catch((err) => new Response(String(err), { status: 599 }));
+    const res = await deskFetch(`/api/threads/${holder}/peers`, init).catch((err) => new Response(String(err), { status: 599 }));
     setError(res.ok ? null : await res.text());
   }
 

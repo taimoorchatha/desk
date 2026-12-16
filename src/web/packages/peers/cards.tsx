@@ -4,6 +4,7 @@
 // have no "Always". Every other ask is the safety package's to show.
 import { useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import type { MessageRendererProps } from "../../slots.tsx";
 import { useStore } from "../../store.ts";
 
@@ -73,7 +74,7 @@ export function PeerApproval({ event, events }: MessageRendererProps) {
   async function answer(choice: Answer) {
     setSending(true);
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: choice }) };
-    const res = await fetch(`/api/threads/${event.thread}/permissions/${asked.askId}`, init).catch((err) => new Response(String(err), { status: 599 }));
+    const res = await deskFetch(`/api/threads/${event.thread}/permissions/${asked.askId}`, init).catch((err) => new Response(String(err), { status: 599 }));
     if (res.ok) return;
     setError(await res.text());
     setSending(false);

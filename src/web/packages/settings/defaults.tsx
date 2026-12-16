@@ -3,6 +3,7 @@
 // not written, so desk's own default still applies to it.
 import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { EFFORTS, useModels } from "../../models.ts";
 import "./defaults.css";
 
@@ -21,7 +22,7 @@ export function NewThreadDefaults() {
   // Every call is fire-and-forget, so a thrown error must land here or the owner sees nothing.
   async function send(path: string, init?: RequestInit, doneText?: string) {
     try {
-      const res = await fetch(path, init);
+      const res = await deskFetch(path, init);
       if (!res.ok) {
         setDone(null);
         setError(await res.text());

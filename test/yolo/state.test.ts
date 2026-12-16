@@ -1,0 +1,92 @@
+import { beforeEach, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { createClock } from "../../src/node/clock.ts";
+import { migrate, openDb } from "../../src/store/db.ts";
+import { appendEvent, coreMigrations, countedTokens, threadEvents, threadMode } from "../../src/store/events.ts";
+import type { EventData, Usage } from "../../src/types.ts";
+import { yoloState } from "../../src/yolo/state.ts";
+
+const clock = createClock();
+let db: Database;
+
+beforeEach(() => {
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  append("thread.created", { title: "T", model: "m", effort: "high", system: "s" });
+});
+
+function append(type: string, data: unknown) {
+  return appendEvent(db, "node-a", clock, { thread: "t1", type, data });
+}
+
+function setMode(data: EventData["perm.mode_changed"]) {
+  return append("perm.mode_changed", data);
+}
+
+function reply(usage: Usage) {
+  append("msg.assistant", { executionId: "e", model: "m", content: [], stopReason: "end_turn", usage });
+}
+
+// The row and the browser's fold must always agree.
+function both() {
+  const row = threadMode(db, "t1");
+  const { since: _, ...folded } = yoloState(threadEvents(db, "t1"));
+  expect(folded).toEqual(row);
+  return row;
+}
+
+test("a chat with no mode event is in default", () => {
+  expect(both()).toEqual({ mode: "default", pinned: false, cap: 0, spent: 0 });
+});
+
+test("countedTokens counts cache reads at a tenth, rounded up", () => {
+  expect(countedTokens({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 5 })).toBe(225);
+  expect(countedTokens({ input: 0, output: 0, cacheRead: 1, cacheWrite: 0 })).toBe(1);
+});
+
+test("turning YOLO on sets the cap and counts only while on", () => {
+  reply({ input: 500, output: 0, cacheRead: 0, cacheWrite: 0 });
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+  expect(both()).toEqual({ mode: "yolo", pinned: false, cap: 1000, spent: 0 });
+
+  reply({ input: 10, output: 20, cacheRead: 300, cacheWrite: 4 });
+  expect(both().spent).toBe(64);
+
+  setMode({ mode: "default", by: "cap" });
+  reply({ input: 999, output: 0, cacheRead: 0, cacheWrite: 0 });
+  expect(both()).toEqual({ mode: "default", pinned: false, cap: 1000, spent: 64 });
+});
+
+test("switching YOLO modes or pinning keeps the session", () => {
+  const start = setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+  reply({ input: 50, output: 0, cacheRead: 0, cacheWrite: 0 });
+  setMode({ mode: "yolo_network", by: "owner", capTokens: 7 });
+  setMode({ mode: "yolo_network", by: "owner", pinned: true });
+  reply({ input: 25, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+  expect(both()).toEqual({ mode: "yolo_network", pinned: true, cap: 1000, spent: 75 });
+  expect(yoloState(threadEvents(db, "t1")).since).toBe(start.id);
+});
+
+test("off then on starts a new session with a new cap", () => {
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000, pinned: true });
+  reply({ input: 50, output: 0, cacheRead: 0, cacheWrite: 0 });
+  setMode({ mode: "default", by: "owner" });
+  expect(both().pinned).toBe(false);
+
+  const again = setMode({ mode: "yolo", by: "owner", capTokens: 2000 });
+  expect(both()).toEqual({ mode: "yolo", pinned: false, cap: 2000, spent: 0 });
+  expect(yoloState(threadEvents(db, "t1")).since).toBe(again.id);
+});
+
+test("another chat's mode and usage leave this one alone", () => {
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+  appendEvent(db, "node-a", clock, { thread: "t2", type: "perm.mode_changed", data: { mode: "yolo", by: "owner", capTokens: 5 } });
+  appendEvent(db, "node-a", clock, {
+    thread: "t2",
+    type: "msg.assistant",
+    data: { executionId: "e", model: "m", content: [], stopReason: "end_turn", usage: { input: 3, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  });
+  expect(both().spent).toBe(0);
+  expect(threadMode(db, "t2").spent).toBe(3);
+});

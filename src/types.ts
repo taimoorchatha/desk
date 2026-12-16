@@ -80,6 +80,16 @@ export type EventData = {
     pairs?: PeerPair[];
   };
   "perm.answered": { askId: string; decision: PermissionDecision };
+  // The chat's permission mode from here on (docs/spec/yolo.md). Written only by
+  // the owner's route, or by desk turning YOLO off: the chat was closed past the
+  // grace period, the spending cap was reached, the disk ran low, or the chat
+  // moved folders. Never by a tool. The request builder never reads it.
+  "perm.mode_changed": {
+    mode: PermMode;
+    by: "owner" | "closed" | "cap" | "disk" | "moved";
+    pinned?: true; // stays on when the chat is closed; off only when turned off
+    capTokens?: number; // set when YOLO turns on from default: the cap for this session
+  };
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
   "perm.rule": { rule: PermissionRule };
   // M3: a snapshot of the workspace taken before a step's tools ran.
@@ -238,6 +248,12 @@ export type PermissionDecision = "allow_once" | "allow_always" | "deny" | "cance
 // `match` is a glob on the call's resource: a workspace-relative path for file
 // tools, the command line for run_command, "network" for network access.
 export type PermissionRule = { tool: string; match?: string; effect: PermissionEffect };
+
+// "default" asks as usual; YOLO stops asking before work inside the chat's folder.
+export type PermMode = "default" | "yolo" | "yolo_network";
+// A chat's mode and its YOLO session: the session's cap and the tokens spent
+// in it. After YOLO turns off, cap and spent stay those of the last session.
+export type PermState = { mode: PermMode; pinned: boolean; cap: number; spent: number };
 
 // All paths are real paths (symlinks resolved). Your home folder is unreadable
 // by default: commands see the workspace, the toolchain folders in `readable`,

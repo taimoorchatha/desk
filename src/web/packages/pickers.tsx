@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";
+import { deskFetch } from "../api.ts";
 import { EFFORTS, useModels } from "../models.ts";
 import { definePackage, type ComposerActionProps, type MessageRendererProps } from "../slots.tsx";
 
@@ -24,7 +25,7 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   async function change(choice: { model?: string; effort?: Effort }) {
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(choice) };
     try {
-      const res = await fetch(`/api/threads/${thread}/settings`, init);
+      const res = await deskFetch(`/api/threads/${thread}/settings`, init);
       setError(res.ok ? null : await res.text());
     } catch (err) {
       setError(String(err));

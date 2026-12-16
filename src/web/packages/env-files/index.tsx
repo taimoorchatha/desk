@@ -5,6 +5,7 @@
 // permissions.json changes it.
 import { useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { type ChatHeaderProps, definePackage, type ThreadMarkProps } from "../../slots.tsx";
 import { useStore, useThread, useThreads } from "../../store.ts";
 import "./env-files.css";
@@ -19,7 +20,7 @@ const listeners = new Set<() => void>();
 // Resolves to an error message when the server refuses, else null.
 export async function reloadEnvSwitches(): Promise<string | null> {
   requested = true;
-  const res = await fetch("/api/settings/env-files").catch((err) => new Response(String(err), { status: 599 }));
+  const res = await deskFetch("/api/settings/env-files").catch((err) => new Response(String(err), { status: 599 }));
   if (!res.ok) return await res.text();
   switches = await res.json();
   for (const listener of listeners) listener();
@@ -64,7 +65,7 @@ export function EnvFilesSetting() {
 
   async function save(workspace: string, on: boolean) {
     const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspace, on }) };
-    const res = await fetch("/api/settings/env-files", init);
+    const res = await deskFetch("/api/settings/env-files", init);
     setError(res.ok ? await reloadEnvSwitches() : await res.text());
   }
 

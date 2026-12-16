@@ -9,7 +9,6 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { FakeTurn } from "../src/llm/fake.ts";
 import { createClock } from "../src/node/clock.ts";
-import { appendEvent } from "../src/store/events.ts";
 import { buildDesk, stepsThisTurn, tempFolder } from "./isolation/desk.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -32,6 +31,9 @@ export async function benchTurn(opts: { events: number; turns?: number; src?: st
   mkdirSync(workspace);
   const filler = Array.from({ length: 40 }, (_, i) => `export const v${i} = ${i};\n`).join("");
   for (const path of files) writeFileSync(join(workspace, path), `export const marker = 'A';\n${filler}`);
+  // The measured src's appendEvent: its projections must match the tables its
+  // own migrations made, which can differ from this harness's.
+  const { appendEvent } = (await import(join(opts.src ?? join(repo, "src"), "store/events.ts"))) as typeof import("../src/store/events.ts");
   let turn = 0;
   const desk = await buildDesk({ src: opts.src, root, script: (req) => steps(turn)[stepsThisTurn(req)] ?? { text: "Done." } });
   try {

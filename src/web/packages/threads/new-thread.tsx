@@ -3,7 +3,7 @@
 // a panel to choose them, starting from the defaults in Settings.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Effort, ModelInfo } from "../../../types.ts";
-import { postJson } from "../../api.ts";
+import { deskFetch, postJson } from "../../api.ts";
 import { useModels } from "../../models.ts";
 import "./new-thread.css";
 
@@ -18,7 +18,7 @@ type Panel = { defaults: Defaults | null; folders: string[]; folder: string; mod
 // Settings' effective defaults, or null when they can't be read.
 async function loadDefaults(): Promise<Defaults | null> {
   try {
-    const res = await fetch("/api/settings");
+    const res = await deskFetch("/api/settings");
     if (!res.ok) return null;
     const defaults = (await res.json())?.effective?.defaults;
     const usable = typeof defaults?.model === "string" && typeof defaults?.workspace === "string";

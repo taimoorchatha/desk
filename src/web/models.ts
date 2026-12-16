@@ -3,6 +3,7 @@
 // the pickers share them without reaching into each other.
 import { useEffect, useSyncExternalStore } from "react";
 import type { Effort, ModelInfo } from "../types.ts";
+import { deskFetch } from "./api.ts";
 
 export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -13,7 +14,7 @@ const listeners = new Set<() => void>();
 export async function refreshModels(): Promise<void> {
   asked = true;
   // Offline or refused, the list stays as it was; "Check again" asks anew.
-  const res = await fetch("/api/models").catch(() => null);
+  const res = await deskFetch("/api/models").catch(() => null);
   if (!res?.ok) return;
   const list = await res.json();
   if (!Array.isArray(list)) return;

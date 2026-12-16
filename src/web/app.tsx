@@ -5,6 +5,7 @@
 // mode an edit hot-swaps in place and keeps drafts.
 import { useEffect, useState, type ReactNode } from "react";
 import "./packages/index.ts";
+import { deskFetch } from "./api.ts";
 import { Slot } from "./slots.tsx";
 import { StoreContext, useRestart, type Store } from "./store.ts";
 
@@ -80,7 +81,7 @@ function SingleChat({ store, status, banner }: ShellProps) {
 function useStatus(page: string | null): Status {
   const [status, setStatus] = useState<Status>(null);
   useEffect(() => {
-    void fetch("/api/status").then(async (res) => {
+    void deskFetch("/api/status").then(async (res) => {
       if (res.status === 401) return setStatus("signed-out");
       if (res.ok) setStatus(await res.json());
     });

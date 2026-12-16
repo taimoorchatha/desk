@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { waitingMessages } from "../../../peers/release.ts";
 import type { EventData, PeerPending, StoredEvent } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import type { ChatHeaderProps, ComposerActionProps, ThreadMarkProps } from "../../slots.tsx";
 import { useStore, useThread, useThreads } from "../../store.ts";
 
@@ -100,7 +101,7 @@ export function ChainStop({ thread, running }: ComposerActionProps) {
   const store = useStore();
   useThreads(store);
   if (running || !stopReaches(store.get().events, thread)) return null;
-  const stop = () => fetch(`/api/threads/${thread}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const stop = () => deskFetch(`/api/threads/${thread}/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   return <button title="Withdraw what this chat asked other chats, and stop their work on it" onClick={() => void stop()}>Stop</button>;
 }
 
@@ -126,7 +127,7 @@ export function PeerHeader({ thread }: ChatHeaderProps) {
 
   async function post(body: { mute?: boolean; unpair?: string }) {
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
-    const res = await fetch(`/api/threads/${thread}/peers`, init).catch((err) => new Response(String(err), { status: 599 }));
+    const res = await deskFetch(`/api/threads/${thread}/peers`, init).catch((err) => new Response(String(err), { status: 599 }));
     setError(res.ok ? null : await res.text());
   }
 

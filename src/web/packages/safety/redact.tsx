@@ -4,6 +4,7 @@
 import { useState, type FormEvent } from "react";
 import { redactableTypes } from "../../../store/redact.ts";
 import type { EventData } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { definePackage, type EventActionProps } from "../../slots.tsx";
 
 // A tool step offers both, since its command and its output can each hold the secret.
@@ -23,7 +24,7 @@ function RedactAction({ event, events }: EventActionProps) {
     setError(null);
     const body = JSON.stringify({ eventId: event.id, reason: reason ?? "" });
     try {
-      const res = await fetch(`/api/threads/${event.thread}/redact`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      const res = await deskFetch(`/api/threads/${event.thread}/redact`, { method: "POST", headers: { "content-type": "application/json" }, body });
       if (res.ok) setReason(null);
       else setError(await res.text());
     } catch (err) {

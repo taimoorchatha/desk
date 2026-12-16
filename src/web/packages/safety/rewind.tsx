@@ -5,11 +5,12 @@
 // as files are being restored.
 import { useState } from "react";
 import type { EventData } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { definePackage, type MessageRendererProps } from "../../slots.tsx";
 
 // The parsed JSON of a desk route, or an Error carrying the server's text.
 async function call(path: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(path, init);
+  const res = await deskFetch(path, init);
   if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
@@ -39,7 +40,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
     store.hold(thread, "Rewinding files…");
     try {
       const body = JSON.stringify({ checkpointEventId: event.id, files: confirmed });
-      const res = await fetch(`/api/threads/${thread}/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body });
+      const res = await deskFetch(`/api/threads/${thread}/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body });
       if (res.status === 412) {
         setFiles((await res.json()).files);
         setError("Files changed since this list was shown. Check it again, then rewind.");

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
-import { rebuildProjections, threadEvents } from "../../src/store/events.ts";
+import { appendEvent, rebuildProjections, threadEvents } from "../../src/store/events.ts";
 import { builtinTools } from "../../src/tools/registry.ts";
 import { startDesk } from "../http/server.ts";
 import { announced } from "../peers/desk.ts";
@@ -28,6 +28,7 @@ function projections(db: Database) {
   return {
     threads: db.query("SELECT * FROM threads ORDER BY id").all(),
     clientIds: db.query("SELECT * FROM client_ids ORDER BY thread, client_id").all(),
+    permModes: db.query("SELECT * FROM perm_modes ORDER BY thread").all(),
   };
 }
 
@@ -49,6 +50,8 @@ async function mixedWorkload() {
   const newThread = async (body: object) => ((await (await desk.api("/api/threads", body)).json()) as { id: string }).id;
   const a = await newThread({});
   b = await newThread({ title: "Chat B" });
+  // A in YOLO from the start, so its replies count toward the session.
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: a, type: "perm.mode_changed", data: { mode: "yolo", by: "owner", capTokens: 1000 } });
   const idle = async () => {
     while (replies.isRunning(a) || replies.isRunning(b)) await Bun.sleep(2);
   };
@@ -79,10 +82,14 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
     [b, "c2"],
   ]);
   expect((released.data as { from?: unknown }).from).toBeDefined();
+  expect(live.permModes).toEqual([expect.objectContaining({ thread: a, mode: "yolo", cap: 1000, spent: expect.any(Number) })]);
+  expect((live.permModes[0] as { spent: number }).spent).toBeGreaterThan(0);
 
   desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never'");
   desk.db.run("INSERT INTO threads (id, title, model, updated_at) VALUES ('ghost', 'x', 'y', 'z')");
   desk.db.run("DELETE FROM client_ids");
+  desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default'");
+  desk.db.run("INSERT INTO perm_modes VALUES ('ghost', 'yolo', 0, 1, 1)");
   rebuildProjections(desk.db);
 
   expect(projections(desk.db)).toEqual(live);

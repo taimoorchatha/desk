@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { AppendInput, DeskEvent, EventData, PeerStart, StoredEvent, ThreadSummary } from "../types.ts";
+import type { AppendInput, DeskEvent, EventData, PeerStart, PermMode, PermState, StoredEvent, ThreadSummary, Usage } from "../types.ts";
 import type { Migration } from "./db.ts";
 
 export const coreMigrations: Migration[] = [
@@ -51,6 +51,20 @@ export const coreMigrations: Migration[] = [
     id: "core-004-events-type",
     sql: "CREATE INDEX events_type ON events (type, thread, cursor);",
   },
+  {
+    // Each chat's permission mode and YOLO session (docs/spec/yolo.md), so
+    // asks read one row per call instead of folding the thread.
+    id: "core-005-perm-modes",
+    sql: `
+      CREATE TABLE perm_modes (
+        thread TEXT PRIMARY KEY,
+        mode TEXT NOT NULL,
+        pinned INTEGER NOT NULL,
+        cap INTEGER NOT NULL,
+        spent INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -59,8 +73,45 @@ function toStored(row: EventRow): StoredEvent {
   return { ...(JSON.parse(row.raw) as DeskEvent), cursor: row.cursor };
 }
 
+// M5a's rule: input, output and cache writes in full, cache reads at a tenth,
+// rounded up so a cap errs on the side of stopping early.
+export function countedTokens(usage: Usage): number {
+  return usage.input + usage.output + usage.cacheWrite + Math.ceil(usage.cacheRead / 10);
+}
+
+export function threadMode(db: Database, thread: string): PermState {
+  const row = db
+    .query<{ mode: PermMode; pinned: number; cap: number; spent: number }, [string]>(
+      "SELECT mode, pinned, cap, spent FROM perm_modes WHERE thread = ?",
+    )
+    .get(thread);
+  if (!row) return { mode: "default", pinned: false, cap: 0, spent: 0 };
+  return { ...row, pinned: row.pinned === 1 };
+}
+
+// A YOLO session starts when YOLO turns on from default; switching between
+// the YOLO modes, or pinning, keeps its cap and count. Threads have no parent
+// yet, so each chat is its own root and spends from its own row.
+function projectMode(db: Database, event: DeskEvent): void {
+  if (event.type === "perm.mode_changed") {
+    const data = event.data as EventData["perm.mode_changed"];
+    const startsSession = threadMode(db, event.thread).mode === "default" && data.mode !== "default";
+    db.query(
+      `INSERT INTO perm_modes (thread, mode, pinned, cap, spent) VALUES (?, ?, ?, 0, 0)
+       ON CONFLICT (thread) DO UPDATE SET mode = excluded.mode, pinned = excluded.pinned`,
+    ).run(event.thread, data.mode, data.pinned ? 1 : 0);
+    if (startsSession) db.query("UPDATE perm_modes SET cap = ?, spent = 0 WHERE thread = ?").run(data.capTokens ?? 0, event.thread);
+    return;
+  }
+  if (event.type === "msg.assistant") {
+    const tokens = countedTokens((event.data as EventData["msg.assistant"]).usage);
+    db.query("UPDATE perm_modes SET spent = spent + ? WHERE thread = ? AND mode != 'default'").run(tokens, event.thread);
+  }
+}
+
 // Keeps the threads table in step with the log; runs inside the append's transaction.
 function project(db: Database, event: DeskEvent): void {
+  projectMode(db, event);
   if (event.type === "thread.created") {
     const data = event.data as EventData["thread.created"];
     db.query("INSERT INTO threads (id, title, model, updated_at) VALUES (?, ?, ?, ?)").run(
@@ -120,6 +171,7 @@ export function rebuildProjections(db: Database): void {
   const rebuild = db.transaction(() => {
     db.run("DELETE FROM threads");
     db.run("DELETE FROM client_ids");
+    db.run("DELETE FROM perm_modes");
     let page = eventsAfter(db, 0);
     while (page.length > 0) {
       for (const event of page) project(db, event);

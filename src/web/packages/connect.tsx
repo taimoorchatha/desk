@@ -3,6 +3,7 @@
 // to the server once and is never shown again; leaving the page makes the app
 // read the status afresh. While desk runs on the fake model, a banner says so.
 import { useEffect, useState, type FormEvent } from "react";
+import { deskFetch } from "../api.ts";
 import { refreshModels } from "../models.ts";
 import { definePackage, type StatusItemProps } from "../slots.tsx";
 import type { Store } from "../store.ts";
@@ -23,7 +24,7 @@ async function refusal(res: Response): Promise<string> {
 // once it has one, and then the pickers' model list is fetched again.
 export async function tryConnect(path: string, body: unknown): Promise<string | null> {
   const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(path, init);
+  const res = await deskFetch(path, init);
   if (!res.ok) return refusal(res);
   const status = await res.json();
   if (status.llm === "fake") return `Still no working credentials. Did \`ant auth login\` finish? (${status.reason})`;

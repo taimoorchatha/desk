@@ -3,6 +3,7 @@
 // ended without an answer, the card greys out and says what happened.
 import { useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { definePackage, type MessageRendererProps } from "../../slots.tsx";
 
 type Asked = EventData["perm.asked"];
@@ -41,7 +42,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
     const path = `/api/threads/${event.thread}/permissions/${asked.askId}`;
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision: choice }) };
     try {
-      const res = await fetch(path, init);
+      const res = await deskFetch(path, init);
       if (res.ok) return;
       setError(await res.text());
     } catch (err) {

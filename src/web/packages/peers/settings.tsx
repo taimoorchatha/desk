@@ -2,6 +2,7 @@
 // workspace a chat works in. Only the owner's answer here changes it.
 import { useEffect, useState } from "react";
 import type { EventData } from "../../../types.ts";
+import { deskFetch } from "../../api.ts";
 import { useStore, useThreads } from "../../store.ts";
 
 type Mode = "ask" | "own_rules";
@@ -19,7 +20,7 @@ export function PeerSetting() {
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    const res = await fetch("/api/settings/peers");
+    const res = await deskFetch("/api/settings/peers");
     if (!res.ok) {
       setError(await res.text());
       return;
@@ -34,7 +35,7 @@ export function PeerSetting() {
   // "default" on a workspace drops its own setting.
   async function save(mode: string, workspace?: string) {
     const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode, workspace }) };
-    const res = await fetch("/api/settings/peers", init);
+    const res = await deskFetch("/api/settings/peers", init);
     if (!res.ok) {
       setError(await res.text());
       return;
