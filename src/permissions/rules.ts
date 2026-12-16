@@ -24,6 +24,9 @@ export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "read_message", effect: "allow" },
   { tool: "send_to_chat", effect: "allow" },
   { tool: "ask_chat", effect: "allow" },
+  // The tool asks the owner itself, every time, never "Always". Without this
+  // row the `*` row would put a generic card, with "Always", in front of it.
+  { tool: "change_workspace", effect: "allow" },
 ];
 
 // `resource` is what a rule's `match` is compared with (see resourceOf).

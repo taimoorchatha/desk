@@ -3,7 +3,7 @@
 // folder's real path, which is what desk stores, or why it's refused.
 // See docs/spec/workspace-change.md, "The folder check".
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { userHome } from "../config.ts";
 import { protectedPaths, readablePaths, workspaceProblem } from "../sandbox/index.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
@@ -24,20 +24,30 @@ export function checkoutOf(moduleDir: string): string[] {
 const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 const UNSEEN_PROBLEM = "a folder path can't hold control or invisible characters";
 
+// Folders the model may not move into, on top of the ones isOwnerOnly finds.
+// The program folders are named here, not left to desk's PATH, because a desk
+// started as a service gets a short PATH, without the ~/bin or
+// /opt/homebrew/bin that the owner's shell searches before /usr/bin.
+const PROGRAM_FOLDERS = ["/usr/local", "/opt/homebrew", "/Applications"];
+const NAMED_IN_HOME = process.platform === "darwin" ? ["bin", "Library", "Applications"] : ["bin"];
+
 // True for a folder the model may not move a chat into. A move makes the whole
 // folder writable by commands, and in these a written file runs later with
 // the owner's full rights, outside the sandbox: every dot-entry in home
-// (~/.ssh, ~/.config, ~/.cargo), ~/Library, the folders commands may only
-// read, and desk's running checkout. The approval card isn't enough there,
-// because the model writes the reason the owner reads. Each is matched as
-// given and as its real path, so a ~/.ssh that links into a dotfiles repo
-// counts at both ends, and a folder that holds one is refused like one inside.
+// (~/.ssh, ~/.config, ~/.cargo), ~/Library, the folders programs are run from
+// (desk's PATH, ~/bin, /usr/local, the Applications folders), the folders
+// commands may only read, and desk's running checkout. The approval card isn't
+// enough there, because the model writes the reason the owner reads. Each is
+// matched as given and as its real path, so a ~/.ssh that links into a
+// dotfiles repo counts at both ends, and a folder that holds one is refused
+// like one inside.
 function isOwnerOnly(real: string): boolean {
   const home = userHome();
   const dotEntries = readdirSync(home).filter((name) => name.startsWith("."));
-  const library = process.platform === "darwin" ? ["Library"] : [];
-  const inHome = [...dotEntries, ...library].map((name) => join(home, name));
-  const folders = [...inHome, ...readablePaths(), ...checkoutOf(import.meta.dir)];
+  const inHome = [...dotEntries, ...NAMED_IN_HOME].map((name) => join(home, name));
+  // A relative or empty PATH entry names no fixed folder.
+  const onPath = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
+  const folders = [...inHome, ...onPath, ...PROGRAM_FOLDERS, ...readablePaths(), ...checkoutOf(import.meta.dir)];
   const bothEnds = folders.flatMap((path) => [path, realish(path)]);
   return bothEnds.some((path) => isInside(path, real) || isInside(real, path));
 }

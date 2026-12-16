@@ -235,6 +235,9 @@ export type ToolCtx = {
   ask?: (request: OwnerAsk) => Promise<boolean>; // asks the owner; true when allowed
   claims?: ToolClaims;
   readEnvFiles?: boolean; // the owner's switch for this workspace's .env files; unset hides them
+  // Moves the chat to `folder`, a real path the owner just allowed on this
+  // call's card. Returns why it was refused, or nothing once the chat moved.
+  moveWorkspace?: (folder: string, callId?: string) => string | undefined;
 };
 
 export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay };

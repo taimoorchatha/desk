@@ -101,10 +101,13 @@ Checks 1, 7 and 8 apply to new threads too, which only refuses folders that neve
 **The model's move is also refused** (`checkFolder(input, base, {forModel: true})`) for a folder that equals or lies inside:
 - **a dot-entry directly in home,** such as `~/.ssh`, `~/.aws`, `~/.config`, `~/.cargo` or `~/.local`;
 - **`~/Library`** (macOS);
+- **a folder programs are run from:** every absolute entry of desk's `PATH`, and by name `~/bin`, `/usr/local`, `/opt/homebrew`, `/Applications` and `~/Applications` (macOS). They are named as well because a desk started as a service gets a short `PATH`, not the one in the owner's shell;
 - **a folder in `readable`** (the toolchain folders and `DESK_READABLE`), which commands may only read;
-- **desk's running checkout,** and also any folder that contains it. `folder.ts` finds the checkout as `src/sandbox/index.ts` does, from its own file's location.
+- **desk's running checkout.** `folder.ts` finds the checkout as `src/sandbox/index.ts` does, from its own file's location.
 
-The text: "<path> holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header." A move grants commands write access to the whole folder, and in these folders a written file runs later with the owner's full rights: `~/.ssh/authorized_keys`, a `~/Library/LaunchAgents` plist, `~/.cargo/bin/cargo`, or a desk source file that dev mode restarts into unsandboxed (M3's accepted risk). The approval card alone isn't enough there, because the model writes the reason the owner reads, and an injected README can write it too. The owner's own route allows these folders: it's the owner's machine (principle 6), and the header shows where the chat works.
+A folder that contains any of these is refused too, such as `/usr` or the folder desk's checkout sits in.
+
+The text: "<path> holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header." A move grants commands write access to the whole folder, and in these folders a written file runs later with the owner's full rights: `~/.ssh/authorized_keys`, a `~/Library/LaunchAgents` plist, `~/.cargo/bin/cargo`, a `git` in `~/bin` or `/usr/local/bin` that the owner's shell finds before `/usr/bin/git`, or a desk source file that dev mode restarts into unsandboxed (M3's accepted risk). The approval card alone isn't enough there, because the model writes the reason the owner reads, and an injected README can write it too. The owner's own route allows these folders: it's the owner's machine (principle 6), and the header shows where the chat works.
 
 ### What one change writes
 
@@ -295,7 +298,7 @@ This closes a hole on main today, so it ships first and doesn't wait for the res
   - Tests:
     - the folds, with and without moves;
     - `checkFolder` refuses: a relative path without a base, a file, `/`, home, home through `/System/Volumes/Data` and in other letter case (macOS), `DESK_HOME`, a folder inside `~/.desk`, a `.GIT` component, a newline, a right-to-left override, a link whose target holds a newline, `src/sandbox` in a checkout;
-    - with `forModel`, it also refuses `~/.ssh`, `~/Library/LaunchAgents`, a `readable` folder, desk's checkout and a folder containing it, and the owner's path allows them;
+    - with `forModel`, it also refuses `~/.ssh`, `~/Library/LaunchAgents`, a `readable` folder, a folder on `PATH`, `~/bin`, `~/Applications`, `/usr/local/bin`, desk's checkout and a folder containing one of them, and the owner's path allows them;
     - a relative path resolves against the base;
     - the projection follows a move, and the rebuild matches.
 - **WA2: the route and the writes.** `src/workspace/change.ts` (`moveWrites`), `src/http/workspace.ts` (both routes, not yet spread into `createRoutes`), and `wake` on `Replies`.

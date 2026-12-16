@@ -12,6 +12,10 @@ const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
 // The only calls that run unasked while working for another chat.
 const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message"]);
+// Calls only the owner's own message may cause, never another chat's,
+// under either peer-mode setting: a message can't send a chat elsewhere.
+const OWNER_ONLY = new Set(["change_workspace"]);
+const OWNER_ONLY_OUTPUT = "Only the owner's own messages can move this chat to another folder.";
 
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
@@ -72,6 +76,13 @@ export function createAsks(deps: AskDeps) {
   // other call that isn't a read asks, once, saying which chat caused it.
   async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string): Promise<boolean> {
     const { executionId } = reply;
+    const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
+    // Before the rules and before any ask, so no card can allow it.
+    const isOwnerOnly = reply.peer !== undefined && OWNER_ONLY.has(call.name);
+    if (isOwnerOnly) {
+      refuse(OWNER_ONLY_OUTPUT);
+      return false;
+    }
     const events = deps.eventsOf(thread);
     const caused = reply.peer ? causedBy(events, reply.peer) : undefined;
     // The owner's "use the chat's own rules": a message from this workspace
@@ -89,7 +100,6 @@ export function createAsks(deps: AskDeps) {
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);
     const effect = asksForPeer ? "ask" : verdict.effect;
     if (effect === "allow") return true;
-    const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     if (effect === "deny") {
       refuse(DENIED_BY_RULE);
       return false;

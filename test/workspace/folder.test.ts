@@ -1,9 +1,9 @@
 // The folder check for a chat's workspace: what the owner may pick, and the
 // longer list of refusals for a move the model proposes.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { checkFolder, checkoutOf } from "../../src/workspace/folder.ts";
 
@@ -12,9 +12,10 @@ const home = join(base, "home");
 const ws = join(home, "ws");
 const tools = join(base, "tools");
 const dotfiles = join(base, "dotfiles");
+const programs = join(base, "programs");
 const checkout = resolve(import.meta.dir, "../..");
 const onMac = process.platform === "darwin";
-const saved = { home: process.env.HOME, readable: config.readable, deskHome: config.home };
+const saved = { home: process.env.HOME, path: process.env.PATH, readable: config.readable, deskHome: config.home };
 const OVERRIDE = "\u202e";
 
 beforeAll(() => {
@@ -25,6 +26,9 @@ beforeAll(() => {
     join(home, ".ssh"),
     join(home, ".desk", "x"),
     join(home, "Library", "LaunchAgents"),
+    join(home, "Applications", "Tool.app"),
+    join(home, "bin"),
+    join(programs, "bin"),
     join(tools, "bin"),
     join(dotfiles, "aws"),
     join(base, "desk-home"),
@@ -35,12 +39,15 @@ beforeAll(() => {
   symlinkSync(join(base, "line\nbreak"), join(ws, "plain-link"));
   symlinkSync(join(dotfiles, "aws"), join(home, ".aws"));
   process.env.HOME = home;
+  // An empty and a relative entry name no folder, as in a shell.
+  process.env.PATH = [join(programs, "bin"), "", "sub"].join(delimiter);
   config.readable = [join(tools, "bin")];
   config.home = join(base, "desk-home");
 });
 
 afterAll(() => {
   process.env.HOME = saved.home;
+  process.env.PATH = saved.path;
   config.readable = saved.readable;
   config.home = saved.deskHome;
   rmSync(base, { recursive: true, force: true });
@@ -120,8 +127,16 @@ test("the model can't move into folders whose files run outside the sandbox; the
     checkout,
     join(checkout, "src", "tools"),
     dirname(checkout),
+    // Where programs live: a folder on desk's PATH and a folder that holds it,
+    // and ~/bin, which a service's PATH leaves out.
+    join(programs, "bin"),
+    programs,
+    join(home, "bin"),
   ];
-  if (onMac) ownerOnly.push(join(home, "Library", "LaunchAgents"));
+  if (onMac) ownerOnly.push(join(home, "Library", "LaunchAgents"), join(home, "Applications", "Tool.app"));
+  // The fixed system folders, on no PATH here, where this machine has them.
+  const system = ["/usr/local/bin", "/opt/homebrew", "/Applications"].filter((folder) => existsSync(folder) && realpathSync(folder) === folder);
+  ownerOnly.push(...system);
   for (const folder of ownerOnly) {
     const refusal = `${folder} holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header.`;
     expect(problem(folder, ws, true)).toBe(refusal);

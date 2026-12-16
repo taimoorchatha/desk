@@ -6,11 +6,18 @@
 import type { Database } from "bun:sqlite";
 import { threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
-import type { Seen, ToolClaims, ToolCtx } from "../types.ts";
+import type { AppendInput, Seen, ToolClaims, ToolCtx } from "../types.ts";
+import { moveWrites } from "./change.ts";
+import { checkFolder } from "./folder.ts";
 
+// append is the reply loop's single writer; wake takes a waiting message
+// into a chat that is free. snapshot warms a folder's checkpoint store.
 export type WorkspaceContextDeps = {
   db: Database;
   claims: { forThread(thread: string, workspace: string): ToolClaims };
+  append: (...inputs: AppendInput[]) => void;
+  wake: (thread: string) => void;
+  snapshot?: (workspace: string) => Promise<string>;
 };
 
 // What the reply loop knows of a step's context without knowing the folder.
@@ -42,8 +49,33 @@ export function createWorkspaceContexts(deps: WorkspaceContextDeps) {
     if (!workspace) return { ...base, workspace: "", seen: seenIn(thread, "") };
     const swapped = swappedFolder(workspace);
     if (swapped) return { problem: `${swapped} Move the chat to a folder to go on.` };
-    return { ...base, workspace, seen: seenIn(thread, workspace), claims: deps.claims.forThread(thread, workspace) };
+    const moveWorkspace = (folder: string, callId?: string) => move(thread, workspace, folder, callId);
+    return { ...base, workspace, seen: seenIn(thread, workspace), claims: deps.claims.forThread(thread, workspace), moveWorkspace };
   }
 
-  return { forStep };
+  // The model's move, once the owner allowed it on a card that showed
+  // `target`. The card may have been open for a long time, so the folder is
+  // checked again: it must still pass, and still be the folder the card named
+  // rather than a link put in its place since. No await from the check to
+  // the append, so nothing lands between what moveWrites read and wrote.
+  function move(thread: string, from: string, target: string, callId?: string): string | undefined {
+    const checked = checkFolder(target, undefined, { forModel: true });
+    if ("problem" in checked) return checked.problem;
+    if (checked.folder !== target) return `${target} is now a link to ${checked.folder}, which isn't the folder the owner allowed`;
+    if (movedSince(thread, from)) return "this chat moved to another folder while the owner was asked";
+    const { writes, askers } = moveWrites(deps.db, thread, target, { by: "model", callId });
+    deps.append(...writes);
+    for (const asker of askers) deps.wake(asker);
+    // As for a new thread: the first snapshot of a folder is the slow one.
+    deps.snapshot?.(target).catch((err) => console.error(`desk: no first snapshot of ${target}`, err));
+    return undefined;
+  }
+
+  // True when the chat no longer works in the folder a step was built for.
+  // One row, so the reply loop can ask after every batch of calls.
+  function movedSince(thread: string, workspace: string): boolean {
+    return (threadWorkspace(deps.db, thread) ?? "") !== workspace;
+  }
+
+  return { forStep, movedSince };
 }

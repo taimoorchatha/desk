@@ -4,6 +4,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { peerTools } from "../peers/tools.ts";
 import type { ToolCtx, ToolDef, ToolDisplay } from "../types.ts";
+import { changeWorkspaceTool } from "../workspace/tool.ts";
 import { editFileTool } from "./edit-file.ts";
 import { listFilesTool } from "./list_files.ts";
 import { readFileTool } from "./read_file.ts";
@@ -23,6 +24,7 @@ export const builtinTools: ToolDef[] = [
   editFileTool,
   runCommandTool,
   ...peerTools,
+  changeWorkspaceTool,
 ];
 
 // Sorted by name with a plain code-unit compare (not locale-aware), and with a

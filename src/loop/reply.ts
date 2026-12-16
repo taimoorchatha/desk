@@ -59,6 +59,7 @@ const STOP_GRACE_MS = 3000;
 const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
 const DRAINED_OUTPUT = "desk restarted after a code change before this ran";
+const MOVED_OUTPUT = "Not run: this chat moved to another folder earlier in this step. Call it again to run it in the new folder.";
 
 type RunningReply = {
   executionId: string;
@@ -111,7 +112,7 @@ export function createReplies(deps: ReplyDeps) {
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
   // Each step's folder, and what goes with it: what the model saw there, its claims.
-  const contexts = createWorkspaceContexts({ db: deps.db, claims });
+  const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -163,6 +164,13 @@ export function createReplies(deps: ReplyDeps) {
 
     for (const batch of batches(calls, defs)) {
       if (reply.stopped || draining) break;
+      // A move applies from the next step, so the rest of this one isn't run:
+      // a write the model meant for the new folder would land in the old one.
+      if (contexts.movedSince(thread, ctx.workspace)) {
+        const notRun = calls.filter((call) => !reply.endedCalls.has(call.id));
+        endCalls(thread, reply, notRun.map((call) => ({ executionId, callId: call.id, status: "error" as const, output: MOVED_OUTPUT, ms: 0 })));
+        break;
+      }
       // A tool that ignores Stop is abandoned after the grace period; the
       // single writer then drops its late result.
       await Promise.race([Promise.all(batch.map((call) => runCall(asks, thread, reply, call, defs, ctx))), reply.abandoned]);
