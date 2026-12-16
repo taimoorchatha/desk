@@ -1,0 +1,100 @@
+import { beforeEach, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { createClock } from "../../src/node/clock.ts";
+import { migrate, openDb } from "../../src/store/db.ts";
+import { appendEvent, coreMigrations, eventsAfter, listThreads, threadEvents } from "../../src/store/events.ts";
+
+let db: Database;
+const clock = createClock();
+beforeEach(() => {
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+});
+
+function createThread(thread: string, title: string) {
+  const data = { title, model: "claude-opus-5-5", effort: "medium", system: "Be brief." };
+  return appendEvent(db, "node-a", clock, { thread, type: "thread.created", data });
+}
+
+test("an appended event carries its envelope and reads back the same", () => {
+  const created = createThread("t1", "First");
+  const user = appendEvent(db, "node-a", clock, {
+    thread: "t1",
+    type: "msg.user",
+    data: { text: "hi", clientId: "c1" },
+    parent: created.id,
+  });
+
+  expect(user.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
+  expect(user).toMatchObject({ origin: "node-a", originSeq: 2, v: 1, epoch: 0, parent: created.id });
+  expect(user.at > created.at).toBe(true);
+  expect(user.cursor).toBe(created.cursor + 1);
+  expect(threadEvents(db, "t1")).toEqual([created, user]);
+  expect("parent" in created).toBe(false);
+});
+
+test("sequences have no gaps over 1,000 appends, per origin", () => {
+  for (let i = 0; i < 1000; i++) {
+    const node = i % 3 === 0 ? "node-b" : "node-a";
+    appendEvent(db, node, clock, { thread: "t1", type: "test.ping", data: { i } });
+  }
+  const all = eventsAfter(db, 0, 2000);
+  expect(all.length).toBe(1000);
+  for (const node of ["node-a", "node-b"]) {
+    const seqs = all.filter((e) => e.origin === node).map((e) => e.originSeq);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+  }
+});
+
+test("raw round-trips an unknown type with extra fields untouched", () => {
+  const data = { nested: { list: [1, "two", null], flag: false }, "odd key": "ü ✓" };
+  const event = appendEvent(db, "node-a", clock, { thread: "t9", type: "future.thing", data, v: 3 });
+
+  const row = db.query<{ raw: string }, [string]>("SELECT raw FROM events WHERE id = ?").get(event.id);
+  const { cursor, ...envelope } = event;
+  expect(JSON.parse(row!.raw)).toEqual(envelope);
+  expect(threadEvents(db, "t9")[0]!.data).toEqual(data);
+  expect(threadEvents(db, "t9")[0]!.v).toBe(3);
+});
+
+test("eventsAfter pages by cursor with a default limit of 500", () => {
+  for (let i = 0; i < 510; i++) appendEvent(db, "node-a", clock, { thread: "t1", type: "test.ping", data: i });
+  const firstPage = eventsAfter(db, 0);
+  expect(firstPage.length).toBe(500);
+  const rest = eventsAfter(db, firstPage.at(-1)!.cursor);
+  expect(rest.map((e) => e.data)).toEqual([500, 501, 502, 503, 504, 505, 506, 507, 508, 509]);
+  expect(eventsAfter(db, 0, 2).map((e) => e.data)).toEqual([0, 1]);
+});
+
+test("threadEvents returns only that thread, in cursor order", () => {
+  createThread("t1", "One");
+  createThread("t2", "Two");
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "a", clientId: "1" } });
+  expect(threadEvents(db, "t1").map((e) => e.type)).toEqual(["thread.created", "msg.user"]);
+  expect(threadEvents(db, "t2").length).toBe(1);
+  expect(threadEvents(db, "nope")).toEqual([]);
+});
+
+test("the threads projection matches the log", () => {
+  createThread("t1", "One");
+  createThread("t2", "Two");
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.renamed", data: { title: "Renamed" } });
+  appendEvent(db, "node-a", clock, { thread: "t2", type: "msg.user", data: { text: "x", clientId: "2" } });
+
+  const fromLog = ["t2", "t1"].map((thread) => {
+    const events = threadEvents(db, thread);
+    const created = events[0]!.data as { title: string; model: string };
+    const renames = events.filter((e) => e.type === "thread.renamed");
+    const title = renames.length ? (renames.at(-1)!.data as { title: string }).title : created.title;
+    return { id: thread, title, model: created.model, updatedAt: events.at(-1)!.at };
+  });
+  expect(listThreads(db)).toEqual(fromLog);
+  expect(listThreads(db)[1]!.title).toBe("Renamed");
+});
+
+test("a failed append leaves no event and no projection change", () => {
+  createThread("t1", "One");
+  expect(() => createThread("t1", "Duplicate")).toThrow();
+  expect(threadEvents(db, "t1").length).toBe(1);
+  expect(listThreads(db).map((t) => t.title)).toEqual(["One"]);
+});

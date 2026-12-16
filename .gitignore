@@ -1,0 +1,15 @@
+node_modules/
+.desk-dev/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+
+# Private material: the earlier prototype's documents and working notes.
+design/
+research/
+plan-page/
+
+# Planning notes that mention the earlier prototype.
+PLAN.md
+.claude/

@@ -1,0 +1,114 @@
+import type { Database } from "bun:sqlite";
+import type { AppendInput, DeskEvent, EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import type { Migration } from "./db.ts";
+
+export const coreMigrations: Migration[] = [
+  {
+    id: "core-001-events",
+    sql: `
+      CREATE TABLE events (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT UNIQUE NOT NULL,
+        origin TEXT NOT NULL,
+        origin_seq INTEGER NOT NULL,
+        thread TEXT NOT NULL,
+        type TEXT NOT NULL,
+        raw TEXT NOT NULL,
+        UNIQUE (origin, origin_seq)
+      );
+      CREATE INDEX events_thread_cursor ON events (thread, cursor);
+    `,
+  },
+  {
+    id: "core-002-threads",
+    sql: `
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        model TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+];
+
+type EventRow = { cursor: number; raw: string };
+
+function toStored(row: EventRow): StoredEvent {
+  return { ...(JSON.parse(row.raw) as DeskEvent), cursor: row.cursor };
+}
+
+// Keeps the threads table in step with the log; runs inside the append's transaction.
+function project(db: Database, event: DeskEvent): void {
+  if (event.type === "thread.created") {
+    const data = event.data as EventData["thread.created"];
+    db.query("INSERT INTO threads (id, title, model, updated_at) VALUES (?, ?, ?, ?)").run(
+      event.thread,
+      data.title,
+      data.model,
+      event.at,
+    );
+    return;
+  }
+  if (event.type === "thread.renamed") {
+    const data = event.data as EventData["thread.renamed"];
+    db.query("UPDATE threads SET title = ? WHERE id = ?").run(data.title, event.thread);
+  }
+  db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(event.at, event.thread);
+}
+
+export function appendEvent(
+  db: Database,
+  node: string,
+  clock: { tick(): string },
+  input: AppendInput,
+): StoredEvent {
+  const append = db.transaction(() => {
+    const last = db
+      .query<{ seq: number }, [string]>("SELECT COALESCE(MAX(origin_seq), 0) AS seq FROM events WHERE origin = ?")
+      .get(node);
+    const event: DeskEvent = {
+      id: Bun.randomUUIDv7(),
+      origin: node,
+      originSeq: last!.seq + 1,
+      thread: input.thread,
+      type: input.type,
+      v: input.v ?? 1,
+      at: clock.tick(),
+      epoch: 0,
+      data: input.data,
+    };
+    if (input.parent !== undefined) event.parent = input.parent;
+
+    const inserted = db
+      .query("INSERT INTO events (id, origin, origin_seq, thread, type, raw) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(event.id, event.origin, event.originSeq, event.thread, event.type, JSON.stringify(event));
+    project(db, event);
+    return { ...event, cursor: Number(inserted.lastInsertRowid) };
+  });
+  // IMMEDIATE takes the write lock before reading the max sequence, so a second
+  // process waits on busy_timeout instead of computing the same originSeq.
+  return append.immediate();
+}
+
+export function eventsAfter(db: Database, cursor: number, limit = 500): StoredEvent[] {
+  const rows = db
+    .query<EventRow, [number, number]>("SELECT cursor, raw FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?")
+    .all(cursor, limit);
+  return rows.map(toStored);
+}
+
+export function threadEvents(db: Database, thread: string): StoredEvent[] {
+  const rows = db
+    .query<EventRow, [string]>("SELECT cursor, raw FROM events WHERE thread = ? ORDER BY cursor")
+    .all(thread);
+  return rows.map(toStored);
+}
+
+export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
+  return db
+    .query<Omit<ThreadSummary, "running">, []>(
+      "SELECT id, title, model, updated_at AS updatedAt FROM threads ORDER BY updated_at DESC",
+    )
+    .all();
+}

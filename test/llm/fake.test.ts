@@ -1,0 +1,91 @@
+import { describe, expect, test } from "bun:test";
+import { createFakeLlm } from "../../src/llm/fake.ts";
+import type { LlmEvent, LlmRequest } from "../../src/types.ts";
+
+const request: LlmRequest = {
+  model: "claude-opus-5-5",
+  effort: "medium",
+  system: "Be brief.",
+  messages: [{ role: "user", content: "Hi" }],
+  maxTokens: 1000,
+};
+
+function collect() {
+  const events: LlmEvent[] = [];
+  return { events, onEvent: (e: LlmEvent) => events.push(e) };
+}
+
+describe("createFakeLlm", () => {
+  test("streams the text in the requested number of chunks", async () => {
+    const llm = createFakeLlm([{ text: "Hello there, friend", chunks: 3 }]);
+    const { events, onEvent } = collect();
+
+    await llm.stream(request, onEvent, new AbortController().signal);
+
+    expect(events).toHaveLength(3);
+    const joined = events.map((e) => (e.type === "text" ? e.delta : "")).join("");
+    expect(joined).toBe("Hello there, friend");
+  });
+
+  test("returns one text block, end_turn and usage", async () => {
+    const llm = createFakeLlm([{ text: "Done" }]);
+
+    const result = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(result.model).toBe("claude-opus-5-5");
+    expect(result.content).toEqual([{ type: "text", text: "Done", citations: null }]);
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.usage.input).toBeGreaterThan(0);
+  });
+
+  test("plays the script in order and fails when it runs out", async () => {
+    const llm = createFakeLlm([{ text: "one" }, { text: "two" }]);
+    const signal = new AbortController().signal;
+
+    const first = await llm.stream(request, () => {}, signal);
+    const second = await llm.stream(request, () => {}, signal);
+
+    expect(first.content).toEqual([{ type: "text", text: "one", citations: null }]);
+    expect(second.content).toEqual([{ type: "text", text: "two", citations: null }]);
+    await expect(llm.stream(request, () => {}, signal)).rejects.toThrow("no turn 3");
+  });
+
+  test("a function script sees the request", async () => {
+    const llm = createFakeLlm((req) => ({ text: `echo ${req.messages.length}` }));
+
+    const result = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(result.content).toEqual([{ type: "text", text: "echo 1", citations: null }]);
+  });
+
+  test("an abort mid-stream throws an AbortError and stops the deltas", async () => {
+    const llm = createFakeLlm([{ text: "abcdefgh", chunks: 8, delayMs: 20 }]);
+    const controller = new AbortController();
+    const { events, onEvent } = collect();
+    setTimeout(() => controller.abort(), 50);
+
+    const error = await llm.stream(request, onEvent, controller.signal).catch((e) => e);
+
+    expect(error.name).toBe("AbortError");
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.length).toBeLessThan(8);
+  });
+
+  test("an already aborted signal streams nothing", async () => {
+    const llm = createFakeLlm([{ text: "never" }]);
+    const controller = new AbortController();
+    controller.abort();
+    const { events, onEvent } = collect();
+
+    const error = await llm.stream(request, onEvent, controller.signal).catch((e) => e);
+
+    expect(error.name).toBe("AbortError");
+    expect(events).toHaveLength(0);
+  });
+
+  test("lists one fake model", async () => {
+    const models = await createFakeLlm([]).listModels();
+
+    expect(models).toEqual([{ id: "fake", name: "Fake model", contextWindow: 1_000_000 }]);
+  });
+});

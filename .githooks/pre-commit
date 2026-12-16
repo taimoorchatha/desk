@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Global pre-commit hook — cap staged commit at 150 LOC of code / 150 LOC of tests.
+
+Installed at ~/.git-hooks/pre-commit by agent-config/bin/install.sh and
+activated globally via `git config --global core.hooksPath ~/.git-hooks`.
+
+Bypass for legitimate exceptions (initial scaffolds, bulk doc/content moves):
+  git commit --no-verify
+"""
+import subprocess, sys
+from pathlib import Path
+
+PROD_LIMIT = TEST_LIMIT = 150
+
+# File types counted as "code". Extend in-place to match your languages.
+CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java",
+             ".kt", ".swift", ".rb", ".php", ".c", ".cpp", ".h", ".hpp"}
+
+
+def is_test_path(p: str) -> bool:
+    parts = Path(p).parts
+    if any(x in ("tests", "test", "__tests__") for x in parts):
+        return True
+    name = Path(p).name
+    return name.startswith("test_") or "_test." in name or ".test." in name or ".spec." in name
+
+
+def is_code_path(p: str) -> bool:
+    return Path(p).suffix.lower() in CODE_EXTS
+
+
+def main() -> int:
+    out = subprocess.run(["git", "diff", "--cached", "--numstat"],
+                         capture_output=True, text=True).stdout
+    prod = test = 0
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[0] == "-":
+            continue
+        try:
+            ins = int(parts[0])
+        except ValueError:
+            continue
+        path = parts[2]
+        if not is_code_path(path):
+            continue
+        if is_test_path(path):
+            test += ins
+        else:
+            prod += ins
+    fail = 0
+    if prod > PROD_LIMIT:
+        print(f"✗ pre-commit: +{prod} LOC of production code  (limit {PROD_LIMIT}) — split the commit", file=sys.stderr)
+        fail = 1
+    if test > TEST_LIMIT:
+        print(f"✗ pre-commit: +{test} LOC of test code  (limit {TEST_LIMIT}) — split the commit", file=sys.stderr)
+        fail = 1
+    if fail:
+        print("  bypass (rare): git commit --no-verify", file=sys.stderr)
+    return fail
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
