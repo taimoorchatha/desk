@@ -27,6 +27,8 @@ When you build a feature, write it as if it were already a package: its own file
    - in dev mode, Bun's `/_bun/` hot-reload routes, where Bun checks Host and Origin but not the session;
    - `$DESK_HOME/link.sock`, the unix socket `desk link` uses, guarded by its file mode (0600 inside the 0700 data folder).
 
+   `/setup` and the three sign-in routes (`/api/signin`, `/api/signin/state`, `/api/signin/cancel`) pass the Host, Origin and JSON checks but need no session, because they are how a session is made. Their handlers call `guard.checkSignedOut`, never the path. `/setup` takes a one-time link code; `/api/signin` is rate-limited per asking program, and only the owner's answer in desk's window signs anyone in; `state` and `cancel` act only on a request named by its unguessable 64-hex id.
+
 ## Commands
 - `bun install`, then `git config core.hooksPath .githooks` once per clone, so the pre-commit hook checks the 150-line rule
 - `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)
