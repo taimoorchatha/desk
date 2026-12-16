@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../../package.json";
 import { parseArgs } from "../../src/cli/args.ts";
@@ -33,6 +33,45 @@ test("desk service takes install, uninstall or status, and --json only with stat
   expect(parseArgs(["service", "install", "--json"])).toBe("--json goes only with doctor or service status");
   expect(parseArgs(["link", "--tunnel"])).toEqual({ action: "link", tunnel: true });
   expect(parseArgs(["doctor", "--tunnel"])).toBe("--tunnel goes only with link");
+});
+
+test("--revoke-all goes with link, and not with --tunnel", () => {
+  expect(parseArgs(["link", "--revoke-all"])).toEqual({ action: "link", revokeAll: true });
+  expect(parseArgs(["--revoke-all"])).toBe("--revoke-all goes only with link");
+  expect(parseArgs(["link", "--tunnel", "--revoke-all"])).toBe("give --revoke-all or --tunnel, not both");
+});
+
+test("desk link --revoke-all signs out every browser and voids the unused link", async () => {
+  const port = freePort();
+  const home = join(base, "revoke");
+  const revokeEnv = { ...env, DESK_HOME: home };
+  const { proc, setupUrl } = await startDesk(["--port", String(port)], revokeEnv);
+  try {
+    const cookies = [await signIn(setupUrl), await signIn(runDesk(["link"], revokeEnv).stdout.trim())];
+    const unused = runDesk(["link"], revokeEnv).stdout.trim();
+    const statusOf = async (cookie: string) => (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: { cookie } })).status;
+    expect(await statusOf(cookies[0]!)).toBe(200);
+
+    const revoked = runDesk(["link", "--revoke-all"], revokeEnv);
+    expect(revoked.stdout).toBe(`Signed out 2 browsers. That was the desk on port ${port}. Run \`desk link\` to sign one in again.\n`);
+    expect(revoked.code).toBe(0);
+    expect(await Promise.all(cookies.map(statusOf))).toEqual([401, 401]);
+    expect((await fetch(unused, { redirect: "manual" })).status).toBe(403);
+    expect(existsSync(join(home, "setup-code"))).toBe(false);
+
+    const again = await signIn(runDesk(["link"], revokeEnv).stdout.trim());
+    expect(await statusOf(again)).toBe(200);
+    expect(runDesk(["link", "--revoke-all"], revokeEnv).stdout).toStartWith("Signed out 1 browser. ");
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
+test("desk link --revoke-all with no desk running says how to start one", () => {
+  const revoked = runDesk(["link", "--revoke-all"], { ...env, DESK_HOME: join(base, "nothing") });
+  expect(revoked.code).toBe(1);
+  expect(revoked.stderr).toContain("no desk is running");
 });
 
 test("desk service install refuses to run desk from a checkout", () => {
@@ -125,6 +164,23 @@ test("desk link prints a fresh sign-in link, and the older link stops working", 
   }
 }, 20_000);
 
+test("a browser signed in with a link is listed, and can sign out", async () => {
+  const port = freePort();
+  // Its own data, so the browsers the other tests signed in aren't listed.
+  const { proc, setupUrl } = await startDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "sessions") });
+  try {
+    const headers = { cookie: await signIn(setupUrl), origin: `http://127.0.0.1:${port}`, "content-type": "application/json" };
+    const list = () => fetch(`http://127.0.0.1:${port}/api/sessions`, { headers });
+    expect(await (await list()).json()).toMatchObject([{ method: "link", current: true }]);
+    const signOut = await fetch(`http://127.0.0.1:${port}/api/sign-out`, { method: "POST", headers, body: "{}" });
+    expect(signOut.status).toBe(200);
+    expect((await list()).status).toBe(401);
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}, 20_000);
+
 test("a second desk can't take a port a desk already serves", async () => {
   const port = freePort();
   const { proc } = await startDesk(["--port", String(port)], env);
@@ -154,6 +210,11 @@ test("bun run dev link asks the dev desk, in ~/.desk-dev", async () => {
     const link = Bun.spawnSync([process.execPath, "--no-env-file", devPath, "link"], { env: launching });
     expect(link.stdout.toString()).toContain("/setup?code=");
     expect(link.exitCode).toBe(0);
+    // A flag after `link` reaches desk: this signs out, and prints no new link.
+    const revoked = Bun.spawnSync([process.execPath, "--no-env-file", devPath, "link", "--revoke-all"], { env: launching });
+    expect(revoked.stdout.toString()).toStartWith("Signed out 0 browsers. ");
+    expect(revoked.stdout.toString()).not.toContain("/setup?code=");
+    expect(revoked.exitCode).toBe(0);
   } finally {
     proc.kill();
     await proc.exited;

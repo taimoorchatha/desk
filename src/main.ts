@@ -37,8 +37,14 @@ if (command.action === "doctor") {
 }
 
 if (command.action === "link") {
-  const { linkSocketPath, requestLink } = await import("./http/link.ts");
+  const { linkSocketPath, requestLink, requestRevokeAll } = await import("./http/link.ts");
   try {
+    if (command.revokeAll) {
+      const { signedOut, port } = await requestRevokeAll(linkSocketPath(config.home));
+      const browsers = signedOut === 1 ? "1 browser" : `${signedOut} browsers`;
+      console.log(`Signed out ${browsers}. That was the desk on port ${port}. Run \`desk link\` to sign one in again.`);
+      process.exit(0);
+    }
     const link = await requestLink(linkSocketPath(config.home));
     // The third way in (cloud.md, Increment 2): how to reach this desk from a laptop through ssh.
     const { tunnelText } = await import("./service/tunnel.ts");

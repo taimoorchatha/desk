@@ -206,9 +206,12 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
 }
 
 // `bun run dev link` asks the dev desk, with its own DESK_HOME, for a sign-in link.
+// What follows `link` is passed on: without it `bun run dev link --revoke-all`
+// printed a new link and signed nobody out, the opposite of what was asked.
 function runLink() {
   const { cmd, env } = deskLaunch(process.env);
-  const link = Bun.spawnSync([...cmd, "link"], { env, stdio: ["inherit", "inherit", "inherit"] });
+  const linkFlags = process.argv.slice(3);
+  const link = Bun.spawnSync([...cmd, "link", ...linkFlags], { env, stdio: ["inherit", "inherit", "inherit"] });
   process.exit(link.exitCode);
 }
 

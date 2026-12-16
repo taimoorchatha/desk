@@ -333,7 +333,7 @@ Each commit has at most 150 lines of code and 150 of tests, with tests and typec
 
 | Pkg | Commit | What | Guard rails edited | Code / tests (est.) |
 |---|---|---|---|---|
-| **SA** sessions that end | SA1 | Migration `guard-002-session-expiry`, which adds `expires_at`, `browser` and `method`, with existing rows set to `created_at` + 30 days. The expiry in `check`, `Max-Age` on the cookie, `signOut(token)`, `revoke(id \| "all")`, `listSessions(token)`, the "sessions ended" listeners, expired rows deleted at start, and every cookie of desk's name tried. Also adds `src/http/sessions.ts` to `GUARD_RAILS`. | `guard.ts`, `src/sandbox/index.ts` | 85 / 130 |
+| **SA** sessions that end | SA1 | Migration `guard-003-session-expiry`, which adds `expires_at` (`browser` and `method` came with SB3's `guard-002-session-browser`), with existing rows set to `created_at` + 30 days. The expiry in `check`, `Max-Age` on the cookie, `signOut(token)`, `revoke(id \| "all")`, `listSessions(token)`, the "sessions ended" listeners, expired rows deleted at start, and every cookie of desk's name tried. Also adds `src/http/sessions.ts` to `GUARD_RAILS`. | `guard.ts`, `src/sandbox/index.ts` | 85 / 130 |
 | | SA2 | `src/http/sessions.ts`: `GET /api/sessions`, `POST /api/sign-out`, `POST /api/sessions/revoke`. `live.ts` keeps the token hash per socket, looks it up again in `open`, closes with 4401, and sets the day-capped expiry timer. serve.ts wiring. | `sessions.ts` (new), `serve.ts`, `live.ts` | 100 / 130 |
 | | SA3 | `link.sock` `POST /revoke-all`, `requestRevokeAll`, and the `--revoke-all` flag on `desk link`. | `link.ts`, `main.ts` | 40 / 60 |
 | | SA4 | Settings → Browsers, and the client turning a 4401 close into screen 1 with its reason line. | none | 110 / 120 |

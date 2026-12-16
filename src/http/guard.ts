@@ -19,11 +19,31 @@ export const guardMigrations: Migration[] = [
     id: "guard-002-session-browser",
     sql: "ALTER TABLE sessions ADD COLUMN browser TEXT; ALTER TABLE sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'link'",
   },
+  // Sessions made before they could end get 30 days from when they were made,
+  // so the oldest end with this migration. A row written without an expiry
+  // reads as ended, never as endless. browser and method came with guard-002,
+  // so this adds only the expiry.
+  {
+    id: "guard-003-session-expiry",
+    sql: `ALTER TABLE sessions ADD COLUMN expires_at TEXT NOT NULL DEFAULT '';
+UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+30 days')`,
+  },
 ];
 
 // What /setup knows about whoever opened a link: the program's name, which
 // the peer check read from the kernel, and the request's Cookie header.
 export type LinkOpener = { browser?: string; cookie?: string | null };
+
+export type SessionMethod = "window" | "link";
+// What Settings lists. The id is the first 16 hex characters of the token's
+// hash: enough to name a session, useless for signing in.
+export type SessionInfo = { id: string; browser: string; method: SessionMethod; createdAt: string; expiresAt: string; current: boolean };
+// What a live socket keeps of its session, so it can be closed when that ends.
+export type LiveSession = { hash: string; expiresAt: number };
+// Told which sessions ended, by token hash, and whether it was "everywhere".
+export type SessionsEnded = (hashes: string[], everywhere: boolean) => void;
+// browser is null when desk never learned which program signed in.
+type SessionRow = { token_hash: string; created_at: string; expires_at: string; browser: string | null; method: SessionMethod };
 
 export type Guard = {
   readonly setupCode: string; // the newest code
@@ -32,9 +52,20 @@ export type Guard = {
   codeWorks(code: string): boolean; // would redeem accept it now? Uses nothing up.
   redeem(code: string, opener?: LinkOpener): string | null;
   sessionCookie(token: string): string;
+  clearedCookie(): string;
+  sessionOf(req: Request): LiveSession | null;
+  hasSession(hash: string): boolean;
+  listSessions(req: Request): SessionInfo[];
+  signOut(req: Request): void;
+  revoke(id: string | "all"): number;
+  onSessionsEnded(listener: SessionsEnded): void;
 };
 
 const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
+// Fixed from sign-in, not from last use: one date to reason about, and no
+// write on the request path.
+const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_COOKIES_TRIED = 4;
 
 function randomHex(bytes: number): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -51,13 +82,15 @@ function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(left, right);
 }
 
-function readCookie(header: string | null, name: string): string | null {
-  if (!header) return null;
-  for (const pair of header.split(";")) {
+// Every value sent under one name. A page on another 127.0.0.1 port can plant
+// a same-named cookie with a narrower Path, and the browser sends that first.
+function readCookies(header: string | null, name: string): string[] {
+  const values: string[] = [];
+  for (const pair of (header ?? "").split(";")) {
     const [key, ...rest] = pair.trim().split("=");
-    if (key === name) return rest.join("=");
+    if (key === name) values.push(rest.join("="));
   }
-  return null;
+  return values;
 }
 
 function isJson(contentType: string | null): boolean {
@@ -95,11 +128,33 @@ export function createGuard(opts: {
     return setupCode;
   }
 
-  const findSession = opts.db.query<{ token_hash: string }, [string]>(
-    "SELECT token_hash FROM sessions WHERE token_hash = ?",
-  );
-  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, created_at, browser, method) VALUES (?, ?, ?, 'link')");
+  const findSession = opts.db.query<SessionRow, [string]>("SELECT * FROM sessions WHERE token_hash = ?");
+  const liveSessions = opts.db.query<SessionRow, [string]>("SELECT * FROM sessions WHERE expires_at > ? ORDER BY created_at");
+  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, created_at, expires_at, browser, method) VALUES (?, ?, ?, ?, ?)");
   const deleteSession = opts.db.query("DELETE FROM sessions WHERE token_hash = ?");
+  const deleteExpired = opts.db.query("DELETE FROM sessions WHERE expires_at <= ?");
+  const sessionsEnded: SessionsEnded[] = [];
+  const isoNow = () => new Date(now()).toISOString();
+  // At start-up and at each sign-in, so ended sessions never pile up.
+  deleteExpired.run(isoNow());
+
+  // Capped, so a request stuffed with cookies costs at most four lookups.
+  function cookieTokens(header: string | null): string[] {
+    return readCookies(header, cookieName).slice(0, MAX_COOKIES_TRIED);
+  }
+
+  // The first live session among the request's cookies, or why there is none.
+  // Looking up by hash leaks timing only about the hash, which reveals nothing usable about the token.
+  function lookUp(req: Request): SessionRow | "expired" | "none" {
+    const tokens = cookieTokens(req.headers.get("cookie"));
+    let reason: "expired" | "none" = "none";
+    for (const token of tokens) {
+      const row = findSession.get(sha256(token));
+      if (row && row.expires_at > isoNow()) return row;
+      if (row) reason = "expired";
+    }
+    return reason;
+  }
 
   function check(req: Request, _server: { upgrade?: unknown }): Response | null {
     // A rebound DNS name reaches 127.0.0.1 but carries the attacker's Host.
@@ -122,11 +177,21 @@ export function createGuard(opts: {
     const isSetup = req.method === "GET" && path === "/setup";
     if (isSetup) return null;
 
-    // Looking up by hash leaks timing only about the hash, which reveals nothing usable about the token.
-    const token = readCookie(req.headers.get("cookie"), cookieName);
-    const hasSession = token !== null && findSession.get(sha256(token)) !== null;
-    if (!hasSession) return new Response("Unauthorized", { status: 401 });
+    // The page tells "your 30 days ended" from "signed out" by this text.
+    const session = lookUp(req);
+    if (session === "expired") return new Response("Session expired", { status: 401 });
+    if (session === "none") return new Response("Unauthorized", { status: 401 });
     return null;
+  }
+
+  // The one place a session row is written.
+  function newSession(browser: string | null, method: SessionMethod): string {
+    deleteExpired.run(isoNow());
+    const token = randomHex(32);
+    const madeAt = now();
+    const endsAt = new Date(madeAt + SESSION_LIFETIME_MS).toISOString();
+    insertSession.run(sha256(token), new Date(madeAt).toISOString(), endsAt, browser, method);
+    return token;
   }
 
   function codeWorks(code: string): boolean {
@@ -142,17 +207,69 @@ export function createGuard(opts: {
 
     // A browser that is already signed in trades its session for the new one,
     // so opening link after link (dev mode does) never piles up sessions. Only
-    // once the code proved good: a bad link must not sign anyone out.
-    const replaced = readCookie(opener.cookie ?? null, cookieName);
-    if (replaced !== null) deleteSession.run(sha256(replaced));
+    // once the code proved good: a bad link must not sign anyone out. Every
+    // live session its cookies name goes, as a planted cookie can sit first.
+    const replaced = cookieTokens(opener.cookie ?? null).map(sha256).filter((hash) => hasSession(hash));
+    if (replaced.length > 0) end(replaced, false);
 
-    const token = randomHex(32);
-    insertSession.run(sha256(token), new Date().toISOString(), opener.browser ?? null);
-    return token;
+    return newSession(opener.browser ?? null, "link");
   }
 
   function sessionCookie(token: string): string {
-    return `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`;
+    return `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_LIFETIME_MS / 1000}`;
+  }
+
+  // Sent at sign-out, so the browser drops the cookie.
+  function clearedCookie(): string {
+    return `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+  }
+
+  function sessionOf(req: Request): LiveSession | null {
+    const row = lookUp(req);
+    if (typeof row === "string") return null;
+    return { hash: row.token_hash, expiresAt: Date.parse(row.expires_at) };
+  }
+
+  function hasSession(hash: string): boolean {
+    const row = findSession.get(hash);
+    return row !== null && row.expires_at > isoNow();
+  }
+
+  function listSessions(req: Request): SessionInfo[] {
+    const current = sessionOf(req)?.hash;
+    return liveSessions.all(isoNow()).map((row) => ({
+      id: row.token_hash.slice(0, 16),
+      browser: row.browser ?? "",
+      method: row.method,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      current: row.token_hash === current,
+    }));
+  }
+
+  // The rows go first, so a listener that looks a session up finds it gone.
+  function end(hashes: string[], everywhere: boolean): void {
+    for (const hash of hashes) deleteSession.run(hash);
+    for (const listener of sessionsEnded) listener(hashes, everywhere);
+  }
+
+  function signOut(req: Request): void {
+    const session = sessionOf(req);
+    if (session) end([session.hash], false);
+  }
+
+  // Returns how many sessions ended. "all" also voids the unused link: one
+  // redeemed a minute later would undo "sign out everywhere".
+  function revoke(id: string | "all"): number {
+    const everywhere = id === "all";
+    const live = liveSessions.all(isoNow());
+    const ended = live.filter((row) => everywhere || row.token_hash.slice(0, 16) === id);
+    if (everywhere) {
+      setupCodeUsed = true;
+      if (opts.setupCodeFile) rmSync(opts.setupCodeFile, { force: true });
+    }
+    end(ended.map((row) => row.token_hash), everywhere);
+    return ended.length;
   }
 
   return {
@@ -164,5 +281,12 @@ export function createGuard(opts: {
     codeWorks,
     redeem,
     sessionCookie,
+    clearedCookie,
+    sessionOf,
+    hasSession,
+    listSessions,
+    signOut,
+    revoke,
+    onSessionsEnded: (listener) => void sessionsEnded.push(listener),
   };
 }

@@ -3,6 +3,7 @@
 // text, never HTML.
 import { useEffect, useState } from "react";
 import { CopyButton } from "../../markdown.tsx";
+import { AskDesk } from "./ask.tsx";
 import { HostKey, SignIn } from "./keys.tsx";
 import { call } from "./request.ts";
 
@@ -81,14 +82,14 @@ export function Setup({ id, machine, onClose }: { id: string; machine?: Named; o
         ))}
       </ol>
       {view?.done && <p>Done.</p>}
-      {current && !view?.done && <StepCard step={current} auto={view!.auto} answer={answer} />}
+      {current && !view?.done && <StepCard step={current} auto={view!.auto} answer={answer} output={output ?? ""} />}
       {output && <pre className="machine-output">{output}</pre>}
       {error && <p className="error">{error}</p>}
     </div>
   );
 }
 
-function StepCard({ step, auto, answer }: { step: Step; auto: boolean; answer: Answer }) {
+function StepCard({ step, auto, answer, output }: { step: Step; auto: boolean; answer: Answer; output: string }) {
   const button = (label: string, value: string) => <button onClick={() => answer(value)}>{label}</button>;
   return (
     <div className="machine-step">
@@ -105,6 +106,7 @@ function StepCard({ step, auto, answer }: { step: Step; auto: boolean; answer: A
         <pre>{SSH_OPTIONS}</pre>
       </details>
       {step.exitCode !== undefined && <p className="notice">Exited with {step.exitCode}.</p>}
+      {step.state === "failed" && <AskDesk step={step} output={output} />}
       {step.kind === "trust" && <HostKey step={step} trust={(sha256) => answer("trust", sha256)} />}
       {step.kind === "open" && <SignIn url={step.url} />}
       <div className="machine-buttons">

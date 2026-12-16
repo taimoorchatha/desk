@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { ServerWebSocket } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { createBus } from "../../src/bus.ts";
-import type { Guard } from "../../src/http/guard.ts";
+import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
 import { createLive, type LiveSocket } from "../../src/http/live.ts";
 import type { Replies } from "../../src/http/routes.ts";
 import { createClock } from "../../src/node/clock.ts";
@@ -147,7 +147,8 @@ function bareLive(highWaterMark = 64 * 1024, typing?: Typing) {
   const clock = createClock();
   const snapshots: ServerFrame[] = [];
   const replies = { snapshots: () => snapshots } as unknown as Replies;
-  const guard = { check: () => null } as unknown as Guard;
+  const session = { hash: "h", expiresAt: Infinity };
+  const guard = { check: () => null, sessionOf: () => session, hasSession: () => true, onSessionsEnded: () => {} } as unknown as Guard;
   const live = createLive({ db, bus, replies, guard, highWaterMark, typing });
 
   function add(n: number, data: unknown = "x") {
@@ -335,4 +336,89 @@ test("a tab dropped mid-broadcast does not reorder events for the other tabs", (
   publishNew();
   expect(slow.fake.closedWith).toBe(1013);
   expect(cursorsOf(other.sent)).toEqual([1, 2]);
+});
+
+// The live handler with a real guard on a clock the test moves, and sockets
+// upgraded the way Bun would, handed back before `open` has run.
+function sessionLive() {
+  const db = new Database(":memory:", { strict: true });
+  migrate(db, [...coreMigrations, ...guardMigrations]);
+  let now = Date.parse("2026-12-01T10:00:00.000Z");
+  const guard = createGuard({ port: 4141, db, now: () => now });
+  const timers: { at: number; ms: number; run: () => void; done: boolean }[] = [];
+  const after = (ms: number, run: () => void) => {
+    const timer = { at: now + ms, ms, run, done: false };
+    timers.push(timer);
+    return () => void (timer.done = true);
+  };
+  const replies = { snapshots: () => [] } as unknown as Replies;
+  const live = createLive({ db, bus: createBus(), replies, guard, now: () => now, after });
+  const origin = "http://127.0.0.1:4141";
+  const headers = { host: "127.0.0.1:4141", origin, upgrade: "websocket", cookie: `desk_session_4141=${guard.redeem(guard.setupCode)}` };
+
+  function upgraded() {
+    const fake = {
+      data: null as unknown as LiveSocket,
+      closedWith: 0,
+      close(code: number) {
+        fake.closedWith = code;
+        live.websocket.close?.(ws, code, "");
+      },
+    };
+    const ws = fake as unknown as ServerWebSocket<LiveSocket>;
+    const server = { upgrade: (_req: Request, opts: { data: LiveSocket }) => ((fake.data = opts.data), true) };
+    const refused = live.upgrade(new Request(`${origin}/api/live`, { headers }), server as unknown as Server<LiveSocket>);
+    expect(refused).toBeUndefined();
+    return { fake, open: () => live.websocket.open?.(ws) };
+  }
+
+  // Moves the clock, then runs each timer that came due, as the runtime would.
+  function advance(ms: number) {
+    now += ms;
+    const isDue = (timer: (typeof timers)[number]) => !timer.done && timer.at <= now;
+    for (let due = timers.find(isDue); due; due = timers.find(isDue)) {
+      due.done = true;
+      due.run();
+    }
+  }
+
+  return { guard, timers, upgraded, advance };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test("a socket whose session is revoked between the guard and open is closed with 4401", () => {
+  const desk = sessionLive();
+  const [kept, late] = [desk.upgraded(), desk.upgraded()];
+  kept.open();
+  expect(kept.fake.closedWith).toBe(0);
+
+  desk.guard.revoke("all");
+  expect(kept.fake.closedWith).toBe(4401);
+  late.open();
+  expect(late.fake.closedWith).toBe(4401);
+});
+
+// A timer set for the whole 30 days would fire at once (delays over 2^31-1 ms
+// do), and the browser would reconnect in a loop.
+test("a socket opened with 30 days left outlives its first timer and closes when the session ends", () => {
+  const desk = sessionLive();
+  const s = desk.upgraded();
+  s.open();
+  expect(desk.timers.map((timer) => timer.ms)).toEqual([DAY_MS]);
+  for (let day = 1; day <= 29; day++) desk.advance(DAY_MS);
+  expect(desk.timers).toHaveLength(30);
+  desk.advance(DAY_MS - 1);
+  expect(s.fake.closedWith).toBe(0);
+  desk.advance(1);
+  expect(s.fake.closedWith).toBe(4401);
+  expect(Math.max(...desk.timers.map((timer) => timer.ms))).toBe(DAY_MS);
+});
+
+test("a socket that closes takes its expiry timer with it", () => {
+  const desk = sessionLive();
+  const s = desk.upgraded();
+  s.open();
+  s.fake.close(1000);
+  expect(desk.timers.map((timer) => timer.done)).toEqual([true]);
 });

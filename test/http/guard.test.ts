@@ -241,6 +241,61 @@ describe("a link's session", () => {
     expect(passes(token)).toBe(true);
   });
 
+  // The guard reads every cookie of its name, so the replacement does too:
+  // a planted dead cookie in front must not leave the old session behind.
+  test("replaces the session even when a dead cookie of desk's name comes first", () => {
+    const planted = cookieOf("0".repeat(64));
+    const fresh = guard.redeem(guard.newSetupCode(), { cookie: `${planted}; ${cookieOf(token)}` })!;
+    expect(passes(token)).toBe(false);
+    expect(passes(fresh)).toBe(true);
+    expect(sessions()).toHaveLength(1);
+  });
+
+  test("the replaced session's listeners hear it ended, and a bad code tells nobody", () => {
+    const ended: [string[], boolean][] = [];
+    guard.onSessionsEnded((hashes, everywhere) => ended.push([hashes, everywhere]));
+    const hash = guard.sessionOf(request("/", { headers: { cookie: cookieOf(token) } }))!.hash;
+    guard.redeem("wrong", { cookie: cookieOf(token) });
+    expect(ended).toEqual([]);
+    guard.redeem(guard.newSetupCode(), { cookie: cookieOf(token) });
+    expect(ended).toEqual([[[hash], false]]);
+  });
+
+  test("a session listed with no browser reads as an empty name, and a named one keeps it", () => {
+    const named = guard.redeem(guard.newSetupCode(), { browser: "Safari (WebKit)" })!;
+    const listed = guard.listSessions(request("/", { headers: { cookie: cookieOf(named) } }));
+    expect(listed.map((session) => [session.browser, session.method, session.current])).toEqual([
+      ["", "link", false],
+      ["Safari (WebKit)", "link", true],
+    ]);
+  });
+
+  test("migration ids never change: the expiry comes after the browser columns", () => {
+    expect(guardMigrations.map((migration) => migration.id)).toEqual(["guard-001-sessions", "guard-002-session-browser", "guard-003-session-expiry"]);
+    expect(guardMigrations[1]!.sql).toBe("ALTER TABLE sessions ADD COLUMN browser TEXT; ALTER TABLE sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'link'");
+  });
+
+  // The owner's database may have run guard-002 already and signed browsers in since.
+  test("a database that already has browser and method gains only the expiry", () => {
+    const old = new Database(":memory:");
+    for (const migration of guardMigrations.slice(0, 2)) old.exec(migration.sql);
+    const insert = old.query("INSERT INTO sessions (token_hash, created_at, browser, method) VALUES (?, ?, ?, 'link')");
+    insert.run("named", "2026-12-10T09:00:00.000Z", "Safari (WebKit)");
+    insert.run("unnamed", "2026-12-11T09:00:00.000Z", null);
+    old.exec(guardMigrations[2]!.sql);
+
+    const columns = old.query<{ name: string }, []>("PRAGMA table_info(sessions)").all().map((column) => column.name);
+    expect(columns).toEqual(["token_hash", "created_at", "browser", "method", "expires_at"]);
+    expect(old.query("SELECT token_hash, browser, method, expires_at FROM sessions ORDER BY created_at").all()).toEqual([
+      { token_hash: "named", browser: "Safari (WebKit)", method: "link", expires_at: "2027-01-09T09:00:00.000Z" },
+      { token_hash: "unnamed", browser: null, method: "link", expires_at: "2027-01-10T09:00:00.000Z" },
+    ]);
+    const after = createGuard({ port: PORT, db: old, now: () => Date.parse("2026-12-12T00:00:00.000Z") });
+    expect(after.hasSession("named")).toBe(true);
+    expect(after.redeem(after.setupCode, { browser: "Firefox" })).not.toBeNull();
+    expect(old.query("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 3 });
+  });
+
   test("codeWorks says whether a code would be redeemed, and uses nothing up", () => {
     let now = 1_000_000;
     const fresh = createGuard({ port: PORT, db, now: () => now });
@@ -260,12 +315,150 @@ describe("a link's session", () => {
     old.exec(guardMigrations[0]!.sql);
     old.query("INSERT INTO sessions (token_hash, created_at) VALUES (?, ?)").run(new Bun.CryptoHasher("sha256").update("kept").digest("hex"), "2026-12-01T00:00:00.000Z");
     for (const migration of guardMigrations.slice(1)) old.exec(migration.sql);
-    const after = createGuard({ port: PORT, db: old });
+    const after = createGuard({ port: PORT, db: old, now: () => Date.parse("2026-12-02T00:00:00.000Z") });
     expect(after.check(request("/", { headers: { cookie: cookieOf("kept") } }), server)).toBeNull();
     expect(old.query("SELECT browser, method FROM sessions").all()).toEqual([{ browser: null, method: "link" }]);
   });
 });
 
-test("session cookie is HttpOnly, SameSite=Strict, whole-site", () => {
-  expect(guard.sessionCookie("abc")).toBe("desk_session_4141=abc; HttpOnly; SameSite=Strict; Path=/");
+test("session cookie is HttpOnly, SameSite=Strict, whole-site, and kept for 30 days", () => {
+  expect(guard.sessionCookie("abc")).toBe("desk_session_4141=abc; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000");
+  expect(guard.clearedCookie()).toBe("desk_session_4141=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+});
+
+describe("sessions that end", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  let now: number;
+  let timed: Guard;
+  // A second later each time, so the list's order is the order of sign-in.
+  const signIn = () => {
+    now += 1000;
+    return timed.redeem(timed.newSetupCode())!;
+  };
+  const withCookie = (cookie: string) => request("/api/threads", { headers: { cookie } });
+  const answer = async (cookie: string) => {
+    const refused = timed.check(withCookie(cookie), server);
+    return refused ? `${refused.status} ${await refused.text()}` : "ok";
+  };
+
+  beforeEach(() => {
+    now = Date.parse("2026-12-01T10:00:00.000Z");
+    db.run("DELETE FROM sessions");
+    timed = createGuard({ port: PORT, db, now: () => now });
+  });
+
+  test("a session works for 30 days, then gets 401 with the reason", async () => {
+    const mine = `${COOKIE}=${signIn()}`;
+    now += 30 * DAY_MS - 1;
+    expect(await answer(mine)).toBe("ok");
+    now += 1;
+    expect(await answer(mine)).toBe("401 Session expired");
+    expect(timed.sessionOf(withCookie(mine))).toBeNull();
+  });
+
+  test("the 30 days are counted from one reading of the clock", () => {
+    const ticking = createGuard({ port: PORT, db, now: () => now++ });
+    const [listed] = ticking.listSessions(withCookie(`${COOKIE}=${ticking.redeem(ticking.setupCode)}`));
+    expect(Date.parse(listed!.expiresAt) - Date.parse(listed!.createdAt)).toBe(30 * DAY_MS);
+  });
+
+  test("ended sessions are deleted at the next sign-in and at start-up", () => {
+    const count = () => db.query<{ n: number }, []>("SELECT count(*) AS n FROM sessions").get()!.n;
+    signIn();
+    signIn();
+    now += 30 * DAY_MS;
+    expect(count()).toBe(2);
+    signIn();
+    expect(count()).toBe(1);
+    now += 30 * DAY_MS;
+    createGuard({ port: PORT, db, now: () => now });
+    expect(count()).toBe(0);
+  });
+
+  test("the migration gives old sessions 30 days from when they were made", () => {
+    const old = new Database(":memory:");
+    old.exec(guardMigrations[0]!.sql);
+    const insert = old.query("INSERT INTO sessions (token_hash, created_at) VALUES (?, ?)");
+    insert.run("stale", "2026-10-31T10:00:00.000Z");
+    insert.run("fresh", "2026-11-20T08:30:00.250Z");
+    for (const migration of guardMigrations.slice(1)) old.exec(migration.sql);
+
+    const rows = old.query("SELECT token_hash, expires_at, browser, method FROM sessions ORDER BY created_at").all();
+    expect(rows).toEqual([
+      { token_hash: "stale", expires_at: "2026-11-30T10:00:00.000Z", browser: null, method: "link" },
+      { token_hash: "fresh", expires_at: "2026-12-20T08:30:00.250Z", browser: null, method: "link" },
+    ]);
+    const migrated = createGuard({ port: PORT, db: old, now: () => now });
+    expect(migrated.hasSession("stale")).toBe(false);
+    expect(migrated.hasSession("fresh")).toBe(true);
+  });
+
+  // A page on another 127.0.0.1 port can plant a same-named cookie with a
+  // narrower Path, which the browser sends before the real one.
+  test("a dead cookie of desk's name before the live one doesn't lock the owner out", async () => {
+    const live = `${COOKIE}=${signIn()}`;
+    const planted = `${COOKIE}=${"0".repeat(64)}`;
+    expect(await answer(`${planted}; ${live}`)).toBe("ok");
+    expect(await answer(`${planted}; ${planted}; ${planted}; ${live}`)).toBe("ok");
+    expect(await answer(`${planted}; ${planted}; ${planted}; ${planted}; ${live}`)).toBe("401 Unauthorized");
+
+    const ended = `${COOKIE}=${signIn()}`;
+    now += DAY_MS;
+    const later = `${COOKIE}=${signIn()}`;
+    now += 29 * DAY_MS;
+    expect(await answer(`${ended}; ${later}`)).toBe("ok");
+    expect(timed.listSessions(withCookie(`${ended}; ${later}`)).map((session) => session.current)).toEqual([true]);
+  });
+
+  test("sign-out ends this browser's session and tells the listeners which", async () => {
+    const [mine, other] = [`${COOKIE}=${signIn()}`, `${COOKIE}=${signIn()}`];
+    const ended: [string[], boolean][] = [];
+    timed.onSessionsEnded((hashes, everywhere) => ended.push([hashes, everywhere]));
+    const hash = timed.sessionOf(withCookie(mine))!.hash;
+
+    timed.signOut(withCookie(mine));
+    expect(ended).toEqual([[[hash], false]]);
+    expect(timed.hasSession(hash)).toBe(false);
+    expect(await answer(mine)).toBe("401 Unauthorized");
+    expect(await answer(other)).toBe("ok");
+    timed.signOut(withCookie(mine));
+    expect(ended).toHaveLength(1);
+  });
+
+  test("sessions are listed with a public id, and one can be revoked by it", async () => {
+    const [mine, other] = [`${COOKIE}=${signIn()}`, `${COOKIE}=${signIn()}`];
+    const listed = timed.listSessions(withCookie(mine));
+    expect(listed).toHaveLength(2);
+    expect(listed[0]).toEqual({
+      id: timed.sessionOf(withCookie(mine))!.hash.slice(0, 16),
+      browser: "",
+      method: "link",
+      createdAt: "2026-12-01T10:00:01.000Z",
+      expiresAt: "2026-12-31T10:00:01.000Z",
+      current: true,
+    });
+    expect(listed[1]!.current).toBe(false);
+
+    expect(timed.revoke("0".repeat(16))).toBe(0);
+    expect(timed.revoke(listed[1]!.id)).toBe(1);
+    expect(await answer(other)).toBe("401 Unauthorized");
+    expect(await answer(mine)).toBe("ok");
+  });
+
+  test("revoking all ends every session and the unused link", async () => {
+    const setupCodeFile = join(mkdtempSync(join(tmpdir(), "desk-guard-")), "setup-code");
+    const fresh = createGuard({ port: PORT, db, setupCodeFile, now: () => now });
+    const [mine, other] = [`${COOKIE}=${signIn()}`, `${COOKIE}=${signIn()}`];
+    writeFileSync(setupCodeFile, fresh.setupCode);
+    let told: unknown;
+    fresh.onSessionsEnded((hashes, everywhere) => (told = [hashes.length, everywhere]));
+
+    expect(fresh.revoke("all")).toBe(2);
+    expect(told).toEqual([2, true]);
+    expect(await answer(mine)).toBe("401 Unauthorized");
+    expect(await answer(other)).toBe("401 Unauthorized");
+    expect(existsSync(setupCodeFile)).toBe(false);
+    expect(fresh.redeem(fresh.setupCode)).toBeNull();
+    expect(fresh.redeem(fresh.newSetupCode())).not.toBeNull();
+  });
 });

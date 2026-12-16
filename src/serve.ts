@@ -14,6 +14,7 @@ import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
 import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
 import { createRoutes } from "./http/routes.ts";
+import { createSessionRoutes } from "./http/sessions.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
 import { createPeerRoutes } from "./http/peers.ts";
 import { createConnection } from "./llm/connection.ts";
@@ -62,7 +63,8 @@ try {
 // migrates or waits on its model check finds it. The handler can't run before
 // the guard below exists: nothing yields until the model check.
 try {
-  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()), (req, path) => machinesDoor(req, path));
+  const revokeAll = () => ({ signedOut: guard.revoke("all"), port: config.port });
+  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()), (req, path) => machinesDoor(req, path), revokeAll);
 } catch (err) {
   console.warn(`desk: \`desk link\` won't work: ${(err as Error).message}`);
 }
@@ -170,6 +172,7 @@ server.reload({
   routes: {
     ...createRoutes(deps),
     ...createCredentialRoutes({ guard, connection }),
+    ...createSessionRoutes(guard),
     ...createPeerRoutes({ ...deps, permissionsFile }),
     ...createMachineRoutes({ guard, machines }),
     "/api/live": live.upgrade,

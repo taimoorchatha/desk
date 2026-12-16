@@ -8,6 +8,7 @@ export type Command = {
   remote?: { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
   json?: boolean;
   tunnel?: boolean;
+  revokeAll?: boolean;
   port?: number;
   workspace?: string; // as given; config.ts resolves it like DESK_WORKSPACE
 };
@@ -19,6 +20,7 @@ Commands:
   doctor             check that this machine can run desk, and say how to fix what can't (--json for a machine)
   link               print a fresh one-time link that signs a browser in to the running desk
                      (--tunnel: and how to open it from your laptop through ssh)
+                     (--revoke-all: instead, sign out every browser signed in to this desk)
   service install    keep desk running as your user service, through logouts and reboots
   service uninstall  stop the service and remove it
   service status     say whether the service is installed and running (--json for a machine)
@@ -91,6 +93,11 @@ export function parseArgs(args: string[]): Command | string {
       continue;
     }
 
+    if (arg === "--revoke-all") {
+      command.revokeAll = true;
+      continue;
+    }
+
     if (arg === "--json") {
       command.json = true;
       continue;
@@ -120,5 +127,7 @@ export function parseArgs(args: string[]): Command | string {
   const takesJson = command.service === "status" || command.action === "doctor";
   if (command.json && !takesJson) return "--json goes only with doctor or service status";
   if (command.tunnel && command.action !== "link") return "--tunnel goes only with link";
+  if (command.revokeAll && command.action !== "link") return "--revoke-all goes only with link";
+  if (command.revokeAll && command.tunnel) return "give --revoke-all or --tunnel, not both";
   return command;
 }
