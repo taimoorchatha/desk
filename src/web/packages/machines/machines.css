@@ -1,0 +1,11 @@
+/* Settings → Machines (src/web/packages/machines/). */
+.machines .machine-card { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; }
+.machines .machine-buttons { display: flex; gap: 6px; margin: 6px 0; }
+.machines .machine-add input { margin-left: 8px; font: 13px var(--mono); }
+.machines .machine-add button { margin-left: 8px; }
+.machines .machine-setup { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; }
+.machines .machine-setup li.current { font-weight: 600; }
+.machines .machine-step pre, .machines .machine-output { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px var(--mono); }
+.machines .machine-output { max-height: 240px; overflow-y: auto; }
+/* The fingerprint is what the owner compares by eye, so it's large and monospace. */
+.machines .fingerprint { margin: 6px 0; font: 600 16px var(--mono); overflow-wrap: anywhere; }
