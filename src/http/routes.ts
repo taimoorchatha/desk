@@ -11,9 +11,10 @@ import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame } from "../types.ts";
 import type { Guard } from "./guard.ts";
 
-// The reply loop's interface (package E), declared here until wave 3 wires it.
+// The reply loop's interface, as src/loop/reply.ts implements it.
 export type Replies = {
   start(thread: string): void;
+  stop(thread: string): Promise<boolean>;
   isRunning(thread: string): boolean;
   snapshots(): ServerFrame[];
 };
@@ -41,6 +42,7 @@ const newThreadBody = z.object({
 const newMessageBody = z.object({
   text: z.string().min(1),
   clientId: z.string().min(1).max(200),
+  delivery: z.enum(["steer", "queue"]).optional(),
 });
 
 const logQuery = z.object({
@@ -77,10 +79,16 @@ async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T | stri
 export function createRoutes(deps: HttpDeps) {
   const { db, guard } = deps;
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
-  // Indexed on (thread, cursor), so this scans one thread's rows without parsing them in JS.
-  const findByClientId = db.query<{ id: string }, [string, string]>(
-    "SELECT id FROM events WHERE thread = ? AND type = 'msg.user' AND json_extract(raw, '$.data.clientId') = ? ORDER BY cursor LIMIT 1",
+  const findByClientId = db.query<{ eventId: string }, [string, string]>(
+    "SELECT event_id AS eventId FROM client_ids WHERE thread = ? AND client_id = ?",
   );
+  const rememberClientId = db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)");
+  // The message and its clientId commit together, so a retry always finds the first copy.
+  const storeMessage = db.transaction((thread: string, data: EventData["msg.user"]) => {
+    const event = appendEvent(db, deps.node, deps.clock, { thread, type: "msg.user", data });
+    rememberClientId.run(thread, data.clientId, event.id);
+    return event;
+  });
 
   function append(thread: string, type: keyof EventData, data: unknown) {
     const event = appendEvent(db, deps.node, deps.clock, { thread, type, data });
@@ -130,12 +138,21 @@ export function createRoutes(deps: HttpDeps) {
 
     // A client retrying after a dropped response must not post the message twice.
     const earlier = findByClientId.get(thread, body.clientId);
-    if (earlier) return Response.json({ eventId: earlier.id });
+    if (earlier) return Response.json({ eventId: earlier.eventId });
 
     const data: EventData["msg.user"] = { text: body.text, clientId: body.clientId };
-    const event = append(thread, "msg.user", data);
+    if (body.delivery) data.delivery = body.delivery;
+    const event = storeMessage.immediate(thread, data);
+    deps.bus.publish({ type: "event", event });
     deps.replies.start(thread);
     return Response.json({ eventId: event.id });
+  }
+
+  // Answers once the reply has ended, so the client sees its execution.ended first.
+  async function postStop(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    return Response.json({ stopped: await deps.replies.stop(thread) });
   }
 
   function getLog(req: Request): Response {
@@ -159,6 +176,7 @@ export function createRoutes(deps: HttpDeps) {
     "/setup": { GET: guarded(setup) },
     "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) },
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
+    "/api/threads/:id/stop": { POST: guarded(postStop) },
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
   };

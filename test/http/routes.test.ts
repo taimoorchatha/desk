@@ -113,9 +113,42 @@ test("a duplicate clientId returns the first event and adds nothing", async () =
   expect(desk.started).toEqual([id]);
 });
 
+test("a message stores its delivery, and an unknown delivery is a 400", async () => {
+  const id = await newThread();
+  await postMessage(id, { text: "later", clientId: "c1", delivery: "queue" });
+  expect(threadEvents(desk.db, id).at(-1)!.data).toEqual({ text: "later", clientId: "c1", delivery: "queue" });
+  expect((await postMessage(id, { text: "x", clientId: "c2", delivery: "soon" })).status).toBe(400);
+});
+
+test("a duplicate clientId is found in the client_ids table, per thread (#10)", async () => {
+  const id = await newThread();
+  const { eventId } = (await (await postMessage(id, { text: "hi", clientId: "c1" })).json()) as { eventId: string };
+  expect(desk.db.query("SELECT thread, client_id AS clientId, event_id AS eventId FROM client_ids").all()).toEqual([
+    { thread: id, clientId: "c1", eventId },
+  ]);
+
+  // The table alone answers a retry: a row pointing elsewhere is what comes back.
+  desk.db.run("UPDATE client_ids SET event_id = 'from-the-table'");
+  expect(await (await postMessage(id, { text: "hi", clientId: "c1" })).json()).toEqual({ eventId: "from-the-table" });
+  const other = await newThread();
+  expect((await (await postMessage(other, { text: "hi", clientId: "c1" })).json()) as object).not.toEqual({ eventId: "from-the-table" });
+});
+
 test("an unknown thread gets 404 and a missing text gets 400", async () => {
   expect((await postMessage("nope", { text: "hi", clientId: "c1" })).status).toBe(404);
   expect((await postMessage(await newThread(), { clientId: "c1" })).status).toBe(400);
+});
+
+test("stop says whether a reply was running, and 404s an unknown thread", async () => {
+  const id = await newThread();
+  const stop = (thread: string) => desk.api(`/api/threads/${thread}/stop`, {});
+  const idle = await stop(id);
+  expect(idle.status).toBe(200);
+  expect(await idle.json()).toEqual({ stopped: false });
+  desk.running.add(id);
+  expect(await (await stop(id)).json()).toEqual({ stopped: true });
+  expect(desk.stopped).toEqual([id, id]);
+  expect((await stop("nope")).status).toBe(404);
 });
 
 test("the log pages after a cursor and rejects a bad one", async () => {

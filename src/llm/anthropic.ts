@@ -5,7 +5,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { Llm, LlmEvent, LlmRequest, LlmResult, ModelInfo } from "../types.ts";
 
 // With no client given, the SDK finds ANTHROPIC_API_KEY or an `ant auth login` profile.
-export function createAnthropicLlm(client: Anthropic = new Anthropic()): Llm {
+// The SDK never retries on its own: the reply loop does, so every wait is shown.
+export function createAnthropicLlm(client: Anthropic = new Anthropic({ maxRetries: 0 })): Llm {
   return {
     async listModels() {
       const models: ModelInfo[] = [];

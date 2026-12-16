@@ -105,3 +105,19 @@ test("newestAt gives the last appended event's stamp, or null for an empty log",
   const last = appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "a", clientId: "1" } });
   expect(newestAt(db)).toBe(last.at);
 });
+
+test("the client_ids migration fills in existing messages, keeping the first of each clientId", () => {
+  const old = openDb(":memory:");
+  migrate(old, coreMigrations.slice(0, 2));
+  const say = (thread: string, clientId: string) =>
+    appendEvent(old, "node-a", clock, { thread, type: "msg.user", data: { text: "hi", clientId } }).id;
+  const first = say("t1", "c1");
+  say("t1", "c1");
+  const other = say("t2", "c1");
+  migrate(old, coreMigrations);
+  const rows = old.query("SELECT thread, client_id AS clientId, event_id AS eventId FROM client_ids ORDER BY thread").all();
+  expect(rows).toEqual([
+    { thread: "t1", clientId: "c1", eventId: first },
+    { thread: "t2", clientId: "c1", eventId: other },
+  ]);
+});

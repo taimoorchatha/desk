@@ -19,10 +19,15 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
   migrate(db, [...coreMigrations, ...guardMigrations]);
   const bus = createBus();
   const started: string[] = [];
+  const stopped: string[] = [];
   const running = new Set<string>();
   const snapshots: ServerFrame[] = [];
   const replies: Replies = {
     start: (thread) => started.push(thread),
+    stop: async (thread) => {
+      stopped.push(thread);
+      return running.has(thread);
+    },
     isRunning: (thread) => running.has(thread),
     snapshots: () => snapshots,
   };
@@ -65,5 +70,5 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
     return fetch(`http://${host}${path}`, { ...post, body: JSON.stringify(body) });
   }
 
-  return { db, bus, deps, server, host, headers, api, started, running, snapshots, stop: () => server.stop(true) };
+  return { db, bus, deps, server, host, headers, api, started, stopped, running, snapshots, stop: () => server.stop(true) };
 }

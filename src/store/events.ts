@@ -30,6 +30,21 @@ export const coreMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // Each message's clientId, so a client's retry finds the first copy without
+    // scanning the thread (#10). Existing messages are filled in, first one wins.
+    id: "core-003-client-ids",
+    sql: `
+      CREATE TABLE client_ids (
+        thread TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        PRIMARY KEY (thread, client_id)
+      );
+      INSERT OR IGNORE INTO client_ids (thread, client_id, event_id)
+        SELECT thread, json_extract(raw, '$.data.clientId'), id FROM events WHERE type = 'msg.user' ORDER BY cursor;
+    `,
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };

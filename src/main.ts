@@ -32,6 +32,8 @@ const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.force
 console.log(`desk: using the ${mode} model (${reason})`);
 
 const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens });
+// Before serving, so no request sees a reply a crash left half-finished.
+replies.resume();
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModels(), defaults: config.defaults };
