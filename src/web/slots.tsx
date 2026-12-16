@@ -1,8 +1,9 @@
 // The slot registry: named places in the UI that packages fill. The core only
 // knows how to render a slot and contain a contribution that throws; what any
 // slot shows comes from packages. See docs/spec/ui-packages.md.
-import { Component, type ComponentType, type ReactNode } from "react";
+import { Component, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import type { EventData, StoredEvent } from "../types.ts";
+import type { Status } from "./app.tsx";
 import type { Store } from "./store.ts";
 
 // keyedBy names the field that picks a contribution, such as "type".
@@ -31,9 +32,26 @@ export type ComposerActionProps = { thread: string; running: boolean; events: St
 export type ThreadMarkProps = { thread: string };
 // Above a chat's messages: what belongs to that chat, such as its switches.
 export type ChatHeaderProps = { thread: string };
+// A panel names its kind: "threads" is the thread list, "chat" one thread's chat.
+export type ThreadsPanelProps = {
+  store: Store;
+  active: string | null;
+  defaultWorkspace: string;
+  version: string;
+  onThreadClick?: (thread: string, e: MouseEvent) => void; // lets a shell open a thread its own way
+};
+export type ChatPanelProps = { store: Store; thread: string; autoFocus?: boolean };
+// Above the main area, such as a banner saying desk runs on the fake model.
+// `page` is the page shown, if any; the status is null until it arrives.
+export type StatusItemProps = { store: Store; status: Exclude<Status, "signed-out">; page: string | null };
 
 const slotDefs = new Map<string, SlotDef>([
   ["shell", { kind: "single" }],
+  ["panel", { kind: "many", keyedBy: "kind" }],
+  ["command", { kind: "many" }],
+  ["keybinding", { kind: "many" }],
+  ["theme", { kind: "many" }],
+  ["status", { kind: "many" }],
   ["composer.action", { kind: "many" }],
   ["thread.mark", { kind: "many" }],
   ["chat.header", { kind: "many" }],

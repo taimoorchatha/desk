@@ -3,16 +3,17 @@
 // from the store, which the live socket fills; the only requests made here are
 // the POSTs and a status check. This file exports only components (and types),
 // so in dev mode an edit hot-swaps in place and keeps drafts.
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type UIEvent } from "react";
-import { conversationOrder } from "../loop/request.ts";
-import type { Delivery, EventData, StoredEvent, ThreadSummary } from "../types.ts";
-import { deliveryForKey } from "./delivery.ts";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode, type UIEvent } from "react";
+import type { EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import { postJson } from "./api.ts";
 import { Logo } from "./logo.tsx";
 import { Markdown } from "./markdown.tsx";
+import { displayOrder } from "./packages/chat-view/chat.tsx";
+import { Composer } from "./packages/chat-view/composer.tsx";
 import { lastChoice, useModels } from "./models.ts";
 import "./packages/index.ts";
 import { Slot } from "./slots.tsx";
-import { StoreContext, useHeld, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
+import { StoreContext, useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
 export type Status =
   | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true } }
@@ -134,16 +135,6 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   return hash;
-}
-
-async function postJson(path: string, body: unknown): Promise<any> {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
-  return res.json();
 }
 
 function SignedOut() {
@@ -278,95 +269,5 @@ function Chat({ store, thread, autoFocus = true }: { store: Store; thread: strin
       </div>
       <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </>
-  );
-}
-
-// Messages appear in the order the model saw them. Any other event follows the
-// newest reply of its execution logged before it, so a notice stays with its
-// reply; without one it follows everything logged before it. That is the
-// earlier-logged event shown last, not the one logged last, because a reply can
-// be shown above a message logged before it. Events that conversationOrder
-// leaves out (such as a queued message) also land by log position.
-function displayOrder(events: StoredEvent[]): StoredEvent[] {
-  const ordered = conversationOrder(events);
-  const shownAt = new Map(ordered.map((event, index) => [event.id, index]));
-  const leading: StoredEvent[] = [];
-  const following = new Map<string, StoredEvent[]>();
-  const newestReplyByExecution = new Map<string, string>();
-  let lastShownIndex = -1;
-
-  for (const event of events) {
-    const executionId = (event.data as { executionId?: string } | null)?.executionId;
-    const index = shownAt.get(event.id);
-    if (index !== undefined) {
-      lastShownIndex = Math.max(lastShownIndex, index);
-      if (event.type === "msg.assistant" && executionId) newestReplyByExecution.set(executionId, event.id);
-      continue;
-    }
-    const reply = executionId ? newestReplyByExecution.get(executionId) : undefined;
-    const anchor = reply ?? ordered[lastShownIndex]?.id;
-    if (!anchor) {
-      leading.push(event);
-      continue;
-    }
-    const after = following.get(anchor) ?? [];
-    after.push(event);
-    following.set(anchor, after);
-  }
-  return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
-}
-
-type ComposerProps = { store: Store; thread: string; running: boolean; events: StoredEvent[]; autoFocus: boolean };
-
-function Composer({ store, thread, running, events, autoFocus }: ComposerProps) {
-  const held = useHeld(store, thread);
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  async function post(path: string, body: unknown): Promise<boolean> {
-    try {
-      await postJson(path, body);
-      setError(null);
-      return true;
-    } catch (err) {
-      setError(String(err));
-      return false;
-    }
-  }
-
-  async function send(delivery: Delivery) {
-    const message = text.trim();
-    if (!message) return;
-    setText("");
-    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId: crypto.randomUUID(), delivery });
-    if (!sent) setText(message);
-  }
-
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    const delivery = deliveryForKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
-    if (!delivery) return;
-    e.preventDefault();
-    void send(delivery);
-  }
-
-  function onChange(value: string) {
-    setText(value);
-    if (value !== "") store.typed(thread);
-  }
-
-  let hint = running
-    ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
-    : "Enter sends · Shift+Enter for a new line";
-  if (held) hint = held;
-  return (
-    <div className="composer">
-      {error && <p className="error">{error}</p>}
-      <textarea value={text} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
-      <div className="composer-bar">
-        <span className="hint">{hint}</span>
-        <Slot name="composer.action" props={{ thread, running, events }} />
-        {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
-      </div>
-    </div>
   );
 }

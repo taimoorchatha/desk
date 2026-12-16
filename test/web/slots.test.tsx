@@ -82,3 +82,28 @@ test("an unregistered package's slots and contributions go, and it can register 
   register(definePackage({ ...first, slots: { "test-again.card": { render: () => <p>second</p> } } }));
   expect(renderToStaticMarkup(<Slot name="test-again.card" />)).toBe("<p>second</p>");
 });
+
+// Rendered with no props, a built-in contribution may throw; only a missing slot says this.
+function isDefined(name: string): boolean {
+  try {
+    renderToStaticMarkup(<Slot name={name} />);
+    return true;
+  } catch (error) {
+    return !String(error).includes(`no slot named ${name}`);
+  }
+}
+
+test("every core slot in ui-packages.md is defined, so a package can fill it", () => {
+  const core = ["shell", "panel", "page", "message.renderer", "tool.renderer", "event.action", "composer.action", "command", "keybinding", "settings.section", "theme", "status"];
+  expect(core.filter((name) => !isDefined(name))).toEqual([]);
+});
+
+test("a panel renders only for its kind", () => {
+  register(
+    definePackage({
+      id: "test-panels",
+      slots: { panel: [{ kind: "test-notes", render: () => <p>notes panel</p> }, { kind: "test-other", render: () => <p>other panel</p> }] },
+    }),
+  );
+  expect(renderToStaticMarkup(<Slot name="panel" keyedBy="test-notes" />)).toBe("<p>notes panel</p>");
+});
