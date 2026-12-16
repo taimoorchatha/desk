@@ -70,13 +70,18 @@ async function mixedWorkload() {
   const released = threadEvents(desk.db, b).find((event) => event.type === "msg.user")!;
   expect((await desk.api(`/api/threads/${a}/redact`, { eventId: ownFirst.id, reason: "leak" })).status).toBe(200);
   expect((await desk.api(`/api/threads/${b}/redact`, { eventId: released.id, reason: "leak" })).status).toBe(200);
+  // B moves twice; the row holds only the last folder.
+  const first = desk.deps.defaults.workspace;
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: b, type: "thread.workspace_changed", data: { workspace: "/w2", previous: first, by: "owner" } });
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: b, type: "thread.workspace_changed", data: { workspace: "/w3", previous: "/w2", by: "owner" } });
   return { a, b, released };
 }
 
 test("the projection tables rebuilt from the log equal the live ones", async () => {
   const { a, b, released } = await mixedWorkload();
   const live = projections(desk.db);
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]" }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, workspace: "/w3" }));
   expect(live.clientIds.map((row: any) => [row.thread, row.client_id])).toEqual([
     [a, "c1"],
     [b, "c2"],
@@ -85,8 +90,8 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   expect(live.permModes).toEqual([expect.objectContaining({ thread: a, mode: "yolo", cap: 1000, spent: expect.any(Number) })]);
   expect((live.permModes[0] as { spent: number }).spent).toBeGreaterThan(0);
 
-  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never'");
-  desk.db.run("INSERT INTO threads (id, title, model, updated_at) VALUES ('ghost', 'x', 'y', 'z')");
+  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale'");
+  desk.db.run("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES ('ghost', 'x', 'y', 'z', '/ghost')");
   desk.db.run("DELETE FROM client_ids");
   desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default'");
   desk.db.run("INSERT INTO perm_modes VALUES ('ghost', 'yolo', 0, 1, 1)");

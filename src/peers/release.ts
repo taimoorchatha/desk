@@ -31,7 +31,10 @@ export function nextRelease(events: StoredEvent[], typing: boolean): { user: Eve
   if (!next) return undefined;
   const user = { text: releaseLine(next), clientId: `peer-${next.message}`, from: { peer: next.message } };
   const { message, kind, origin, originThread, hops } = next;
-  return { user, peer: { message, kind, sender: next.from.thread, origin, originThread, hops } };
+  const peer: PeerStart = { message, kind, sender: next.from.thread, origin, originThread, hops };
+  // Where the chain began stays pinned through every execution that works for it.
+  if (next.originWorkspace) peer.originWorkspace = next.originWorkspace;
+  return { user, peer };
 }
 
 function outcomeOf(ended: EventData["execution.ended"] | undefined): string {

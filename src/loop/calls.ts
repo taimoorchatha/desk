@@ -80,7 +80,8 @@ export function createCalls(deps: CallDeps) {
     if (!deps.checkpoint || workspace === "") return;
     try {
       const commit = await deps.checkpoint(workspace);
-      deps.append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit } });
+      // The folder is named, since the thread may work in another one later.
+      deps.append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit, workspace } });
       return commit;
     } catch (err) {
       console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);

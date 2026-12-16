@@ -35,6 +35,7 @@ export function startDesk(opts: StartOptions = {}) {
   const answers: { thread: string; askId: string; decision: string }[] = [];
   const stubReplies: Replies = {
     start: (thread) => started.push(thread),
+    wake: () => {},
     stop: async (thread) => {
       stopped.push(thread);
       return running.has(thread);

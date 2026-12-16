@@ -15,10 +15,12 @@ import { createRewindRoutes } from "./rewind.ts";
 import { createSettingsRoutes } from "./settings.ts";
 import { createSetupRoutes } from "./setup.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
+import { createWorkspaceRoutes } from "./workspace.ts";
 
 // The reply loop's interface, as src/loop/reply.ts implements it.
 export type Replies = {
   start(thread: string): void;
+  wake(thread: string): void; // takes in a message another chat left, if the thread is free
   stop(thread: string): Promise<boolean>;
   answer(thread: string, askId: string, decision: "allow_once" | "allow_always" | "deny"): "answered" | "unknown" | "closed" | "once";
   isRunning(thread: string): boolean;
@@ -233,6 +235,9 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/settings": { POST: guarded(postSettings) },
     "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
     ...createRewindRoutes(deps),
+    // Last of the workspace-change work on purpose: served only now that the
+    // loop, checkpoints, permissions and peers all read where a chat works.
+    ...createWorkspaceRoutes(deps),
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
     ...createSettingsRoutes(deps),

@@ -16,7 +16,8 @@ import { appendEvent } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule } from "../types.ts";
-import type { Seen, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
+import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
+import { createWorkspaceContexts } from "../workspace/context.ts";
 import { createAsks } from "./asks.ts";
 import { batches, createCalls, describe } from "./calls.ts";
 import { isBefore } from "./order.ts";
@@ -91,9 +92,6 @@ export function isAbortError(err: unknown): boolean {
 
 export function createReplies(deps: ReplyDeps) {
   const running = new Map<string, RunningReply>();
-  // Files each thread's model has read or written. Memory only, so after a
-  // restart a file must be read again before it can be changed.
-  const seenByThread = new Map<string, Map<string, Seen>>();
   // config.home is read at call time, so a test can point it at a temp folder.
   const readEnvFiles = deps.readEnvFiles ?? ((workspace: string) => envFilesReadable(join(config.home, "permissions.json"), workspace));
   // Threads a rewind is restoring, each with a promise that settles on release.
@@ -112,6 +110,8 @@ export function createReplies(deps: ReplyDeps) {
   // The door to other chats; a message left in one wakes it if it's free.
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
+  // Each step's folder, and what goes with it: what the model saw there, its claims.
+  const contexts = createWorkspaceContexts({ db: deps.db, claims });
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -191,19 +191,19 @@ export function createReplies(deps: ReplyDeps) {
     const data = created.data as EventData["thread.created"];
 
     // Only the thread's pinned tools run; a call to any other is an unknown tool.
-    // A thread from before M2 pins none, so its missing workspace is never used.
     const pinned = new Set((data.tools ?? []).map((tool) => tool.name));
     const defs = (deps.tools ?? builtinTools).filter((def) => pinned.has(def.name));
-    const seen = seenByThread.get(thread) ?? new Map<string, Seen>();
-    seenByThread.set(thread, seen);
     // An execution the owner started is its own origin.
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
-    const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops });
-    const ctx: ToolCtx = { workspace: data.workspace ?? "", thread, signal: reply.controller.signal, seen, threads, peer };
-    if (data.workspace) ctx.claims = claims.forThread(thread, data.workspace);
+    const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
+    const base = { thread, signal: reply.controller.signal, threads, peer };
 
     for (let steps = 1; ; steps++) {
       if (draining) return DRAINED;
+      // The chat's folder is read before every step, so a move applies from
+      // the next one. A folder that became a link ends the reply unasked.
+      const ctx = contexts.forStep(thread, base);
+      if ("problem" in ctx) return { executionId, outcome: "failed", error: ctx.problem };
       const ended = await step(thread, reply, defs, ctx, steps);
       if (ended) return ended;
       // Before the step limit, so the calls this step skipped get a result.
@@ -320,9 +320,11 @@ export function createReplies(deps: ReplyDeps) {
   // wait (untilReleased), so no reply starts and each is stored after the
   // rewind's note. Releasing starts nothing, since a thread stopped with tool
   // results last still waits for the owner. False when a reply is running or
-  // another rewind holds the thread.
+  // another rewind holds the thread. False during a drain too: a drained reply
+  // has left `running` with its execution open, and what a hold lets in (a
+  // rewind, a move) would land in the middle of it, unseen by the model.
   function hold(thread: string): boolean {
-    if (running.has(thread) || holds.has(thread)) return false;
+    if (draining || running.has(thread) || holds.has(thread)) return false;
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     holds.set(thread, { released, release });

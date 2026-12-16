@@ -49,6 +49,7 @@ test("a message is stored in the target as peer.pending, and the target is woken
     origin: "exec-a",
     originThread: "a",
     hops: 1,
+    originWorkspace: "/w",
   });
   expect(woken).toEqual(["b"]);
 });

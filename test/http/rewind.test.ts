@@ -45,7 +45,7 @@ async function checkpointThenChange() {
 test("changes lists the files since a checkpoint, and rewind restores them with a note", async () => {
   const checkpoint = await checkpointThenChange();
   const changes = await desk.api(`/api/threads/${thread}/checkpoints/${checkpoint.id}/changes`);
-  expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt"] });
+  expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt"], workspace: ws, current: true });
   const published: string[] = [];
   desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
   const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"] });
@@ -54,7 +54,7 @@ test("changes lists the files since a checkpoint, and rewind restores them with 
   expect(existsSync(join(ws, "new.txt"))).toBe(false);
   expect(published).toEqual(["checkpoint.restored", "msg.system"]);
   const [restored, note] = threadEvents(desk.db, thread).slice(-2);
-  expect(restored!.data).toEqual({ checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"], commitBefore: expect.any(String) });
+  expect(restored!.data).toEqual({ checkpointEventId: checkpoint.id, files: ["a.txt", "new.txt"], commitBefore: expect.any(String), workspace: ws });
   const text = "The owner rewound workspace files to before step 3; 2 files were restored. Re-read files before editing them.";
   expect(note!.data).toEqual({ text });
 });
@@ -82,7 +82,7 @@ test("a rewind records the files it replaces, so rewinding to it brings them all
 
   const restored = threadEvents(desk.db, thread).find((event) => event.type === "checkpoint.restored")!;
   const changes = await desk.api(`/api/threads/${thread}/checkpoints/${restored.id}/changes`);
-  expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt", "report.md"] });
+  expect(await changes.json()).toEqual({ files: ["a.txt", "new.txt", "report.md"], workspace: ws, current: true });
   expect(await (await rewind(restored.id, ["a.txt", "new.txt", "report.md"])).json()).toEqual({ files: ["a.txt", "new.txt", "report.md"] });
   expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
   expect(readFileSync(join(ws, "report.md"), "utf8")).toBe("the last step's work\n");

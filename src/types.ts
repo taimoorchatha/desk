@@ -38,6 +38,10 @@ export type EventData = {
   "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };
+  // The thread works in another folder from here on (docs/spec/workspace-change.md).
+  // by "model": the owner approved the model's change_workspace call (callId).
+  // Both are real paths. The request builder never reads it.
+  "thread.workspace_changed": { workspace: string; previous: string; by: "owner" | "model"; callId?: string };
   // delivery is new in M2: "steer" joins the running reply at its next step,
   // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
   // fixed line for a message released from another chat: never the owner's.
@@ -49,7 +53,8 @@ export type EventData = {
   "peer.answered": { message: string };
   "peer.withdrawn": { message: string; reason: string };
   // On the sender: the owner's "always for this pair", one direction only.
-  "peer.paired": { target: string };
+  // workspaces: the two folders the pair card showed; the pair counts only there.
+  "peer.paired": { target: string; workspaces?: PairFolders };
   "peer.unpaired": { target: string };
   // Written only by the owner's route.
   "peers.muted": { on: boolean };
@@ -92,10 +97,11 @@ export type EventData = {
   };
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
   "perm.rule": { rule: PermissionRule };
-  // M3: a snapshot of the workspace taken before a step's tools ran.
-  "checkpoint.created": { executionId: string; step: number; commit: string };
+  // M3: a snapshot of the workspace taken before a step's tools ran. workspace
+  // is the folder it is of; absent (older events), thread.created's.
+  "checkpoint.created": { executionId: string; step: number; commit: string; workspace?: string };
   // commitBefore records the files just before the rewind, so it can be undone.
-  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string };
+  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string; workspace?: string };
   // M3: blanks another event's data everywhere it is shown or sent (secrets leak).
   "event.redacted": { target: string; reason: string };
   // Exactly one per tool.started. `output` is what the model sees, already capped.
@@ -144,6 +150,9 @@ export type PeerKind = "send" | "ask" | "answer";
 export type PeerSender = { title: string; workspace: string; provider: string; trusted: boolean };
 // origin is the execution where the chain began, in originThread; hops counts
 // the messages since. An answer keeps its question's origin and hops.
+// originWorkspace is the folder the chain's first sender worked in when it
+// sent, pinned so a later move of that chat changes nothing; a relay copies
+// it. Absent (older events), it is the origin thread's thread.created folder.
 export type PeerPending = {
   message: string;
   kind: PeerKind;
@@ -154,18 +163,22 @@ export type PeerPending = {
   origin: string;
   originThread: string;
   hops: number;
+  originWorkspace?: string;
 };
 // An execution that another chat's message started. One that goes on from it
 // (for a queued owner message, or after a restart) works for the same message.
-export type PeerStart = { message: string; kind: PeerKind; sender: string; origin: string; originThread: string; hops: number };
+export type PeerStart = { message: string; kind: PeerKind; sender: string; origin: string; originThread: string; hops: number; originWorkspace?: string };
+export type PairFolders = { sender: string; target: string };
 // The sender may message the target without asking: same workspace or paired.
-export type PeerPair = { sender: string; target: string };
+// workspaces: both chats' folders as the pair card shows them.
+export type PeerPair = { sender: string; target: string; workspaces?: PairFolders };
 // What a tool asks the owner itself, beyond the rules; tool "peer" is a
 // message across workspaces, which "always" pairs rather than adding a rule.
 export type OwnerAsk = { tool: string; reason: string; summary: string; once?: boolean; pairs?: PeerPair[] };
 export type ChatInfo = { id: string; title: string; workspace: string };
-// approved: the owner allowed this message across workspaces.
-export type PeerSend = { target: string; kind: "send" | "ask"; text: string; call: string; approved?: boolean };
+// approved: the owner allowed this message across workspaces, on a card that
+// showed the target in approvedFolder.
+export type PeerSend = { target: string; kind: "send" | "ask"; text: string; call: string; approved?: boolean; approvedFolder?: string };
 
 // The one door from a tool to other chats (src/peers/seam.ts), bound to the
 // calling thread: it reads only that thread's messages and writes nothing but
@@ -188,6 +201,7 @@ export type ThreadSummary = {
   model: string;
   updatedAt: string; // HLC of the newest event
   running: boolean;
+  workspace?: string; // the folder it works in now; absent for a thread from before M2
 };
 
 // ---------- Tools (M2) ----------

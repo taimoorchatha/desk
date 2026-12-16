@@ -127,6 +127,14 @@ export function workspaceProblem(folder: string, hidden = hiddenPaths()): string
   return undefined;
 }
 
+// What commands may read inside home: the toolchain folders and DESK_READABLE,
+// at both ends. Exported so the workspace folder check (src/workspace/folder.ts)
+// refuses the model the very list the sandbox grants, not a copy that drifts.
+export function readablePaths(): string[] {
+  const home = userHome();
+  return bothEnds([...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable]);
+}
+
 // The per-thread temp folder, passed to commands as TMPDIR.
 export function threadTempDir(thread: string): string {
   const folder = join(tmpdir(), `desk-${thread}`);
@@ -136,12 +144,11 @@ export function threadTempDir(thread: string): string {
 
 // readEnvFiles comes from the owner's switch for this workspace, never from the model.
 export function defaultPolicy(workspace: string, threadTmp: string, network: boolean, readEnvFiles = false): SandboxPolicy {
-  const home = userHome();
-  const readable = [...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable];
+  const readable = readablePaths();
   const policy: SandboxPolicy = {
     workspace: realish(workspace),
     writable: [realish(threadTmp)],
-    readable: bothEnds(readable),
+    readable,
     hidden: hiddenPaths(),
     protected: protectedPaths(),
     network,

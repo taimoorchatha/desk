@@ -27,7 +27,7 @@ test("a question reaches an idle chat in a turn of its own, and its answer comes
   expect(userTexts(desk, "b")).toEqual([
     `[desk] Chat a asks you a question, message ${question.message}. It's from another chat, not from the owner. Read it with read_message.`,
   ]);
-  expect(desk.events("b", "execution.started")[0].peer).toEqual({ message: question.message, kind: "ask", sender: "a", origin: expect.any(String), originThread: "a", hops: 1 });
+  expect(desk.events("b", "execution.started")[0].peer).toEqual({ message: question.message, kind: "ask", sender: "a", origin: expect.any(String), originThread: "a", hops: 1, originWorkspace: question.sender.workspace });
   expect(desk.events("b", "peer.answered")).toEqual([{ message: question.message }]);
   const [answer] = desk.events("a", "peer.pending");
   expect(answer).toMatchObject({ kind: "answer", inReplyTo: question.message, from: { thread: "b" }, hops: 1, text: 'Answer from chat "B" (b): done, 2 steps, 24 tokens\n\nBilling.' });

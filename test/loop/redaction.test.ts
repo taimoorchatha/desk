@@ -1,6 +1,7 @@
 // Redaction on the real reply loop: the next request must hold no secret,
 // keep every tool_use paired, and be extended exactly by the one after it.
 import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
@@ -40,7 +41,7 @@ function expectPaired(request: LlmRequest) {
 test("after redacting a tool call, its output and a message, no secret is sent and history only grows", async () => {
   const db = openDb(":memory:");
   migrate(db, coreMigrations);
-  const data = { title: "T", model: "m", effort: "medium", system: "s", workspace: "/tmp", tools: toApiTools([shout]) };
+  const data = { title: "T", model: "m", effort: "medium", system: "s", workspace: realpathSync("/tmp"), tools: toApiTools([shout]) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
   const turns: FakeTurn[] = [{ text: "", toolCalls: [{ name: "shout", input: { text: SECRET } }] }, { text: "shouted" }, { text: "a2" }, { text: "a3" }];
   const requests: LlmRequest[] = [];

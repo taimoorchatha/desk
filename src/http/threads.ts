@@ -1,13 +1,10 @@
 // Listing threads, starting new ones, and naming one from its first message.
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { workspaceProblem } from "../sandbox/index.ts";
 import { effortFor } from "../settings/file.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
-import { expandHome } from "../tools/paths.ts";
 import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { EventData, ModelInfo } from "../types.ts";
+import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults } from "./settings.ts";
 
@@ -27,17 +24,6 @@ const newThreadBody = z.object({
   effort: effortLevel.optional(),
   workspace: z.string().min(1).optional(),
 });
-
-// The folder a thread's tools work in: its real path, or a 400 explaining why not.
-function workspaceFolder(input: string): string | Response {
-  const expanded = expandHome(input);
-  if (!isAbsolute(expanded)) return badRequest(`workspace must be an absolute path, got "${input}"`);
-  const isFolder = existsSync(expanded) && statSync(expanded).isDirectory();
-  if (!isFolder) return badRequest(`workspace ${expanded} is not an existing folder`);
-  const problem = workspaceProblem(expanded);
-  if (problem) return badRequest(problem);
-  return realpathSync(expanded);
-}
 
 // A thread still under the default title takes one from the owner's first
 // message: the built-in default or the settings' one. Only the one threads
@@ -95,8 +81,9 @@ export function createThreadRoutes(deps: HttpDeps) {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
     const defaults = newThreadDefaults(deps);
-    const workspace = workspaceFolder(body.workspace ?? defaults.workspace);
-    if (workspace instanceof Response) return workspace;
+    const checked = checkFolder(body.workspace ?? defaults.workspace);
+    if ("problem" in checked) return badRequest(checked.problem);
+    const workspace = checked.folder;
     // Only a choice the body leaves open waits for the model list.
     const listed = body.model && body.effort ? undefined : await listedModels();
     const model = body.model ?? usableDefaultModel(defaults.model, listed);

@@ -3,12 +3,14 @@
 // writes into the workspace, outside any tool call and its permission check.
 import { z } from "zod";
 import { workspaceProblem } from "../sandbox/index.ts";
-import { appendEvent, threadEvents } from "../store/events.ts";
+import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
 import type { EventData } from "../types.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
+// current: the chat still works in the checkpoint's folder.
+type Checkpoint = { workspace: string; current: boolean; commit: string; label: string };
 
 // `files` is the list the owner confirmed, which must still be what changes.
 const rewindBody = z.object({
@@ -41,24 +43,29 @@ export function createRewindRoutes(deps: HttpDeps) {
     appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: note }),
   ]);
 
-  // A point this thread's files can be rewound to, with its workspace: a
-  // checkpoint before a step, or the files as they were just before a rewind,
-  // so that rewind can itself be undone.
-  function findCheckpoint(thread: string, eventId: string) {
+  // A point this thread's files can be rewound to: a checkpoint before a
+  // step, or the files as they were just before a rewind, so that rewind can
+  // itself be undone. Its workspace is the folder the snapshot is of, which
+  // the chat may have left since: a rewind restores that folder's files and
+  // never moves the chat back. One stored before chats could move names no
+  // folder, and is of the folder the thread was created in.
+  function findCheckpoint(thread: string, eventId: string): Checkpoint | undefined {
     const events = threadEvents(db, thread);
     const point = events.find((event) => event.id === eventId);
     const created = events.find((event) => event.type === "thread.created");
-    const workspace = (created?.data as EventData["thread.created"] | undefined)?.workspace;
-    if (!workspace) return undefined;
+    const createdIn = (created?.data as EventData["thread.created"] | undefined)?.workspace;
+    let found: { commit: string; label: string; workspace?: string } | undefined;
     if (point?.type === "checkpoint.created") {
-      const { commit, step } = point.data as EventData["checkpoint.created"];
-      return { workspace, commit, label: `to before step ${step}` };
+      const { commit, step, workspace } = point.data as EventData["checkpoint.created"];
+      found = { commit, label: `to before step ${step}`, workspace };
     }
     if (point?.type === "checkpoint.restored") {
-      const { commitBefore } = point.data as EventData["checkpoint.restored"];
-      return { workspace, commit: commitBefore, label: "back to before an earlier rewind" };
+      const { commitBefore, workspace } = point.data as EventData["checkpoint.restored"];
+      found = { commit: commitBefore, label: "back to before an earlier rewind", workspace };
     }
-    return undefined;
+    const workspace = found?.workspace ?? createdIn;
+    if (!found || !workspace) return undefined;
+    return { ...found, workspace, current: workspace === threadWorkspace(db, thread) };
   }
 
   async function getChanges(req: Request & { params: { id: string; eventId: string } }): Promise<Response> {
@@ -66,7 +73,9 @@ export function createRewindRoutes(deps: HttpDeps) {
     if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
     const unsafe = unsafeCheckpointFolder(checkpoint.workspace);
     if (unsafe) return unsafe;
-    return Response.json({ files: await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit) });
+    const files = await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit);
+    // The confirm names the folder when the chat no longer works in it.
+    return Response.json({ files, workspace: checkpoint.workspace, current: checkpoint.current });
   }
 
   // Only while idle, and the thread is held until the note is stored, so no
@@ -96,7 +105,7 @@ export function createRewindRoutes(deps: HttpDeps) {
   // not the last step's writes, which no checkpoint holds, nor the owner's
   // own edits. The note and the file list are stored together; the request
   // builder places them after the next user message.
-  async function rewind(thread: string, checkpointEventId: string, checkpoint: { workspace: string; commit: string; label: string }) {
+  async function rewind(thread: string, checkpointEventId: string, checkpoint: Checkpoint) {
     let files: string[];
     let commitBefore: string;
     try {
@@ -108,8 +117,12 @@ export function createRewindRoutes(deps: HttpDeps) {
       return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
     }
     const restored = files.length === 1 ? "1 file was restored" : `${files.length} files were restored`;
-    const text = `The owner rewound workspace files ${checkpoint.label}; ${restored}. Re-read files before editing them.`;
-    const events = storeRewind.immediate(thread, { checkpointEventId, files, commitBefore }, { text });
+    // Fixed desk text with no path, as every operator note is.
+    const where = checkpoint.current ? "workspace files" : "files in this chat's earlier workspace folder";
+    const stillHere = checkpoint.current ? "" : " This chat still works in its current folder.";
+    const text = `The owner rewound ${where} ${checkpoint.label}; ${restored}.${stillHere} Re-read files before editing them.`;
+    // The folder is recorded, so undoing this rewind restores the same one.
+    const events = storeRewind.immediate(thread, { checkpointEventId, files, commitBefore, workspace: checkpoint.workspace }, { text });
     for (const event of events) deps.bus.publish({ type: "event", event });
     return Response.json({ files });
   }

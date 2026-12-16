@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { alwaysRule, check, type PeerMode, threadRules } from "../permissions/rules.ts";
 import { eventsOfTypes } from "../store/events.ts";
 import type { AppendInput, EventData, OwnerAsk, PeerPending, PeerStart, PermissionDecision, PermissionRule, StoredEvent } from "../types.ts";
+import { sinceWorkspaceChange } from "../workspace/current.ts";
 
 const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
@@ -36,7 +37,9 @@ function causedBy(events: StoredEvent[], peer: PeerStart): Asked["peer"] {
 }
 
 export function createAsks(deps: AskDeps) {
-  function workspaceOf(thread: string): string | undefined {
+  // Where a chain began, for a message stored before chains pinned it: no
+  // thread could move then, so it is the folder the origin was created in.
+  function createdWorkspace(thread: string): string | undefined {
     const created = eventsOfTypes(deps.db, ["thread.created"], thread)[0];
     return (created?.data as EventData["thread.created"] | undefined)?.workspace;
   }
@@ -73,12 +76,14 @@ export function createAsks(deps: AskDeps) {
     const caused = reply.peer ? causedBy(events, reply.peer) : undefined;
     // The owner's "use the chat's own rules": a message from this workspace
     // acts as if the owner had asked. One from another workspace never does,
-    // nor does a relay of a request that began in another workspace.
-    const originWorkspace = reply.peer ? workspaceOf(reply.peer.originThread) : undefined;
+    // nor does a relay of a request that began in another workspace. Where it
+    // began is pinned in the message: the origin chat may have moved since.
+    const originWorkspace = reply.peer ? (reply.peer.originWorkspace ?? createdWorkspace(reply.peer.originThread)) : undefined;
     const isFromHere = caused?.workspace === workspace && originWorkspace === workspace;
     const isOwnRules = isFromHere && deps.peerMode?.(workspace) === "own_rules";
     const peer = isOwnRules ? undefined : caused;
-    const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(events) };
+    // The thread's "always" answers apply only in the folder they were given in.
+    const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(sinceWorkspaceChange(events)) };
     const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace);
     const { summary, asks } = verdict;
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);
@@ -137,8 +142,13 @@ export function createAsks(deps: AskDeps) {
     const writes: AppendInput[] = [{ thread, type: "perm.answered", data: { askId, decision } }];
     if (decision === "allow_always") {
       for (const resource of asks) writes.push({ thread, type: "perm.rule", data: { rule: alwaysRule({ tool, resource }) } });
-      // Never a rule: no wildcard or thread rule can stand in for a pair.
-      for (const pair of pairs ?? []) writes.push({ thread: pair.sender, type: "peer.paired", data: { target: pair.target } });
+      // Never a rule: no wildcard or thread rule can stand in for a pair. It
+      // names the folders the card showed, and holds only for those.
+      for (const pair of pairs ?? []) {
+        const paired: EventData["peer.paired"] = { target: pair.target };
+        if (pair.workspaces) paired.workspaces = pair.workspaces;
+        writes.push({ thread: pair.sender, type: "peer.paired", data: paired });
+      }
     }
     deps.append(...writes);
     resolve(decision);

@@ -7,8 +7,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import { loadPeerSetting, loadRules } from "../permissions/rules.ts";
-import { appendEvent, eventsOfTypes } from "../store/events.ts";
-import type { AppendInput, EventData } from "../types.ts";
+import { appendEvent, eventsOfTypes, threadWorkspace } from "../store/events.ts";
+import type { AppendInput } from "../types.ts";
 import type { Guard } from "./guard.ts";
 import { readBody } from "./routes.ts";
 
@@ -76,7 +76,8 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
     const writes: AppendInput[] = [];
     if (body.mute !== undefined) writes.push({ thread, type: "peers.muted", data: { on: body.mute } });
     if (body.unpair !== undefined) writes.push({ thread, type: "peer.unpaired", data: { target: body.unpair } });
-    const workspace = (created.data as EventData["thread.created"]).workspace ?? "";
+    // Claims are per folder: the one to release is in the folder the chat works in now.
+    const workspace = threadWorkspace(deps.db, thread) ?? "";
     if (body.release !== undefined) writes.push({ thread, type: "file.released", data: { path: body.release, thread, workspace } });
     for (const input of writes) deps.bus.publish({ type: "event", event: appendEvent(deps.db, deps.node, deps.clock, input) });
     return Response.json({ ok: true });

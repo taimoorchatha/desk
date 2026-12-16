@@ -33,7 +33,7 @@ test("a message to another workspace asks once per pair and direction, and Alway
   expect(desk.events("b", "peer.pending")).toEqual([]);
   desk.replies().answer("a", lastAsk(desk, "a").askId, "allow_always");
   await desk.allIdle("a");
-  expect(desk.events("a", "peer.paired")).toEqual([{ target: "b" }]);
+  expect(desk.events("a", "peer.paired")).toEqual([{ target: "b", workspaces: { sender: w1, target: w2 } }]);
   expect(desk.events("a", "perm.rule")).toEqual([]);
 
   desk.say("a", "and again");
@@ -45,7 +45,7 @@ test("a message to another workspace asks once per pair and direction, and Alway
   desk.script("b", send("a", "back"));
   desk.say("b", "reply to A");
   await desk.until(() => desk.events("b", "perm.asked").length === 1);
-  expect(lastAsk(desk, "b").pairs).toEqual([{ sender: "b", target: "a" }]);
+  expect(lastAsk(desk, "b").pairs).toEqual([{ sender: "b", target: "a", workspaces: { sender: w2, target: w1 } }]);
 });
 
 test("a message relayed across a workspace also needs the chat where the chain began", async () => {

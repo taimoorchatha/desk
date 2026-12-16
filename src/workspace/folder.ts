@@ -1,0 +1,72 @@
+// Checks a folder named as a chat's workspace: by the owner for a new thread
+// or a move, or by the model for a move it proposes. The answer is the
+// folder's real path, which is what desk stores, or why it's refused.
+// See docs/spec/workspace-change.md, "The folder check".
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import { userHome } from "../config.ts";
+import { protectedPaths, readablePaths, workspaceProblem } from "../sandbox/index.ts";
+import { expandHome, isInside, realish } from "../tools/paths.ts";
+
+export type FolderCheck = { folder: string } | { problem: string };
+
+// desk's own checkout, found as src/sandbox/index.ts finds it. A compiled desk
+// runs from /$bunfs/ and has no checkout on disk; resolved, that would be /,
+// which holds every folder.
+export function checkoutOf(moduleDir: string): string[] {
+  return moduleDir.startsWith("/$bunfs/") ? [] : [resolve(moduleDir, "../..")];
+}
+
+// C0 and C1 controls, direction marks and overrides, zero-width characters.
+// A path is shown in the UI and on approval cards, and returned to the model,
+// so it must stay on one line and read as what it is: a folder named U+202E
+// followed by "hss." shows as ".ssh".
+const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+const UNSEEN_PROBLEM = "a folder path can't hold control or invisible characters";
+
+// True for a folder the model may not move a chat into. A move makes the whole
+// folder writable by commands, and in these a written file runs later with
+// the owner's full rights, outside the sandbox: every dot-entry in home
+// (~/.ssh, ~/.config, ~/.cargo), ~/Library, the folders commands may only
+// read, and desk's running checkout. The approval card isn't enough there,
+// because the model writes the reason the owner reads. Each is matched as
+// given and as its real path, so a ~/.ssh that links into a dotfiles repo
+// counts at both ends, and a folder that holds one is refused like one inside.
+function isOwnerOnly(real: string): boolean {
+  const home = userHome();
+  const dotEntries = readdirSync(home).filter((name) => name.startsWith("."));
+  const library = process.platform === "darwin" ? ["Library"] : [];
+  const inHome = [...dotEntries, ...library].map((name) => join(home, name));
+  const folders = [...inHome, ...readablePaths(), ...checkoutOf(import.meta.dir)];
+  const bothEnds = folders.flatMap((path) => [path, realish(path)]);
+  return bothEnds.some((path) => isInside(path, real) || isInside(real, path));
+}
+
+// A relative path is taken from `base`, the chat's current folder; without
+// one (a new thread) it is refused. forModel adds isOwnerOnly's refusals.
+export function checkFolder(input: string, base?: string, opts: { forModel?: boolean } = {}): FolderCheck {
+  if (UNSEEN.test(input)) return { problem: UNSEEN_PROBLEM };
+  const expanded = expandHome(input);
+  const needsBase = !isAbsolute(expanded) && base === undefined;
+  if (needsBase) return { problem: `workspace must be an absolute path, got "${input}"` };
+  const path = resolve(base ?? "/", expanded);
+  const isFolder = existsSync(path) && statSync(path).isDirectory();
+  if (!isFolder) return { problem: `${path} is not an existing folder` };
+
+  // Everything from here on, and what desk stores, is the real path. A
+  // link's target can hold what the typed path didn't, so it's checked again.
+  const real = realpathSync(path);
+  if (UNSEEN.test(real)) return { problem: UNSEEN_PROBLEM };
+  const problem = workspaceProblem(real);
+  if (problem) return { problem };
+  const isInGit = real.split(sep).some((part) => part.toLowerCase() === ".git");
+  if (isInGit) return { problem: `${real} is inside a git folder's internals; pick the project folder` };
+  // By location only. isProtected also matches file names (.env*, a stray
+  // HEAD), and a folder named head or .env is written in like any other.
+  const isInProtected = protectedPaths().some((path) => isInside(path, real));
+  if (isInProtected) return { problem: `${real} is protected by desk, so nothing in it could be written` };
+  if (opts.forModel && isOwnerOnly(real)) {
+    return { problem: `${real} holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header.` };
+  }
+  return { folder: real };
+}

@@ -65,6 +65,18 @@ export const coreMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // The folder each chat works in now (docs/spec/workspace-change.md), so
+    // the reply loop reads one row per step. No thread could move before
+    // this, so each existing thread's folder is the one it was created in.
+    id: "core-006-thread-workspace",
+    sql: `
+      ALTER TABLE threads ADD COLUMN workspace TEXT;
+      UPDATE threads SET workspace = (
+        SELECT json_extract(raw, '$.data.workspace') FROM events WHERE type = 'thread.created' AND thread = threads.id
+      );
+    `,
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -114,13 +126,18 @@ function project(db: Database, event: DeskEvent): void {
   projectMode(db, event);
   if (event.type === "thread.created") {
     const data = event.data as EventData["thread.created"];
-    db.query("INSERT INTO threads (id, title, model, updated_at) VALUES (?, ?, ?, ?)").run(
+    db.query("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES (?, ?, ?, ?, ?)").run(
       event.thread,
       data.title,
       data.model,
       event.at,
+      data.workspace ?? null,
     );
     return;
+  }
+  if (event.type === "thread.workspace_changed") {
+    const data = event.data as EventData["thread.workspace_changed"];
+    db.query("UPDATE threads SET workspace = ? WHERE id = ?").run(data.workspace, event.thread);
   }
   if (event.type === "thread.renamed") {
     const data = event.data as EventData["thread.renamed"];
@@ -232,9 +249,14 @@ export function newestAt(db: Database): string | null {
 }
 
 export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
-  return db
-    .query<Omit<ThreadSummary, "running">, []>(
-      "SELECT id, title, model, updated_at AS updatedAt FROM threads ORDER BY updated_at DESC",
-    )
-    .all();
+  type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null };
+  const rows = db.query<Row, []>("SELECT id, title, model, updated_at AS updatedAt, workspace FROM threads ORDER BY updated_at DESC").all();
+  // A thread from before M2 has no folder, and its summary no workspace key.
+  return rows.map(({ workspace, ...summary }) => (workspace === null ? summary : { ...summary, workspace }));
+}
+
+// The folder a thread works in now: one row, read before every step.
+export function threadWorkspace(db: Database, thread: string): string | undefined {
+  const row = db.query<{ workspace: string | null }, [string]>("SELECT workspace FROM threads WHERE id = ?").get(thread);
+  return row?.workspace ?? undefined;
 }

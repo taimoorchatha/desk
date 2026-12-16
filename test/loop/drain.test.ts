@@ -1,6 +1,7 @@
 import { APIConnectionError } from "@anthropic-ai/sdk";
 import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
@@ -45,7 +46,7 @@ function desk(llm: Llm) {
 }
 
 function startThread(text: string) {
-  const data = { title: "T", model: "m", effort: "medium", system: "s", workspace: "/tmp", tools: toApiTools(tools) };
+  const data = { title: "T", model: "m", effort: "medium", system: "s", workspace: realpathSync("/tmp"), tools: toApiTools(tools) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
   appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text, clientId: text } });
 }

@@ -5,6 +5,7 @@
 // only with DESK_REAL_MODEL_TEST=1 and ANTHROPIC_API_KEY set in the shell.
 import { expect, test } from "bun:test";
 import Anthropic from "@anthropic-ai/sdk";
+import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createReplies } from "../../src/loop/reply.ts";
 import { createClock } from "../../src/node/clock.ts";
@@ -52,7 +53,7 @@ test.skipIf(!enabled)("a stopped thread whose last turn lost its thinking takes 
   const clock = createClock();
   const append = (type: string, data: unknown) => appendEvent(db, "node-a", clock, { thread: "t1", type, data });
   const replies = createReplies({ db, node: "node-a", clock, llm: strictModel(), bus: createBus(), maxTokens: 8000, tools: [untilStopped] });
-  const created = { title: "T", model: "claude-opus-5-5", effort: "high", system: "Use tools when asked.", workspace: "/tmp", tools: toApiTools([untilStopped]) };
+  const created = { title: "T", model: "claude-opus-5-5", effort: "high", system: "Use tools when asked.", workspace: realpathSync("/tmp"), tools: toApiTools([untilStopped]) };
   append("thread.created", created);
   const events = (type: string) => threadEvents(db, "t1").filter((event) => event.type === type);
   const idle = async () => {

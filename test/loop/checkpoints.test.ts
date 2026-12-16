@@ -67,7 +67,7 @@ test("a step with a call that isn't parallel is checkpointed before its tools ru
   expect(log).toEqual(["run look", "snapshot true", "run look", "run change"]);
   const events = threadEvents(db, "t1");
   const checkpoints = events.filter((event) => event.type === "checkpoint.created");
-  expect(checkpoints.map((event) => event.data)).toEqual([{ executionId: expect.any(String), step: 2, commit: "commit-1" }]);
+  expect(checkpoints.map((event) => event.data)).toEqual([{ executionId: expect.any(String), step: 2, commit: "commit-1", workspace }]);
   const firstResultOfStep2 = events.filter((event) => event.type === "tool.ended")[1]!;
   expect(checkpoints[0]!.cursor).toBeLessThan(firstResultOfStep2.cursor);
 });

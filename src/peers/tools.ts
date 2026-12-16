@@ -55,28 +55,34 @@ export const listChatsTool: ToolDef<ListInput> = {
 };
 
 // Asks the owner once for a message across workspaces, showing both chats,
-// the text, and for a question where its answer will go.
+// the text, and for a question where its answer will go. Returns the pairs
+// the owner allowed (none when no ask was needed), or undefined when refused.
 async function ownerAllows(threads: ThreadsSeam, kind: "send" | "ask", target: string, text: string, ctx: ToolCtx) {
   const pairs = threads.pairsToApprove(target);
-  if (pairs.length === 0) return true;
+  if (pairs.length === 0) return pairs;
   // Every chat but this one, which the owner sees as "this chat".
   const chats = threads.listChats(true);
-  function describe(id: string): string {
+  // folder: the one the pair names. Where a chain began is where its chat
+  // worked then, which is the folder the owner's answer is about.
+  function describe(id: string, folder?: string): string {
     const chat = chats.find((candidate) => candidate.id === id);
     if (!chat) return `this chat (${id})`;
-    return `chat "${chat.title}" (${id}, workspace ${chat.workspace})`;
+    return `chat "${chat.title}" (${id}, workspace ${folder ?? chat.workspace})`;
   }
   const verb = kind === "ask" ? "ask" : "message";
-  const lines = pairs.map((pair) => `${describe(pair.sender)} wants to ${verb} ${describe(pair.target)}.`);
+  const lines = pairs.map((pair) => `${describe(pair.sender, pair.workspaces?.sender)} wants to ${verb} ${describe(pair.target, pair.workspaces?.target)}.`);
   if (kind === "ask") lines.push(`The answer, which may include files from that workspace, goes back to ${describe(ctx.thread)}.`);
-  return (await ctx.ask?.({ tool: "peer", reason: lines.join(" "), summary: text, pairs })) === true;
+  const allowed = (await ctx.ask?.({ tool: "peer", reason: lines.join(" "), summary: text, pairs })) === true;
+  return allowed ? pairs : undefined;
 }
 
 // send_to_chat and ask_chat differ only in the kind of message and the reply.
 async function deliver(threads: ThreadsSeam, kind: "send" | "ask", target: string, text: string, ctx: ToolCtx): Promise<ToolResult> {
-  const approved = await ownerAllows(threads, kind, target, text, ctx);
-  if (!approved) return { output: "The owner didn't allow this message to another workspace.", isError: true };
-  const sent = threads.deliverPeer({ target, kind, text, call: ctx.call ?? "", approved });
+  const pairs = await ownerAllows(threads, kind, target, text, ctx);
+  if (!pairs) return { output: "The owner didn't allow this message to another workspace.", isError: true };
+  // The target's folder as the card showed it, so a target moved meanwhile isn't sent to.
+  const approvedFolder = pairs[0]?.workspaces?.target;
+  const sent = threads.deliverPeer({ target, kind, text, call: ctx.call ?? "", approved: true, approvedFolder });
   if (typeof sent === "string") return { output: sent, isError: true };
   const { chat, message } = sent;
   if (kind === "send") return { output: `Sent to chat "${chat.title}" (${chat.id}); it's delivered when that chat is free.` };
