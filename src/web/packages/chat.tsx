@@ -1,0 +1,86 @@
+// How the conversation's own events show in a chat: user messages, replies,
+// and how each reply ended and what it cost.
+import type { EventData, StoredEvent, Usage } from "../../types.ts";
+import { Markdown } from "../markdown.tsx";
+import { definePackage, type MessageRendererProps } from "../slots.tsx";
+
+function UserMessage({ event, events }: MessageRendererProps) {
+  const data = event.data as EventData["msg.user"];
+  return (
+    <div className="msg user">
+      {data.text}
+      {data.delivery === "queue" && isWaiting(event, events) && <div className="notice">Queued until the running reply ends</div>}
+    </div>
+  );
+}
+
+// A queued message waits while an execution that started before it is still open.
+function isWaiting(message: StoredEvent, events: StoredEvent[]): boolean {
+  const executionOf = (event: StoredEvent) => (event.data as EventData["execution.started"]).executionId;
+  const ended = new Set(events.filter((event) => event.type === "execution.ended").map(executionOf));
+  return events.some((event) => {
+    const startedBefore = event.type === "execution.started" && event.cursor < message.cursor;
+    return startedBefore && !ended.has(executionOf(event));
+  });
+}
+
+function Reply({ event }: MessageRendererProps) {
+  const data = event.data as EventData["msg.assistant"];
+  // Thinking blocks are kept in the log for the API but never shown.
+  const textBlocks = data.content.filter((block) => block.type === "text");
+  const text = textBlocks.map((block) => block.text).join("\n\n");
+  const isRefusal = data.stopReason === "refusal";
+  if (!text && !isRefusal) return null;
+  return (
+    <div className="msg">
+      {text && <Markdown text={text} />}
+      {isRefusal && <div className="notice">The model declined to answer this.</div>}
+    </div>
+  );
+}
+
+const ENDINGS = { done: "The reply ended early", stopped: "Stopped", failed: "The reply failed", cut: "Cut off when desk restarted" };
+
+// A notice for any reply that ended badly, then what the whole reply cost.
+function ExecutionEnded({ event, events }: MessageRendererProps) {
+  const data = event.data as EventData["execution.ended"];
+  const isClean = data.outcome === "done" && data.error === undefined;
+  const replies = events.filter((e) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === data.executionId);
+  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const reply of replies) {
+    const used = (reply.data as EventData["msg.assistant"]).usage;
+    usage.input += used.input;
+    usage.output += used.output;
+    usage.cacheRead += used.cacheRead;
+    usage.cacheWrite += used.cacheWrite;
+  }
+  return (
+    <>
+      {!isClean && <div className="msg notice error">{ENDINGS[data.outcome]}{data.error ? `: ${data.error}` : ""}</div>}
+      {replies.length > 0 && <div className="msg usage">{formatUsage(usage)}</div>}
+    </>
+  );
+}
+
+function tokens(count: number): string {
+  if (count < 1000) return String(count);
+  if (count < 1_000_000) return `${(count / 1000).toFixed(1)}k`;
+  return `${(count / 1_000_000).toFixed(1)}M`;
+}
+
+// "in" counts every prompt token, cached or not, so "cached" reads as a part of it.
+export function formatUsage(usage: Usage): string {
+  const input = usage.input + usage.cacheRead + usage.cacheWrite;
+  return `${tokens(input)} in · ${tokens(usage.cacheRead)} cached · ${tokens(usage.output)} out`;
+}
+
+export const chat = definePackage({
+  id: "chat",
+  slots: {
+    "message.renderer": [
+      { type: "msg.user", render: UserMessage },
+      { type: "msg.assistant", render: Reply },
+      { type: "execution.ended", render: ExecutionEnded },
+    ],
+  },
+});

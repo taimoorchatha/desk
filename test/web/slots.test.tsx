@@ -1,0 +1,74 @@
+import { expect, test } from "bun:test";
+import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { definePackage, register, Slot } from "../../src/web/slots.tsx";
+import { installDom } from "./dom.ts";
+
+// The registry is shared by the whole page, so each test uses its own
+// package ids and keys.
+
+test("a keyed contribution renders only for its key", () => {
+  register(
+    definePackage({
+      id: "test-keyed",
+      slots: {
+        "message.renderer": [
+          { type: "test.hello", render: () => <p>hello renderer</p> },
+          { type: "test.other", render: () => <p>other renderer</p> },
+        ],
+      },
+    }),
+  );
+  const html = renderToStaticMarkup(<Slot name="message.renderer" keyedBy="test.hello" />);
+  expect(html).toContain("hello renderer");
+  expect(html).not.toContain("other renderer");
+});
+
+test("a slot falls back when no contribution matches", () => {
+  const html = renderToStaticMarkup(
+    <Slot name="tool.renderer" keyedBy="no_such_tool" props={{ word: "fallback" }} fallback={(props: { word: string }) => <p>{props.word}</p>} />,
+  );
+  expect(html).toBe("<p>fallback</p>");
+});
+
+test("a package-defined slot can be filled by another package", () => {
+  function Board() {
+    return <Slot name="board.card" keyedBy="note" props={{ text: "buy milk" }} />;
+  }
+  register(definePackage({ id: "board", defines: { "board.card": { kind: "many", keyedBy: "type" } }, slots: { "test.page": { render: Board } } }));
+  register(definePackage({ id: "notes", slots: { "board.card": { type: "note", render: (props: { text: string }) => <li>{props.text}</li> } } }));
+  expect(renderToStaticMarkup(<Board />)).toBe("<li>buy milk</li>");
+});
+
+test("a package can't redefine a core slot or another package's slot", () => {
+  expect(() => register(definePackage({ id: "tool", defines: { "tool.renderer": { kind: "single" } } }))).toThrow("may not redefine the slot tool.renderer");
+  register(definePackage({ id: "test-x", defines: { "test-x.y.card": { kind: "many" } } }));
+  expect(() => register(definePackage({ id: "test-x.y", defines: { "test-x.y.card": { kind: "single" } } }))).toThrow("may not redefine");
+
+  // The refused package registered nothing, so the core slot stays keyed.
+  register(definePackage({ id: "test-tools", slots: { "tool.renderer": [{ name: "a", render: () => <p>a</p> }, { name: "b", render: () => <p>b</p> }] } }));
+  expect(renderToStaticMarkup(<Slot name="tool.renderer" keyedBy="a" />)).toBe("<p>a</p>");
+});
+
+test("a throwing contribution is contained and its neighbours still render", async () => {
+  function Broken(): never {
+    throw new Error("boom");
+  }
+  register(definePackage({ id: "test-broken", slots: { "message.renderer": { type: "test.boom", render: Broken } } }));
+  register(definePackage({ id: "test-fine", slots: { "message.renderer": { type: "test.boom", render: () => <p>still here</p> } } }));
+
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container, { onCaughtError() {} });
+    await act(async () => {
+      root.render(<Slot name="message.renderer" keyedBy="test.boom" />);
+    });
+    expect(dom.container.textContent).toBe("test-broken failed: boom Retrystill here");
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    dom.uninstall();
+  }
+});

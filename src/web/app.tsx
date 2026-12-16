@@ -1,13 +1,18 @@
 // The whole UI: thread list on the left, the selected thread on the right.
 // Everything shown comes from the store, which the live socket fills; the
-// only requests made here are the two POSTs and a status check.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
+// only requests made here are the POSTs and a status check.
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
 import { conversationOrder } from "../loop/request.ts";
-import type { EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import type { Delivery, EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import { Logo } from "./logo.tsx";
 import { Markdown } from "./markdown.tsx";
+import { builtinPackages } from "./packages/index.ts";
+import { register, Slot } from "./slots.tsx";
 import { useLive, useThread, useThreads, type Store } from "./store.ts";
 
-type Status = { llm: "anthropic" | "fake" } | "signed-out" | null;
+for (const pkg of builtinPackages) register(pkg);
+
+type Status = { llm: "anthropic" | "fake"; defaultWorkspace: string } | "signed-out" | null;
 
 export function App({ store }: { store: Store }) {
   const status = useStatus();
@@ -15,7 +20,7 @@ export function App({ store }: { store: Store }) {
   if (status === "signed-out") return <SignedOut />;
   return (
     <div className="app">
-      <Sidebar store={store} active={thread} />
+      <Sidebar store={store} active={thread} defaultWorkspace={status?.defaultWorkspace ?? ""} />
       <main className="chat">
         {status?.llm === "fake" && (
           <div className="banner">Fake model: replies are canned. Set up Anthropic credentials and restart desk to talk to Claude.</div>
@@ -72,14 +77,19 @@ function SignedOut() {
   );
 }
 
-function Sidebar({ store, active }: { store: Store; active: string | null }) {
+function Sidebar({ store, active, defaultWorkspace }: { store: Store; active: string | null; defaultWorkspace: string }) {
   const threads = useThreads(store);
   const [error, setError] = useState<string | null>(null);
+  // The folder the new thread will work in; null while the form is closed.
+  const [workspace, setWorkspace] = useState<string | null>(null);
 
-  async function newThread() {
+  async function newThread(e: FormEvent) {
+    e.preventDefault();
     try {
-      const { id } = await postJson("/api/threads", {});
+      // An empty field leaves the choice to the server's default.
+      const { id } = await postJson("/api/threads", { workspace: workspace?.trim() || undefined });
       setError(null);
+      setWorkspace(null);
       location.hash = `#t-${id}`;
     } catch (err) {
       setError(String(err));
@@ -88,7 +98,22 @@ function Sidebar({ store, active }: { store: Store; active: string | null }) {
 
   return (
     <nav className="sidebar">
-      <button onClick={newThread}>New thread</button>
+      <div className="brand">
+        <Logo />
+        <span>desk</span>
+      </div>
+      {workspace === null ? (
+        <button onClick={() => setWorkspace(defaultWorkspace)}>New thread</button>
+      ) : (
+        <form className="new-thread" onSubmit={newThread}>
+          <label>
+            Workspace folder
+            <input value={workspace} onChange={(e) => setWorkspace(e.target.value)} autoFocus />
+          </label>
+          <button type="submit">Start</button>
+          <button type="button" onClick={() => setWorkspace(null)}>Cancel</button>
+        </form>
+      )}
       {error && <p className="error">{error}</p>}
       <ul>
         {threads.map((thread) => (
@@ -113,6 +138,7 @@ function threadLabel(store: Store, thread: ThreadSummary): string {
 
 function Chat({ store, thread }: { store: Store; thread: string }) {
   const events = useThread(store, thread);
+  const running = useThreads(store).some((summary) => summary.id === thread && summary.running);
   const live = useLive(store, thread);
   const shown = useMemo(() => displayOrder(events), [events]);
   const bottom = useRef<HTMLDivElement>(null);
@@ -134,7 +160,7 @@ function Chat({ store, thread }: { store: Store; thread: string }) {
     <>
       <div className="messages" onScroll={onScroll}>
         {shown.map((event) => (
-          <EventView key={event.id} event={event} />
+          <Slot key={event.id} name="message.renderer" keyedBy={event.type} props={{ event, events: shown }} />
         ))}
         {live && (
           <div className="msg">
@@ -145,7 +171,7 @@ function Chat({ store, thread }: { store: Store; thread: string }) {
         )}
         <div ref={bottom} />
       </div>
-      <Composer thread={thread} />
+      <Composer thread={thread} running={running} />
     </>
   );
 }
@@ -185,65 +211,56 @@ function displayOrder(events: StoredEvent[]): StoredEvent[] {
   return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
 }
 
-function EventView({ event }: { event: StoredEvent }) {
-  if (event.type === "msg.user") {
-    return <div className="msg user">{(event.data as EventData["msg.user"]).text}</div>;
-  }
-  if (event.type === "msg.assistant") {
-    const data = event.data as EventData["msg.assistant"];
-    // Thinking blocks are kept in the log for the API but never shown.
-    const textBlocks = data.content.filter((block) => block.type === "text");
-    const text = textBlocks.map((block) => block.text).join("\n\n");
-    return (
-      <div className="msg">
-        {text && <Markdown text={text} />}
-        {data.stopReason === "refusal" && <div className="notice">The model declined to answer this.</div>}
-      </div>
-    );
-  }
-  if (event.type === "execution.ended") {
-    const data = event.data as EventData["execution.ended"];
-    if (data.outcome !== "failed") return null;
-    return <div className="msg notice error">The reply failed: {data.error ?? "unknown error"}</div>;
-  }
-  return null;
+// Enter sends; while a reply runs, it steers that reply at its next step.
+// Alt+Enter queues the message until the running reply ends.
+export function deliveryForKey(key: { key: string; shiftKey: boolean; altKey: boolean; isComposing: boolean }): Delivery | null {
+  // isComposing: Enter that confirms an IME candidate must not send.
+  const isSend = key.key === "Enter" && !key.shiftKey && !key.isComposing;
+  if (!isSend) return null;
+  return key.altKey ? "queue" : "steer";
 }
 
-function Composer({ thread }: { thread: string }) {
+function Composer({ thread, running }: { thread: string; running: boolean }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  async function send() {
-    const message = text.trim();
-    if (!message) return;
-    setText("");
+  async function post(path: string, body: unknown): Promise<boolean> {
     try {
-      await postJson(`/api/threads/${thread}/messages`, { text: message, clientId: crypto.randomUUID() });
+      await postJson(path, body);
       setError(null);
+      return true;
     } catch (err) {
-      setText(message);
       setError(String(err));
+      return false;
     }
   }
 
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // isComposing: Enter that confirms an IME candidate must not send.
-    const isSend = e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
-    if (!isSend) return;
-    e.preventDefault();
-    void send();
+  async function send(delivery: Delivery) {
+    const message = text.trim();
+    if (!message) return;
+    setText("");
+    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId: crypto.randomUUID(), delivery });
+    if (!sent) setText(message);
   }
 
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    const delivery = deliveryForKey({ key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing });
+    if (!delivery) return;
+    e.preventDefault();
+    void send(delivery);
+  }
+
+  const hint = running
+    ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
+    : "Enter sends · Shift+Enter for a new line";
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder="Message desk (Enter sends, Shift+Enter for a new line)"
-        autoFocus
-      />
+      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus />
+      <div className="composer-bar">
+        <span className="hint">{hint}</span>
+        {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
+      </div>
     </div>
   );
 }

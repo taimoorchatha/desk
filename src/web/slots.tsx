@@ -1,0 +1,97 @@
+// The slot registry: named places in the UI that packages fill. The core only
+// knows how to render a slot and contain a contribution that throws; what any
+// slot shows comes from packages. See docs/spec/ui-packages.md.
+import { Component, type ComponentType, type ReactNode } from "react";
+import type { EventData, StoredEvent } from "../types.ts";
+
+// keyedBy names the field that picks a contribution, such as "type".
+export type SlotDef = { kind: "single" | "many"; keyedBy?: string };
+
+// A keyed slot's contribution names its key in the slot's keyedBy field,
+// e.g. { type: "msg.user", render } for message.renderer.
+export type Contribution = { render: ComponentType<any>; [field: string]: unknown };
+
+export type DeskPackage = {
+  id: string;
+  defines?: Record<string, SlotDef>; // each named "<id>.<something>"
+  slots?: Record<string, Contribution | Contribution[]>;
+};
+
+// Props of the core slots. `events` is the whole thread in display order, so a
+// renderer can look at its neighbours.
+export type MessageRendererProps = { event: StoredEvent; events: StoredEvent[] };
+export type ToolRendererProps = { started: EventData["tool.started"]; ended?: EventData["tool.ended"] };
+
+const slotDefs = new Map<string, SlotDef>([
+  ["message.renderer", { kind: "many", keyedBy: "type" }],
+  ["tool.renderer", { kind: "many", keyedBy: "name" }],
+]);
+const contributions = new Map<string, { packageId: string; contribution: Contribution }[]>();
+const registered = new Set<string>();
+
+export function definePackage(pkg: DeskPackage): DeskPackage {
+  return pkg;
+}
+
+export function register(pkg: DeskPackage): void {
+  if (registered.has(pkg.id)) throw new Error(`package ${pkg.id} is already registered`);
+  // Each slot keeps one owner: a package names its slots after itself and
+  // can't redefine one that exists, a core slot or another package's.
+  for (const name of Object.keys(pkg.defines ?? {})) {
+    if (!name.startsWith(`${pkg.id}.`)) throw new Error(`${pkg.id} may only define slots named ${pkg.id}.*, not ${name}`);
+    if (slotDefs.has(name)) throw new Error(`${pkg.id} may not redefine the slot ${name}`);
+  }
+  registered.add(pkg.id);
+  for (const [name, def] of Object.entries(pkg.defines ?? {})) slotDefs.set(name, def);
+  for (const [name, given] of Object.entries(pkg.slots ?? {})) {
+    const list = contributions.get(name) ?? [];
+    for (const contribution of [given].flat()) list.push({ packageId: pkg.id, contribution });
+    contributions.set(name, list);
+  }
+}
+
+type SlotProps = {
+  name: string;
+  props?: Record<string, unknown>;
+  keyedBy?: string; // for a keyed slot: the key whose contributions render
+  fallback?: ComponentType<any>; // rendered when nothing matches
+};
+
+export function Slot({ name, props = {}, keyedBy, fallback }: SlotProps) {
+  const def = slotDefs.get(name);
+  if (!def) throw new Error(`no slot named ${name}`);
+  let matching = contributions.get(name) ?? [];
+  if (def.keyedBy) matching = matching.filter(({ contribution }) => contribution[def.keyedBy!] === keyedBy);
+  // The newest contribution wins a single slot, so a package can replace a default.
+  if (def.kind === "single") matching = matching.slice(-1);
+  if (matching.length === 0 && fallback) matching = [{ packageId: "core", contribution: { render: fallback } }];
+
+  return matching.map(({ packageId, contribution }, i) => (
+    <Contained key={`${packageId}:${i}`} packageId={packageId}>
+      <contribution.render {...props} />
+    </Contained>
+  ));
+}
+
+// Each contribution renders inside one of these, so a package that throws
+// breaks only its own spot and the rest of desk keeps working.
+type ContainedProps = { packageId: string; children: ReactNode };
+
+class Contained extends Component<ContainedProps, { error: Error | null }> {
+  override state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  override render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <div className="slot-failed error">
+        {this.props.packageId} failed: {error.message}{" "}
+        <button onClick={() => this.setState({ error: null })}>Retry</button>
+      </div>
+    );
+  }
+}

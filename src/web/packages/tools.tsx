@@ -1,0 +1,110 @@
+// The tool timeline: a reply's consecutive tool steps fold into one line that
+// opens to show each step. How a step shows comes from the tool.renderer slot,
+// keyed by tool name, with ToolStep as the default.
+import { useState } from "react";
+import type { EventData, StoredEvent } from "../../types.ts";
+import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
+
+// Results and replies that show nothing sit between steps without ending a run.
+function continuesRun(event: StoredEvent): boolean {
+  if (event.type === "tool.ended") return true;
+  if (event.type !== "msg.assistant") return false;
+  const data = event.data as EventData["msg.assistant"];
+  const hasText = data.content.some((block) => block.type === "text" && block.text !== "");
+  return !hasText && data.stopReason !== "refusal";
+}
+
+// The steps that fold into one line with this one; none when an earlier step
+// of the same run draws that line.
+function runFrom(events: StoredEvent[], first: StoredEvent): StoredEvent[] {
+  const index = events.indexOf(first);
+  for (let i = index - 1; i >= 0; i--) {
+    if (events[i]!.type === "tool.started") return [];
+    if (!continuesRun(events[i]!)) break;
+  }
+  const run: StoredEvent[] = [];
+  for (const event of events.slice(index)) {
+    if (event.type === "tool.started") run.push(event);
+    else if (!continuesRun(event)) break;
+  }
+  return run;
+}
+
+function Timeline({ event, events }: MessageRendererProps) {
+  const [open, setOpen] = useState(false);
+  const run = runFrom(events, event);
+  if (run.length === 0) return null;
+
+  const steps: ToolRendererProps[] = run.map((started) => {
+    const data = started.data as EventData["tool.started"];
+    const ended = events.find((e) => e.type === "tool.ended" && (e.data as EventData["tool.ended"]).callId === data.callId);
+    return { started: data, ended: ended?.data as EventData["tool.ended"] | undefined };
+  });
+  const executionId = steps[0]!.started.executionId;
+  const isRunning = !events.some((e) => e.type === "execution.ended" && (e.data as EventData["execution.ended"]).executionId === executionId);
+  const count = steps.length === 1 ? "1 step" : `${steps.length} steps`;
+  // Failed and aborted steps stay in view while the line is folded.
+  const shown = open ? steps : steps.filter((step) => step.ended && step.ended.status !== "completed");
+
+  return (
+    <div className="msg timeline">
+      <button className="fold" onClick={() => setOpen(!open)}>
+        {open ? "▾" : "▸"} {isRunning ? `Working… (${count})` : `Ran ${count}`}
+      </button>
+      {shown.map((step) => (
+        <Slot key={step.started.callId} name="tool.renderer" keyedBy={step.started.name} props={step} fallback={ToolStep} />
+      ))}
+    </div>
+  );
+}
+
+const STATUS_LABEL = { completed: "done", error: "failed", aborted: "aborted" };
+
+function ToolStep({ started, ended }: ToolRendererProps) {
+  const status = ended ? STATUS_LABEL[ended.status] : "running";
+  return (
+    <details className={`step ${status}`}>
+      <summary>{started.title} <span className="step-status">{status}</span></summary>
+      {ended && <StepDetail ended={ended} />}
+    </details>
+  );
+}
+
+function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
+  const display = ended.display;
+  if (display?.type === "diff") return <DiffView path={display.path} before={display.before} after={display.after} />;
+  if (display?.type !== "command") return <pre>{ended.output}</pre>;
+  return (
+    <>
+      <pre className="command">$ {display.command}</pre>
+      {display.stdout && <pre>{display.stdout}</pre>}
+      {display.stderr && <pre className="stderr">{display.stderr}</pre>}
+      <div className="step-status">exit code {display.exitCode ?? "none (killed)"}</div>
+    </>
+  );
+}
+
+// Shows the lines between the first and the last line the edit changed.
+function DiffView({ path, before, after }: { path: string; before: string; after: string }) {
+  const old = before.split("\n");
+  const now = after.split("\n");
+  const shorter = Math.min(old.length, now.length);
+  let same = 0;
+  while (same < shorter && old[same] === now[same]) same++;
+  let sameAtEnd = 0;
+  while (sameAtEnd < shorter - same && old.at(-1 - sameAtEnd) === now.at(-1 - sameAtEnd)) sameAtEnd++;
+  const removed = old.slice(same, old.length - sameAtEnd);
+  const added = now.slice(same, now.length - sameAtEnd);
+  return (
+    <pre className="diff">
+      <div className="step-status">{`${path}, line ${same + 1}`}</div>
+      {removed.map((line, i) => <div key={`-${i}`} className="del">-{line}</div>)}
+      {added.map((line, i) => <div key={`+${i}`} className="add">+{line}</div>)}
+    </pre>
+  );
+}
+
+export const toolTimeline = definePackage({
+  id: "tool-timeline",
+  slots: { "message.renderer": { type: "tool.started", render: Timeline } },
+});

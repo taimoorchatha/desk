@@ -1,0 +1,81 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { App } from "../../src/web/app.tsx";
+import { formatUsage } from "../../src/web/packages/chat.tsx";
+import { createStore } from "../../src/web/store.ts";
+import type { EventData, StoredEvent } from "../../src/types.ts";
+
+let cursor = 0;
+function event(type: string, data: unknown, parent?: string): StoredEvent {
+  cursor += 1;
+  const at = `${String(cursor).padStart(13, "0")}-000000`;
+  return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread: "t1", parent, type, v: 1, at, epoch: 0, data, cursor };
+}
+
+function render(events: StoredEvent[]): string {
+  const store = createStore();
+  for (const e of events) store.apply({ type: "event", event: e });
+  (globalThis as any).location = { hash: "#t-t1" };
+  return renderToStaticMarkup(<App store={store} />);
+}
+
+const usage = { input: 100, output: 20, cacheRead: 1000, cacheWrite: 0 };
+
+// One model step: a reply calling the named tools, then each call's start and end.
+function step(parent: string, calls: { id: string; title: string; status?: EventData["tool.ended"]["status"] }[]): StoredEvent[] {
+  const content = calls.map((call) => ({ type: "tool_use", id: call.id, name: "read_file", input: {} }));
+  const reply = event("msg.assistant", { executionId: "x1", model: "m", content, stopReason: "tool_use", usage }, parent);
+  const started = calls.map((call) => event("tool.started", { executionId: "x1", callId: call.id, name: "read_file", input: {}, title: call.title, kind: "read" }));
+  const ended = calls.map((call) => event("tool.ended", { executionId: "x1", callId: call.id, status: call.status ?? "completed", output: "text", ms: 1 }));
+  return [reply, ...started, ...ended];
+}
+
+// Two steps (two reads, then a third) and a final answer.
+function threeSteps(thirdStatus?: EventData["tool.ended"]["status"], ended = true): StoredEvent[] {
+  // Built in log order: the store drops an event older than one it holds.
+  const created = event("thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" });
+  const question = event("msg.user", { text: "Read things", clientId: "c1" });
+  const started = event("execution.started", { executionId: "x1" });
+  const first = step(question.id, [{ id: "a", title: "read a.md" }, { id: "b", title: "read b.md" }]);
+  const second = step(first.at(-1)!.id, [{ id: "c", title: "read c.md", status: thirdStatus }]);
+  const answer = { executionId: "x1", model: "m", content: [{ type: "text", text: "All done", citations: null }], stopReason: "end_turn", usage };
+  const events = [created, question, started, ...first, ...second, event("msg.assistant", answer, second.at(-1)!.id)];
+  if (ended) events.push(event("execution.ended", { executionId: "x1", outcome: "done" }));
+  return events;
+}
+
+test("consecutive steps fold into one line that reads Ran 3 steps", () => {
+  const html = render(threeSteps());
+  expect(html).toContain("Ran 3 steps");
+  expect(html.match(/Ran \d+ step/g)).toHaveLength(1);
+  expect(html).not.toContain("read a.md");
+  expect(html).toContain("All done");
+});
+
+test("an aborted step stays visible while folded", () => {
+  const html = render(threeSteps("aborted"));
+  expect(html).toContain("Ran 3 steps");
+  expect(html).toContain("read c.md");
+  expect(html).toContain("aborted");
+  expect(html).not.toContain("read a.md");
+});
+
+test("the line says Working while the reply runs", () => {
+  expect(render(threeSteps("completed", false))).toContain("Working… (3 steps)");
+});
+
+test("the usage line format", () => {
+  expect(formatUsage({ input: 2000, cacheRead: 8100, cacheWrite: 2200, output: 950 })).toBe("12.3k in · 8.1k cached · 950 out");
+  expect(formatUsage({ input: 12, cacheRead: 0, cacheWrite: 0, output: 3 })).toBe("12 in · 0 cached · 3 out");
+});
+
+test("a finished reply shows its usage summed over every step", () => {
+  expect(render(threeSteps())).toContain("3.3k in · 3.0k cached · 60 out");
+});
+
+test("a stopped reply says so, and any ending with an error shows it", () => {
+  const stopped = render([...threeSteps("aborted", false), event("execution.ended", { executionId: "x1", outcome: "stopped" })]);
+  expect(stopped).toContain("Stopped");
+  const limited = render([...threeSteps("completed", false), event("execution.ended", { executionId: "x1", outcome: "done", error: "step limit reached" })]);
+  expect(limited).toContain("The reply ended early: step limit reached");
+});

@@ -20,3 +20,13 @@ One line per flow per run. Newest at the bottom.
 | 2026-12-15 | 8b80803 | G12 | not run | Needs the real model. |
 | 2026-12-15 | ad9f6fe | G3 | pass | Real model (Claude Opus 5.5): reply streamed and stored. |
 | 2026-12-15 | ad9f6fe | G12 | pass | Real model echoed the payload: <img> shown as text, javascript: link dropped, no console output. |
+| 2026-12-15 | 05dff91 | G13 | pass | Relative path refused ("workspace must be an absolute path"); scratch workspace accepted. Real model (Opus 5.5). |
+| 2026-12-15 | 05dff91 | G14 | pass | "Ran 1 step", expands to read README.md with content; answer quotes "hello desk". |
+| 2026-12-15 | 05dff91 | G15 | pass | Diff shown (- hello desk / + hello world); file changed on disk. |
+| 2026-12-15 | 05dff91 | G16 | pass | Command, exit code 0 and output shown; answer rendered as a table. |
+| 2026-12-15 | 05dff91 | G17 | pass | Stop during sleep 60: step aborted, reply "Stopped", no sleep process left (pgrep). |
+| 2026-12-15 | 05dff91 | G18 | pass | Steer reached the same reply, which acknowledged it; one reply, no duplicate. The model ran all five commands in one step, so the steer landed after them. |
+| 2026-12-15 | 05dff91 | G19 | pass | Alt+Enter showed "Queued until the running reply ends"; answered after, below. |
+| 2026-12-15 | 05dff91 | G20 | pass | "Ran 3 steps" folded with the failed read visible. |
+| 2026-12-15 | 05dff91 | G21 | pass | Usage line on every reply; cached tokens above 0 from the second request. |
+| 2026-12-15 | 05dff91 | G22 | pass | kill -9 mid sleep 20, restart: step aborted, "Cut off when desk restarted", not re-run, thread continued. Note: the orphaned sleep ran to its end (SIGKILL can't clean up); M3 P adds tree cleanup. |

@@ -1,0 +1,85 @@
+// Just enough of a DOM for react-dom/client to render into, so tests can see
+// what only a client render does, such as an error boundary catching. Server
+// rendering never runs error boundaries. No new dependency for one test file.
+class FakeNode {
+  childNodes: FakeNode[] = [];
+  parentNode: FakeNode | null = null;
+  constructor(public nodeType: number, public nodeName: string, public ownerDocument: unknown) {}
+  appendChild(child: FakeNode) {
+    return this.insertBefore(child, null);
+  }
+  insertBefore(child: FakeNode, before: FakeNode | null) {
+    child.parentNode?.removeChild(child);
+    const at = before ? this.childNodes.indexOf(before) : this.childNodes.length;
+    this.childNodes.splice(at, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child: FakeNode) {
+    this.childNodes.splice(this.childNodes.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  get firstChild(): FakeNode | null {
+    return this.childNodes[0] ?? null;
+  }
+  get textContent(): string {
+    return this.childNodes.map((child) => child.textContent).join("");
+  }
+  set textContent(text: string) {
+    this.childNodes = [];
+    if (text) this.appendChild(new FakeText(text, this.ownerDocument));
+  }
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+class FakeText extends FakeNode {
+  constructor(public data: string, doc: unknown) {
+    super(3, "#text", doc);
+  }
+  override get textContent() {
+    return this.data;
+  }
+  override set textContent(text: string) {
+    this.data = text;
+  }
+  get nodeValue() {
+    return this.data;
+  }
+  set nodeValue(text: string) {
+    this.data = text;
+  }
+}
+
+class FakeElement extends FakeNode {
+  namespaceURI = "http://www.w3.org/1999/xhtml";
+  style: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  constructor(public tagName: string, doc: unknown) {
+    super(1, tagName.toUpperCase(), doc);
+  }
+  setAttribute(name: string, value: unknown) {
+    this.attributes[name] = String(value);
+  }
+  removeAttribute(name: string) {
+    delete this.attributes[name];
+  }
+}
+
+// Installs the fake globals and returns a container plus a function that
+// removes them again, so other test files see no DOM.
+export function installDom(): { container: any; uninstall(): void } {
+  const doc: any = { nodeType: 9, activeElement: null, addEventListener() {}, removeEventListener() {} };
+  doc.createElement = (tag: string) => new FakeElement(tag, doc);
+  doc.createTextNode = (text: string) => new FakeText(text, doc);
+  doc.documentElement = new FakeElement("html", doc);
+  const globals = globalThis as any;
+  Object.assign(globals, { document: doc, window: globalThis, IS_REACT_ACT_ENVIRONMENT: true, HTMLIFrameElement: class {} });
+  return {
+    container: new FakeElement("div", doc),
+    uninstall() {
+      for (const name of ["document", "window", "IS_REACT_ACT_ENVIRONMENT", "HTMLIFrameElement"]) delete globals[name];
+    },
+  };
+}

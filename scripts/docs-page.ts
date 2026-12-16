@@ -51,7 +51,7 @@ const sections: { id: string; title: string; html: string }[] = [];
 for (const doc of docs) sections.push({ id: doc.id, title: doc.title, html: await marked.parse(await Bun.file(doc.file).text()) });
 sections.push({ id: "issues", title: "Issues", html: issuesSection(await issues()) });
 
-const template = await Bun.file("scripts/docs-page.html").text();
+const template = (await Bun.file("scripts/docs-page.html").text()).replace("<!--LOGO-->", await Bun.file("assets/logo.svg").text());
 const nav = sections.map((s) => `<a href="#${s.id}">${escape(s.title)}</a>`).join("");
 const body = sections.map((s) => `<section id="${s.id}" class="doc">${s.html}</section>`).join("");
 await Bun.write(out, template.replace("<!--NAV-->", nav).replace("<!--BODY-->", body).replace("<!--DATE-->", new Date().toLocaleString()));
