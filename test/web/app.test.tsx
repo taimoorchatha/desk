@@ -7,10 +7,10 @@ import type { StoredEvent } from "../../src/types.ts";
 // Server rendering runs no effects, so this checks what a thread looks like
 // from the store alone; the status banner and sockets are out of scope.
 let cursor = 0;
-function event(type: string, data: unknown): StoredEvent {
+function event(type: string, data: unknown, parent?: string): StoredEvent {
   cursor += 1;
   const at = `${String(cursor).padStart(13, "0")}-000000`;
-  return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread: "t1", type, v: 1, at, epoch: 0, data, cursor };
+  return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread: "t1", parent, type, v: 1, at, epoch: 0, data, cursor };
 }
 
 function render(events: StoredEvent[], live?: string): string {
@@ -65,4 +65,67 @@ test("shows streaming text while a reply runs", () => {
   expect(html).toContain("Typing so");
   expect(html).toContain('class="caret"');
   expect(html).toContain('class="running"');
+});
+
+function reply(executionId: string, text: string, parent: string): StoredEvent {
+  const content = [{ type: "text", text, citations: null }];
+  return event("msg.assistant", { executionId, model: "m", content, stopReason: "end_turn", usage }, parent);
+}
+
+function expectInOrder(html: string, parts: string[]) {
+  const positions = parts.map((part) => html.indexOf(part));
+  expect(positions.every((position) => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+}
+
+test("a message stored mid-reply renders after that reply", () => {
+  const first = event("msg.user", { text: "First question", clientId: "c1" });
+  const html = render([
+    created,
+    first,
+    event("execution.started", { executionId: "x1" }),
+    event("msg.user", { text: "Sent while replying", clientId: "c2" }),
+    reply("x1", "The answer", first.id),
+    event("execution.ended", { executionId: "x1", outcome: "done" }),
+  ]);
+  expectInOrder(html, ["First question", "The answer", "Sent while replying"]);
+});
+
+test("a failed reply's notice stays with its reply, after a message sent meanwhile is moved", () => {
+  const first = event("msg.user", { text: "First question", clientId: "c1" });
+  const html = render([
+    created,
+    first,
+    event("execution.started", { executionId: "x1" }),
+    event("msg.user", { text: "Sent while replying", clientId: "c2" }),
+    reply("x1", "Half an answer", first.id),
+    event("execution.ended", { executionId: "x1", outcome: "failed", error: "overloaded" }),
+  ]);
+  expectInOrder(html, ["First question", "Half an answer", "The reply failed: overloaded", "Sent while replying"]);
+});
+
+test("a failed reply with no message still shows its notice where it happened", () => {
+  const html = render([
+    created,
+    event("msg.user", { text: "First question", clientId: "c1" }),
+    event("execution.started", { executionId: "x1" }),
+    event("execution.ended", { executionId: "x1", outcome: "failed", error: "overloaded" }),
+    event("msg.user", { text: "Try again", clientId: "c2" }),
+  ]);
+  expectInOrder(html, ["First question", "The reply failed: overloaded", "Try again"]);
+});
+
+test("a failed follow-up with no reply shows its notice after the message it failed on", () => {
+  const first = event("msg.user", { text: "First question", clientId: "c1" });
+  const html = render([
+    created,
+    first,
+    event("execution.started", { executionId: "x1" }),
+    event("msg.user", { text: "Sent while replying", clientId: "c2" }),
+    reply("x1", "The answer", first.id),
+    event("execution.ended", { executionId: "x1", outcome: "done" }),
+    event("execution.started", { executionId: "x2" }),
+    event("execution.ended", { executionId: "x2", outcome: "failed", error: "overloaded" }),
+  ]);
+  expectInOrder(html, ["First question", "The answer", "Sent while replying", "The reply failed: overloaded"]);
 });
