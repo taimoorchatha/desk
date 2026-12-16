@@ -40,6 +40,11 @@ const GUARD_RAILS = [
   "src/service",
   "src/machines/ssh.ts",
   "src/machines/known-hosts.ts",
+  // Sign-in decides who is the owner, and runs lsof and osascript outside the sandbox.
+  "src/http/setup.ts",
+  "src/http/signin.ts",
+  "src/http/signin-dialog.ts",
+  "src/http/client-process.ts",
 ];
 
 // Toolchain folders in home that commands may read.

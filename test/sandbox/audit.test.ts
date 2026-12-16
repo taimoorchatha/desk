@@ -12,6 +12,20 @@ const PATTERNS = [/\bspawn\(/, /Bun\.spawn/, /Bun\.spawnSync/, /Bun\.\$/, /child
 const ALLOWED_FILES = ["src/dev.ts", "src/checkpoints/git.ts", "src/machines/ssh.ts"];
 // `desk service` runs systemctl, loginctl and launchctl for the owner, never for the model.
 const ALLOWED_FOLDERS = ["src/sandbox/", "src/service/"];
+// Sign-in (signin.md, owner-approved in v0.1-plan.md) runs fixed programs
+// outside the sandbox, by absolute path, with an argv no model or request
+// writes. The whole line must be one of these, so no other spawn rides on it.
+const SIGN_IN_SPAWNS: Record<string, string[]> = {
+  // The peer check asks lsof which program holds the client's end of a connection.
+  "src/http/client-process.ts": ['const lsof = Bun.spawn([LSOF, "-nP", `-iTCP@127.0.0.1:${clientPort}`, "-sTCP:ESTABLISHED", "-Fpun"], { stdout: "pipe", stderr: "ignore" });'],
+  // The approval window: osascript with a fixed script on stdin, or zenity or
+  // kdialog from /usr/bin or /bin; and launchctl, to ask once whether desk runs
+  // in the owner's screen session.
+  "src/http/signin-dialog.ts": [
+    'program = Bun.spawn(argv, { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe", env });',
+    'const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore" });',
+  ],
+};
 
 function spawnSites(): string[] {
   const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" });
@@ -37,8 +51,9 @@ function isAllowed(site: string): boolean {
   // doctor runs ps on desk's own pid to read its starting environment; a
   // sandboxed ps can't, because Seatbelt refuses to exec a setuid program.
   const isDoctorPs = path === "src/cli/doctor.ts" && site.includes('import { execFileSync } from "node:child_process"');
+  const isSignIn = SIGN_IN_SPAWNS[path]?.includes(code) === true;
   const isInAllowedFolder = ALLOWED_FOLDERS.some((folder) => path.startsWith(folder));
-  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpen || isRemoteOpen || isDoctorPs;
+  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpen || isRemoteOpen || isDoctorPs || isSignIn;
 }
 
 test("only src/sandbox/ spawns processes for the model", () => {
@@ -57,4 +72,16 @@ test("the remote machines increment may spawn only from its own files, and open 
   expect(isAllowed("src/cli/remote.ts:9: if (x) Bun.spawn([opener, signInUrl]);")).toBe(false);
   const remoteOpens = spawnSites().filter((site) => site.startsWith("src/cli/remote.ts"));
   expect(remoteOpens.length).toBeLessThanOrEqual(1);
+});
+
+test("sign-in may run only its fixed programs, each by absolute path", () => {
+  expect(isAllowed('src/http/client-process.ts:9: Bun.spawn(["sh", "-c", line]);')).toBe(false);
+  expect(isAllowed(`src/http/guard.ts:9: ${SIGN_IN_SPAWNS["src/http/client-process.ts"]![0]}`)).toBe(false);
+  const peerCheck = readFileSync(join(root, "src/http/client-process.ts"), "utf8");
+  expect(peerCheck).toContain('const LSOF = "/usr/sbin/lsof";');
+  expect(isAllowed('src/http/signin-dialog.ts:9: Bun.spawn(["sh", "-c", line]);')).toBe(false);
+  const dialog = readFileSync(join(root, "src/http/signin-dialog.ts"), "utf8");
+  expect(dialog).toContain('const OSASCRIPT = "/usr/bin/osascript";');
+  expect(dialog).toContain('const LAUNCHCTL = "/bin/launchctl";');
+  expect(dialog).toContain('const PROGRAM_FOLDERS = ["/usr/bin", "/bin"];');
 });
