@@ -12,4 +12,5 @@ plan-page/
 
 # Planning notes that mention the earlier prototype.
 PLAN.md
-.claude/
+.claude/worktrees/
+.claude/settings.local.json

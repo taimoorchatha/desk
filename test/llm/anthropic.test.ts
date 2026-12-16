@@ -8,6 +8,7 @@ const request: LlmRequest = {
   effort: "high",
   system: "Be brief.",
   messages: [{ role: "user", content: "Hi" }],
+  tools: [],
   maxTokens: 64000,
 };
 

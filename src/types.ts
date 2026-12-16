@@ -32,9 +32,25 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 // Data shapes of the M1 event types, keyed by type.
 export type EventData = {
-  "thread.created": { title: string; model: string; effort: Effort; system: string };
+  // workspace and tools are new in M2; threads created in M1 have neither (no tools).
+  // tools holds the full definitions as sent to the model: a later desk version that
+  // rewords a tool must not change an existing thread's history.
+  "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
   "thread.renamed": { title: string };
-  "msg.user": { text: string; clientId: string };
+  // delivery is new in M2: "steer" joins the running reply at its next step,
+  // "queue" waits for it to finish. Absent means "steer".
+  "msg.user": { text: string; clientId: string; delivery?: Delivery };
+  // Stored before a tool runs, so a crash mid-call is visible on restart.
+  "tool.started": { executionId: string; callId: string; name: string; input: unknown; title: string; kind: ToolKind };
+  // Exactly one per tool.started. `output` is what the model sees, already capped.
+  "tool.ended": {
+    executionId: string;
+    callId: string;
+    status: "completed" | "error" | "aborted";
+    output: string;
+    ms: number;
+    display?: ToolDisplay; // UI-only extras; never sent to the model
+  };
   "execution.started": { executionId: string };
   "msg.assistant": {
     executionId: string;
@@ -65,6 +81,40 @@ export type ThreadSummary = {
   running: boolean;
 };
 
+// ---------- Tools (M2) ----------
+
+export type Delivery = "steer" | "queue";
+
+// ACP's tool kinds, so a later ACP adapter stays thin.
+export type ToolKind = "read" | "edit" | "search" | "execute" | "other";
+
+export type ToolDisplay =
+  | { type: "diff"; path: string; before: string; after: string }
+  | { type: "command"; command: string; exitCode: number | null; stdout: string; stderr: string }
+  | { type: "files"; paths: string[] };
+
+export type ToolCtx = {
+  workspace: string; // absolute, real path; file tools stay inside it
+  thread: string;
+  signal: AbortSignal; // aborted on Stop; tools should finish quickly when it fires
+  // Content hash of each file as the model last read or wrote it, per thread.
+  // edit/write refuse a file that changed since, so the model never edits blind.
+  seen: Map<string, string>;
+};
+
+export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay };
+
+export type ToolDef<Input = any> = {
+  name: string; // snake_case, stable: it is part of every thread's pinned tool list
+  description: string; // says when to use it, not just what it does
+  inputSchema: Record<string, unknown>; // JSON Schema sent to the model
+  parse(input: unknown): Input; // validates model output; throws a readable Error
+  kind: ToolKind;
+  parallel: boolean; // true only for tools that change nothing
+  title(input: Input): string; // one line for the timeline, e.g. "read src/main.ts"
+  run(input: Input, ctx: ToolCtx): Promise<ToolResult>;
+};
+
 // ---------- Models ----------
 
 export type ModelInfo = { id: string; name: string; contextWindow: number };
@@ -74,6 +124,7 @@ export type LlmRequest = {
   effort: Effort;
   system: string;
   messages: Anthropic.MessageParam[];
+  tools: Anthropic.Tool[]; // pinned when the thread was created; empty for M1 threads
   maxTokens: number;
 };
 

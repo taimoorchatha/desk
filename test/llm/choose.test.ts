@@ -19,7 +19,7 @@ function llmWithModels(): Llm {
   return { ...llmWhoseListThrows(null), listModels: async () => [] };
 }
 
-const request: LlmRequest = { model: "m", effort: "medium", system: "s", messages: [], maxTokens: 10 };
+const request: LlmRequest = { model: "m", effort: "medium", system: "s", messages: [], tools: [], maxTokens: 10 };
 
 test("DESK_LLM=fake uses the fake without asking the real model", async () => {
   const chosen = await chooseLlm(llmWhoseListThrows(new Error("should not be called")), true);

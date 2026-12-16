@@ -1,0 +1,15 @@
+# desk docs
+
+| What | Where |
+|---|---|
+| **Principles (read first)** | [`principles.md`](principles.md) |
+| Rules for working on desk | [`CLAUDE.md`](../CLAUDE.md) |
+| Shared contracts (types) | [`src/types.ts`](../src/types.ts) |
+| M1 spec: chat (done) | [`spec/m1.md`](spec/m1.md) |
+| M2 spec: harness | [`spec/m2.md`](spec/m2.md) |
+| Golden-path UAT flows | [`uat/golden-path.md`](uat/golden-path.md) |
+| UAT run log | [`uat/runs.md`](uat/runs.md) |
+| Roadmap, M2 to M11 | [milestones](https://github.com/taimoorchatha/desk/milestones) |
+| Known issues and follow-ups | [issues](https://github.com/taimoorchatha/desk/issues) |
+
+Each milestone starts with a spec in `docs/spec/`, ships in commits of at most 150 lines of code and 150 of tests, and ends with a golden-path UAT run logged in `docs/uat/runs.md`.

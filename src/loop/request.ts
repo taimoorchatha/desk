@@ -66,6 +66,7 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
     effort: thread.effort,
     system: thread.system,
     messages,
+    tools: thread.tools ?? [],
     maxTokens: opts.maxTokens,
   };
 }

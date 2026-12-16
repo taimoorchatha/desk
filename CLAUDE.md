@@ -2,7 +2,11 @@
 
 A self-hosted AI agent workspace: you talk to it in a browser, it acts through tools, and it can edit itself. Bun 1.4.5 + TypeScript + SQLite + React. Licence Apache-2.0, by Taimoor Chatha.
 
-Read `docs/spec/m1.md` before changing code. Shared types live in `src/types.ts`.
+**Read `docs/principles.md` first.** The core tenet: desk has no fixed shape. A small core runs the mechanism; everything else, even what we ship, is an optional, replaceable package; everything is easy to configure and modify, by the owner or by desk itself, and every change can be undone. When a spec conflicts with the principles, the principles win.
+
+Then read the current milestone's spec in `docs/spec/`. Shared types live in `src/types.ts`.
+
+When you build a feature, write it as if it were already a package: its own files, registered through one list, with no reach into other features' internals.
 
 ## Code rules (the owner must be able to read every line)
 - Plain, linear code. Early returns. Name complex conditions with variables.
@@ -24,6 +28,9 @@ Read `docs/spec/m1.md` before changing code. Shared types live in `src/types.ts`
 - `bun run dev`: run desk with data in `.desk-dev/` (uses `DESK_LLM=fake` if no Anthropic credentials)
 - `bun test`: all tests, offline, on the fake model
 - `bun run typecheck`
+
+## The living docs artifact
+The private "Desk docs" artifact (https://claude.ai/artifact/MgmSLsr7iAWRv9Tr58QrJF) is the owner's live view of `docs/principles.md`, this file, the specs, the UAT flows and runs, and the GitHub issues. Whenever any of those change, or a batch of work is merged, run the `show-docs` skill so the artifact matches the repo. A change to these docs isn't finished until the artifact shows it.
 
 ## Commits
 Conventional commits (`feat(store): ...`), the why in the body. Run tests and typecheck first.

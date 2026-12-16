@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk docs</title>
+<meta name="claude:search" content="A browsable reader for desk's project docs: its rules, milestone specs, golden-path acceptance tests, test-run log and GitHub issue list. A sidebar switches between documents rendered as clean, readable pages, like a small documentation site.">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff8f5,#171311);--panel:light-dark(#ffe3dc,#231b18);--ink:light-dark(#1a1817,#f3e9e5);--mute:light-dark(#5b5350,#b9aca7);--teal:light-dark(#0d7680,#4dbac4);--claret:light-dark(#990f3d,#e0617f);--line:light-dark(#efcfc6,#3a2e29);--code:light-dark(#fbeee9,#2a211d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+nav{background:var(--panel);padding:24px 16px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow:auto}
+nav b{font-size:22px;margin:0 8px 4px}
+nav small{color:var(--mute);margin:0 8px 16px;font-size:13px}
+nav a{color:var(--ink);text-decoration:none;padding:9px 10px;border-radius:6px;font-weight:600}
+nav a:hover{background:var(--bg)}
+nav a.on{background:var(--ink);color:var(--bg)}
+main{padding:clamp(20px,4vw,56px);max-width:1000px}
+.doc{display:none}.doc.on{display:block}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.08;font-weight:800;margin:0 0 18px}
+h2{font-size:24px;margin:40px 0 12px;padding-top:16px;border-top:3px solid var(--ink)}
+h3{font-size:18px;margin:28px 0 8px;color:var(--teal)}
+p,li{max-width:72ch}
+a{color:var(--teal)}
+strong{color:var(--claret)}
+code{background:var(--code);padding:1px 5px;border-radius:4px;font-size:.88em;overflow-wrap:anywhere}
+pre{background:var(--code);padding:14px 16px;border-radius:6px;overflow-x:auto;font-size:14px;line-height:1.5}
+pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:13px}
+.scroll{overflow-x:auto}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:10px;background:var(--panel);margin:1px 0}
+tr.closed td{color:var(--mute)}tr.closed td:nth-child(2){text-decoration:line-through}
+.lede{font-size:18px;color:var(--mute)}
+blockquote{border-left:4px solid var(--claret);margin:12px 0;padding:4px 14px;background:var(--panel)}
+@media(max-width:760px){.app{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto;flex-direction:row;flex-wrap:wrap;padding:12px}nav b,nav small{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav id="nav"><b>desk</b><small>docs · built <!--DATE--></small><!--NAV--></nav>
+<main><!--BODY--></main>
+</div>
+<script>{
+// Wrap tables rendered from markdown so wide ones scroll on a phone.
+for (const t of document.querySelectorAll('main table')) {
+  if (t.parentElement.classList.contains('scroll')) continue;
+  const w = document.createElement('div'); w.className = 'scroll'; t.replaceWith(w); w.append(t);
+}
+const show = () => {
+  const id = location.hash.slice(1) || 'principles';
+  const target = document.getElementById(id) ? id : 'principles';
+  for (const s of document.querySelectorAll('.doc')) s.classList.toggle('on', s.id === target);
+  for (const a of document.querySelectorAll('nav a')) a.classList.toggle('on', a.getAttribute('href') === '#' + target);
+  window.scrollTo(0, 0);
+};
+addEventListener('hashchange', show);
+show();
+}</script>
+</body>
+</html>

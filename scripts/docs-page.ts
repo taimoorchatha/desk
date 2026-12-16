@@ -1,0 +1,54 @@
+// Builds one browsable HTML page from desk's docs and its GitHub issues, so the
+// owner can read the specs visually. Run: bun scripts/docs-page.ts <out.html>
+// Markdown is rendered here, at build time, from our own trusted files.
+import { marked } from "marked";
+
+type Issue = { number: number; title: string; state: string; labels: { name: string }[]; milestone: { title: string } | null };
+
+const docs = [
+  { id: "principles", title: "Principles", file: "docs/principles.md" },
+  { id: "overview", title: "Overview", file: "docs/README.md" },
+  { id: "rules", title: "Rules", file: "CLAUDE.md" },
+  { id: "m1", title: "M1 spec: chat", file: "docs/spec/m1.md" },
+  { id: "m2", title: "M2 spec: harness", file: "docs/spec/m2.md" },
+  { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
+  { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
+];
+
+async function issues(): Promise<Issue[]> {
+  const proc = Bun.spawn(["gh", "issue", "list", "-R", "taimoorchatha/desk", "--state", "all", "--limit", "200",
+    "--json", "number,title,state,labels,milestone"]);
+  return JSON.parse(await new Response(proc.stdout).text());
+}
+
+function escape(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function issuesSection(list: Issue[]): string {
+  const byMilestone = new Map<string, Issue[]>();
+  for (const issue of list.sort((a, b) => a.number - b.number)) {
+    const key = issue.milestone?.title ?? "No milestone";
+    byMilestone.set(key, [...(byMilestone.get(key) ?? []), issue]);
+  }
+  const groups = [...byMilestone].map(([milestone, items]) => {
+    const rows = items.map((i) => `<tr class="${i.state.toLowerCase()}"><td>#${i.number}</td><td>${escape(i.title)}</td>` +
+      `<td>${i.labels.map((l) => `<span class="tag">${escape(l.name)}</span>`).join(" ")}</td><td>${i.state === "OPEN" ? "open" : "closed"}</td></tr>`);
+    return `<h2>${escape(milestone)}</h2><div class="scroll"><table><thead><tr><th>#</th><th>Issue</th><th>Labels</th><th>State</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  });
+  const open = list.filter((i) => i.state === "OPEN").length;
+  return `<h1>Issues</h1><p class="lede">${open} open, ${list.length - open} closed. Source: GitHub issues on taimoorchatha/desk.</p>${groups.join("")}`;
+}
+
+const out = process.argv[2];
+if (!out) throw new Error("usage: bun scripts/docs-page.ts <out.html>");
+
+const sections: { id: string; title: string; html: string }[] = [];
+for (const doc of docs) sections.push({ id: doc.id, title: doc.title, html: await marked.parse(await Bun.file(doc.file).text()) });
+sections.push({ id: "issues", title: "Issues", html: issuesSection(await issues()) });
+
+const template = await Bun.file("scripts/docs-page.html").text();
+const nav = sections.map((s) => `<a href="#${s.id}">${escape(s.title)}</a>`).join("");
+const body = sections.map((s) => `<section id="${s.id}" class="doc">${s.html}</section>`).join("");
+await Bun.write(out, template.replace("<!--NAV-->", nav).replace("<!--BODY-->", body).replace("<!--DATE-->", new Date().toLocaleString()));
+console.log(`wrote ${out}`);

@@ -6,6 +6,7 @@ const request: LlmRequest = {
   model: "claude-opus-5-5",
   effort: "medium",
   system: "Be brief.",
+  tools: [],
   messages: [{ role: "user", content: "Hi" }],
   maxTokens: 1000,
 };

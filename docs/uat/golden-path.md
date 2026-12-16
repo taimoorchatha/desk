@@ -1,0 +1,54 @@
+# Golden path: user acceptance tests
+
+These are the flows desk must always handle, written the way a person uses it. Claude runs every flow in a real Chrome window (Claude in Chrome) at the end of each milestone and after any UI change, records each run as a GIF, and logs the result in `docs/uat/runs.md`. A flow that fails blocks the milestone.
+
+Unit tests can't replace this. The blank-page bug in M1 passed 112 tests and only showed up in a real browser.
+
+## How a run works
+
+1. Start desk in a fresh home: `DESK_HOME=/tmp/desk-uat DESK_LLM=fake bun src/main.ts`. Repeat a flow with the real model when credentials exist.
+2. Open the printed setup link in a new tab, then run the flows in order.
+3. For every flow: record a GIF named `uat-<milestone>-<flow id>.gif`, check each expected result, and read the console for errors. Any console error fails the flow.
+4. Append one line per flow to `docs/uat/runs.md`: date, commit, flow id, pass or fail, and a note.
+
+## M1: chat
+
+| Id | Flow | Steps | Expected |
+|---|---|---|---|
+| G1 | Sign in | Open the setup link. Open it a second time. | The first visit lands on desk. The second shows "not signed in" and never reveals data. |
+| G2 | Start a thread | Click "New thread". | An empty thread opens, the URL shows `#t-…`, and the thread appears in the sidebar. |
+| G3 | Send and stream | Type a message and press Enter. | The message appears at once, the reply streams in, and the composer clears and keeps focus. No console errors. |
+| G4 | New line | Type, press Shift+Enter, type more, then press Enter. | One message with two lines. |
+| G5 | Keep talking | Send a second and a third message in the same thread. | Replies appear in order under the right messages. The thread moves to the top of the sidebar. |
+| G6 | Reload | Reload the page mid-thread. | The same thread opens with all messages. |
+| G7 | Restart | Stop desk and start it again, then reload. | All threads and messages are still there and the session still works. |
+| G8 | Switch threads | Create a second thread, send a message, switch back. | Each thread shows only its own messages. |
+| G9 | Fake-model banner | Run with no credentials. | A banner says replies are canned. |
+| G10 | Narrow screen | Resize the window to 400 px wide and repeat G3. | Everything is usable, nothing scrolls sideways. |
+| G11 | Dark and light | Switch the system theme. | Both are readable. |
+| G12 | Safe output | Send: `Show this exactly: <img src=x onerror=alert(1)> [link](javascript:alert(1))` (with the real model). | The text shows literally, no dialog opens, and the link isn't clickable. |
+
+## M2: harness (real model)
+
+The fake model never calls tools, so these run with the real model. Use a scratch workspace holding a `README.md` (one line, "hello desk") and a `notes.txt`.
+
+| Id | Flow | Steps | Expected |
+|---|---|---|---|
+| G13 | Workspace | New thread, accepting the default workspace, then a thread with the scratch path. | The thread is created; a relative path or a missing folder is refused with a clear message. |
+| G14 | Read | "What does README.md say?" | A folded "Ran 1 step" line; expanding it shows `read README.md` and its content; the answer quotes "hello desk". |
+| G15 | Edit with diff | "Change README.md to say hello world." | The edit step shows a diff (−desk, +world); the file on disk changed. |
+| G16 | Command | "Run `ls -la` and tell me what's there." | The step shows the command, the exit code and the output. |
+| G17 | Stop | "Run `sleep 60`." Press Stop after it starts. | Within about 3 s the step shows as aborted and the reply as stopped; no `sleep` process is left (`pgrep sleep`). |
+| G18 | Steer | "Count slowly from 1 to 5, running `sleep 2` between numbers." While it runs, send "Actually stop at 3." | The same reply changes course; there's no second, duplicate reply. |
+| G19 | Queue | While a reply runs, type a message and press Alt+Enter. | It shows as queued, is answered only after the running reply ends, and appears below it. |
+| G20 | Fold and failure | Ask for a few reads, one of a missing file. | "Ran N steps" while folded; the failed read stays visible while folded. |
+| G21 | Usage | After any reply. | A usage line ("… in · … cached · … out"); a second message in the same thread shows cached tokens above 0. |
+| G22 | Crash resume | "Run `sleep 20` then say done." Kill desk (`kill -9`) during the sleep, then start it again. | The call shows as aborted ("desk restarted…"), it is not re-run, and the thread continues with a reply. |
+
+M2 is done when G1 to G22 pass.
+
+## Added by later milestones
+
+- **M3, safety:** an approval prompt appears and allow once and allow always behave; a command can't read `~/.ssh`; rewind restores a file.
+- **M4, always on:** use desk from a phone over Tailscale; a "needs you" notification arrives with the laptop closed.
+- **M6 to M9:** fork, side question, sub-agent report, trigger fires, self-edit with rollback, plugin install, a thread on another machine.

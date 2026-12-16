@@ -54,6 +54,7 @@ test("takes model, effort and system from thread.created", () => {
     effort: "high",
     system: "Be brief.",
     messages: [],
+    tools: [],
     maxTokens: 64000,
   });
 });
