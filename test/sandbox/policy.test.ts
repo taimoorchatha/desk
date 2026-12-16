@@ -49,9 +49,11 @@ test("a hidden symlink is hidden at both ends", () => {
   expect(isHidden(join(home, "dotfiles", "secrets", "key"))).toBe(true);
 });
 
-test("all of desk's checkout and .env files are protected", () => {
-  const inCheckout = ["src/tools/search.ts", "src/new-file.ts", "test/x.test.ts", "node_modules/zod/index.js", ".git/config", "package.json", "new.txt"];
-  for (const path of inCheckout) expect(isProtected(join(checkout, path))).toBe(true);
+test("desk's guard rails, node_modules and .env files are protected; its other source is not", () => {
+  const guarded = ["src/sandbox/index.ts", "src/permissions/x.ts", "src/http/guard.ts", "src/dev.ts", "src/main.ts", "src/config.ts", "node_modules/zod/index.js", ".git/config", "package.json", "bun.lock", ".githooks/pre-commit"];
+  for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
+  const editable = ["src/tools/search.ts", "src/new-file.ts", "src/web/app.tsx", "test/x.test.ts", "docs/x.md"];
+  for (const path of editable) expect(isProtected(join(checkout, path))).toBe(false);
   expect(isProtected(join(ws, ".env.local"))).toBe(true);
   expect(isProtected(join(ws, "deep", ".env"))).toBe(true);
   expect(isProtected(join(ws, "src", "tools", "search.ts"))).toBe(false);

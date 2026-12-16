@@ -15,10 +15,25 @@ import { SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
 
 export { killTree };
 
-// desk's own checkout: the code that is running now. All of it is protected:
-// dev mode reloads src/ within about 100 ms, and node_modules, test/ and
-// scripts/ run unsandboxed the next time the owner starts or tests desk.
+// desk's own checkout: the code that is running now.
 const checkout = resolve(import.meta.dir, "../..");
+
+// The checkout's guard rails. The rest of the source stays writable so desk
+// can edit itself (the owner's choice; docs/spec/m3.md names the accepted
+// risk). node_modules is here because it runs unsandboxed and nobody reviews it.
+const GUARD_RAILS = [
+  "src/sandbox",
+  "src/permissions",
+  "src/http/guard.ts",
+  "src/dev.ts",
+  "src/main.ts",
+  "src/config.ts",
+  "package.json",
+  "bun.lock",
+  "bunfig.toml",
+  ".githooks",
+  "node_modules",
+];
 
 // Toolchain folders in home that commands may read.
 const READABLE_IN_HOME = [".bun", ".cargo", ".rustup", ".nvm", ".npm", ".cache", ".local/bin", ".local/share/pnpm", ".gitconfig"];
@@ -38,11 +53,12 @@ export function hiddenPaths(): string[] {
   return bothEnds([...fixed, ...deskEntries.map((name) => join(home, name)), ...config.hide]);
 }
 
-// desk's checkout and the owner's permission rules. `.env*` files are
+// desk's guard rails and the owner's permission rules. `.env*` files are
 // protected too, by name, wherever they are (see isProtected).
 export function protectedPaths(): string[] {
   const rules = [join(config.home, "permissions.json"), join(userHome(), ".desk", "permissions.json")];
-  return bothEnds([checkout, ...rules]);
+  const guardRails = GUARD_RAILS.map((path) => join(checkout, path));
+  return bothEnds([...guardRails, ...rules]);
 }
 
 function isUnderAny(path: string, roots: string[]): boolean {

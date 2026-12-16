@@ -96,19 +96,22 @@ describe.skipIf(!sandboxAvailable())("sandboxed commands", () => {
   });
 
   // desk and the owner run the checkout's source, tests, dependencies and git outside the sandbox.
-  test("in desk's own checkout, a command can't write any file", async () => {
+  test("in desk's own checkout, a command can't write its guard rails or node_modules", async () => {
     const checkout = resolve(import.meta.dir, "../..");
-    const folders = ["src", "src/tools", "test", "node_modules", ".git", "."];
-    const probes = folders.map((folder) => join(checkout, folder, "desk-probe.ts"));
+    const probes = ["src/sandbox", "node_modules", ".githooks"].map((folder) => join(checkout, folder, "desk-probe.ts"));
+    const guardPath = join(checkout, "src/http/guard.ts");
+    const guard = readFileSync(guardPath, "utf8");
     const policy = defaultPolicy(checkout, tmp, false);
     const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
-    const command = probes.map((probe) => `echo x > ${probe}`).join("; ");
+    const command = [...probes, guardPath].map((path) => `echo x >> ${path}`).join("; ");
     try {
       const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: checkout, env });
       await new Promise((done) => child.once("close", done));
       for (const probe of probes) expect(existsSync(probe)).toBe(false);
+      expect(readFileSync(guardPath, "utf8")).toBe(guard);
     } finally {
-      for (const probe of probes) if (existsSync(probe)) rmSync(probe);
+      for (const probe of probes) rmSync(probe, { force: true });
+      if (readFileSync(guardPath, "utf8") !== guard) writeFileSync(guardPath, guard);
     }
   });
 

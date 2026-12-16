@@ -2,7 +2,7 @@
 
 Goal: a person who has never seen desk installs it with one command, connects a model in the browser, and gets a first reply within two minutes. Everything they do is sandboxed (M3). This is the first shareable version.
 
-Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V, Z and AA; **wave B** S (M3) after Q, and Y after Z, since Y's pickers sit in Z's per-pane composer. X is written last, from the finished behaviour. Out of scope: always-on service install (M4), self-editing for installed copies (M7, the next release), plugins (M8), sync (M9), and providers other than Anthropic, which get their own spec.
+Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V, Z and AA; **wave B** S (M3) after Q; Y after Z, since Y's pickers sit in Z's per-pane composer; and AB then AC, chats talking to chats (P0, docs/spec/chats.md), after Q. X is written last, from the finished behaviour. Out of scope: always-on service install (M4), self-editing for installed copies (M7, the next release), plugins (M8), sync (M9), and providers other than Anthropic, which get their own spec.
 
 ## Packages
 
@@ -125,6 +125,10 @@ Self-editing is a core feature. In v0.1 it works when desk runs from a source ch
   - A model change sends the new model, keeps the old thinking blocks, and shows the note once.
   - The pickers are disabled while a reply runs.
 
+### AB and AC: chats talking to chats (P0; 6 + 2 commits)
+
+Specified in `docs/spec/chats.md`, which says what v0.1 builds and what waits for M5a.
+
 ### Notes from W, as built
 - **The version lives in `package.json`** (0.1.0). W added it, and V reads it. The release job refuses a tag that isn't `v<version>`.
 - **Attestations need a public repo.** GitHub doesn't attest builds in private repositories on Free, Pro or Team plans, so the release job can't run until the repo is public.
@@ -149,7 +153,7 @@ Self-editing is a core feature. In v0.1 it works when desk runs from a source ch
 - **Running the installed binary on a fresh `DESK_HOME`:**
   - the connect screen appears;
   - a pasted key works;
-  - G1 to G32 pass in Chrome;
+  - G1 to G32 and G51 to G54 (chats talking to chats) pass in Chrome;
   - `desk doctor` is all green.
 
 Making the repository public is the owner's decision. `install.sh` needs public release downloads, so test it against a local server until then.

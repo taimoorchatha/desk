@@ -66,18 +66,22 @@ test("write_file refuses a .env file in any letter case", async () => {
   }
 });
 
-test("with desk's checkout as the workspace, write_file refuses every file in it", async () => {
+test("with desk's checkout as the workspace, write_file refuses its guard rails but not its other files", async () => {
   const checkout = resolve(import.meta.dir, "../..");
   const ctx: ToolCtx = { workspace: checkout, thread: "t-hidden", signal, seen: new Map() };
-  const paths = ["src/desk-probe.ts", "test/desk-probe.ts", "node_modules/desk-probe.js", "desk-probe.txt"];
+  const guarded = ["src/sandbox/desk-probe.ts", "src/dev.ts", "package.json", "node_modules/desk-probe.js"];
+  // docs/ isn't watched by dev mode, so this probe never restarts a running desk.
+  const writable = "docs/desk-probe.md";
   try {
-    for (const path of paths) {
+    for (const path of guarded) {
       const result = await runTool([writeFileTool], { name: "write_file", input: { path, content: "x" } }, ctx);
       expect(result.output).toContain(`${path} is protected`);
-      expect(existsSync(join(checkout, path))).toBe(false);
     }
+    expect(existsSync(join(checkout, "src/sandbox/desk-probe.ts"))).toBe(false);
+    const result = await runTool([writeFileTool], { name: "write_file", input: { path: writable, content: "x" } }, ctx);
+    expect(result.status).toBe("completed");
   } finally {
-    for (const path of paths) rmSync(join(checkout, path), { force: true });
+    for (const path of ["src/sandbox/desk-probe.ts", "node_modules/desk-probe.js", writable]) rmSync(join(checkout, path), { force: true });
   }
 });
 

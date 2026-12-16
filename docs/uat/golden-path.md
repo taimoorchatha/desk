@@ -61,3 +61,12 @@ M2 is done when G1 to G22 pass.
 | G30 | Drag a tab onto the bottom edge of its pane, then onto the middle of another pane. | The first drag splits it downward; the second moves it into that pane as a tab. |
 | G31 | Reload the page. | The same panes, tabs and active tab come back. |
 | G32 | Narrow the window below 700 px, then widen it again. | Below 700 px there's one pane of tabs; when widened, the splits come back. |
+
+## v0.1 chats talking to chats (packages AB, AC)
+
+| # | Do | Expect |
+|---|----|--------|
+| G51 | In chat A (workspace W) say "ask chat B what it's working on". B is idle, also in W. | A's step shows "asked B" and A's turn ends. B runs a turn of its own, showing the message as from chat A (with its id), not from you, and reads it with `read_message`. B's answer then arrives in A, linked to the question, and A tells you what B said. |
+| G52 | Start typing in chat B, have chat A send it a message, and send your own message in B before pausing. | While you type, the message waits. Your message is answered first; A's message then arrives in a turn of its own. |
+| G53 | Earlier in chat B, answer a network ask with "Always for this thread". Then, from chat A in another workspace, ask B to run `curl -sI https://example.com`. | You're asked once whether A may message B, with the text shown. In B, the curl asks again despite the "Always" rule, marked "caused by a message from chat A", with no Always button. |
+| G54 | In two chats in one workspace, ask both to change the same function in the same file. | The second chat is told the first is working on that file, asks it with ask_chat, and they settle an order. Both changes land; neither is lost. |
