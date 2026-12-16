@@ -145,6 +145,28 @@ Self-editing is a core feature. In v0.1 it works when desk runs from a source ch
 
 Specified in `docs/spec/chats.md`, which says what v0.1 builds and what waits for M5a.
 
+### Notes from wave A, as built (Q, U, V, Z, AA)
+- **U:**
+  - "Check again" is `POST /api/credentials/check`; Y's model list refreshes from it.
+  - `/api/status` keeps `defaultWorkspace`, `sandbox` and `version` beside U's fields.
+  - "No credit" can't be detected at connect time; it shows on the first reply.
+  - With `DESK_LLM=fake`, a fresh tab opens the connect screen, and UAT clicks "Try the fake model".
+- **V:**
+  - Server start-up moved to `src/serve.ts`.
+  - `desk link` is a unix socket at `$DESK_HOME/link.sock`, mode 0600. It's a local channel guarded by file permissions, an exception to invariant 6.
+  - `desk` opens the browser only on macOS; Linux prints the link.
+  - `doctor`'s credentials check needs the network.
+- **Z:**
+  - The one socket already carries every thread, so there's no per-thread subscription.
+  - Chrome keeps Cmd/Ctrl+W, Ctrl+Tab and Cmd+1 to 9 for its own tabs. Those shortcuts work in an installed app window, and G29 to G32 use the mouse.
+  - Moving a tab remounts its chat, so the draft and scroll reset per tab.
+  - Each pane's composer has a `composer.action` slot, which is where Y's pickers go.
+- **AA:**
+  - desk sets no CSP yet.
+  - In dev mode, Bun serves `/_bun/` (HMR) before desk's guard. Bun checks Host and Origin there, but not the session.
+  - A server restart reloads the page, which loses composer drafts.
+  - m3.md's accepted-risk wording now means "after 1 s of quiet".
+
 ### Notes from W, as built
 - **The version lives in `package.json`** (0.1.0). W added it, and V reads it. The release job refuses a tag that isn't `v<version>`.
 - **Attestations need a public repo.** GitHub doesn't attest builds in private repositories on Free, Pro or Team plans, so the release job can't run until the repo is public.

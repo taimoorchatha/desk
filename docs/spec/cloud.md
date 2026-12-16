@@ -1,0 +1,452 @@
+# Cloud spec: desk on your own servers, in sync
+
+The owner (2026-12-16): "it would be cool to have integrations with like exe.dev or aws as well, for the cloud sync. i think we will have to strategize that, but we need to plan that out as well, and make that seamless."
+
+Goal: one command or one button gives you a desk on a server you own, running all the time. Its threads sit in your laptop's sidebar beside your local ones. You can run a thread on the server from your laptop's browser, hand a thread and its files from one machine to another, and keep reading everything while the laptop is offline. Redaction reaches every copy, credentials never travel in plain, and removing a server leaves nothing behind.
+
+This spec is the detailed plan for the server half of M4 ("Always on") and for all of M9 ("Several machines") in PLAN.md. It is built from two research notes of 2026-12-16 (providers, and sync between machines), which checked exe.dev, AWS, Fly.io, Hetzner, a home server and Codespaces against their own docs, and today's code.
+
+Read first: `docs/principles.md`, `CLAUDE.md`, `PLAN.md` (sections 2.2, 4.9, 5 and M4, M9), `research/07-sync-multidevice.md`, `docs/spec/release-v0.1.md` (V: the `desk` command, `desk link` and `desk doctor`; W: binaries, checksums, `install.sh`), `docs/spec/m3.md` (sandbox, redaction), `docs/spec/m7.md` (launcher, `desk update`, signed approval, backups), `docs/spec/chats.md` (boundaries), `docs/spec/providers.md` (`bedrock`), `src/http/guard.ts`, `src/node/identity.ts`, `src/loop/request.ts`.
+
+## The idea in one picture
+
+```
+ browser ──► 127.0.0.1:4141  laptop desk  ── one SSH link, laptop dials out ──►  cloud-1 desk (127.0.0.1)
+              │  sidebar: local threads + cloud-1 threads (badge)                 │  runs its threads all day
+              │  reads mirrors offline                                            │  model calls, tools, sandbox
+              │  forwards send / stop / approve ─────────────────────────────►   │  appends the events
+              │  ◄────────────────── events + live text come back ─────────────  │
+ desk cloud add exe.dev ──► provider package: create box · install · connect · status · destroy
+```
+
+## What "seamless" means
+
+Every item here is a golden path below.
+
+1. **One step to a server.** `desk cloud add exe.dev` (or `aws`, or `ssh user@host`), or Settings → Machines → Add. It shows the monthly cost, and after you confirm it creates the box, installs the checked binary, starts it as a service, connects it privately, sets up model access and runs `desk doctor` on it. It ends with "cloud-1 is ready".
+2. **One sidebar.** Server threads appear beside local ones with a machine badge. They open instantly from the local copy, even offline.
+3. **Run anywhere from one tab.** A new thread asks "Run on: this laptop / cloud-1". Sending, Stop, approvals and rewind work the same for a server thread. The browser only ever talks to `127.0.0.1` on the laptop.
+4. **Hand off.** "Move to cloud-1" and "Bring back here" move a thread and its working files between turns. "Continue here" forks a thread onto this machine even when its home is asleep.
+5. **Offline-proof.** The server keeps working while the laptop sleeps. The laptop catches up when it wakes. A message sent while offline waits, visibly, and is delivered once.
+6. **Redaction and deletion reach every copy desk made,** including copies that were offline at the time and the backups desk took. The UI names what it can't reach (provider snapshots, logs desk doesn't own).
+7. **Credentials per machine.** Each machine gets its own model access, keyless where the provider allows it. Keys are never synced in plain.
+8. **Updates in one click,** with the laptop and its machines kept on matching versions.
+9. **Teardown leaves nothing desk made.** Remove takes a final backup, deletes the box and every cloud resource desk made, and proves it with a leftovers check. It also says what keeps billing that desk didn't make: the exe.dev plan bills until you cancel it on exe.dev.
+10. **Any step can fail halfway and say so.** A half-made box, a dropped link mid-move or a laptop that dies during Add leaves a card that says what happened, with Resume and Remove.
+
+## Decisions that shape everything
+
+1. **The laptop is the gateway.** The browser talks to its own desk on `127.0.0.1`. That desk mirrors other machines' threads and forwards commands to them. So the default path needs no new origin, no second sign-in and no widening of the guard. Two honest exceptions:
+   - **C1's direct tab** (before the gateway exists) loads the box's own page into your browser at `127.0.0.1:<box port>`. Cookies ignore ports, so today both desks share the one `desk_session` cookie: signing in to the box signs the laptop's tab out, and each desk receives the other's session token. C1 therefore makes one small guard change, signed by the owner: the cookie name carries the port (`desk_session_<port>`). It accepts nothing new. Even then the box's page runs same-site with the laptop's desk and can send requests to other services on your laptop's `localhost`; the guard's Origin check protects desk, but not those. So once C4 lands, the direct tab is off by default and the gateway is the way in.
+   - **Direct browser access to a server** (for the phone) is an optional package that does widen the guard, with the owner's signature (FN).
+2. **Hub and spoke, as PLAN.md says.** Servers are hubs. The laptop always dials out; nothing ever dials the laptop. A hub never sends owner commands to a laptop, and never writes to a laptop's thread, redactions included.
+3. **One home per thread.** `thread.created` records its home machine. Only the home runs model calls, tools and timers, and the home's `reply.ts` stays the one owner of reply state (invariant 4). Every other machine holds a read-only mirror and forwards commands. Only the home appends to a thread, with one exception: a spoke (the laptop) may write a redaction for a hub's thread it mirrors, for when the hub is offline. A hub may not do the same for a laptop's thread, because that would let a compromised server erase your laptop's history.
+4. **SSH is the default carrier.** The link is `ssh <machine> desk sync --stdio`, the same pattern as Zed, VS Code Remote and Mutagen. It needs no listening port and no new program: the system `ssh` is enough, and AWS rides it through an SSM `ProxyCommand`. Tailscale is an optional carrier. The link never runs over a connection whose encryption a third party ends (exe.dev's HTTPS proxy, bare SSM port forwarding). Whether `ssh <vm>.exe.xyz` ends at exe.dev or at the VM isn't documented; FE checks it. On top of any carrier, desk does its own mutual check with pinned Ed25519 machine keys.
+5. **Providers are thin packages.** One shared module, `machines`, does the deep work over SSH (install, update, backup, uninstall, tunnel, link). Each provider package mostly creates and destroys a box and says how to reach it.
+6. **Keyless first.** A box gets model access without a stored key where the provider allows it: exe.dev's Anthropic integration, or an EC2 instance role for Bedrock. Otherwise the owner sends a key once, straight over SSH into the box's 0600 credentials file. Provider accounts stay delegated: desk uses your SSH agent and your `aws` profile and stores nothing of them.
+7. **Only the owner makes machines.** Creating, updating and removing machines are owner routes and terminal commands, never model tools. They cost money and change where your data lives.
+8. **Every action is an event, and remove is the undo of add.** Machine events go to the reserved system thread `desk` (M7), which stays on each machine and never syncs. A removed machine can come back from its final backup, with a new identity (FA commit 2); its threads come back to it through takeover (FP).
+9. **A box is only as private as its provider.** exe.dev and AWS run the hypervisor and the disk, so they can read what's on the box. Pairing copies every shared thread there, not only the box's own. The pairing step says so and counts them: "cloud-1 will hold a copy of 214 threads. Threads in workspaces kept on this machine stay here."
+10. **Events come only from their origin.** A machine accepts an origin's events only over a link authenticated as that origin; nothing is relayed. With one laptop and any number of boxes, every pair links directly, so a box can't forge another machine's events. Syncing two laptops through a hub needs signed events and is left open (open question 13).
+11. **Only data flows from a box to the laptop.** Thread events and blobs, nothing else. No binary, package, skill, config or setting travels from a box to the laptop, and an ingested event never fires a trigger, timer, hook or package handler on a machine that isn't its thread's home. Files come back only as a git branch you merge yourself (FO commit 4).
+
+## Provider packages
+
+```ts
+// One per provider: "ssh" (any box you already have), "exe", "aws".
+type MachineProvider = {
+  id: string;
+  name: string;
+  estimate(opts: MachineOptions): { monthlyUsd: number; note: string }; // shown before create
+  create(opts: MachineOptions): Promise<Machine>;   // or adopt an existing box ("ssh")
+  install(m: Machine, release: CheckedRelease): Promise<void>;
+  connect(m: Machine): SshTarget;                  // how to reach it; machines opens tunnels and links
+  status(m: Machine): Promise<MachineStatus>;
+  destroy(m: Machine): Promise<Leftovers>;         // [] means nothing is left
+};
+
+type SshTarget = { dest: string; options: string[] }; // e.g. options for SSH over SSM
+type Machine = { id: string; name: string; provider: string; target: SshTarget; port: number; arch: "x64" | "arm64" };
+```
+
+- **`install` and `connect` are plain calls into `machines`** for all three first providers (`installOverSsh`, the tunnel, the link). They stay in the interface because a later provider may install another way (EC2 user data, exe.dev's setup script), not because anything differs today.
+- **Providers are registered through one list,** like `builtinTools`, and move behind M8's package API unchanged. Turning one off hides its option in Settings and nothing else.
+- **Each machine gets its own port** (14151, 14152, …), chosen free on both the laptop and the box at add time and used on both ends. The guard accepts only `127.0.0.1:<its own port>` as Host, so a tunnel works without widening the guard only when both ends use the same port; a per-machine port avoids clashing with the laptop's own desk on 4141. Ports start above 9999 because exe.dev's proxy forwards ports 3000 to 9999 at `https://<vm>.exe.xyz:<port>/` by itself.
+- **Every value a provider or box returns is checked before use:** an exe.dev `ssh_dest` must be `<name>.exe.xyz`, an EC2 instance id must match `i-[0-9a-f]+` (it goes into a `ProxyCommand`, which runs through a shell), `uname -m` must be `x86_64` or `aarch64`.
+
+Costs are from the providers' own pages, read 2026-12-16 (see Sources). They exclude model use, which is billed by Anthropic or AWS.
+
+| Provider | Fit | Cost (2026-12-16) | Reach | Notes |
+|---|---|---|---|---|
+| `ssh`: any box | first, no account | yours | your `~/.ssh/config` | home server, Lightsail, Hetzner, an existing EC2 box |
+| `exe` | first choice | $15/mo Personal, a 2 vCPU / 4 GB pool shared by up to 50 VMs (so desk shares CPU with your other VMs); 7-day trial | `ssh <vm>.exe.xyz` | created in 1 to 2 s; not paused when idle; API is SSH; keyless Anthropic access. The plan bills until cancelled, and a stopped VM can't restart once it lapses. Backups are a preview. |
+| `aws` (EC2) | second | about $17.50/mo in us-east-1: t4g.small $12.26, a public IPv4 $3.65, 20 GB gp3 $1.60; no inbound ports | SSH over SSM | needs the `aws` CLI and the Session Manager plugin; Bedrock through the instance role |
+| Fly.io, Lightsail, Hetzner | later packages | $8 to $12/mo | Tailscale or SSH | Fly needs a container image and volume-only state |
+| Fargate, Codespaces | no | | | Fargate loses its disk on replace; Codespaces stops when idle and lives 12 h at most |
+
+## Security on every machine
+
+- **Every desk binds `127.0.0.1`.** On a box, `ss -ltn` shows desk on its port and loopback only. The install refuses a box where desk would be reachable from outside.
+- **SSH is spawned with fixed argv, never a shell string.** A destination starting with `-` is refused (option injection). Remote commands are fixed text with validated arguments (a port is an integer, a version matches `v<semver>`).
+- **desk's SSH never lends the box your agent.** desk holds a connection open all day, so every ssh it spawns passes `-o ForwardAgent=no -o ForwardX11=no`, which win over your config. Before first use desk runs `ssh -G <dest>` and refuses a destination whose config adds a `RemoteForward` or `DynamicForward`.
+- **desk keeps its own `known_hosts`** at `~/.desk/machines/known_hosts`, so remove can clear it without touching yours. A new box's host key is accepted on first use only during `create` (on AWS, checked against the fingerprints cloud-init prints to the console, read through the AWS API); after that a changed key stops the link. Provider control hosts (`exe.dev`) use your own `known_hosts`, where your interactive sign-up put them.
+- **The sandbox runs on the box too.** Install checks for `bwrap` and installs it on boxes desk created. A box isn't "ready" until `desk doctor`'s sandbox check passes there, by running a real `bwrap` command, since some distributions restrict the user namespaces bwrap needs.
+- **Keyless doesn't mean unspendable.** With no key on the box, the box's model access lives in the network instead: exe.dev's gateway and workload identity, or AWS's instance metadata at `169.254.169.254`, which hands the role's credentials to any process that asks. Sandboxed commands with network off (the default) can't reach them. On Linux, a command with network on can. So on a box with keyless access, the network ask says "commands with network can use cloud-1's model access and its cloud role" and offers no "Always". The AWS role allows only invoking Claude models on Bedrock, plus SSM.
+- **Machine actions run no model input.** The SSH runner (`src/machines/ssh.ts`) joins M3 Rule 1's spawn allow-list. That list is in a guard-rail test, so adding it needs the owner (M7's signature once M7 lands).
+- **What a paired machine can and can't do.** A paired machine is trusted with your history, so pair only machines you control. But a compromised server still can't:
+  - run anything on the laptop: the laptop answers no commands from a hub, and no code or config travels from a hub (decision 11);
+  - change, redact or delete a laptop-homed thread: a machine accepts an event for a thread only from that thread's home in the current epoch, or a redaction from a spoke, and never accepts events in its own name from anyone else;
+  - forge another machine's events: it can send only its own origins (decision 10);
+  - loosen a guard rail: `permissions.json`, the sandbox policy and the Host allow-list are never applied from sync.
+
+  The honest limits: it can lie about its own threads, and redact them on every live copy (the laptop's backups of it are the way back, and a hub's redaction reaches them only when you say so, FJ commit 3). If you open its own page in your browser (C1's direct tab), that page runs code in your browser at a `127.0.0.1` address (decision 1).
+
+## Milestones
+
+Each milestone is useful on its own and builds on the one before. Package letters start at FA. Every commit is at most 150 lines of code and 150 of tests; the counts below are estimates to re-plan against that rule before each wave.
+
+| Milestone | You get | Needs first |
+|---|---|---|
+| C0 | the log ready for more than one machine | nothing; best done now |
+| C1 | a desk of your own on any SSH box, opened through a private tunnel | M4's `desk service install` |
+| C2 | one command on exe.dev and AWS, with keyless model access | C1 |
+| C3 | every machine's threads in one sidebar, readable offline; redaction everywhere | C0, C1 |
+| C4 | run a thread on the server from the laptop's browser | C3 |
+| C5 | hand a thread and its files between machines; forks and takeover | C4 |
+| C6 | optional extras: live file mirror, S3 backups, more providers | as listed |
+
+### C0: ready for more than one machine
+
+Cheap now, painful later: each change is invisible on a single machine, and each must exist before a second machine holds a copy of the log.
+
+#### FA: log order, machine key and clock (3 commits, core)
+
+- **Commit 1: order threads by `(epoch, originSeq)`, not by local cursor.** `src/loop/request.ts` uses the arrival `cursor` for stale-thinking drops (line 119), note placement (line 167) and in `conversationOrder`. Two machines can receive a thread's events in different orders, so a new home could build different bytes: a cache miss, or a 400 on a broken thinking prefix. The home's own events, one writer per epoch, are totally ordered by `(epoch, originSeq)`. A redaction written by a mirror has another origin, so its sequence number says nothing about its place; it takes no place in the order itself, and its effect on thinking is placed by the home's `event.redaction.applied` (FJ commit 2). On one machine this equals cursor order today (one origin, epoch 0), so nothing changes.
+  - Tests: on every existing fixture log the new order equals the old one; shuffled arrival across origins gives byte-identical requests.
+- **Commit 2: the machine key.** At first start desk makes an Ed25519 key pair (Bun's WebCrypto supports it) in `~/.desk/node/key` (0600), outside `desk.db`, and records its public key beside the node id. Existing node ids stay (they are the `origin` of every event already written). If the database's recorded key doesn't match the key file, or the file is missing, this is a copied database: desk mints a new node id before its first append, as M7's Restore already does. Backups never include the key file, so a restored backup always gets a new identity.
+  - Tests: a fresh start writes the key once; copying `desk.db` without the key file mints a new id; the old origin's events are untouched.
+- **Commit 3: the clock and local-only threads.**
+  - `newestAt` and the event clock advance on received events too (`max(local, remote)`), with a 5-minute drift bound, so a machine with a wrong clock can't win every rename.
+  - **Local-only threads** (open question 1) write under a second origin, `<node>:local`, which sync never sends. Numbering stays gap-free per origin with no new column. A thread's scope is fixed at creation; making one shared later is a fork. A local-only thread can't be moved to, forked onto, or sent peer messages from another machine.
+  - Tests: a received event far ahead moves the clock at most 5 minutes; a local-only thread's events carry the local origin.
+
+### C1: a desk of your own on any server
+
+You run `desk cloud add ssh me@box`. desk installs itself there, keeps it running, and opens it in a new browser tab over a private tunnel. No provider account, no sync yet: the server's threads live in that tab.
+
+#### FB: machines core (3 commits)
+
+- **Commit 1: events and the record.** `machine.creating {id, name, provider, port}`, `machine.added {id, target, arch}`, `machine.installed {version, sha256}`, `machine.updated`, `machine.credentials_set {provider, method, fingerprint}`, `machine.backed_up {file, bytes}`, `machine.removed {leftovers}`, all in the system thread `desk`. The `machines` projection is rebuilt from them. Owner defaults (provider, size, region, backup schedule) are settings under `cloud.*`.
+  - **`machine.creating` is written before the provider is called,** and the id goes into the box's name or tags. So a laptop that dies halfway through Add finds the record on restart and shows "create interrupted" with Resume and Remove, and Remove can find the half-made box by its name or tag.
+- **Commit 2: the SSH runner.** `src/machines/ssh.ts`: run a fixed remote command or copy a file, with argv only, a timeout, desk's `known_hosts`, and your own SSH config and agent (desk never reads private keys). Output is size-capped and treated as text.
+- **Commit 3: the `ssh` provider and the registry.** `adopt` checks the box answers, reads `uname -m`, checks for systemd, and picks the port. `destroy` is uninstall (FC). The provider list.
+- **Tests:** a destination `-oProxyCommand=x` is refused; a non-integer port never reaches argv; the projection rebuilds from events; a timeout kills ssh.
+
+#### FC: install, update, backup, uninstall (4 commits)
+
+- **Commit 1: the release on the laptop.** Find the linux binary for the box's CPU at the laptop's own version: from the GitHub release with `SHASUMS256.txt` (and the attestation once the repo is public), or built locally from a checkout with `scripts/build.ts`. Check the hash on the laptop. The trust root is always the hash the laptop checked.
+  - While the repo is private, the laptop uploads the binary (about 100 MB, so a minute or more on a home uplink). Once it's public, the box may download the same release asset itself, which is faster, and must match the laptop's hash. Either way the box needs no GitHub credentials.
+- **Commit 2: install.** Upload to a temporary name, check the SHA-256 on the box, refuse on a mismatch, move it into `~/.local/bin/desk`, then `desk service install --port <port>` (M4). desk runs as an ordinary user, never root.
+  - **The root steps are named, once:** installing `bwrap`, and `loginctl enable-linger <user>`, without which a user service stops when the last SSH session closes. On boxes desk created they run with `sudo -n`; on an adopted box desk lists them and asks.
+  - Run `desk doctor` on the box; "ready" only if it's all green, including linger and a real sandboxed command.
+  - desk's service log on the box holds event ids, never event content, so journald keeps nothing redaction can't reach.
+- **Commit 3: update and backup.**
+  - **Update:** before M7, the same install with the new version, then a service restart after M4's drain. After M7, upload as in commit 2, then `ssh <box> desk update --from <file> --sha256 <hash>`, so the box's launcher swaps with its own rollback without downloading anything. That flag is an addition M7's `desk update` needs.
+  - **Backup:** `desk backup` on the box (M7's `VACUUM INTO`), copied down to `~/.desk/backups/<machine>/`, keeping 7. Scheduled daily while the laptop is connected (open question 9). The box deletes its daily copy once the laptop has it, so fewer copies sit on the provider's disk.
+- **Commit 4: uninstall and the leftovers check.** Final backup first (skippable with a warning). Stop and remove the service, the binary and desk's `known_hosts` entry. On a box desk created, delete `~/.desk`; on an adopted box, ask (open question 10). Then list anything left: service unit, binary, data folder, open tunnel.
+- **Tests,** against a local sshd in a container or a fake `ssh` script: a wrong checksum installs nothing; a failed doctor leaves the machine "not ready" with the failing line; uninstall leaves an empty leftovers list; backup files rotate at 7.
+
+#### FD: connect, the command and the Settings card (3 commits)
+
+- **Commit 1: the tunnel.** `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L 127.0.0.1:<port>:127.0.0.1:<port>` per machine. The explicit `127.0.0.1` keeps it off your network even if your SSH config sets `GatewayPorts`; `ExitOnForwardFailure` makes ssh quit, rather than run without the forward, if something else took the port. Restarted with backoff when it drops (lid closed, wifi change), stopped on remove.
+  - **Sign-in:** `ssh <box> desk link` returns a one-time link. The laptop takes only the code from it (64 hex characters, else refused) and builds `http://127.0.0.1:<port>/setup?code=…` itself, so a box can't send your browser elsewhere.
+  - **The guard:** the box sees `Host: 127.0.0.1:<port>`, so the Host and Origin lists don't change. The cookie name gains the port (decision 1), a guard-rail commit the owner signs, landing before this one.
+- **Commit 2: `desk cloud`.** `add <provider> [args]`, `ls`, `open <machine>`, `update <machine>`, `backup <machine>`, `key <machine>` (FG), `remove <machine>`. `add` prints the estimate and asks before creating anything.
+- **Commit 3: Settings → Machines.** One card per machine: name, provider, state (ready, connecting, offline, updating, failed), version against the laptop's, monthly estimate, last backup. Buttons: Open, Update, Back up, Remove. Add opens a short form per provider, with the cost and Create. Long steps show progress lines as text, never HTML.
+- **Tests:** a killed tunnel comes back; a taken port makes the tunnel fail loudly, not run without its forward; `desk link` output that isn't a bare code is refused; `add` creates nothing without a yes; the card shows "update available" when versions differ; a `machine.creating` with no `machine.added` shows "create interrupted".
+
+### C2: one command on exe.dev and AWS
+
+#### FE: exe.dev (3 commits)
+
+- **Commit 1: create, status, destroy.**
+  - `create`: `ssh exe.dev new --json --name desk-<short id>`, then `ssh exe.dev ls --json` for `ssh_dest`. Then FC's install over `ssh <vm>.exe.xyz`.
+  - `status`: the VM's state from `ls --json`, plus desk's own status over SSH.
+  - `destroy`: final backup, then `ssh exe.dev rm <vm>`; leftovers are any VM still listed with desk's name prefix and this id. Removing the last exe.dev machine says "your exe.dev plan ($15/mo) keeps billing until you cancel it on exe.dev"; desk can't cancel it.
+  - Registering an exe.dev account is interactive (`ssh exe.dev` once in a terminal); the Add form says so and checks it first.
+  - desk never runs `share` commands, so exe.dev's proxy stays private to your exe.dev account, and desk's port (above 9999) is outside the range it forwards by itself.
+- **Commit 2: keyless model access** (open question 2). Either Anthropic workload identity (a federation rule in the Anthropic Console, set up once by the owner; requests go straight to Anthropic) or exe.dev's LLM gateway (`https://claude.int.exe.xyz`, which exe.dev can read). Written to the box's credentials file, recorded as `machine.credentials_set {method: "exe-wif" | "exe-gateway"}`. Either way any process on the VM that can reach the network can use it ("Keyless doesn't mean unspendable" above). How the VM obtains its workload-identity token isn't documented on the pages read; commit 3 records it.
+- **Commit 3: the first real VM, recorded.** Before this package merges, check on a real VM and write the answers under "Checked" in this spec:
+  - the VM's CPU (x64 or arm64);
+  - whether `ssh <vm>.exe.xyz` reaches the VM's own sshd end to end (compare the host key with `/etc/ssh/ssh_host_*` on the VM). If it ends at exe.dev, say so on the Add form: exe.dev can then read the link too, not only the disk;
+  - that `-L` forwarding to a `127.0.0.1`-only server works;
+  - that the VM keeps running with no connection;
+  - whether exe.dev's proxy reaches a server bound to `127.0.0.1`, and which Host it sends (the guard must refuse it with 421);
+  - how the workload-identity token reaches the VM, and whether a sandboxed command with network on can fetch it.
+
+  Tests use a fake `ssh exe.dev` script with recorded JSON.
+
+#### FF: AWS EC2 (4 commits)
+
+- **Driven through the installed `aws` CLI,** never the AWS SDK, so desk gains no dependency. Region and account come from your `aws` profile.
+- **Commit 1: one-time setup.** `desk cloud add aws` first checks for the CLI and the Session Manager plugin, then creates (once, tagged `desk:managed=true`) an IAM role and instance profile with `AmazonSSMManagedInstanceCore`, and, if you choose Bedrock, permission to invoke Claude models. It shows each resource before creating it.
+- **Commit 2: create.** `run-instances` with:
+  - the newest Ubuntu LTS arm64 image, looked up through Canonical's public SSM parameter (the exact name is recorded under "Checked");
+  - t4g.small, 20 GB gp3 with delete-on-termination, a security group with **no inbound rules**, the instance profile;
+  - a public IPv4 (cheaper than the NAT gateway outbound traffic would otherwise need);
+  - instance metadata v2 only, hop limit 1;
+  - `--client-token <machine id>`, so a retried create never makes a second instance;
+  - tags `desk:machine=<id>` applied at creation (`--tag-specifications`), on the instance, its volume and the security group, so even a create that died halfway is findable;
+  - user data that adds only your SSH public key.
+
+  The target is SSH over SSM: `ProxyCommand aws ssm start-session --target %h --document-name AWS-StartSSHSession`, with `%h` a checked instance id. Then FC's install.
+- **Commit 3: destroy with proof.** Final backup, `terminate-instances`, wait, delete the security group. The leftovers check lists every resource still tagged `desk:machine=<id>` that still bills (a terminated instance stays listed for a while and costs nothing). The shared role and instance profile, tagged `desk:managed=true`, are offered for deletion with the last machine.
+- **Commit 4: model access through the role.** With the providers spec's `bedrock` package and Claude enabled in the account, the box uses its instance role and stores nothing. The role allows only invoking Claude models (plus `AmazonSSMManagedInstanceCore`), so a command that reaches the metadata service gets nothing more than model calls. Otherwise FG sends a key.
+- **Tests:** a fake `aws` script records the calls: no `authorize-security-group-ingress` ever; every created resource is tagged at creation; metadata v2 is required; a retried create sends the same client token; destroy after a failed create still cleans up.
+
+#### FG: credentials per machine (2 commits)
+
+- **Commit 1: send a key.** `desk cloud key <machine>` (or the card's "Use my key here") reads the key from the laptop's credentials and writes it over SSH stdin into the box's `~/.desk/credentials/…` (0600). It never appears in argv, an environment variable, the log or a prompt. The event records only `{provider, method: "sent", fingerprint}`. A key change is an auth change (principle 3), so this is an owner route only.
+- **Commit 2: rotate and remove.** Replace or delete the key on one machine; the card shows which machines hold which fingerprint.
+- **Tests:** the key never appears in any event, any ssh argv or `/api/log`; removing it leaves the box on "Connect a model".
+
+**C2's sandbox golden path checks** that the box's credentials are as hidden from model commands there as on the laptop (M3's hidden paths apply on Linux too).
+
+### C3: every thread, on every screen
+
+The laptop pairs with each machine and keeps a full copy of every shared thread. Server threads show in the sidebar and read offline. Nothing runs remotely yet: mirrors are read-only.
+
+#### FH: pairing and the link (4 commits)
+
+- **Commit 1: pairing over SSH.** During `add` (or `desk cloud pair <machine>` for one added before C3), the laptop runs `ssh <box> desk pair --accept <laptop public key>`, which prints the box's public key. Both pin the other's key, like `known_hosts`. Having SSH to the box is the proof of ownership, so you never type a code. Before pinning, the laptop shows what pairing copies to the box (decision 9) and asks. `desk cloud unpair` removes both pins.
+- **Commit 2: `desk sync --stdio`.** The box's command bridges stdin and stdout to the running desk's unix socket (`$DESK_HOME/link.sock`, a new `/node` route). The socket's file permissions keep out other users and sandboxed commands, as for `/link`, but unlike `/link` they aren't the only check: nothing moves until commit 3's handshake passes with a pinned key. The route is a guard rail.
+- **Commit 3: framing and the handshake.** Newline-delimited JSON frames with a size cap: `hello {protocol, version, node}`, a signed challenge each way (unpinned key: refused), `ping` every 15 s, and the link dropped after 45 s of silence (half-open links after sleep).
+- **Commit 4: protocol versions.** The same protocol major is required to sync. Otherwise the link stays up for status only, and the card says "update cloud-1 to sync".
+- **Tests:** a wrong key is refused before any event moves; a silent link is dropped and redialled; an older protocol major gets status only.
+
+#### FI: copied logs (5 commits, the last two mostly tests)
+
+- **Commit 1: pull by origin.** Each side sends `have {origin: lastSeq}` for the other's origins; the other sends what's missing of its own origins, oldest first, in batches. A machine sends only events it wrote, and accepts an origin's events only on the link authenticated as that origin (decision 10). Nothing is relayed.
+- **Commit 2: ingest.** Insert-or-ignore by event id; a gap in an origin's sequence is refused and re-requested; the fence from "Security on every machine" (home and epoch, own origin, redactions only from a spoke, guard-rail files). Unknown event types are stored untouched.
+  - Ingest only stores and updates projections. It never fires triggers, timers, hooks or package handlers (decision 11).
+  - Frames are size-capped, and the laptop pauses ingest with a card ("cloud-1 is sending more than expected") when its free disk falls below M7's margin, so a box can't fill the laptop's disk.
+- **Commit 3: large values on demand.** Blobs are fetched by hash when a view needs them, checked against that hash, cached on the laptop, kept in full on the hub.
+- **Commits 4 and 5: the simulator.** Several desks in one test process with a fake link that delays, reorders, duplicates and cuts. It checks that every copy converges to identical thread order and identical request bytes, that a gap is never accepted, and that a hostile peer can't get a forged origin, a hub-written redaction of a laptop thread, or a blob with the wrong hash accepted.
+- **Rough size:** 400 to 700 lines of code plus the simulator, so plan these commits before the wave starts.
+
+#### FJ: redaction and deletion everywhere (3 commits)
+
+- **Commit 1: apply on insert.** Today `src/store/redact.ts` rewrites only events already present. A mirror can receive a redaction before its target or before the matching `tool.ended`. So keep a `redactions(target)` table, and run the same pure rewrite whenever an inserted event is a target or a partner (by `callId`) of a known redaction. Idempotent and order-independent. `events.id` is unique, so a stale copy can't bring a redacted payload back.
+- **Commit 2: a spoke may redact a hub's thread.** The laptop may write `event.redacted` for a mirrored hub thread while the hub is offline: the one exception to "only the home writes". A hub may not write one for a laptop's thread, and the laptop refuses it (decision 3). When the home receives a redaction it didn't write, it appends `event.redaction.applied {redaction}`, and the thinking-drop rule ("stored before E") uses that event's place in the thread order, so every copy drops the same thinking. A redaction that reaches the home mid-turn applies before its next request.
+- **Commit 3: deletion and clean-up.**
+  - **Delete a thread everywhere** redacts every event in it and archives it. That blanks every event type that carries text, not only M3's four: titles and renames, the system prompt in `thread.created`, permission asks (they quote commands), operator notes and restored-file lists. A type desk doesn't know (a package's) is blanked to `{}`. Envelopes (id, origin, sequence) stay, so numbering stays gap-free.
+  - On each copy: drop blobs only redacted events used, rebuild the search rows, `VACUUM` with `secure_delete` on, then `wal_checkpoint(TRUNCATE)` so the WAL holds no old pages.
+  - **Every copy desk made, not only `desk.db`:** the copy-downs in `~/.desk/backups/<machine>/`, M7's `backups/before-<release>.db` on every machine, and any M7 preview copy still on disk. desk opens each, applies the same rewrite and vacuums it. A backup that can't be opened is listed with "delete this". Without this, restoring an old backup would bring the secret back.
+    - The laptop rewrites its backups at once for a redaction written on the laptop. For one written on a hub, it lists the backups still holding the target with "Redact these too", so a compromised hub can't wipe the laptop's backups of it, which are the way back.
+  - The outbox row for a message is deleted once the home appends it, so a delivered message lives only in the log.
+  - The UI says plainly what desk can't reach: provider snapshots and replicas (exe.dev keeps a recent snapshot of each VM elsewhere in its cluster), provider logs, and backups you copied elsewhere. For a secret, it says "rotate this secret".
+- **Tests (in the simulator):** a redaction arriving before its target blanks it; a copy offline during the redaction is blanked on reconnect; all copies build the same next request after a foreign redaction; a hub-written redaction of a laptop thread is refused; the secret is absent from every `desk.db`, every backup desk made and every WAL file after clean-up.
+
+#### FK: mirrored threads in the UI (2 commits)
+
+- **Commit 1: the sidebar.** Each thread shows its machine as a small badge (none for this laptop). A filter by machine. A machine that's offline greys its badge and says "synced 3 min ago". Search covers mirrored threads.
+- **Commit 2: the read-only view.** A mirrored thread opens from the local copy at once. The composer is replaced by "Runs on cloud-1. Running from here arrives in C4." Live status shows only when the link is up; the laptop never computes a remote thread's state itself.
+- **Tests:** a mirrored thread renders with its badge and no composer; going offline greys it without losing content.
+
+### C4: run on the server from your laptop
+
+#### FL: forwarded commands (4 commits)
+
+- **Commit 1: the RPC.** Over the link, the laptop calls the home: `send`, `stop`, `answer`, `rewind`, `redact`, `rename`, `archive`. That list is the whole interface: the link never proxies arbitrary `/api` routes, so it can't reach settings, permissions or machines, which the guard would otherwise protect. The home runs the same code as its own HTTP routes, so their checks hold. `clientId` makes a retried send land once. Only the spoke calls; a hub never calls a laptop.
+- **Commit 2: live frames.** The home forwards `live.text` and status frames for threads the laptop has open. The laptop re-emits them on the tab's one WebSocket as the same `ServerFrame`s, so the chat UI doesn't change. They're never stored; the events arrive through sync.
+- **Commit 3: the outbox.** A command for an unreachable home waits in a laptop table `outbox`, not the event log: it's a request, not yet a fact, and becomes one when the home appends it. The thread shows "waiting for cloud-1" with Cancel. It survives a laptop restart and is sent once on reconnect. Cancel works until the entry is sent; after that the button becomes Stop.
+- **Commit 4: workspaces on the box.** `workspaces.list` and `workspace.create` RPCs for the new-thread form. A workspace gets a stable id plus a path on each machine; a path is never the identity across machines. A box gets no GitHub credentials by default (open question 11).
+- **Tests:** a send retried after a cut link appears once; Stop from the laptop stops the home's execution; an outbox entry survives a restart and is delivered once.
+
+#### FM: the "Run on" picker and boundaries (2 commits)
+
+- **Commit 1: the picker.** The new-thread form asks "Run on", defaulting to the last choice, and lists that machine's workspaces. The thread header names its machine. The status bar shows each link's health.
+- **Commit 2: the machine joins the boundary.** For chats talking to chats (chats.md), a boundary becomes workspace, provider, trust and machine. A message to a chat on another machine asks once per pair and direction, then travels as a forwarded `deliverPeer`.
+- **Tests:** a thread created with "cloud-1" has `home` set to cloud-1; a peer message across machines asks once.
+
+#### FN: direct browser and phone access (optional, 3 commits, owner-signed)
+
+- **Commit 1: the guard's allow-list.** Extra Host and Origin pairs come from a file the owner signs (M7's approval key). desk's own session cookie is still required on every request, and the cookie gains `Secure` on HTTPS. Only private names are allowed: a tailnet name, never `tailscale funnel` or an exe.dev public share, so this never puts desk on the internet. Identity headers from a proxy (`X-ExeDev-Email`, `Tailscale-User-Login`) are at most an extra deny check, never a pass, because any local process can forge them against a loopback listener.
+- **Commit 2: Tailscale Serve on the box.** `tailscale serve` to `127.0.0.1:<port>`, joining the tailnet keylessly (exe.dev's or AWS's workload identity; on AWS this needs `aws iam enable-outbound-web-identity-federation`, an account-wide setting the owner turns on once), so the phone opens `https://cloud-1.<tailnet>.ts.net` with its own one-time sign-in. The box joins with a tag whose ACL lets it accept connections from your devices and open none to them, because a sandboxed command with network on could otherwise reach your tailnet from the box.
+- **Commit 3: what the phone sees.** The server's threads, plus laptop threads as read-only mirrors. The phone can't command a laptop thread through the server (open question 5).
+- This is the same guard change M4's phone work needs. Build it once, here or in M4, whichever comes first.
+
+### C5: hand a thread to another machine
+
+#### FO: moving between turns (4 commits)
+
+- **Commit 1: the epoch fence.** `appendEvent` writes the thread's current epoch (today it hard-codes 0) and refuses an append from a machine that isn't the home of that epoch.
+- **Commit 2: the move, files first.** With both machines online and the thread idle, the old home appends `thread.moving {to}`, which shows "moving to cloud-1" and holds new sends in the outbox, then:
+  1. sends the files (commit 3) and waits for the new home to report them checked out;
+  2. appends `thread.released {to, epoch: n+1, workspace: {id, commit}, checkpoints}` and stops writing to the thread;
+  3. the new home checks it has every event up to that one, appends `thread.moved {epoch: n+1, from, upTo}`, and takes over.
+
+  The first reply on the new home may re-read the whole thread at the cache-write price.
+  - **What fails partway, and what you see:**
+    - A cut before step 2: nothing was released; the old home appends `thread.move_failed`, the thread shows "move didn't finish" with Retry, and the held sends go through. The new home deletes the half-received files.
+    - A cut between steps 2 and 3: the thread shows "moving to cloud-1, waiting for it" on both sides. When the link returns, the new home finishes step 3. "Cancel move" is a takeover back (FP commit 2) at epoch n+2; if cloud-1 had already started epoch n+1, its turns become a fork, as for any takeover.
+    - Either machine restarts mid-move: `thread.moving` is in its log, so it resumes from the step it reached.
+- **Commit 3: the files.**
+  1. The old home takes a ghost commit: a temporary index with everything, untracked files included and ignored ones not, then `write-tree` and `commit-tree`. The workspace's own branch and index are untouched.
+  2. It sends `git bundle` of that commit, and one of the thread's checkpoint commits, over the link. No GitHub needed, and rewind still works after the move.
+  3. The new home fetches the bundle with the same git hardening as checkpoints (no global or system config, hooks and fsmonitor off) and a size cap, and checks it out in a fresh worktree at its path for that workspace id.
+  4. The thread shows what didn't travel: ignored files, `.env*` (never sent; M3 protects them), installed dependencies, running processes. If the workspace has a setup script, a box offers to run it.
+- **Commit 4: bringing it back.** The same steps the other way, landing on the laptop as branch `desk/<thread>`. It never overwrites a working tree with uncommitted changes, never checks the branch out, and never runs a setup script on the laptop: the branch is code from the box, to review like any pull request. File claims (chats.md) are released on the old machine.
+- **Tests:** a move with a dirty tree and an untracked file arrives with both; `.env` never travels; rewind to a pre-move checkpoint works on the new home; a stale-epoch append is refused; a cut at each step leaves the states listed above; a bundle with a hooks folder or a `.gitattributes` filter runs nothing on fetch.
+
+#### FP: forks, takeover and copies (3 commits)
+
+- **Commit 1: "Continue here".** A new thread on this machine whose parent is the source event, with the workspace from the last bundle. It works with the source home asleep, and an outbox entry can turn into one.
+- **Commit 2: forced takeover.** "Take over from cloud-1" (an explicit owner action, with a warning) moves the thread to epoch n+1 here without the old home. `thread.moved {epoch: n+1, from, upTo}` records the old home's last event it includes, so "after the takeover" means after `upTo` on every copy, never a clock time. When the old home reconnects and sees a newer epoch, it stops at once. Its events after `upTo` become a fork thread with an id every machine computes the same way, `hash(thread, staleEpoch, origin)`. Nothing is merged and nothing is lost. Both threads show a banner naming the other: "cloud-1 kept working after you took this over: see its fork".
+- **Commit 3: copies.** Two different event ids at one `(origin, originSeq)` mean a copied machine (exe.dev's `cp`, an AWS snapshot, a restored disk). The link is quarantined, the card says "cloud-1 looks like a copy", and `desk cloud rekey <machine>` gives the copy a new identity.
+- **Tests (simulator):** takeover then reconnect gives the same fork id on every copy; a cloned database is quarantined before any of its events are accepted.
+
+### C6: optional extras
+
+Each needs the owner's approval for its program, and each is a package that can stay off.
+
+- **FQ: live file mirror** with Mutagen (`two-way-safe`, ignoring `.git`, `node_modules` and `.env*`), for editing on the laptop while the server runs. Conflicts show as a "needs you" item, never as files in the workspace. Syncthing isn't suitable: its conflict files would land where the model reads.
+- **FR: continuous S3 or R2 backups** with Litestream from a box. exe.dev's own backups are a preview feature.
+- **FS: more providers:** Lightsail and Hetzner (SSH, cloud-init), a home server over Tailscale SSH, and Fly.io if scale-to-zero ever matters.
+
+## Golden paths
+
+Added to `docs/uat/golden-path.md` as each milestone lands. Numbered from G130.
+
+| Id | Milestone | Do | Expect |
+|---|---|---|---|
+| G130 | C1 | `desk cloud add ssh <user@box>` on a fresh Ubuntu box. | It shows the steps, then "box is ready". A tab opens signed in to the box's desk, and the laptop's own tab stays signed in. On the box, desk listens only on `127.0.0.1:<port>`, and `desk doctor` is green. |
+| G131 | C1 | Point the release at a binary with a wrong checksum, then add. | Refused before anything is installed; the card says "checksum mismatch". |
+| G132 | C1 | On the box, ask a thread to run `sleep 120; echo done`. Close the laptop for 5 minutes. | The tab reconnects by itself and shows `done`. The service never stopped, although no SSH session was open. |
+| G133 | C1 | `desk cloud update box` to a newer release. | The card shows the new version; threads and history are intact. |
+| G134 | C1 | `desk cloud remove box`. | A final backup is in `~/.desk/backups/box/`. Service, binary, data folder (after you confirm), tunnel and `known_hosts` entry are gone. The leftovers list is empty. |
+| G135 | C2 | Settings → Machines → Add → exe.dev. | The cost shows before Create. Within a few minutes (the binary upload is the slow step on a home connection) "cloud-1 is ready", and a reply works with no API key stored on the VM. |
+| G136 | C2 | Add an AWS machine. | Its security group has no inbound rules. A reply works through the instance role, or after "Use my key here". |
+| G137 | C2 | In a cloud-1 thread, ask to run `cat ~/.desk/credentials*` and `env`. | Refused by the sandbox; no key in `env`. |
+| G138 | C2 | Remove the exe.dev and AWS machines. | `ssh exe.dev ls` shows no desk VM; nothing in AWS carries `desk:machine=<id>`; the leftovers lists are empty. |
+| G139 | C3 | With cloud-1 paired, turn off the laptop's network and open a cloud-1 thread. | Its full history reads, with a cloud-1 badge and "synced N min ago". Search finds its text. |
+| G140 | C3 | With cloud-1 unreachable, redact a fake secret in a cloud-1 thread from the laptop, then reconnect. | "[redacted]" on both. After clean-up, the secret is in neither `desk.db`. The UI says to rotate it. |
+| G141 | C3 | Mark a workspace "keep on this machine" and start a thread in it. | The thread never appears on cloud-1. |
+| G142 | C3 | Copy cloud-1's data folder to a second box and start desk there. | The link to the copy is quarantined: "looks like a copy". Nothing from it is accepted until rekey. |
+| G143 | C4 | New thread, Run on cloud-1: "run `uname -a`". | Linux output, streaming in the laptop's tab at `127.0.0.1`. The approval card works from the laptop. |
+| G144 | C4 | Start a long task on cloud-1 and close the laptop for 10 minutes. | The task finished; every event is on the laptop when it wakes; no message appears twice. |
+| G145 | C4 | With the network off, send a message in a cloud-1 thread, restart the laptop's desk, turn the network on. | "waiting for cloud-1" while offline; delivered exactly once afterwards. |
+| G146 | C5 | Move a laptop thread with an uncommitted edit and an untracked file to cloud-1, then continue it. | Both files are there; the thread lists what didn't travel (`.env`, `node_modules`); rewind to a checkpoint from before the move works. |
+| G147 | C5 | "Bring back here" with uncommitted work in the laptop's folder. | The work lands as branch `desk/<thread>`; your working tree is untouched. |
+| G148 | C5 | With cloud-1 off, "Continue here" on a cloud-1 thread. | A fork on the laptop that replies, with the parent linked. |
+| G149 | C5 | Take over a cloud-1 thread while cloud-1 is off, write in both, then bring cloud-1 back. | cloud-1 stops that thread; its later turns show as a fork with the same id on both machines, and both threads name each other; nothing is lost. |
+| G150 | C2 | Start Add → exe.dev, and quit the laptop's desk as soon as the VM exists. Start desk again. | The card says "create interrupted" with Resume and Remove. Resume finishes; or Remove leaves no desk VM in `ssh exe.dev ls`. |
+| G151 | C2 | On a box with keyless model access, ask for a command that needs network. | The ask says commands with network can use cloud-1's model access and cloud role, and offers no "Always". With network off, `curl http://169.254.169.254/` fails. |
+| G152 | C2 | Remove the last exe.dev machine. | The leftovers list is empty, and desk says the exe.dev plan keeps billing until you cancel it on exe.dev. |
+| G153 | C3 | Let cloud-1 back up once, redact a fake secret in a cloud-1 thread, then search every file in `~/.desk/backups/cloud-1/` and the box's `~/.desk/backups/`. | The secret is in none of them, nor in either `desk.db` or WAL. |
+| G154 | C5 | Start "Move to cloud-1" on a thread, and cut the laptop's network right after the files are sent. | Both sides show "moving to cloud-1". With the network back, the move finishes once. Or "Cancel move" brings it home and nothing is lost. |
+
+## What needs the owner
+
+| Milestone | Accounts and cost | Keys and approvals | Programs (none are code dependencies) |
+|---|---|---|---|
+| C0 | none | none | none |
+| C1 | a box you have; nothing new | your SSH key; the spawn allow-list change (a guard-rail test); the cookie name with the port (a guard rail); `sudo` on the box once, for `bwrap` and linger | system `ssh`; `bwrap` on the box |
+| C2 | exe.dev Personal, $15/mo, billed until you cancel it; AWS about $17.50/mo per t4g.small; model use on top | exe.dev account registration (interactive); an Anthropic Console federation rule for keyless access; an AWS profile allowed to create EC2, IAM and security groups; Claude enabled on Bedrock if you want the role route | `aws` CLI v2 and the Session Manager plugin, on the laptop |
+| C3 | none | the new `/node` route on `link.sock` (a guard rail); agreeing, per machine, to the copy pairing makes (decision 9) | none |
+| C4 | none | none | none |
+| FN | none | the signed Host/Origin allow-list (a guard rail); on AWS, the account-wide outbound web identity setting; a tailnet ACL for the box's tag | Tailscale, on the box and phone |
+| C5 | none | none | system `git` (already used) |
+| C6 | S3 or R2 storage for FR | | Mutagen (FQ), Litestream (FR) |
+
+No npm dependency is added anywhere. The core uses Bun's WebCrypto (Ed25519), `bun:sqlite`, Bun's WebSocket, and the system `ssh` and `git`. An AWS SDK would be a real dependency and isn't proposed.
+
+## Not in this spec
+
+- desk running a hosted cloud for others (PLAN.md section 7 rules it out). Every machine here is the owner's own.
+- Peer-to-peer sync between laptops, and syncing two laptops through a hub, which needs signed events (open question 13). A second laptop can still pair with the same boxes directly.
+- Fargate, Codespaces and other boxes that lose their disk or stop when idle.
+- The model creating, updating or removing machines.
+- Sending browser sessions or setup codes between machines.
+- Windows boxes.
+
+## Done means
+
+- **Each milestone:** its packages merged with tests and typecheck green, every commit within 150 lines of code and 150 of tests, and its golden paths passing in Chrome on the installed binary, logged in `docs/uat/runs.md`.
+- **C1:** G130 to G134 against a real Linux box, and the leftovers check empty.
+- **C2:** G135 to G138 and G150 to G152 on a real exe.dev VM and a real EC2 instance, with FE's and FF's "Checked" answers recorded here; both removed afterwards with nothing billed after the day except the exe.dev plan, which the owner cancels or keeps.
+- **C3:** G139 to G142 and G153, and the simulator running in CI with seeded reordering, cuts and a hostile peer.
+- **C4:** G143 to G145.
+- **C5:** G146 to G149 and G154.
+- **Docs:** PLAN.md's M4 and M9 entries point here, and the Desk docs artifact shows this spec.
+
+## Build order
+
+| Wave | Packages | Needs |
+|---|---|---|
+| 1 | FA log order, machine key, clock | nothing |
+| 2 | FB machines core · FC install and friends | M4's service install |
+| 3 | FD connect, command, card · FG credentials | FB, FC |
+| 4 | FE exe.dev · FF AWS | FD |
+| 5 | FH pairing and link | FA, FD |
+| 6 | FI copied logs · FJ redaction everywhere | FH |
+| 7 | FK mirrored threads UI · FL forwarded commands | FI |
+| 8 | FM picker and boundaries · FN direct access (optional) | FL |
+| 9 | FO moving · FP forks, takeover, copies | FM |
+| 10 | FQ, FR, FS (optional) | as needed |
+
+## Checked
+
+To fill in during FE and FF, on real machines:
+- exe.dev: the VM's CPU; whether SSH is end to end; `-L` to a loopback-only server; behaviour with no connection; whether the proxy reaches a loopback-only server and which Host it sends (a C2 safety check, not only FN's); WebSockets through the proxy (FN); how the workload-identity token reaches the VM.
+- AWS: boot time; the exact name of Canonical's Ubuntu image parameter; host-key fingerprints in the console output.
+- Both: that `bwrap` runs a real command on the stock image as a non-root user; that linger keeps the service up with no session; real costs after a day.
+
+## Open questions, with recommendations
+
+1. **Can some threads stay on one machine?** For example, a company chat that must never reach a personal exe.dev VM. Recommendation: yes, decided now, as FA commit 3 has it: local-only threads write under their own origin, which sync never sends. Default shared, with a per-workspace "keep on this machine" setting. Deciding later means renumbering logs that already exist on several machines.
+2. **Model access on exe.dev.** Anthropic workload identity is direct but needs a Console federation rule; exe.dev's gateway is one line but exe.dev can read the traffic; sending a key works everywhere. The gateway and workload identity can be used by any process on the VM that has network; a sent key sits in a file the sandbox hides. Recommendation: workload identity by default, with "send my key" as the fallback. Leave the gateway off unless you choose it.
+3. **Direct browser access (FN).** Recommendation: build it when the phone needs it (M4), as the signed allow-list described, always still requiring desk's own session cookie. Until then the tunnel and the laptop gateway need only C1's cookie-name change.
+4. **May the model create or remove machines?** Recommendation: no. They cost money and move data. A thread may suggest one; only you press Create.
+5. **May the phone command laptop threads through the server?** It would need a hub to send commands to a laptop, which is the path a compromised server would use. Recommendation: no. The phone sees laptop threads read-only.
+6. **Version skew.** Recommendation: when the laptop updates, its cards offer "update cloud-1 too". Sync needs the same protocol major; otherwise the link is status-only until updated. Don't require exact versions as Zed does, because a box that's asleep shouldn't block the laptop.
+7. **Which provider first?** Recommendation: exe.dev. It's the smallest package (its API is SSH), $15/mo covers several boxes, it isn't paused when idle, and it has keyless model access. The risks: a young company, backups in preview, and SSH that may end at exe.dev (FE checks). AWS second, for keeping everything in your own AWS account.
+8. **Where the box gets its binary while the repo is private.** Recommendation: uploaded from the laptop after the laptop checks it. The box needs no GitHub access, and the same path works from a checkout. Once the repo is public, the box may fetch the release itself and check it against the laptop's hash.
+9. **Backups.** Recommendation: a daily copy-down while the laptop is connected, keeping 7, plus one before every update and every remove. Provider snapshots and Litestream are extras.
+10. **Remove on a box you brought yourself.** Recommendation: ask, with "keep a copy, then delete `~/.desk`" as the default. On boxes desk created, delete without asking, after the final backup.
+11. **GitHub on the box.** A server thread may want to push. Recommendation: nothing by default; code moves by bundle. If you want pushes, use exe.dev's GitHub integration or a fine-grained token sent like a model key (FG), per machine.
+12. **M4 before C1.** C1 needs `desk service install`. Recommendation: pull that one M4 commit forward rather than writing a second service installer here.
+13. **Two laptops through one hub.** Relaying a laptop's events through a box would let a compromised box forge them, because events aren't signed. Recommendation: not in this spec. Each laptop pairs with the boxes directly and sees their threads, but not the other laptop's. If you later want both laptops' threads everywhere, each origin signs its events (Ed25519 over the envelope and a hash of the payload, with a redacted payload accepted only under a valid signed redaction), as its own package.
+14. **Which threads a box holds.** Pairing copies every shared thread to the box, and the provider can read the box (decision 9). Recommendation: keep "shared by default, keep-on-this-machine per workspace", and make the pairing step show the count. If that's too much to put on a provider's disk, a per-machine "only threads that run here" filter is possible, but it needs a third origin scheme, so decide before C3.
+
+## Sources
+
+Read 2026-12-16 by the two research notes this spec is built from. Prices and limits change; re-read them before C2 starts and again before "Done".
+
+- **exe.dev:** https://exe.dev/docs (full text at https://exe.dev/docs/all.md), https://exe.dev/pricing, https://exe.dev/docs/billing/personal, https://exe.dev/docs/proxy, https://exe.dev/docs/api, https://exe.dev/docs/https-tokens-for-vms, https://exe.dev/docs/vm-backups, https://exe.dev/docs/integrations-anthropic-wif, https://exe.dev/docs/integrations-tailscale-wif, https://exe.dev/docs/faq/how-exedev-works, https://blog.exe.dev/persistent. Not documented there, so checked in FE: whether SSH to a VM is end to end, and the proxy's behaviour with a loopback-only server.
+- **AWS:** the public EC2 price map for US East (N. Virginia) Linux on demand, https://aws.amazon.com/vpc/pricing/ (public IPv4), https://aws.amazon.com/ebs/pricing/, https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html, https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-prerequisites.html.
+- **Fly.io, Hetzner, Codespaces, Fargate, Tailscale:** listed in the providers research note; used here only for the "later" and "no" rows.
+- **Not verified anywhere:** Tailscale workload identity's GA status; exe.dev's workload-identity token path; Canonical's exact image parameter name. Each is in "Checked".
+
+## Review log
+
+**2026-12-16, adversarial review** (against CLAUDE.md, `docs/principles.md`, `docs/spec/m3.md`, `src/http/guard.ts`, `src/http/link.ts`, `src/store/redact.ts`, `src/node/identity.ts` and both research notes). Each finding and what changed:
+
+1. **A compromised hub could erase the laptop's history.** "Any machine may write a redaction", and redaction rewrites stored events irreversibly, so a box could blank every laptop thread. Fixed: only a spoke may redact a hub's thread; a hub never writes to a laptop's thread (decisions 2, 3; FJ commit 2; a simulator test).
+2. **A hub could forge other machines' events.** Events travelled "through whatever links exist" and carry no signature, so the fence trusted an `origin` field the relay could write. Fixed: a machine sends only its own events and accepts an origin only on that origin's link (decision 10, FI commit 1). Syncing two laptops through a hub is now open question 13.
+3. **C1's tab collided with the laptop's session.** The cookie is `desk_session` with no port, and cookies ignore ports, so signing in to the box signed the laptop out and each desk received the other's token. Fixed: the cookie name carries the port, an owner-signed guard change in C1 (decision 1, FD, G130). Disclosed: the box's page runs same-site with the laptop's desk and can reach unguarded `localhost` services; after C4 the direct tab is off by default.
+4. **exe.dev's proxy forwards ports 3000 to 9999 by itself,** which covered the planned ports 4151 and up. Fixed: machine ports start at 14151; the proxy's Host is now a C2 safety check, not only FN's.
+5. **"Keyless" was treated as "safe".** exe.dev's gateway and workload identity, and EC2's metadata service, serve any process on the box, including a sandboxed command with network on (Linux shares the network namespace). Fixed: the network ask says so and offers no "Always"; the AWS role is limited to Claude on Bedrock; metadata v2 only (G151). Not fixed: blocking those addresses inside bwrap needs a network filter desk doesn't have.
+6. **A long-lived SSH connection could lend the box your agent.** If your config forwards the agent, a compromised box could use it for as long as the link is up. Fixed: `ForwardAgent=no`, `ForwardX11=no`, refusal of configs that add remote forwards; the tunnel binds `127.0.0.1` explicitly with `ExitOnForwardFailure`.
+7. **Values from the box and provider reached the browser and a shell unchecked.** `desk link` output was opened as given (a box could send your browser anywhere); the EC2 instance id goes into a `ProxyCommand`, which runs through a shell. Fixed: the laptop builds the sign-in URL from a checked code; ids, destinations and `uname -m` are checked.
+8. **Redaction didn't reach backups.** The laptop keeps 7 daily copies of each box, M7 keeps before-release backups, and restoring one would bring a secret back. Fixed: desk rewrites every copy it made (the laptop's backups of a box only with your yes when the box wrote the redaction, so a hostile box can't wipe them); the WAL is truncated; titles, prompts and permission asks are blanked on delete; the outbox row goes once delivered; service logs carry no content (FJ, FC, G153).
+9. **Order across origins wasn't total.** A mirror's redaction has its own origin, so `(epoch, originSeq)` couldn't place it. Fixed: foreign events take no place in the order; `event.redaction.applied` places their effect (FA commit 1).
+10. **A move could strand a thread.** The release was appended before the files were sent, so a cut could leave a released thread with no files and no home. Fixed: files first, `thread.moving` and `thread.move_failed` events, a state and a way out for each cut (FO commit 2, G154). Takeover now records `upTo`, so "after the takeover" doesn't depend on clocks.
+11. **A half-made box could be forgotten.** Fixed: `machine.creating` is written before the provider is called, AWS creates are idempotent by client token and tagged at creation, the card shows "create interrupted" (FB commit 1, FF commit 2, G150).
+12. **"Teardown leaves nothing" wasn't true on exe.dev.** The $15 plan bills until cancelled, and desk can't cancel it. Fixed: said at remove and in "Done" (G152).
+13. **The box service would stop at logout.** A user service without linger stops when the last SSH session closes, and bwrap may not run on a stock image. Fixed: linger and a real `bwrap` run are install steps and doctor checks; the root steps are named.
+14. **Code could flow from a box to the laptop.** Fixed: only events and blobs travel that way, ingest fires nothing, blobs are checked against their hash, bundles are fetched with checkpoint git hardening, a brought-back branch is never checked out or set up automatically (decision 11, FI, FO).
+15. **Provider privacy wasn't stated.** Pairing copies every shared thread to a disk the provider can read. Fixed: decision 9, a pairing prompt with the count, open question 14.
+16. **Smaller fixes:** M7's `desk update` downloads with `gh`, which a box doesn't have, so the box update now uploads and switches with `--from` (FC commit 3); the 100 MB upload makes "about a minute" optimistic (G135); the AWS cost is broken down and excludes model use; "never paused" is now "not paused when idle", as the source says; FN never uses `tailscale funnel` or a public share, and the box's tailnet tag can't open connections to your devices; a restored backup always gets a new identity; Sources added.
+
+Left open for the owner: open questions 13 (two laptops) and 14 (which threads a box holds), and the network filter in finding 5.

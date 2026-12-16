@@ -30,3 +30,4 @@ One line per flow per run. Newest at the bottom.
 | 2026-12-15 | 05dff91 | G20 | pass | "Ran 3 steps" folded with the failed read visible. |
 | 2026-12-15 | 05dff91 | G21 | pass | Usage line on every reply; cached tokens above 0 from the second request. |
 | 2026-12-15 | 05dff91 | G22 | pass | kill -9 mid sleep 20, restart: step aborted, "Cut off when desk restarted", not re-run, thread continued. Note: the orphaned sleep ran to its end (SIGKILL can't clean up); M3 P adds tree cleanup. |
+| 2026-12-16 | 77f957d | M3 real-model check | pass | test/loop/real-model.test.ts with DESK_REAL_MODEL_TEST=1 on claude-opus-5-5: an idle thread with trailing tool results, after a redaction dropped that turn's thinking, was accepted with prefix_mismatch_behavior "error" (Notes from T and Q). |
