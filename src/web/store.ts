@@ -1,0 +1,133 @@
+// Client-side view of the event log plus in-flight reply text. Every change
+// replaces the map and value it touches, so React can compare snapshots by
+// identity, and only the keys whose data changed are notified.
+import { useMemo, useSyncExternalStore } from "react";
+import type { EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
+
+export type LiveReply = { executionId: string; text: string; status?: string };
+
+export type ClientState = {
+  cursor: number;
+  threads: Map<string, ThreadSummary>;
+  events: Map<string, StoredEvent[]>; // by thread, in cursor order
+  live: Map<string, LiveReply>; // by thread
+};
+
+export type Store = ReturnType<typeof createStore>;
+
+const NO_EVENTS: StoredEvent[] = [];
+
+export function createStore() {
+  let state: ClientState = { cursor: 0, threads: new Map(), events: new Map(), live: new Map() };
+  const listeners = new Map<string, Set<() => void>>();
+
+  function notify(keys: string[]) {
+    for (const key of keys) {
+      for (const fn of listeners.get(key) ?? []) fn();
+    }
+  }
+
+  function setLive(thread: string, reply: LiveReply | undefined) {
+    const live = new Map(state.live);
+    if (reply) live.set(thread, reply);
+    else live.delete(thread);
+    state = { ...state, live };
+  }
+
+  function updateThread(thread: string, change: Partial<ThreadSummary>): boolean {
+    const summary = state.threads.get(thread);
+    if (!summary) return false;
+    const threads = new Map(state.threads);
+    threads.set(thread, { ...summary, ...change });
+    state = { ...state, threads };
+    return true;
+  }
+
+  function applyEvent(event: StoredEvent): string[] {
+    // Replay after a reconnect can resend events we already hold.
+    if (event.cursor <= state.cursor) return [];
+
+    const thread = event.thread;
+    const events = new Map(state.events);
+    events.set(thread, [...(events.get(thread) ?? []), event]);
+    state = { ...state, cursor: event.cursor, events };
+    const changed = [`thread:${thread}`];
+
+    if (event.type === "thread.created") {
+      const data = event.data as EventData["thread.created"];
+      const threads = new Map(state.threads);
+      threads.set(thread, { id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false });
+      state = { ...state, threads };
+      changed.push("threads");
+      return changed;
+    }
+
+    const change: Partial<ThreadSummary> = { updatedAt: event.at };
+    if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
+    if (event.type === "execution.started") change.running = true;
+    if (event.type === "execution.ended") change.running = false;
+    if (updateThread(thread, change)) changed.push("threads");
+
+    // The final message replaces the streamed text; a failed reply has no
+    // final message, so its partial text goes when the execution ends.
+    const endsLiveText = event.type === "msg.assistant" || event.type === "execution.ended";
+    if (endsLiveText && state.live.has(thread)) {
+      setLive(thread, undefined);
+      changed.push(`live:${thread}`);
+    }
+    return changed;
+  }
+
+  function applyLive(frame: Exclude<ServerFrame, { type: "event" } | { type: "synced" }>): string[] {
+    const current = state.live.get(frame.thread);
+    const sameReply = current?.executionId === frame.executionId;
+    const base = sameReply ? current : { executionId: frame.executionId, text: "" };
+
+    if (frame.type === "live.text") setLive(frame.thread, { ...base, text: base.text + frame.delta });
+    if (frame.type === "live.snapshot") setLive(frame.thread, { ...base, text: frame.text });
+    if (frame.type === "live.status") setLive(frame.thread, { ...base, status: frame.text });
+    return [`live:${frame.thread}`];
+  }
+
+  function apply(frame: ServerFrame) {
+    if (frame.type === "event") return notify(applyEvent(frame.event));
+    if (frame.type === "synced") {
+      state = { ...state, cursor: Math.max(state.cursor, frame.cursor) };
+      return;
+    }
+    notify(applyLive(frame));
+  }
+
+  function subscribe(key: string, fn: () => void) {
+    const set = listeners.get(key) ?? new Set();
+    set.add(fn);
+    listeners.set(key, set);
+    return () => set.delete(fn);
+  }
+
+  return { apply, get: () => state, subscribe };
+}
+
+// ---------- React hooks ----------
+
+export function useThreads(store: Store): ThreadSummary[] {
+  const threads = useSyncExternalStore(
+    (fn) => store.subscribe("threads", fn),
+    () => store.get().threads,
+  );
+  return useMemo(() => [...threads.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [threads]);
+}
+
+export function useThread(store: Store, id: string): StoredEvent[] {
+  return useSyncExternalStore(
+    (fn) => store.subscribe(`thread:${id}`, fn),
+    () => store.get().events.get(id) ?? NO_EVENTS,
+  );
+}
+
+export function useLive(store: Store, id: string): LiveReply | undefined {
+  return useSyncExternalStore(
+    (fn) => store.subscribe(`live:${id}`, fn),
+    () => store.get().live.get(id),
+  );
+}

@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { threadEvents } from "../../src/store/events.ts";
+import type { StoredEvent, ThreadSummary } from "../../src/types.ts";
+import { startDesk } from "./server.ts";
+
+let desk: ReturnType<typeof startDesk>;
+
+beforeEach(() => {
+  desk = startDesk();
+});
+
+afterEach(() => {
+  desk.stop();
+});
+
+async function newThread(body: unknown = {}): Promise<string> {
+  const res = await desk.api("/api/threads", body);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { id: string }).id;
+}
+
+function postMessage(thread: string, body: unknown): Promise<Response> {
+  return desk.api(`/api/threads/${thread}/messages`, body);
+}
+
+test("an API call without the session cookie is refused", async () => {
+  const res = await fetch(`http://${desk.host}/api/threads`, { headers: { host: desk.host } });
+  expect(res.status).toBe(401);
+});
+
+test("/setup redeems the code once, sets the cookie and redirects home", async () => {
+  const fresh = startDesk({ signedIn: false });
+  const setup = (code: string) =>
+    fetch(`http://${fresh.host}/setup?code=${code}`, { headers: { host: fresh.host }, redirect: "manual" });
+
+  const first = await setup(fresh.deps.guard.setupCode);
+  expect(first.status).toBe(302);
+  expect(first.headers.get("location")).toBe("/");
+  expect(first.headers.get("set-cookie")).toStartWith("desk_session=");
+  expect((await setup(fresh.deps.guard.setupCode)).status).toBe(403);
+  expect((await setup("wrong")).status).toBe(403);
+  fresh.stop();
+});
+
+test("creating a thread appends thread.created with defaults and publishes it", async () => {
+  const published: string[] = [];
+  desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
+  const id = await newThread({ title: "Plans" });
+  const [created] = threadEvents(desk.db, id);
+  expect(created!.data).toEqual({ title: "Plans", model: "fake", effort: "medium", system: "Be brief." });
+  expect(published).toEqual(["thread.created"]);
+});
+
+test("the thread list marks running threads from the reply loop", async () => {
+  const id = await newThread();
+  desk.running.add(id);
+  const threads = (await (await desk.api("/api/threads")).json()) as ThreadSummary[];
+  expect(threads).toEqual([expect.objectContaining({ id, title: "New thread", running: true })]);
+});
+
+test("a bad body gets 400 with a readable message", async () => {
+  const res = await desk.api("/api/threads", { effort: "extreme" });
+  expect(res.status).toBe(400);
+  expect(await res.text()).toContain("effort");
+});
+
+test("posting a message appends msg.user and starts a reply", async () => {
+  const id = await newThread();
+  const { eventId } = (await (await postMessage(id, { text: "hi", clientId: "c1" })).json()) as { eventId: string };
+  expect(threadEvents(desk.db, id).at(-1)).toMatchObject({ id: eventId, type: "msg.user" });
+  expect(desk.started).toEqual([id]);
+});
+
+test("a duplicate clientId returns the first event and adds nothing", async () => {
+  const id = await newThread();
+  const first = await (await postMessage(id, { text: "hi", clientId: "c1" })).json();
+  const again = await (await postMessage(id, { text: "hi", clientId: "c1" })).json();
+  expect(again).toEqual(first);
+  expect(threadEvents(desk.db, id)).toHaveLength(2);
+  expect(desk.started).toEqual([id]);
+});
+
+test("an unknown thread gets 404 and a missing text gets 400", async () => {
+  expect((await postMessage("nope", { text: "hi", clientId: "c1" })).status).toBe(404);
+  expect((await postMessage(await newThread(), { clientId: "c1" })).status).toBe(400);
+});
+
+test("the log pages after a cursor and rejects a bad one", async () => {
+  await newThread();
+  await newThread();
+  const page = (await (await desk.api("/api/log?after=1&limit=5")).json()) as { events: StoredEvent[]; cursor: number };
+  expect(page.events.map((e) => e.cursor)).toEqual([2]);
+  expect(page.cursor).toBe(2);
+  expect((await desk.api("/api/log?after=-1")).status).toBe(400);
+});
+
+test("models come from the model adapter", async () => {
+  const models = await (await desk.api("/api/models")).json();
+  expect(models).toEqual([{ id: "fake", name: "Fake model", contextWindow: 1_000_000 }]);
+});
