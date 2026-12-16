@@ -24,7 +24,9 @@ test("a 100 ms block shows as a stall of at least 100 ms, less the probe's perio
   expect(probe.summary().max).toBeGreaterThanOrEqual(98);
 });
 
-test("the light script answers in 8 chunks, each frame stamped with its publish time", async () => {
+// The script streams 8 chunks 5 ms apart; the reply loop coalesces deltas
+// every 16 ms, so the bus carries fewer live.text frames but the same text.
+test("the light script's answer reaches the bus whole, each frame stamped with its publish time", async () => {
   const desk = await buildDesk();
   try {
     const post = (path: string, body: unknown) =>
@@ -43,7 +45,8 @@ test("the light script answers in 8 chunks, each frame stamped with its publish 
     await answered;
 
     const deltas = frames.filter((frame) => frame.type === "live.text");
-    expect(deltas).toHaveLength(8);
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(deltas.length).toBeLessThanOrEqual(8);
     expect(deltas.map((frame) => frame.delta).join("")).toBe("Sure, here is a short answer to that question.");
     expect(frames.every((frame) => typeof frame.ts === "number")).toBe(true);
   } finally {

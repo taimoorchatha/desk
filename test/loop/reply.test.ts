@@ -90,6 +90,7 @@ test("starts while running coalesce into one more run, never in parallel", async
 
   const done = ended(2);
   replies.start("t1");
+  while (inFlight === 0) await Bun.sleep(1);
   say("Second");
   replies.start("t1");
   replies.start("t1");
@@ -140,7 +141,8 @@ test("snapshots and status frames cover a running reply", async () => {
 
   const done = ended(1);
   replies.start("t1");
-  await Bun.sleep(0);
+  // Past the first 16 ms flush of the streamed text.
+  await Bun.sleep(30);
 
   const [snapshot] = replies.snapshots();
   expect(snapshot).toMatchObject({ type: "live.snapshot", thread: "t1", text: "Hello" });
@@ -177,13 +179,24 @@ test("a failed reply waits for the next message, then answers both", async () =>
   ]);
 });
 
-test("start does nothing when the conversation needs no reply", async () => {
-  const replies = setup(createFakeLlm([{ text: "only one" }]));
+test("start asks the model nothing when the conversation needs no reply", async () => {
+  let requests = 0;
+  const fake = createFakeLlm([{ text: "only one" }]);
+  const replies = setup(
+    stubLlm((req, onEvent, signal) => {
+      requests++;
+      return fake.stream(req, onEvent, signal);
+    }),
+  );
   say("Hi");
-  const done = ended(1);
+  const first = ended(1);
   replies.start("t1");
-  await done;
+  await first;
 
+  const second = ended(1);
   replies.start("t1");
+  await second;
+  expect(requests).toBe(1);
   expect(replies.isRunning("t1")).toBe(false);
+  expect(threadEvents(db, "t1").at(-1)?.data).toEqual({ executionId: expect.any(String), outcome: "done" });
 });

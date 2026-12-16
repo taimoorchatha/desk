@@ -229,6 +229,7 @@ test("stop during streaming ends the execution stopped and the next message carr
   const { llm, requests } = recordingLlm([{ text: "slow", delayMs: 10_000 }, { text: "answered" }]);
   setup(llm, [probe]);
   say("go");
+  while (requests.length === 0) await Bun.sleep(1);
   expect(await replies.stop("t1")).toBe(true);
   expect(replies.isRunning("t1")).toBe(false);
   expect(await replies.stop("t1")).toBe(false);
@@ -368,11 +369,11 @@ test("a stream-level overloaded error is retried with a visible status, and the 
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]!);
   const live = frames.filter((frame) => frame.type !== "event").map((frame: any) => frame.text ?? frame.delta);
-  expect(live[0]).toBe("partial");
-  expect(live[1]).toBe("");
-  expect(live[2]).toStartWith("Overloaded");
-  expect(live[2]).toContain("retrying in 1s (1 of 3)");
-  expect(live.slice(3).join("")).toBe("answered");
+  // No text from the failed attempt follows the empty snapshot.
+  const restart = live.indexOf("");
+  expect(live[restart + 1]).toStartWith("Overloaded");
+  expect(live[restart + 1]).toContain("retrying in 1s (1 of 3)");
+  expect(live.slice(restart + 2).join("")).toBe("answered");
   expect(dataOf("execution.ended")).toEqual([expect.objectContaining({ outcome: "done" })]);
   expect(dataOf("msg.assistant")).toHaveLength(1);
 });
@@ -433,6 +434,7 @@ test("the prefix property holds through steer, queue, retry, stop and resume", a
   };
   await ask("u1");
   say("u2");
+  while (requests.length < 5) await Bun.sleep(1);
   await replies.stop("t1");
   say("u3");
   while (hangRuns === 0) await Bun.sleep(1);

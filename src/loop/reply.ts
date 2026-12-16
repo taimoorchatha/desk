@@ -11,14 +11,15 @@ import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import type { PeerMode } from "../permissions/rules.ts";
-import { appendEvent, eventsOfTypes, openExecutions, threadEvents } from "../store/events.ts";
+import { appendEvent, eventsOfTypes, openExecutions } from "../store/events.ts";
 import { builtinTools, runTool } from "../tools/registry.ts";
-import type { AppendInput, EventData, Llm, LlmEvent, LlmRequest, LlmResult, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
+import type { AppendInput, EventData, Llm, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
 import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createAsks } from "./asks.ts";
 import { batches, describe } from "./calls.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
-import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "./retry.ts";
+import { DrainedError, type StreamDeps, streamWithRetries } from "./stream.ts";
+import { createThreadCache } from "./thread-cache.ts";
 
 // tools defaults to builtinTools; stopGraceMs to 3 s and retryDelaysMs to
 // 1, 4 and 15 s (tests shorten them). ownerRules are the owner's permission
@@ -54,7 +55,9 @@ const DRAINED_OUTPUT = "desk restarted after a code change before this ran";
 
 type RunningReply = {
   executionId: string;
-  text: string;
+  text: string; // streamed text already sent; see LiveReply
+  pending: string;
+  flushTimer?: Timer;
   endedCalls: Set<string>;
   controller: AbortController; // aborted by Stop
   stopped: boolean;
@@ -70,8 +73,6 @@ type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 // A reply cut short by a drain has no end yet: resume ends it after the restart.
 const DRAINED = "drained";
-// Thrown when a drain catches a reply waiting to retry, to leave it open as DRAINED.
-class DrainedError extends Error {}
 
 // True when the conversation ends with something the model hasn't answered. A
 // queued message still waiting for its execution isn't in the order yet.
@@ -99,8 +100,10 @@ export function createReplies(deps: ReplyDeps) {
   let draining = false;
   // Aborted by the drain, to cut a retry wait short.
   const drainStarted = new AbortController();
+  const stream: StreamDeps = { llm: deps.llm, bus: deps.bus, retryDelaysMs: deps.retryDelaysMs, isDraining: () => draining, drainStarted: drainStarted.signal };
+  const cache = createThreadCache(deps.db, deps.bus);
   // Asks the owner about calls no rule allows; writes through append and endCalls below.
-  const asks = createAsks({ db: deps.db, ownerRules: deps.ownerRules, peerMode: deps.peerMode, append, endCalls });
+  const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
@@ -126,7 +129,7 @@ export function createReplies(deps: ReplyDeps) {
   // An ask still open is answered "cancelled" in the same transaction.
   function endOpenCalls(thread: string, reply: CallLedger, output: string) {
     const { executionId } = reply;
-    const events = threadEvents(deps.db, thread);
+    const events = cache.eventsOf(thread);
     const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as Answered).askId));
     const aborted: EventData["tool.ended"][] = [];
     const cancelled: AppendInput[] = [];
@@ -157,39 +160,6 @@ export function createReplies(deps: ReplyDeps) {
     endCalls(thread, reply, [data]);
   }
 
-  // Retries a model call that failed for a passing reason, showing each wait.
-  // A retry starts the answer over, so the text streamed so far is cleared.
-  async function streamWithRetries(
-    thread: string,
-    reply: RunningReply,
-    request: LlmRequest,
-    onEvent: (e: LlmEvent) => void,
-    signal: AbortSignal,
-  ): Promise<LlmResult> {
-    const { executionId } = reply;
-    const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;
-    for (let attempt = 0; ; attempt++) {
-      if (draining) throw new DrainedError();
-      try {
-        return await deps.llm.stream(request, onEvent, signal);
-      } catch (err) {
-        const canRetry = attempt < delays.length && !signal.aborted && isRetryable(err);
-        if (!canRetry) throw err;
-        const waitMs = retryAfterMs(err) ?? delays[attempt]!;
-        const reason = err instanceof Error ? err.message : String(err);
-        reply.text = "";
-        deps.bus.publish({ type: "live.snapshot", thread, executionId, text: "" });
-        const text = `${reason}; retrying in ${Math.ceil(waitMs / 1000)}s (${attempt + 1} of ${delays.length})`;
-        deps.bus.publish({ type: "live.status", thread, executionId, text });
-        // A drain ends the wait early; the next attempt then sends nothing.
-        const waitSignal = AbortSignal.any([signal, drainStarted.signal]);
-        await waitToRetry(waitMs, waitSignal).catch((waitErr) => {
-          if (signal.aborted) throw waitErr;
-        });
-      }
-    }
-  }
-
   // Records the workspace before a step that may change it, so the owner can
   // rewind to there. A failed snapshot is reported and the step still runs:
   // the owner asked for the work, and rewind is the fallback, not the gate.
@@ -208,20 +178,12 @@ export function createReplies(deps: ReplyDeps) {
   // Returns how the execution ends, or undefined when the model needs another step.
   async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number): Promise<Ended | undefined> {
     const { executionId } = reply;
-    const events = threadEvents(deps.db, thread);
+    const events = cache.eventsOf(thread);
     const request = buildRequest(events, { maxTokens: deps.maxTokens });
     // The reply answers what the model saw, not messages that arrive while it streams.
     const parent = conversationOrder(events).at(-1)?.id;
 
-    function onEvent(llmEvent: LlmEvent) {
-      if (llmEvent.type === "status") {
-        deps.bus.publish({ type: "live.status", thread, executionId, text: llmEvent.text });
-        return;
-      }
-      reply.text += llmEvent.delta;
-      deps.bus.publish({ type: "live.text", thread, executionId, delta: llmEvent.delta });
-    }
-    const result = await streamWithRetries(thread, reply, request, onEvent, ctx.signal);
+    const result = await streamWithRetries(stream, thread, reply, request, ctx.signal);
 
     // The answer and its tool.started events go in one transaction, so no crash
     // can leave a tool_use the log doesn't know was started.
@@ -264,7 +226,16 @@ export function createReplies(deps: ReplyDeps) {
     const { executionId } = reply;
     const { peer } = reply;
     append({ thread, type: "execution.started", data: peer ? { executionId, peer } : { executionId } });
-    const created = threadEvents(deps.db, thread).find((event) => event.type === "thread.created");
+    // Building a request grows with the thread, so whoever started the reply,
+    // such as POST /messages, answers first.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (reply.stopped) return { executionId, outcome: "stopped" };
+    const events = cache.eventsOf(thread);
+    // start() launches without reading the thread, so this is where a reply
+    // with nothing to answer, such as a queued message behind an execution a
+    // drain left open, ends without asking the model.
+    if (!needsReply(events)) return { executionId, outcome: "done" };
+    const created = events.find((event) => event.type === "thread.created");
     if (!created) throw new Error("thread has no thread.created event");
     const data = created.data as EventData["thread.created"];
 
@@ -329,7 +300,7 @@ export function createReplies(deps: ReplyDeps) {
   // for the same message; else answer that message if it asked a question,
   // and take in the next message another chat left.
   function settle(thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) {
-    const events = threadEvents(deps.db, thread);
+    const events = cache.eventsOf(thread);
     if (goesOn && needsReply(events)) return launch(thread, peer);
     if (peer?.kind === "ask") peers.answer(thread, peer, events);
     if (takesNext) takeMessage(thread, events);
@@ -361,17 +332,18 @@ export function createReplies(deps: ReplyDeps) {
   // True when the conversation ends with a user message stored after this
   // execution started, which none of its requests could have held.
   function endsWithMessageSince(thread: string, executionId: string): boolean {
-    const events = threadEvents(deps.db, thread);
+    const events = cache.eventsOf(thread);
     const started = events.find((event) => event.type === "execution.started" && (event.data as { executionId: string }).executionId === executionId);
     const last = conversationOrder(events).at(-1);
     if (!started || last?.type !== "msg.user") return false;
     return last.cursor > started.cursor;
   }
 
+  // Called by POST /messages right after it stores a message, so it reads
+  // nothing whose cost grows with the thread: run() checks after the handler
+  // has answered. A running reply checks for anything new itself when it ends.
   function start(thread: string): void {
-    // A running reply checks for anything new itself when it ends.
     if (running.has(thread)) return;
-    if (!needsReply(threadEvents(deps.db, thread))) return;
     launch(thread);
   }
 
@@ -379,7 +351,7 @@ export function createReplies(deps: ReplyDeps) {
   // starts a reply of its own: a chat waiting for its owner, say after a
   // failed reply, waits for the owner.
   function wake(thread: string): void {
-    takeMessage(thread, threadEvents(deps.db, thread));
+    takeMessage(thread, cache.eventsOf(thread));
   }
 
   function launch(thread: string, peer?: PeerStart): void {
@@ -388,7 +360,7 @@ export function createReplies(deps: ReplyDeps) {
       controller.signal.addEventListener("abort", () => setTimeout(resolve, deps.stopGraceMs ?? STOP_GRACE_MS), { once: true });
     });
     const executionId = crypto.randomUUID();
-    const reply: RunningReply = { executionId, text: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve(), peer };
+    const reply: RunningReply = { executionId, text: "", pending: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve(), peer };
     running.set(thread, reply);
     reply.finished = runAndRelease(thread, reply);
   }
@@ -445,7 +417,7 @@ export function createReplies(deps: ReplyDeps) {
     const open = openExecutions(deps.db);
     for (const { thread, executionId } of open) {
       const endedCalls = new Set<string>();
-      for (const event of threadEvents(deps.db, thread)) {
+      for (const event of cache.eventsOf(thread)) {
         const ended = event.data as EventData["tool.ended"];
         if (event.type === "tool.ended" && ended.executionId === executionId) endedCalls.add(ended.callId);
       }
@@ -461,14 +433,17 @@ export function createReplies(deps: ReplyDeps) {
     for (const thread of waiting) wake(thread);
   }
 
-  // Lets running tool calls and a streaming model turn end, up to the grace
-  // period, before desk exits for a restart. Whatever still runs then is cut,
-  // and the next desk's resume repairs it from the log.
+  // Lets running tool calls, a streaming model turn and a rewind restoring
+  // files end, up to the grace period, before desk exits for a restart.
+  // Whatever still runs then is cut, and the next desk's resume repairs it
+  // from the log. A rewind cut short has no checkpoint.restored to repair from.
   async function drain(graceMs = DRAIN_GRACE_MS): Promise<void> {
     draining = true;
     drainStarted.abort();
     asks.cancelWaiting();
-    const finishing = Promise.all([...running.values()].map((reply) => reply.finished));
+    const replies = [...running.values()].map((reply) => reply.finished);
+    const rewinds = [...holds.values()].map((held) => held.released);
+    const finishing = Promise.all([...replies, ...rewinds]);
     let timer: Timer | undefined;
     const deadline = new Promise<void>((resolve) => (timer = setTimeout(resolve, graceMs)));
     await Promise.race([finishing, deadline]);

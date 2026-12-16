@@ -4,7 +4,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import { alwaysRule, check, type PeerMode, threadRules } from "../permissions/rules.ts";
-import { eventsOfTypes, threadEvents } from "../store/events.ts";
+import { eventsOfTypes } from "../store/events.ts";
 import type { AppendInput, EventData, OwnerAsk, PeerPending, PeerStart, PermissionDecision, PermissionRule, StoredEvent } from "../types.ts";
 
 const DENIED_BY_OWNER = "The owner denied this.";
@@ -20,6 +20,8 @@ type AskingReply = CallLedger & { stopped: boolean; controller: AbortController;
 
 export type AskDeps = {
   db: Database;
+  // The thread's events, from the reply loop's cache.
+  eventsOf: (thread: string) => StoredEvent[];
   ownerRules?: () => PermissionRule[];
   peerMode?: (workspace: string) => PeerMode;
   append: (...inputs: AppendInput[]) => void;
@@ -67,7 +69,7 @@ export function createAsks(deps: AskDeps) {
   // other call that isn't a read asks, once, saying which chat caused it.
   async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string): Promise<boolean> {
     const { executionId } = reply;
-    const events = threadEvents(deps.db, thread);
+    const events = deps.eventsOf(thread);
     const caused = reply.peer ? causedBy(events, reply.peer) : undefined;
     // The owner's "use the chat's own rules": a message from this workspace
     // acts as if the owner had asked. One from another workspace never does,
@@ -113,7 +115,7 @@ export function createAsks(deps: AskDeps) {
   // A tool's own ask; a refusal is the tool's to report.
   async function askForTool(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, request: OwnerAsk): Promise<boolean> {
     if (reply.stopped) return false;
-    const peer = reply.peer ? causedBy(threadEvents(deps.db, thread), reply.peer) : undefined;
+    const peer = reply.peer ? causedBy(deps.eventsOf(thread), reply.peer) : undefined;
     const decision = await askOwner(thread, reply, call, request, peer);
     return decision === "allow_once" || decision === "allow_always";
   }
@@ -122,7 +124,7 @@ export function createAsks(deps: AskDeps) {
   // "closed" when it is already answered or its call has ended, "once" for
   // "always" on an ask that can only be allowed once.
   function answer(thread: string, askId: string, decision: Answer): "answered" | "unknown" | "closed" | "once" {
-    const events = threadEvents(deps.db, thread);
+    const events = deps.eventsOf(thread);
     const asked = events.find((event) => event.type === "perm.asked" && (event.data as Asked).askId === askId);
     if (!asked) return "unknown";
     const { callId, tool, asks, once, pairs } = asked.data as Asked;

@@ -203,3 +203,21 @@ test("a drain cancels a call waiting for the owner, which can no longer allow it
   expect(events.at(-1)!.data).toMatchObject({ status: "aborted", output: "desk restarted after a code change before this ran" });
   expect(types()).not.toContain("execution.ended");
 });
+
+test("a drain waits for a rewind to release its thread, up to the grace period", async () => {
+  startThread("hi");
+  const replies = desk(countingLlm([]).llm);
+  expect(replies.hold("t1")).toBe(true);
+  let drained = false;
+  const draining = replies.drain(60_000).then(() => (drained = true));
+  await Bun.sleep(20);
+  expect(drained).toBe(false);
+  replies.release("t1");
+  await draining;
+
+  const other = desk(countingLlm([]).llm);
+  expect(other.hold("t1")).toBe(true);
+  const startedAt = Date.now();
+  await other.drain(30);
+  expect(Date.now() - startedAt).toBeLessThan(1000);
+});
