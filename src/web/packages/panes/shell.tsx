@@ -37,6 +37,7 @@ import {
   type Split,
 } from "./layout.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
+import "./tab-close.css";
 
 type Ctx = Pick<ShellProps, "store"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
 
@@ -242,6 +243,18 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
+  // The closed tab's button leaves the page, so the caret goes to the composer
+  // of whichever pane has focus now.
+  function close(thread: string) {
+    const next = closeThread(layout, thread);
+    setLayout(next);
+    focusComposer(next.focused);
+  }
+  // auxclick also fires for the right button, so only the middle one closes.
+  function onAuxClick(e: MouseEvent, thread: string) {
+    if (e.button === 1) close(thread);
+  }
+
   return (
     <section
       data-pane={leaf.id}
@@ -261,8 +274,15 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
             className={index === leaf.active ? "tab active" : "tab"}
             draggable
             onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, thread)}
+            onAuxClick={(e) => onAuxClick(e, thread)}
           >
-            <TabLabel store={store} thread={thread} selected={index === leaf.active} onSelect={() => setLayout((now) => selectThread(now, thread))} />
+            <TabLabel
+              store={store}
+              thread={thread}
+              selected={index === leaf.active}
+              onSelect={() => setLayout((now) => selectThread(now, thread))}
+              onClose={() => close(thread)}
+            />
             <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
           </div>
         ))}
@@ -273,11 +293,11 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
   );
 }
 
-type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect: () => void };
+type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect: () => void; onClose: () => void };
 
 // Its own component, so a tab re-renders for its own thread's label and
 // running state, and the pane under it for no thread's events.
-function TabLabel({ store, thread, selected, onSelect }: TabLabelProps) {
+function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps) {
   const label = useThreadLabel(store, thread);
   const running = useRunning(store, thread);
   return (
@@ -286,6 +306,14 @@ function TabLabel({ store, thread, selected, onSelect }: TabLabelProps) {
         {label ?? "Loading…"}
       </button>
       {running && <span className="running" title="Replying" />}
+      <button
+        className="tab-close"
+        aria-label={`Close ${label ?? "chat"}`}
+        title="Close this tab. The chat stays in the sidebar and keeps running."
+        onClick={onClose}
+      >
+        ×
+      </button>
     </>
   );
 }

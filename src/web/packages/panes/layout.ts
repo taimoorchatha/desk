@@ -128,8 +128,22 @@ export function moveThread(layout: Layout, thread: string, target: string, edge:
   return settle(replace(rest, target, (old) => splitOff(old, leaf, edge)), layout.main, leaf.id);
 }
 
+// A closed pane's place goes to the other side of its split. Of that side's
+// panes, the first one (top-left) or the last one (bottom-right) is at the
+// corner beside the closed pane, so it borders it.
+function neighbourOf(pane: Pane, id: string): string | null {
+  if (pane.type === "leaf") return null;
+  if (pane.first.id === id) return leaves(pane.second)[0]!.id;
+  if (pane.second.id === id) return leaves(pane.first).at(-1)!.id;
+  return neighbourOf(pane.first, id) ?? neighbourOf(pane.second, id);
+}
+
+// When the focused pane goes with its last tab, focus moves to a neighbour.
 export function closeThread(layout: Layout, thread: string): Layout {
-  return settle(removeTab(layout.root, thread), layout.main, layout.focused);
+  const root = removeTab(layout.root, thread);
+  const focusedStays = leaves(root).some((leaf) => leaf.id === layout.focused);
+  if (focusedStays || !layout.root) return settle(root, layout.main, layout.focused);
+  return settle(root, layout.main, neighbourOf(layout.root, layout.focused) ?? "");
 }
 
 export function resize(layout: Layout, split: string, ratio: number): Layout {

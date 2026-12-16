@@ -216,6 +216,9 @@ export type ToolDef<Input = any> = {
   parse(input: unknown): Input; // validates model output; throws a readable Error
   kind: ToolKind;
   parallel: boolean; // true only for tools that change nothing
+  // false for a tool that keeps its order (parallel: false) but can't change
+  // files, so no checkpoint is taken before its step
+  checkpoint?: false;
   title(input: Input): string; // one line for the timeline, e.g. "read src/main.ts"
   run(input: Input, ctx: ToolCtx): Promise<ToolResult>;
 };

@@ -39,6 +39,22 @@ test("the sidebar marks a chat that asked and waits, and one with a message wait
   expect(after).not.toContain("waiting</span>");
 });
 
+test("a chat whose note waits elsewhere is marked sent, and one with an open question too is marked asking", () => {
+  (globalThis as any).location = { hash: "" };
+  const note: PeerPending = { ...ask, message: "m3", kind: "send" };
+  const events = [created("A", "Asker"), created("B", "Builder"), event("B", "peer.pending", note)];
+  const html = renderToStaticMarkup(<App store={storeWith(events)} />);
+  expect(html).toMatch(/>Asker<\/a>.*?>sent<\/span>/);
+  expect(html).not.toContain(">asking</span>");
+
+  const both = renderToStaticMarkup(<App store={storeWith([...events, event("B", "peer.pending", ask)])} />);
+  expect(both).toMatch(/>Asker<\/a>.*?>asking<\/span>/);
+  expect(both).not.toContain(">sent</span>");
+
+  const takenIn = event("B", "msg.user", { text: "[desk]", clientId: "peer-m3", from: { peer: "m3" } });
+  expect(renderToStaticMarkup(<App store={storeWith([...events, takenIn])} />)).not.toContain(">sent</span>");
+});
+
 const posted: { url: string; body: unknown }[] = [];
 const realFetch = globalThis.fetch;
 afterEach(() => {

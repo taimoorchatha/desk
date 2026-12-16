@@ -54,6 +54,7 @@ desk ships default implementations of each, registered through the same API as e
 - **Locked down by default.** desk binds to localhost, and every request passes the guard.
 - **An OS sandbox, not a list of banned commands,** for what the agent runs.
 - **Never edit what the model already saw.** History is append-only, because the model's own reasoning depends on it.
+- **Guard rails are defaults, not limits.** Everything ships safe, and the owner can turn any guard rail off or loosen it: the sandbox, network, the always-ask list, risk checks, caps. It is the owner's machine and the owner's responsibility. What stays fixed is *who* can loosen them: only the owner, through the UI, a config file or a command, and always visibly (a badge or banner while it's off). A model, a peer chat, a skill or tool output can never loosen a guard rail on its own, or a prompt injection could do it for you.
 
 ### 7. Yours
 - **Self-hosted, with any model provider.** Your data stays on your machines, and your rules win over desk's defaults.

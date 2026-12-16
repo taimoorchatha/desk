@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="394 394 1260 1260">
+  <!-- The mark alone, cropped square so it fills a 16 px tab icon. With no
+       background it must read on light and dark tab strips: the brand cyan
+       is about 1.4:1 on a light tab, so light themes get the brightest cyan
+       of the same hue that reaches 3:1 there, and an ink r. -->
+  <style>
+    .r { fill: #070B16; }
+    .d { fill: #008C9C; }
+    @media (prefers-color-scheme: dark) {
+      .r { fill: #FFFFFF; }
+      .d { fill: #00E5FF; }
+    }
+  </style>
+  <path class="r" d="M512 1616 V1272 A402 402 0 0 1 914 870 H1257 Q1279 870 1279 892 V1001 Q1279 1023 1257 1023 H914 A248 248 0 0 0 666 1271 V1616 Q666 1638 644 1638 H534 Q512 1638 512 1616 Z"/>
+  <path class="d" d="M1405 410 H1513 Q1535 410 1535 432 V1616 Q1535 1638 1513 1638 H790 Q768 1638 768 1616 V1506 Q768 1484 790 1484 H1383 V432 Q1383 410 1405 410 Z"/>
+</svg>

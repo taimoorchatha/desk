@@ -1,0 +1,9 @@
+/* The × shows on the active tab, and on the others under the pointer or the
+   keyboard. It's faded rather than hidden, so Tab still reaches it. */
+.tab > .tab-close { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 4px; font-size: 15px; line-height: 18px; text-align: center; opacity: 0; }
+.tab.active > .tab-close, .tab:hover > .tab-close, .tab > .tab-close:focus-visible { opacity: 1; }
+.tab > .tab-close:hover { background: var(--border); color: var(--text); }
+/* Touch screens have no hover, so a faded × there would close tabs unseen. */
+@media (hover: none) {
+  .tab > .tab-close { opacity: 1; }
+}

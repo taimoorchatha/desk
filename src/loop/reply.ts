@@ -208,7 +208,11 @@ export function createReplies(deps: ReplyDeps) {
     reply.text = "";
     if (calls.length === 0) return { executionId, outcome: "done" };
 
-    const changesThings = calls.some((call) => defs.find((def) => def.name === call.name)?.parallel === false);
+    const changesThings = calls.some((call) => {
+      const def = defs.find((candidate) => candidate.name === call.name);
+      const mayChangeFiles = def?.parallel === false && def.checkpoint !== false;
+      return mayChangeFiles;
+    });
     const commit = changesThings ? await checkpoint(thread, reply, stepNumber, ctx.workspace) : undefined;
 
     for (const batch of batches(calls, defs)) {

@@ -100,6 +100,7 @@ export const sendToChatTool: ToolDef<SendInput> = {
   parse: parser(sendInput),
   kind: "other",
   parallel: false,
+  checkpoint: false,
   title: (input) => `message chat ${input.chat}`,
   async run(input, ctx) {
     if (!ctx.threads) return NO_PEERS;
@@ -123,6 +124,7 @@ export const askChatTool: ToolDef<AskInput> = {
   parse: parser(askInput),
   kind: "other",
   parallel: false,
+  checkpoint: false,
   title: (input) => `ask chat ${input.chat}`,
   async run(input, ctx) {
     if (!ctx.threads) return NO_PEERS;

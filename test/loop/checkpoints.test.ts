@@ -8,6 +8,7 @@ import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
 import { createClock } from "../../src/node/clock.ts";
+import { askChatTool, sendToChatTool } from "../../src/peers/tools.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
 import { toApiTools } from "../../src/tools/registry.ts";
@@ -25,7 +26,7 @@ function tool(name: string, parallel: boolean): ToolDef {
   };
   return { name, description: name, inputSchema: { type: "object" }, parse: (input) => input, kind: "other", parallel, title: () => name, run };
 }
-const tools = [tool("look", true), tool("change", false)];
+const tools = [tool("look", true), tool("change", false), askChatTool, sendToChatTool];
 const call = (...names: string[]): FakeTurn => ({ text: "", toolCalls: names.map((name) => ({ name, input: {} })) });
 
 beforeEach(() => {
@@ -64,4 +65,27 @@ test("a failed snapshot is reported, and the step still runs", async () => {
   await run([call("change"), { text: "done" }], () => Promise.reject(new Error("no git")));
   expect(log).toEqual(["run change"]);
   expect(threadEvents(db, "t1").some((event) => event.type === "checkpoint.created")).toBe(false);
+});
+
+const ask = { name: "ask_chat", input: { chat: "t2", question: "q" } };
+const send = { name: "send_to_chat", input: { chat: "t2", text: "hi" } };
+
+test("a step whose only ordered calls can't change files, ask_chat and send_to_chat, isn't checkpointed", async () => {
+  const checkpoint = async () => {
+    log.push("snapshot");
+    return "commit-1";
+  };
+  await run([{ text: "", toolCalls: [ask, send] }, { text: "done" }], checkpoint);
+  expect(log).toEqual([]);
+  expect(threadEvents(db, "t1").some((event) => event.type === "checkpoint.created")).toBe(false);
+});
+
+test("a step with ask_chat beside a call that may change files is still checkpointed", async () => {
+  const checkpoint = async () => {
+    log.push("snapshot");
+    return "commit-1";
+  };
+  await run([{ text: "", toolCalls: [ask, { name: "change", input: {} }] }, { text: "done" }], checkpoint);
+  expect(log).toEqual(["snapshot", "run change"]);
+  expect(threadEvents(db, "t1").filter((event) => event.type === "checkpoint.created")).toHaveLength(1);
 });

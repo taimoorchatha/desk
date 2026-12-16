@@ -8,13 +8,13 @@ import type { ChatHeaderProps, ComposerActionProps, ThreadMarkProps } from "../.
 import { useStore, useThread, useThreads } from "../../store.ts";
 
 // waiting: messages held until the chat is free. asking: a question it asked
-// is unanswered, or a message it sent still waits in the other chat.
-export type PeerMarks = { waiting: number; asking: boolean };
+// is unanswered. sending: a note it sent still waits in the other chat.
+export type PeerMarks = { waiting: number; asking: boolean; sending: boolean };
 
 export function peerMarks(byThread: Map<string, StoredEvent[]>): Map<string, PeerMarks> {
   const marks = new Map<string, PeerMarks>();
   function markOf(thread: string): PeerMarks {
-    const mark = marks.get(thread) ?? { waiting: 0, asking: false };
+    const mark = marks.get(thread) ?? { waiting: 0, asking: false, sending: false };
     marks.set(thread, mark);
     return mark;
   }
@@ -34,7 +34,8 @@ export function peerMarks(byThread: Map<string, StoredEvent[]>): Map<string, Pee
   for (const data of sent) {
     const isOpenAsk = data.kind === "ask" && !closed.has(data.message);
     const isWaitingSend = data.kind === "send" && stillWaiting.has(data.message);
-    if (isOpenAsk || isWaitingSend) markOf(data.from.thread).asking = true;
+    if (isOpenAsk) markOf(data.from.thread).asking = true;
+    if (isWaitingSend) markOf(data.from.thread).sending = true;
   }
   return marks;
 }
@@ -51,9 +52,11 @@ export function ThreadMark({ thread }: ThreadMarkProps) {
   useThreads(store);
   const mark = marksNow(store.get().events).get(thread);
   if (!mark) return null;
+  const showSent = mark.sending && !mark.asking;
   return (
     <>
       {mark.asking && <span className="peer-mark" title="Waiting on another chat">asking</span>}
+      {showSent && <span className="peer-mark" title="A note waits in another chat">sent</span>}
       {mark.waiting > 0 && <span className="peer-mark" title="Messages from other chats wait here">{mark.waiting} waiting</span>}
     </>
   );
