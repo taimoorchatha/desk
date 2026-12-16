@@ -25,6 +25,7 @@ export type ToolRendererProps = { started: EventData["tool.started"]; ended?: Ev
 const slotDefs = new Map<string, SlotDef>([
   ["message.renderer", { kind: "many", keyedBy: "type" }],
   ["tool.renderer", { kind: "many", keyedBy: "name" }],
+  ["page", { kind: "many", keyedBy: "path" }],
 ]);
 const contributions = new Map<string, { packageId: string; contribution: Contribution }[]>();
 const registered = new Set<string>();

@@ -7,12 +7,14 @@ import { dirname, join } from "node:path";
 import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
+import type { Connection } from "../llm/connection.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn } from "../sandbox/index.ts";
 import type { Llm } from "../types.ts";
 
 export type Check = { name: string; ok: boolean; detail: string; fix?: string };
 
 const MIN_BUN = "1.4.5";
+const MODEL_FIX = "put ANTHROPIC_API_KEY in ~/.env, run `ant auth login`, or connect a model in the browser.";
 
 export function formatCheck(check: Check): string {
   const fix = check.fix ? `. To fix: ${check.fix}` : "";
@@ -64,11 +66,19 @@ export async function checkModel(llm: Llm | null, timeoutMs = 10_000): Promise<C
     const models = await Promise.race([llm.listModels(), timedOut]);
     return { name, ok: true, detail: `the credentials work (${models.length} models)` };
   } catch (err) {
-    const fix = "put ANTHROPIC_API_KEY in ~/.env, run `ant auth login`, or connect a model in the browser.";
-    return { name, ok: false, detail: `listing models failed: ${(err as Error).message}`, fix };
+    return { name, ok: false, detail: `listing models failed: ${(err as Error).message}`, fix: MODEL_FIX };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Tries the credentials in the order desk starts with, so a key saved from the
+// browser counts. The first that works has its models listed; with none, the
+// detail gives each one's refusal.
+export async function checkCredentials(connection: Connection): Promise<Check> {
+  const reason = await connection.connect();
+  if (connection.status().llm === "anthropic") return checkModel(connection.llm);
+  return { name: "model", ok: false, detail: `no credentials work: ${reason}`, fix: MODEL_FIX };
 }
 
 // A compiled desk runs the Bun built into it, so there is nothing on the
@@ -142,10 +152,11 @@ export function checkDiskSpace(home: string, minFreeGb = 1): Check {
   return { name: "disk space", ok: false, detail, fix: `free up space; desk wants at least ${minFreeGb} GB.` };
 }
 
-export async function doctor(settings: { llm: Llm | null; home: string; port: number }): Promise<Check[]> {
+// A null connection means DESK_LLM=fake.
+export async function doctor(settings: { connection: Connection | null; home: string; port: number }): Promise<Check[]> {
   return [
     await checkSandbox(),
-    await checkModel(settings.llm),
+    settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
     await checkPort(settings.port, settings.home),
     checkDataFolder(settings.home),
     checkBun(),

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { changedSince, restore, snapshot } from "../../src/checkpoints/git.ts";
-import { createGuard, guardMigrations } from "../../src/http/guard.ts";
+import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
 import { createLive } from "../../src/http/live.ts";
 import { type Checkpoints, createRoutes, type Replies } from "../../src/http/routes.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
@@ -18,7 +18,10 @@ import type { ServerFrame } from "../../src/types.ts";
 // What a real reply loop needs from the test server, for end-to-end tests.
 export type Core = { db: Database; bus: ReturnType<typeof createBus>; clock: { tick(): string }; storeRoot: string };
 
-export function startDesk(opts: { signedIn?: boolean; replies?: (core: Core) => Replies } = {}) {
+// extraRoutes adds a package's routes, which get the same guard as the core's.
+type StartOptions = { signedIn?: boolean; replies?: (core: Core) => Replies; extraRoutes?: (guard: Guard) => Record<string, any> };
+
+export function startDesk(opts: StartOptions = {}) {
   const db = new Database(":memory:", { strict: true });
   migrate(db, [...coreMigrations, ...guardMigrations]);
   const bus = createBus();
@@ -81,7 +84,7 @@ export function startDesk(opts: { signedIn?: boolean; replies?: (core: Core) => 
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
-    routes: { ...createRoutes(deps), "/api/live": live.upgrade },
+    routes: { ...createRoutes(deps), ...opts.extraRoutes?.(guard), "/api/live": live.upgrade },
     websocket: live.websocket,
     fetch: () => new Response("Not found", { status: 404 }),
   });

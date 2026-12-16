@@ -28,9 +28,9 @@ const { config } = await import("./config.ts").catch((err: Error) => {
 
 if (command.action === "doctor") {
   const { doctor, formatCheck } = await import("./cli/doctor.ts");
-  const { createAnthropicLlm } = await import("./llm/anthropic.ts");
-  const llm = config.forceFakeLlm ? null : createAnthropicLlm();
-  const checks = await doctor({ llm, home: config.home, port: config.port });
+  const { createConnection } = await import("./llm/connection.ts");
+  const connection = config.forceFakeLlm ? null : createConnection({ home: config.home, env: process.env, forceFake: false });
+  const checks = await doctor({ connection, home: config.home, port: config.port });
   for (const check of checks) console.log(formatCheck(check));
   process.exit(checks.every((check) => check.ok) ? 0 : 1);
 }

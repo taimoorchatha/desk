@@ -8,19 +8,14 @@ export type LlmMode = "anthropic" | "fake";
 
 const CANNED_REPLY =
   "Hello! This is desk's **fake model**, so this reply is canned. " +
-  "To talk to Claude, put `ANTHROPIC_API_KEY` in `~/.env` (or run `ant auth login`), unset `DESK_LLM`, and restart desk.";
+  "To talk to Claude, follow **Connect a model** in the banner above: paste an API key or run `ant auth login`. No restart needed.";
 
 export function createCannedLlm(): Llm {
   // Chunked and slowed down so the fake still shows streaming in the UI.
   return createFakeLlm(() => ({ text: CANNED_REPLY, chunks: 12, delayMs: 40 }));
 }
 
-export async function chooseLlm(
-  real: Llm,
-  forceFake: boolean,
-  { timeoutMs = 5000 } = {},
-): Promise<{ llm: Llm; mode: LlmMode; reason: string }> {
-  if (forceFake) return { llm: createCannedLlm(), mode: "fake", reason: "DESK_LLM=fake" };
+export async function chooseLlm(real: Llm, { timeoutMs = 5000 } = {}): Promise<{ llm: Llm; mode: LlmMode; reason: string }> {
   // A hung network must not hold up start-up; a slow answer is no proof the credentials are bad.
   let timer: Timer | undefined;
   const timedOut = new Promise<"timeout">((resolve) => {

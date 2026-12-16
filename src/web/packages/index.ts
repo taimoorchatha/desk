@@ -2,9 +2,10 @@
 // package; turning one off is removing it from this list.
 import { register, unregister, type DeskPackage } from "../slots.tsx";
 import { chat } from "./chat.tsx";
+import { connect } from "./connect.tsx";
 import { toolTimeline } from "./tools.tsx";
 
-export const builtinPackages: DeskPackage[] = [chat, toolTimeline];
+export const builtinPackages: DeskPackage[] = [chat, toolTimeline, connect];
 
 for (const pkg of builtinPackages) register(pkg);
 // In dev mode an edit to a package runs this module again: the old versions

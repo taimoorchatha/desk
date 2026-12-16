@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
-import { checkBun, checkDataFolder, checkDiskSpace, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, formatCheck } from "../../src/cli/doctor.ts";
+import { checkBun, checkCredentials, checkDataFolder, checkDiskSpace, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, formatCheck } from "../../src/cli/doctor.ts";
 import { config } from "../../src/config.ts";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
+import { createConnection } from "../../src/llm/connection.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import type { Llm } from "../../src/types.ts";
+import { fakeApi, GOOD_KEY, useFakeHome } from "../llm/fake-api.ts";
 import { freePort, runDesk, tempHome } from "./run.ts";
 
 const { base, env } = tempHome();
@@ -50,6 +52,23 @@ test("the model check lists models, and says why and how to fix it when that fai
 
   const hung: Llm = { listModels: () => new Promise(() => {}), stream: () => Promise.reject() };
   expect((await checkModel(hung, 10)).detail).toBe("listing models failed: no answer in 0.01 s");
+});
+
+test("the model check tries credentials in desk's order, so a key saved from the browser counts", async () => {
+  const fake = useFakeHome();
+  try {
+    const api = fakeApi();
+    const connection = () => createConnection({ home: fake.home, env: {}, forceFake: false, fetch: api.fetch });
+    const none = await checkCredentials(connection());
+    expect(none.ok).toBe(false);
+    expect(none.detail).toStartWith("no credentials work: the ant profile: ");
+    expect(none.fix).toContain("connect a model in the browser");
+
+    writeFileSync(join(fake.home, "credentials.json"), JSON.stringify({ anthropic: { apiKey: GOOD_KEY } }));
+    expect(await checkCredentials(connection())).toEqual({ name: "model", ok: true, detail: "the credentials work (1 models)" });
+  } finally {
+    fake.restore();
+  }
 });
 
 test("bun's version is checked, and a missing rg or git says how to install it", () => {

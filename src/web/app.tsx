@@ -15,8 +15,12 @@ import { useLive, useRestart, useThread, useThreads, type Store } from "./store.
 type Status = { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string } | "signed-out" | null;
 
 export function App({ store }: { store: Store }) {
-  const status = useStatus();
-  const thread = useHashThread();
+  const hash = useHash();
+  const thread = threadFromHash(hash);
+  const page = pageFromHash(hash);
+  // Read again on leaving a page, which may have connected a model.
+  const status = useStatus(page);
+  useConnectOnStart(status);
   const restart = useRestart(store);
   if (status === "signed-out") return <SignedOut />;
   return (
@@ -25,39 +29,63 @@ export function App({ store }: { store: Store }) {
       <main className="chat">
         {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
         {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
-        {status?.llm === "fake" && (
-          <div className="banner">Fake model: replies are canned. Set up Anthropic credentials and restart desk to talk to Claude.</div>
+        {status?.llm === "fake" && !page && (
+          <div className="banner">
+            Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.
+          </div>
         )}
-        {thread ? <Chat key={thread} store={store} thread={thread} /> : <p className="empty">Pick a thread or start a new one.</p>}
+        {page && <Slot name="page" keyedBy={page} props={{ params: {} }} />}
+        {!page && thread && <Chat key={thread} store={store} thread={thread} />}
+        {!page && !thread && <p className="empty">Pick a thread or start a new one.</p>}
       </main>
     </div>
   );
 }
 
-function useStatus(): Status {
+function useStatus(page: string | null): Status {
   const [status, setStatus] = useState<Status>(null);
   useEffect(() => {
     void fetch("/api/status").then(async (res) => {
       if (res.status === 401) return setStatus("signed-out");
       if (res.ok) setStatus(await res.json());
     });
-  }, []);
+  }, [page]);
   return status;
 }
 
-function threadFromHash(): string | null {
-  const match = location.hash.match(/^#t-(.+)$/);
+// Opening desk with no working model shows the connect page first; a link
+// straight to a thread or page goes there instead.
+function useConnectOnStart(status: Status) {
+  const asked = useRef(false);
+  useEffect(() => {
+    const answered = status !== null && status !== "signed-out";
+    if (asked.current || !answered) return;
+    asked.current = true;
+    const openedPlain = location.hash === "";
+    if (status.llm === "fake" && openedPlain) location.hash = "#connect";
+  }, [status]);
+}
+
+function threadFromHash(hash: string): string | null {
+  const match = hash.match(/^#t-(.+)$/);
   return match ? match[1]! : null;
 }
 
-function useHashThread(): string | null {
-  const [thread, setThread] = useState(threadFromHash);
+// Any other "#<path>" names a page a package contributes.
+function pageFromHash(hash: string): string | null {
+  if (threadFromHash(hash)) return null;
+  const match = hash.match(/^#([a-z][a-z0-9-]*)$/);
+  return match ? match[1]! : null;
+}
+
+function useHash(): string {
+  const [hash, setHash] = useState(location.hash);
   useEffect(() => {
-    const onChange = () => setThread(threadFromHash());
+    const onChange = () => setHash(location.hash);
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
-  return thread;
+  return hash;
 }
 
 async function postJson(path: string, body: unknown): Promise<any> {

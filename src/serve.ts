@@ -12,8 +12,8 @@ import { createGuard, guardMigrations } from "./http/guard.ts";
 import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
 import { createRoutes } from "./http/routes.ts";
-import { createAnthropicLlm } from "./llm/anthropic.ts";
-import { chooseLlm } from "./llm/choose.ts";
+import { createCredentialRoutes } from "./http/credentials.ts";
+import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
 import { loadRules } from "./permissions/rules.ts";
 import { sandboxStatus } from "./sandbox/index.ts";
@@ -37,8 +37,10 @@ const node = nodeId(db);
 const clock = createClock(Date.now, newestAt(db) ?? undefined);
 const bus = createBus();
 
-const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.forceFakeLlm);
-console.log(`desk: using the ${mode} model (${reason})`);
+const connection = createConnection({ home: config.home, env: process.env, forceFake: config.forceFakeLlm });
+const reason = await connection.connect();
+console.log(`desk: using the ${connection.status().llm} model (${reason})`);
+const llm = connection.llm;
 
 const ownerRules = () => loadRules(join(config.home, "permissions.json"));
 const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, checkpoint: snapshot });
@@ -51,7 +53,7 @@ const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => 
 const live = createLive(deps);
 
 function getStatus(req: Request, server: Server<unknown>): Response {
-  const status = { llm: mode, version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
+  const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
   return guard.check(req, server) ?? Response.json(status);
 }
 
@@ -66,6 +68,7 @@ try {
     reusePort: false,
     routes: {
       ...createRoutes(deps),
+      ...createCredentialRoutes({ guard, connection }),
       "/api/live": live.upgrade,
       "/api/status": { GET: getStatus },
       "/": index,

@@ -93,7 +93,7 @@ function workspaceFolder(input: string): string | Response {
 }
 
 // Parses a JSON body against a schema; a string result is the 400 message.
-async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T | string> {
+export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T | string> {
   let json: unknown;
   try {
     json = await req.json();

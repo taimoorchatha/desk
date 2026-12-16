@@ -1,0 +1,93 @@
+import { afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { App } from "../../src/web/app.tsx";
+import { tryConnect } from "../../src/web/packages/connect.tsx";
+import { createStore } from "../../src/web/store.ts";
+import { installDom } from "./dom.ts";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+// Answers every request with one response, and records what was posted.
+function answerWith(response: () => Response) {
+  const posted: { path: string; body: unknown }[] = [];
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (init?.body) posted.push({ path, body: JSON.parse(String(init.body)) });
+    return response();
+  }) as any;
+  return posted;
+}
+
+function renderAt(hash: string): string {
+  (globalThis as any).location = { hash };
+  return renderToStaticMarkup(<App store={createStore()} />);
+}
+
+test("#connect shows the connect screen with every way to get a model", () => {
+  const html = renderAt("#connect");
+  expect(html).toContain("<h1>Connect a model</h1>");
+  expect(html).toContain('type="password"');
+  expect(html).toContain("ant auth login");
+  expect(html).toContain(">Check again</button>");
+  expect(html).toContain("try the fake model</a>: its replies are canned");
+  expect(html).toContain('href="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers"');
+});
+
+test("a thread's hash still opens the thread, not a page", () => {
+  const html = renderAt("#t-0193-abc");
+  expect(html).not.toContain("Connect a model");
+  expect(html).toContain('class="composer"');
+});
+
+test("a pasted key is posted for the anthropic provider and a refusal gives the API's reason", async () => {
+  const posted = answerWith(() => Response.json({ error: "invalid x-api-key" }, { status: 400 }));
+  expect(await tryConnect("/api/credentials", { provider: "anthropic", apiKey: "k" })).toBe("invalid x-api-key");
+  expect(posted).toEqual([{ path: "/api/credentials", body: { provider: "anthropic", apiKey: "k" } }]);
+});
+
+test("a malformed request shows the server's text", async () => {
+  answerWith(() => new Response("the key can't contain spaces", { status: 400 }));
+  expect(await tryConnect("/api/credentials", {})).toBe("the key can't contain spaces");
+});
+
+test("Check again that still finds no model says so; one that finds a model succeeds", async () => {
+  const reason = "ANTHROPIC_API_KEY: no working credentials: 401 invalid x-api-key";
+  answerWith(() => Response.json({ llm: "fake", provider: null, keySource: null, reason }));
+  const problem = await tryConnect("/api/credentials/check", {});
+  expect(problem).toContain("Still no working credentials");
+  expect(problem).toContain(reason);
+  answerWith(() => Response.json({ llm: "anthropic", provider: "anthropic", keySource: "ant-profile" }));
+  expect(await tryConnect("/api/credentials/check", {})).toBeNull();
+});
+
+async function hashAfterStart(llm: string, hash: string): Promise<string> {
+  answerWith(() => Response.json({ llm, defaultWorkspace: "/w" }));
+  const location = { hash };
+  (globalThis as any).location = location;
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => {
+      root.render(<App store={createStore()} />);
+    });
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    dom.uninstall();
+  }
+  return location.hash;
+}
+
+test("opening desk with no working model goes to the connect screen", async () => {
+  expect(await hashAfterStart("fake", "")).toBe("#connect");
+});
+
+test("a working model, or a link to another page, doesn't", async () => {
+  expect(await hashAfterStart("anthropic", "")).toBe("");
+  expect(await hashAfterStart("fake", "#elsewhere")).toBe("#elsewhere");
+});
