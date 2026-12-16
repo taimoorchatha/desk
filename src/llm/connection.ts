@@ -2,7 +2,7 @@
 // reply loop holds. Connecting swaps the model behind that object, so a new key
 // works without a restart; a reply already streaming finishes on the old one.
 import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Llm } from "../types.ts";
@@ -86,10 +86,20 @@ export function createConnection(opts: ConnectionOpts) {
     stream: (req, onEvent, signal) => current.stream(req, onEvent, signal),
   };
 
+  // Connecting, pasting a key and disconnecting each read or change the saved
+  // file, wait on the API, then set the model. They run one at a time, so a
+  // slow check begun before a Disconnect can't bring the deleted key back.
+  let previous: Promise<unknown> = Promise.resolve();
+  function oneAtATime<T>(operation: () => Promise<T>): Promise<T> {
+    const next = previous.then(operation);
+    previous = next.catch(() => {});
+    return next;
+  }
+
   // At start-up and on "Check again": the first credential in the order that
   // works, or the fake. A refused one moves on to the next, so a stale key in
   // the environment can't hide a good saved one; the reason names each refusal.
-  async function connect(): Promise<string> {
+  async function connectNow(): Promise<string> {
     if (opts.forceFake) return useFake("DESK_LLM=fake");
     const refusals: string[] = [];
     for (const { name, source, client } of credentialsInOrder(opts)) {
@@ -113,7 +123,7 @@ export function createConnection(opts: ConnectionOpts) {
 
   // Tries a pasted key before keeping it. Returns why the API refused it, or
   // null once it is saved and in use; a refused key changes nothing.
-  async function useKey(apiKey: string): Promise<string | null> {
+  async function useKeyNow(apiKey: string): Promise<string | null> {
     const candidate = createAnthropicLlm(new Anthropic({ apiKey, maxRetries: 0, fetch: opts.fetch }));
     try {
       await candidate.listModels();
@@ -126,5 +136,22 @@ export function createConnection(opts: ConnectionOpts) {
     return null;
   }
 
-  return { llm, status: () => status, connect, useKey };
+  // "Disconnect saved key": the file goes, and the order runs again without it,
+  // so desk lands on the environment, the ant profile or the fake. Undo is
+  // pasting the key again; no copy is kept.
+  async function forgetKeyNow(): Promise<string> {
+    const path = credentialsPath(opts.home);
+    rmSync(path, { force: true });
+    // A crash in the middle of saveKey can leave the key in the temp file.
+    rmSync(`${path}.tmp`, { force: true });
+    return connectNow();
+  }
+
+  return {
+    llm,
+    status: () => status,
+    connect: () => oneAtATime(connectNow),
+    useKey: (apiKey: string) => oneAtATime(() => useKeyNow(apiKey)),
+    forgetKey: () => oneAtATime(forgetKeyNow),
+  };
 }

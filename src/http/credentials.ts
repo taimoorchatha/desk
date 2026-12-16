@@ -30,8 +30,16 @@ export function createCredentialRoutes(deps: { guard: Guard; connection: Connect
     return Response.json({ ...connection.status(), reason });
   }
 
+  async function deleteKey(): Promise<Response> {
+    const reason = await connection.forgetKey();
+    return Response.json({ ...connection.status(), reason });
+  }
+
   return {
-    "/api/credentials": { POST: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await postKey(req))) },
+    "/api/credentials": {
+      POST: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await postKey(req))),
+      DELETE: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await deleteKey())),
+    },
     "/api/credentials/check": { POST: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await postCheck())) },
   };
 }

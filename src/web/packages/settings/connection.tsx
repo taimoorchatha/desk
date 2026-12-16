@@ -1,8 +1,10 @@
 // "Connection" in Settings: which provider desk reaches a model through, and
 // where its key came from, as /api/status reports it. Changing it happens on
-// the connect page; this section only says what is in use and links there.
+// the connect page; this section says what is in use, links there, and can
+// forget a saved key.
 import { useEffect, useState } from "react";
 import { deskFetch } from "../../api.ts";
+import { refreshModels } from "../../models.ts";
 
 type KeySource = "env" | "file" | "ant-profile";
 type Connection = { llm: "anthropic" | "fake"; keySource: KeySource | null };
@@ -29,7 +31,20 @@ export function ConnectionSection() {
     })();
   }, []);
 
+  // The server deletes credentials.json and answers with whatever the
+  // credential order found without it, so the pickers' models change too.
+  async function disconnect() {
+    const init = { method: "DELETE", headers: { "content-type": "application/json" } };
+    const res = await deskFetch("/api/credentials", init).catch(() => null);
+    if (res === null) return setError("Can't reach desk. Is it running?");
+    if (!res.ok) return setError(await res.text());
+    setError(null);
+    setConnection(await res.json());
+    await refreshModels();
+  }
+
   const isFake = connection?.llm === "fake";
+  const hasSavedKey = connection?.keySource === "file";
   return (
     <section className="settings-section">
       <h2>Connection</h2>
@@ -40,6 +55,11 @@ export function ConnectionSection() {
           <li>Provider: Anthropic</li>
           <li>Key: {connection.keySource ? KEY_SOURCES[connection.keySource] : "none"}</li>
         </ul>
+      )}
+      {hasSavedKey && (
+        <p>
+          <button onClick={() => void disconnect()}>Disconnect saved key</button> To undo, paste the key again.
+        </p>
       )}
       <a href="#connect">{isFake ? "Connect a model" : "Change the connection"}</a>
     </section>

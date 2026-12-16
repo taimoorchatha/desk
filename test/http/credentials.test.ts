@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createCredentialRoutes } from "../../src/http/credentials.ts";
 import { createConnection, type Connection } from "../../src/llm/connection.ts";
@@ -98,4 +98,29 @@ test("the credential routes need a signed-in browser", async () => {
   });
   expect(res.status).toBe(401);
   expect(connection.status().llm).toBe("fake");
+});
+
+async function disconnect(headers: Record<string, string>): Promise<{ status: number; text: string }> {
+  const res = await fetch(`http://${desk.host}/api/credentials`, { method: "DELETE", headers: { ...headers, "content-type": "application/json" } });
+  const text = await res.text();
+  bodies.push(text);
+  return { status: res.status, text };
+}
+
+test("Disconnect deletes the saved key, runs the order again and never returns the key", async () => {
+  await post("/api/credentials", { provider: "anthropic", apiKey: GOOD_KEY });
+  const res = await disconnect(desk.headers);
+  expect(res.status).toBe(200);
+  expect(existsSync(join(fake.home, "credentials.json"))).toBe(false);
+  expect(JSON.parse(res.text)).toMatchObject({ llm: "fake", provider: null, keySource: null });
+  expect(connection.status().keySource).toBeNull();
+  for (const body of bodies) expect(body).not.toContain("sk-ant");
+});
+
+test("Disconnect needs a signed-in browser", async () => {
+  await post("/api/credentials", { provider: "anthropic", apiKey: GOOD_KEY });
+  const { cookie: _cookie, ...signedOut } = desk.headers;
+  expect((await disconnect(signedOut)).status).toBe(401);
+  expect(existsSync(join(fake.home, "credentials.json"))).toBe(true);
+  expect(connection.status().keySource).toBe("file");
 });

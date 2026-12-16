@@ -114,3 +114,76 @@ test("when every source is refused, desk runs the fake and names each", async ()
   expect(reason).toContain("ANTHROPIC_API_KEY: no working credentials");
   expect(reason).toContain("the ant profile: no working credentials");
 });
+
+test("forgetting the saved key deletes it and falls back to the environment, on the same model object", async () => {
+  saveKeyFile(GOOD_KEY);
+  const path = join(fake.home, "credentials.json");
+  writeFileSync(`${path}.tmp`, "left by a crash");
+  const { api, connection: c } = connection({ ANTHROPIC_AUTH_TOKEN: ENV_KEY });
+  // As after the owner pasted the key, with a token also in the environment.
+  expect(await c.useKey(GOOD_KEY)).toBeNull();
+  const heldByTheReplyLoop = c.llm;
+  await c.forgetKey();
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(`${path}.tmp`)).toBe(false);
+  expect(c.status()).toEqual({ llm: "anthropic", provider: "anthropic", keySource: "env" });
+  await heldByTheReplyLoop.listModels();
+  expect(api.keysSeen.at(-1)).toBe(ENV_KEY);
+});
+
+test("forgetting the only key leaves desk on the fake", async () => {
+  const { connection: c } = connection();
+  expect(await c.useKey(GOOD_KEY)).toBeNull();
+  const reason = await c.forgetKey();
+  expect(c.status()).toEqual({ llm: "fake", provider: null, keySource: null });
+  expect(reason).not.toContain("credentials.json");
+  expect((await c.llm.listModels())[0]!.id).toBe("fake");
+});
+
+// A fake API that holds every call made with `slowKey` until release().
+function heldApi(slowKey: string) {
+  const api = fakeApi();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fetch = async (input: unknown, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const key = headers.get("authorization")?.replace(/^Bearer /, "") ?? headers.get("x-api-key");
+    if (key === slowKey) await gate;
+    return api.fetch(input, init);
+  };
+  return { fetch: fetch as any, keysSeen: api.keysSeen, release };
+}
+
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("a Check again still waiting when Disconnect runs can't put the deleted key back", async () => {
+  saveKeyFile(GOOD_KEY);
+  const api = heldApi(GOOD_KEY);
+  const c = createConnection({ home: fake.home, env: {}, forceFake: false, fetch: api.fetch });
+  const checkAgain = c.connect();
+  await aMoment();
+  const forgetting = c.forgetKey();
+  await aMoment();
+  api.release();
+  await Promise.all([checkAgain, forgetting]);
+  expect(existsSync(join(fake.home, "credentials.json"))).toBe(false);
+  expect(c.status().keySource).not.toBe("file");
+  api.keysSeen.length = 0;
+  await c.llm.listModels();
+  expect(api.keysSeen).not.toContain(GOOD_KEY);
+});
+
+test("a key pasted while Disconnect waits on the environment ends saved and in use", async () => {
+  saveKeyFile(GOOD_KEY);
+  const api = heldApi(ENV_KEY);
+  const c = createConnection({ home: fake.home, env: { ANTHROPIC_AUTH_TOKEN: ENV_KEY }, forceFake: false, fetch: api.fetch });
+  const forgetting = c.forgetKey();
+  await aMoment();
+  const pasting = c.useKey(GOOD_KEY);
+  await aMoment();
+  api.release();
+  expect(await pasting).toBeNull();
+  await forgetting;
+  expect(existsSync(join(fake.home, "credentials.json"))).toBe(true);
+  expect(c.status().keySource).toBe("file");
+});
