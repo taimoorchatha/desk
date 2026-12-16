@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { skipWithoutSandbox } from "./required.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-sandbox-")));
 const home = join(base, "home");
@@ -12,6 +13,7 @@ const awsTarget = join(base, "aws-target");
 const savedHome = process.env.HOME;
 const savedHide = config.hide;
 let tmp = "";
+const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 
 beforeAll(() => {
   mkdirSync(join(home, "dotfiles", "ssh"), { recursive: true });
@@ -24,7 +26,7 @@ beforeAll(() => {
   writeFileSync(join(ws, "guarded", "rules.json"), "original");
   process.env.HOME = home;
   config.hide = [join(home, ".aws")];
-  tmp = threadTempDir("t-sandbox");
+  tmp = threadTempDir(`t-sandbox-${process.pid}`);
 });
 
 afterAll(() => {
@@ -54,7 +56,7 @@ function newRepo(name: string): string {
   return `git init -q ${name} && cd ${name} && echo a > a.txt && ${GIT} add a.txt && ${GIT} commit -qm one`;
 }
 
-describe.skipIf(!sandboxAvailable())("sandboxed commands", () => {
+describe.skipIf(noSandbox)("sandboxed commands", () => {
   test("the workspace is readable and writable", async () => {
     expect(await runIn("echo hi > a.txt && cat a.txt")).toEqual({ code: 0, output: "hi\n" });
   });
@@ -212,7 +214,7 @@ async function shellOutside(command: string): Promise<string> {
   return new Response(Bun.spawn(["/bin/sh", "-c", command]).stdout).text();
 }
 
-describe.skipIf(!sandboxAvailable())("network and leftover processes", () => {
+describe.skipIf(noSandbox)("network and leftover processes", () => {
   test("a command can't reach localhost or a unix socket, with network off or on", async () => {
     const tcp = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("TCP-OK ") });
     const tcp6 = Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response("TCP6-OK ") });

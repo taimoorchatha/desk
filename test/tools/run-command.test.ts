@@ -7,10 +7,14 @@ import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
 
 const ws = realpathSync(mkdtempSync(join(tmpdir(), "desk-run-")));
-afterAll(() => rmSync(ws, { recursive: true, force: true }));
+const thread = `t-${process.pid}`;
+afterAll(() => {
+  rmSync(ws, { recursive: true, force: true });
+  rmSync(join(tmpdir(), `desk-${thread}`), { recursive: true, force: true });
+});
 
 function ctx(signal = new AbortController().signal): ToolCtx {
-  return { workspace: ws, thread: "t", signal, seen: new Map() };
+  return { workspace: ws, thread, signal, seen: new Map() };
 }
 
 function run(input: Record<string, unknown>, c = ctx()) {
@@ -110,7 +114,7 @@ test("commands run sandboxed, with the thread's own TMPDIR", async () => {
   try {
     const result = await run({ command: 'cat ~/secret; echo "tmp=$TMPDIR"' });
     expect(result.output).not.toContain("HOME-SECRET");
-    expect(result.output).toContain(`tmp=${realpathSync(join(tmpdir(), "desk-t"))}\n`);
+    expect(result.output).toContain(`tmp=${realpathSync(join(tmpdir(), `desk-${thread}`))}\n`);
   } finally {
     process.env.HOME = savedHome;
     rmSync(fakeHome, { recursive: true, force: true });

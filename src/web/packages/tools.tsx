@@ -3,6 +3,7 @@
 // keyed by tool name, with ToolStep as the default.
 import { useState } from "react";
 import type { EventData, StoredEvent } from "../../types.ts";
+import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
 
 // Results and replies that show nothing sit between steps without ending a run.
@@ -74,12 +75,14 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
   const display = ended.display;
   if (display?.type === "diff") return <DiffView path={display.path} before={display.before} after={display.after} />;
   if (display?.type !== "command") return <pre>{ended.output}</pre>;
+  const output = [display.stdout, display.stderr].filter((part) => part).join("\n");
   return (
     <>
       <pre className="command">$ {display.command}</pre>
       {display.stdout && <pre>{display.stdout}</pre>}
       {display.stderr && <pre className="stderr">{display.stderr}</pre>}
       <div className="step-status">exit code {display.exitCode ?? "none (killed)"}</div>
+      {output && <CopyButton text={output} />}
     </>
   );
 }

@@ -84,8 +84,8 @@ test("/, home and folders overlapping a hidden path can't be workspaces", () => 
 });
 
 test("defaultPolicy uses real paths and refuses a bad workspace", () => {
-  const tmp = threadTempDir("t-policy");
-  expect(tmp).toBe(realpathSync(join(tmpdir(), "desk-t-policy")));
+  const tmp = threadTempDir(`t-policy-${process.pid}`);
+  expect(tmp).toBe(realpathSync(join(tmpdir(), `desk-t-policy-${process.pid}`)));
   const policy = defaultPolicy(ws, tmp, false);
   expect(policy.workspace).toBe(ws);
   expect(policy.writable).toEqual([tmp]);

@@ -6,8 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bwrapArgs } from "../../src/sandbox/bwrap.ts";
 import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { skipWithoutSandbox } from "./required.ts";
 
-const onLinuxWithBwrap = process.platform === "linux" && Bun.which("bwrap") !== null;
+// bwrap is Linux-only, so elsewhere the file skips even when a sandbox is required.
+const onLinux = process.platform === "linux";
+const noBwrap = !onLinux || skipWithoutSandbox(Bun.which("bwrap") !== null);
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-bwrap-")));
 const home = join(base, "home");
 const ws = join(home, "ws");
@@ -18,7 +21,7 @@ beforeAll(() => {
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, ".env"), "KEY=original");
   process.env.HOME = home;
-  tmp = threadTempDir("t-bwrap");
+  tmp = threadTempDir(`t-bwrap-${process.pid}`);
 });
 
 afterAll(() => {
@@ -37,7 +40,7 @@ async function run(command: string, network = false): Promise<string> {
   return output;
 }
 
-describe.skipIf(!onLinuxWithBwrap)("bwrap", () => {
+describe.skipIf(noBwrap)("bwrap", () => {
   test("agent and docker sockets are out of reach", async () => {
     const uid = process.getuid!();
     const output = await run(`ls -A /run/user/${uid} /tmp | grep -v desk-; test -S /var/run/docker.sock && echo DOCKER`);

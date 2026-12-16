@@ -1,7 +1,7 @@
 // How the conversation's own events show in a chat: user messages, replies,
 // and how each reply ended and what it cost.
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
-import { Markdown } from "../markdown.tsx";
+import { CopyButton, Markdown } from "../markdown.tsx";
 import { definePackage, type MessageRendererProps } from "../slots.tsx";
 
 function UserMessage({ event, events }: MessageRendererProps) {
@@ -34,6 +34,7 @@ function Reply({ event }: MessageRendererProps) {
   return (
     <div className="msg">
       {text && <Markdown text={text} />}
+      {text && <CopyButton text={text} />}
       {isRefusal && <div className="notice">The model declined to answer this.</div>}
     </div>
   );
