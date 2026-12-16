@@ -35,7 +35,7 @@ The second line turns on the pre-commit hook, which refuses a commit over the si
 - **Conventional messages,** such as `feat(store): …` or `fix(cli): …`, with the why in the body.
 - **No new dependency** without the owner's agreement in the issue.
 - **No file over 500 lines.** Plain, linear code, with comments only for why.
-- **Guard rails need the owner's approval:** `src/sandbox/`, `src/permissions/`, `src/http/guard.ts`, `src/http/link.ts`, `src/dev.ts`, `src/main.ts`, `src/serve.ts`, `src/config.ts`, `package.json`, `bun.lock`, `bunfig.toml`, `.githooks/` and `node_modules`. The list mirrors `GUARD_RAILS` in `src/sandbox/index.ts`. Say in the issue if your change needs one.
+- **Guard rails need the owner's approval:** `src/sandbox/`, `src/permissions/`, `src/http/guard.ts`, `src/http/link.ts`, `src/dev.ts`, `src/main.ts`, `src/serve.ts`, `src/config.ts`, `package.json`, `bun.lock`, `bunfig.toml`, `.githooks/`, `node_modules`, `src/service/`, `src/machines/ssh.ts` and `src/machines/known-hosts.ts`. The list mirrors `GUARD_RAILS` in `src/sandbox/index.ts`. Say in the issue if your change needs one.
 - **Sign off every commit** with `git commit -s`. The `Signed-off-by` line says you agree to the Developer Certificate of Origin 1.1 (https://developercertificate.org/): you wrote the change, or have the right to submit it under the project's licence.
 
 Contributions are licensed under Apache-2.0, like the rest of desk.

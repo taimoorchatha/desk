@@ -35,6 +35,11 @@ const GUARD_RAILS = [
   "bunfig.toml",
   ".githooks",
   "node_modules",
+  // These may spawn outside the sandbox (test/sandbox/audit.test.ts allows
+  // them), so desk's own edits must never reach them.
+  "src/service",
+  "src/machines/ssh.ts",
+  "src/machines/known-hosts.ts",
 ];
 
 // Toolchain folders in home that commands may read.
