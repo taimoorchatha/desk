@@ -72,6 +72,15 @@ describe("createAnthropicLlm", () => {
     for (const banned of ["temperature", "top_p", "top_k"]) expect(body).not.toHaveProperty(banned);
   });
 
+  test("sends the request's tools unchanged", async () => {
+    const tools = [{ name: "read_file", description: "Read a file.", input_schema: { type: "object" as const } }];
+    const { client, sent } = fakeClient(sse(messageEvents("end_turn")), "text/event-stream");
+
+    await createAnthropicLlm(client).stream({ ...request, tools }, () => {}, new AbortController().signal);
+
+    expect(sent[0]!.body.tools).toEqual(tools);
+  });
+
   test("emits text deltas only, not thinking", async () => {
     const { events } = await run("end_turn");
 

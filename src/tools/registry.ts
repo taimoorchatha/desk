@@ -3,15 +3,25 @@
 // read, and every string it returns is capped so one call can't flood history.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ToolCtx, ToolDef, ToolDisplay } from "../types.ts";
+import { editFileTool } from "./edit-file.ts";
 import { listFilesTool } from "./list_files.ts";
 import { readFileTool } from "./read_file.ts";
+import { runCommandTool } from "./run-command.ts";
 import { searchTool } from "./search.ts";
+import { writeFileTool } from "./write-file.ts";
 
 export const OUTPUT_CAP = 30_000;
 // Room kept for the marker, so a capped string is never longer than the cap.
 const MARKER_ROOM = 100;
 
-export const builtinTools: ToolDef[] = [readFileTool, listFilesTool, searchTool];
+export const builtinTools: ToolDef[] = [
+  readFileTool,
+  listFilesTool,
+  searchTool,
+  writeFileTool,
+  editFileTool,
+  runCommandTool,
+];
 
 // Sorted by name with a plain code-unit compare (not locale-aware), and with a
 // fixed key order, so the same tools always give the same request bytes.

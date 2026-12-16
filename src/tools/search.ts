@@ -8,14 +8,12 @@ import { z } from "zod";
 import type { ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
 import { insideWorkspace, shown } from "./paths.ts";
+import { allowedEnv } from "./run-command.ts";
 
 const MAX_MATCHES = 500;
 const MAX_MATCHES_PER_FILE = 200;
 const MAX_LINE_CHARS = 500;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
-// The same allow-list as run_command, so rg sees no credentials and no
-// RIPGREP_CONFIG_PATH (--no-config covers that too).
-const ALLOWED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
 
 const schema = z.object({
   pattern: z.string().min(1),
@@ -27,20 +25,12 @@ type Input = z.infer<typeof schema>;
 type Match = { file: string; line: number; text: string };
 type RgMessage = { type: string; data: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } };
 
-function allowedEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const name of ALLOWED_ENV) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
 // Reads rg's JSON lines as they arrive and kills it once there are more
 // matches than we will show, so a huge result never sits in memory.
 async function runRg(input: Input, root: string, cwd: string, signal: AbortSignal) {
   const glob = input.glob;
   const args = ["rg", "--json", "--no-config", "--max-count=200", "-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), "--", root];
+  // The allow-list also keeps out RIPGREP_CONFIG_PATH (--no-config covers that too).
   const proc = Bun.spawn(args, { cwd, env: allowedEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe", signal });
   const stderr = new Response(proc.stderr).text();
 

@@ -1,8 +1,16 @@
 // A scripted model for tests and for running desk without credentials.
-// It streams canned text the same way the real adapter streams deltas.
+// It streams canned text the same way the real adapter streams deltas, and
+// can ask for tool calls the way the real model does.
+import type Anthropic from "@anthropic-ai/sdk";
 import type { Llm, LlmEvent, LlmRequest, LlmResult } from "../types.ts";
 
-export type FakeTurn = { text: string; chunks?: number; delayMs?: number };
+export type FakeTurn = {
+  text: string;
+  chunks?: number;
+  delayMs?: number;
+  toolCalls?: { name: string; input: unknown }[];
+  stopReason?: string; // defaults to "tool_use" with calls, "end_turn" without
+};
 
 const DEFAULT_CHUNKS = 4;
 
@@ -31,10 +39,19 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
         onEvent({ type: "text", delta: piece });
       }
 
+      const content: Anthropic.ContentBlock[] = [{ type: "text", text: turn.text, citations: null }];
+      const calls = turn.toolCalls ?? [];
+      for (const [index, call] of calls.entries()) {
+        // Stable across runs, and unique in a thread because each turn's request is longer.
+        const id = `toolu_fake_${req.messages.length}_${index + 1}`;
+        content.push({ type: "tool_use", id, name: call.name, input: call.input, caller: { type: "direct" } });
+      }
+      const defaultStop = calls.length > 0 ? "tool_use" : "end_turn";
+
       return {
         model: req.model,
-        content: [{ type: "text", text: turn.text, citations: null }],
-        stopReason: "end_turn",
+        content,
+        stopReason: turn.stopReason ?? defaultStop,
         usage: { input: 10, output: pieces.length, cacheRead: 0, cacheWrite: 0 },
       };
     },

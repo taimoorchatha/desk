@@ -1,6 +1,9 @@
 // Starts the real HTTP stack on a random port, with an in-memory DB, the fake
 // model and a stub reply loop, plus a signed-in client for the tests.
 import { Database } from "bun:sqlite";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { createGuard, guardMigrations } from "../../src/http/guard.ts";
 import { createLive } from "../../src/http/live.ts";
@@ -37,7 +40,13 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
     replies,
     guard,
     models: () => createFakeLlm([]).listModels(),
-    defaults: { title: "New thread", model: "fake", effort: "medium" as const, system: "Be brief." },
+    defaults: {
+      title: "New thread",
+      model: "fake",
+      effort: "medium" as const,
+      system: "Be brief.",
+      workspace: realpathSync(mkdtempSync(join(tmpdir(), "desk-ws-"))),
+    },
   };
   const live = createLive(deps);
   const server = Bun.serve({

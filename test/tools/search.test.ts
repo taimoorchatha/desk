@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { builtinTools, runTool, toApiTools } from "../../src/tools/registry.ts";
+import { runTool } from "../../src/tools/registry.ts";
 import { scanFiles, searchTool } from "../../src/tools/search.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-search-")));
@@ -95,9 +95,4 @@ test("matches stop at 500 with a note, and long lines are clipped", async () => 
   writeFileSync(join(ws, "long.txt"), "long " + "y".repeat(2000));
   const clipped = (await search({ pattern: "long", path: "long.txt" })).output;
   expect(clipped).toBe(`long.txt:1: long ${"y".repeat(495)} ...`);
-});
-
-test("the builtin tools are the three read-only tools, sorted", () => {
-  expect(toApiTools(builtinTools).map((tool) => tool.name)).toEqual(["list_files", "read_file", "search"]);
-  for (const def of builtinTools) expect(def.parallel).toBe(true);
 });

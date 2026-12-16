@@ -128,3 +128,87 @@ test("is deterministic: the same events give the same bytes", () => {
 test("a thread without thread.created is an error", () => {
   expect(() => buildRequest([], opts)).toThrow("thread.created");
 });
+
+function toolUse(id: string): Anthropic.ContentBlock {
+  return { type: "tool_use", id, name: "read_file", input: { path: id }, caller: { type: "direct" } };
+}
+
+function toolEnded(callId: string, output: string, status = "completed") {
+  return append("tool.ended", { executionId: "e1", callId, status, output, ms: 1 });
+}
+
+function toolResult(id: string, content: string): Anthropic.ToolResultBlockParam {
+  return { type: "tool_result", tool_use_id: id, content };
+}
+
+// The next reply's parent here is not the last result, to show it can't split them.
+test("tool results follow their reply in tool_use order; failed ones are errors", () => {
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  append("execution.started", { executionId: "e1" });
+  reply("e1", [answer, toolUse("a"), toolUse("b")], user.id);
+  toolEnded("b", "B failed", "error");
+  const last = toolEnded("a", "A");
+  reply("e1", [answer], last.id);
+
+  expect(messages()).toEqual([
+    { role: "user", content: [userText("u1")] },
+    { role: "assistant", content: [answer, toolUse("a"), toolUse("b")] },
+    { role: "user", content: [toolResult("a", "A"), { ...toolResult("b", "B failed"), is_error: true }] },
+    { role: "assistant", content: [answer] },
+  ]);
+});
+
+test("only the first tool.ended per call counts", () => {
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  reply("e1", [toolUse("a")], user.id);
+  toolEnded("a", "first");
+  toolEnded("a", "late", "aborted");
+
+  expect(messages().at(-1)).toEqual({ role: "user", content: [toolResult("a", "first")] });
+});
+
+test("a steer sent mid-step joins the step's results, after them", () => {
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  append("execution.started", { executionId: "e1" });
+  reply("e1", [toolUse("a")], user.id);
+  const steer = append("msg.user", { text: "look at b too", clientId: "s", delivery: "steer" });
+  toolEnded("a", "A");
+  reply("e1", [answer], steer.id);
+
+  expect(messages().slice(2)).toEqual([
+    { role: "user", content: [toolResult("a", "A"), userText("look at b too")] },
+    { role: "assistant", content: [answer] },
+  ]);
+});
+
+test("a queued message waits for its execution to end, then follows its last item", () => {
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  append("execution.started", { executionId: "e1" });
+  reply("e1", [toolUse("a")], user.id);
+  append("msg.user", { text: "later", clientId: "q", delivery: "queue" });
+  const steer = append("msg.user", { text: "now", clientId: "s" });
+  toolEnded("a", "A");
+  reply("e1", [answer], steer.id);
+  const whileOpen = messages();
+  append("execution.ended", { executionId: "e1", outcome: "done" });
+
+  expect(whileOpen.at(-1)).toEqual({ role: "assistant", content: [answer] });
+  expect(messages()).toEqual([...whileOpen, { role: "user", content: [userText("later")] }]);
+});
+
+test("a queued message sent while nothing runs goes in log order", () => {
+  append("msg.user", { text: "u1", clientId: "u1", delivery: "queue" });
+
+  expect(messages()).toEqual([{ role: "user", content: [userText("u1")] }]);
+});
+
+test("two replies in a row share one assistant turn (#9)", () => {
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  const first = reply("e1", [thinking, answer], user.id);
+  reply("e2", [answer], first.id);
+
+  expect(messages()).toEqual([
+    { role: "user", content: [userText("u1")] },
+    { role: "assistant", content: [thinking, answer, answer] },
+  ]);
+});

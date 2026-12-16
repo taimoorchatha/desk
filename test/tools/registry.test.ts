@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OUTPUT_CAP, runTool, toApiTools } from "../../src/tools/registry.ts";
+import { OUTPUT_CAP, builtinTools, runTool, toApiTools } from "../../src/tools/registry.ts";
 import type { ToolCtx, ToolDef, ToolResult } from "../../src/types.ts";
 
 const ctx: ToolCtx = { workspace: "/", thread: "t1", signal: new AbortController().signal, seen: new Map() };
@@ -30,6 +30,12 @@ test("toApiTools sorts by name and keeps a fixed shape", () => {
   expect(JSON.stringify(tools[1])).toBe(
     '{"name":"a","description":"the a tool","input_schema":{"type":"object","properties":{"n":{"type":"number"}}}}',
   );
+});
+
+test("the built-in tools are exactly the six, sorted by name", () => {
+  const names = toApiTools(builtinTools).map((tool) => tool.name);
+  expect(names).toEqual(["edit_file", "list_files", "read_file", "run_command", "search", "write_file"]);
+  for (const def of builtinTools) expect(def.parallel).toBe(def.kind === "read" || def.kind === "search");
 });
 
 test("a normal result is completed", async () => {

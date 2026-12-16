@@ -3,6 +3,7 @@
 // outside. This is a guard against mistakes; the OS sandbox (M3) is the boundary.
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 export class OutsideWorkspaceError extends Error {}
@@ -52,6 +53,13 @@ export function insideWorkspace(workspace: string, input: string): string {
 // value is this hash of the file's raw bytes.
 export function fileHash(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+// A workspace the owner types or sets in the environment may start with ~,
+// which no shell has expanded.
+export function expandHome(path: string): string {
+  const isHomeRelative = path === "~" || path.startsWith("~/");
+  return isHomeRelative ? homedir() + path.slice(1) : path;
 }
 
 // Path to show the model and the UI: relative to the workspace.

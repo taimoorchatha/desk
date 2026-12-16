@@ -11,7 +11,9 @@ const MAX_TIMEOUT_S = 600;
 const KILL_GRACE_MS = 3000;
 const PIPE_WAIT_MS = 1000;
 const KEEP_BYTES = 32 * 1024;
-const PASSED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
+// The only variables any spawned tool sees (run_command and search's rg), so
+// no credential such as ANTHROPIC_API_KEY reaches a child process.
+export const ALLOWED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
 
 // Groups whose shell is still running (or being killed). They are not in
 // desk's process group, so Ctrl-C in the terminal never reaches them.
@@ -61,9 +63,9 @@ function captured(cap: Capture): string {
   return `${cap.head.toString("utf8")}\n[... ${cap.dropped} bytes cut ...]\n${cap.tail.toString("utf8")}`;
 }
 
-function allowedEnv(): Record<string, string> {
+export function allowedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of PASSED_ENV) {
+  for (const name of ALLOWED_ENV) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }

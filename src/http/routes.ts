@@ -1,9 +1,13 @@
 // REST routes for Bun.serve({ routes }). Every handler passes the guard before
 // it touches anything, and every appended event is also published on the bus.
 import type { Database } from "bun:sqlite";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import { appendEvent, eventsAfter, listThreads } from "../store/events.ts";
+import { expandHome } from "../tools/paths.ts";
+import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame } from "../types.ts";
 import type { Guard } from "./guard.ts";
 
@@ -22,7 +26,7 @@ export type HttpDeps = {
   replies: Replies;
   guard: Guard;
   models: () => Promise<ModelInfo[]>;
-  defaults: { title: string; model: string; effort: Effort; system: string };
+  defaults: { title: string; model: string; effort: Effort; system: string; workspace: string };
 };
 
 const LOG_LIMIT = 500;
@@ -31,6 +35,7 @@ const newThreadBody = z.object({
   title: z.string().min(1).max(200).optional(),
   model: z.string().min(1).optional(),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  workspace: z.string().min(1).optional(),
 });
 
 const newMessageBody = z.object({
@@ -45,6 +50,15 @@ const logQuery = z.object({
 
 function badRequest(message: string): Response {
   return new Response(message, { status: 400 });
+}
+
+// The folder a thread's tools work in: its real path, or a 400 explaining why not.
+function workspaceFolder(input: string): string | Response {
+  const expanded = expandHome(input);
+  if (!isAbsolute(expanded)) return badRequest(`workspace must be an absolute path, got "${input}"`);
+  const isFolder = existsSync(expanded) && statSync(expanded).isDirectory();
+  if (!isFolder) return badRequest(`workspace ${expanded} is not an existing folder`);
+  return realpathSync(expanded);
 }
 
 // Parses a JSON body against a schema; a string result is the 400 message.
@@ -92,12 +106,17 @@ export function createRoutes(deps: HttpDeps) {
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
+    const workspace = workspaceFolder(body.workspace ?? deps.defaults.workspace);
+    if (workspace instanceof Response) return workspace;
     const thread = Bun.randomUUIDv7();
     const data: EventData["thread.created"] = {
       title: body.title ?? deps.defaults.title,
       model: body.model ?? deps.defaults.model,
       effort: body.effort ?? deps.defaults.effort,
       system: deps.defaults.system,
+      workspace,
+      // Pinned for the thread's life: changing tools mid-thread would change its history.
+      tools: toApiTools(builtinTools),
     };
     append(thread, "thread.created", data);
     return Response.json({ id: thread });

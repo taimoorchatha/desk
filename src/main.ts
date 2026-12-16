@@ -22,6 +22,8 @@ mkdirSync(config.home, { recursive: true, mode: 0o700 });
 const db = openDb(join(config.home, "desk.db"));
 migrate(db, [...coreMigrations, ...guardMigrations], join(config.home, "desk.db.backup"));
 
+mkdirSync(config.defaults.workspace, { recursive: true });
+
 const node = nodeId(db);
 const clock = createClock(Date.now, newestAt(db) ?? undefined);
 const bus = createBus();
@@ -29,14 +31,14 @@ const bus = createBus();
 const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.forceFakeLlm);
 console.log(`desk: using the ${mode} model (${reason})`);
 
-const replies = createReplies({ db, node, clock, llm, bus });
+const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens });
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModels(), defaults: config.defaults };
 const live = createLive(deps);
 
 function getStatus(req: Request, server: Server<unknown>): Response {
-  return guard.check(req, server) ?? Response.json({ llm: mode });
+  return guard.check(req, server) ?? Response.json({ llm: mode, defaultWorkspace: config.defaults.workspace });
 }
 
 // The "/" bundle is static and holds no data, so it is served without the

@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { OutsideWorkspaceError, insideWorkspace, shown } from "../../src/tools/paths.ts";
+import { OutsideWorkspaceError, expandHome, insideWorkspace, shown } from "../../src/tools/paths.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-paths-")));
 const ws = join(base, "ws");
@@ -58,4 +58,18 @@ test("a look-alike sibling folder is not inside", () => {
 test("shown paths are relative to the workspace", () => {
   expect(shown(ws, join(ws, "src", "a.ts"))).toBe(join("src", "a.ts"));
   expect(shown(ws, ws)).toBe(".");
+});
+
+test("expandHome expands only a leading ~ or ~/", () => {
+  expect(expandHome("~")).toBe(homedir());
+  expect(expandHome("~/projects")).toBe(join(homedir(), "projects"));
+  expect(expandHome("~other/x")).toBe("~other/x");
+  expect(expandHome("/srv/~/x")).toBe("/srv/~/x");
+});
+
+test("DESK_WORKSPACE may start with ~", () => {
+  const script = 'const { config } = await import("./src/config.ts"); console.log(config.defaults.workspace);';
+  const env = { ...process.env, DESK_WORKSPACE: "~/projects" };
+  const run = Bun.spawnSync(["bun", "-e", script], { env, cwd: join(import.meta.dir, "../..") });
+  expect(run.stdout.toString().trim()).toBe(join(homedir(), "projects"));
 });

@@ -59,6 +59,27 @@ describe("createFakeLlm", () => {
     expect(result.content).toEqual([{ type: "text", text: "echo 1", citations: null }]);
   });
 
+  test("a turn with tool calls returns tool_use blocks with stable ids and stops for tool_use", async () => {
+    const llm = createFakeLlm([{ text: "Looking", toolCalls: [{ name: "read_file", input: { path: "a" } }, { name: "search", input: {} }] }]);
+
+    const result = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(result.content).toEqual([
+      { type: "text", text: "Looking", citations: null },
+      { type: "tool_use", id: "toolu_fake_1_1", name: "read_file", input: { path: "a" }, caller: { type: "direct" } },
+      { type: "tool_use", id: "toolu_fake_1_2", name: "search", input: {}, caller: { type: "direct" } },
+    ]);
+    expect(result.stopReason).toBe("tool_use");
+  });
+
+  test("a scripted stop reason wins, even with tool calls", async () => {
+    const llm = createFakeLlm([{ text: "", toolCalls: [{ name: "x", input: {} }], stopReason: "max_tokens" }]);
+
+    const result = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(result.stopReason).toBe("max_tokens");
+  });
+
   test("an abort mid-stream throws an AbortError and stops the deltas", async () => {
     const llm = createFakeLlm([{ text: "abcdefgh", chunks: 8, delayMs: 20 }]);
     const controller = new AbortController();

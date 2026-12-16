@@ -4,35 +4,92 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { EventData, LlmRequest, StoredEvent } from "../types.ts";
 
-// Message events in conversation order. A reply sits right after the message it
-// answered (its parent), even if a user message was stored while it streamed:
-// the API rejects history that differs from what the model saw when it thought.
+// The conversation items (msg.user, msg.assistant, tool.ended) in the order the
+// model sees them. The API rejects history that differs from what the model saw
+// when it answered, so the log order alone isn't enough:
+// - a reply sits right after its parent, the last item of its request, even if
+//   a user message was stored while it streamed;
+// - tool results follow the reply that asked for them, in tool_use order, and
+//   only the first tool.ended per call counts;
+// - a queued message stored during an execution waits for its execution.ended
+//   and is left out while that execution runs;
+// - any other user message (a steer) goes in log order, after the results of
+//   the step that was running when it arrived.
 export function conversationOrder(events: StoredEvent[]): StoredEvent[] {
-  const messageIds = new Set(events.filter(isMessage).map((event) => event.id));
-  const repliesByParent = new Map<string, StoredEvent[]>();
+  const firstResults = new Map<string, StoredEvent>();
+  for (const event of events) {
+    const callId = event.type === "tool.ended" ? (event.data as EventData["tool.ended"]).callId : undefined;
+    if (callId !== undefined && !firstResults.has(callId)) firstResults.set(callId, event);
+  }
+
+  // Roots are placed in this order, each followed by its replies and results.
   const roots: StoredEvent[] = [];
-  for (const event of events.filter(isMessage)) {
-    const placedByParent = event.type === "msg.assistant" && messageIds.has(event.parent ?? "");
-    if (!placedByParent) {
+  const itemIds = new Set([...firstResults.values()].map((result) => result.id));
+  const repliesByParent = new Map<string, StoredEvent[]>();
+  const queuedByExecution = new Map<string, StoredEvent[]>();
+  let openExecution: string | undefined;
+  for (const event of events) {
+    const executionId = (event.data as { executionId?: string } | null)?.executionId;
+    if (event.type === "execution.started") openExecution = executionId;
+    if (event.type === "execution.ended") {
+      roots.push(...(queuedByExecution.get(executionId!) ?? []));
+      if (openExecution === executionId) openExecution = undefined;
+    }
+    if (event.type === "msg.assistant") {
+      itemIds.add(event.id);
+      const parent = event.parent ?? "";
+      if (!itemIds.has(parent)) {
+        roots.push(event);
+        continue;
+      }
+      const siblings = repliesByParent.get(parent) ?? [];
+      siblings.push(event);
+      repliesByParent.set(parent, siblings);
+      continue;
+    }
+    if (event.type !== "msg.user") continue;
+
+    itemIds.add(event.id);
+    const isQueued = (event.data as EventData["msg.user"]).delivery === "queue";
+    const waitsForExecution = isQueued && openExecution !== undefined;
+    if (!waitsForExecution) {
       roots.push(event);
       continue;
     }
-    const siblings = repliesByParent.get(event.parent!) ?? [];
-    siblings.push(event);
-    repliesByParent.set(event.parent!, siblings);
+    const waiting = queuedByExecution.get(openExecution!) ?? [];
+    waiting.push(event);
+    queuedByExecution.set(openExecution!, waiting);
   }
 
   const ordered: StoredEvent[] = [];
-  function place(event: StoredEvent) {
-    ordered.push(event);
-    for (const reply of repliesByParent.get(event.id) ?? []) place(reply);
+  function resultsOf(item: StoredEvent): StoredEvent[] {
+    if (item.type !== "msg.assistant") return [];
+    const results: StoredEvent[] = [];
+    for (const block of (item.data as EventData["msg.assistant"]).content) {
+      const result = block.type === "tool_use" ? firstResults.get(block.id) : undefined;
+      if (result) results.push(result);
+    }
+    return results;
   }
-  for (const event of roots) place(event);
+  // A step's results are placed together before anything that follows them,
+  // so a reply can never split them.
+  function place(item: StoredEvent) {
+    const placed = [item, ...resultsOf(item)];
+    ordered.push(...placed);
+    for (const parent of placed) {
+      for (const reply of repliesByParent.get(parent.id) ?? []) place(reply);
+    }
+  }
+  for (const root of roots) place(root);
   return ordered;
 }
 
-function isMessage(event: StoredEvent): boolean {
-  return event.type === "msg.user" || event.type === "msg.assistant";
+function userBlock(item: StoredEvent): Anthropic.ContentBlockParam {
+  if (item.type === "msg.user") return { type: "text", text: (item.data as EventData["msg.user"]).text };
+  const data = item.data as EventData["tool.ended"];
+  const block: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: data.callId, content: data.output };
+  if (data.status !== "completed") block.is_error = true;
+  return block;
 }
 
 export function buildRequest(events: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
@@ -40,25 +97,23 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
   if (!created) throw new Error("thread has no thread.created event");
   const thread = created.data as EventData["thread.created"];
 
+  // Roles must alternate, so neighbouring items of the same role merge into one
+  // turn: tool results and steering text share a user turn, and two replies in
+  // a row (#9) share an assistant turn.
   const messages: Anthropic.MessageParam[] = [];
-  for (const event of conversationOrder(events)) {
-    if (event.type === "msg.assistant") {
-      const data = event.data as EventData["msg.assistant"];
-      // The API rejects an empty assistant turn.
-      if (data.content.length === 0) continue;
-      messages.push({ role: "assistant", content: data.content });
-      continue;
-    }
+  for (const item of conversationOrder(events)) {
+    const isReply = item.type === "msg.assistant";
+    // The API rejects an empty assistant turn.
+    const blocks = isReply ? [...(item.data as EventData["msg.assistant"]).content] : [userBlock(item)];
+    if (blocks.length === 0) continue;
 
-    // Roles must alternate, so user messages with no reply between them merge.
-    const text = (event.data as EventData["msg.user"]).text;
-    const block: Anthropic.TextBlockParam = { type: "text", text };
+    const role = isReply ? "assistant" : "user";
     const previous = messages.at(-1);
-    if (previous?.role === "user") {
-      (previous.content as Anthropic.ContentBlockParam[]).push(block);
+    if (previous?.role === role) {
+      (previous.content as Anthropic.ContentBlockParam[]).push(...blocks);
       continue;
     }
-    messages.push({ role: "user", content: [block] });
+    messages.push({ role, content: blocks });
   }
 
   return {

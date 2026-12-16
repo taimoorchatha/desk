@@ -26,6 +26,8 @@ export function createAnthropicLlm(client: Anthropic = new Anthropic()): Llm {
           max_tokens: req.maxTokens,
           system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
           messages: req.messages,
+          // Pinned when the thread was created, so they never change mid-thread.
+          tools: req.tools,
           thinking: { type: "adaptive" },
           output_config: { effort: req.effort },
           // Top-level caching moves the breakpoint to the end of each request, so

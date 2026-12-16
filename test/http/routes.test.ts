@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { threadEvents } from "../../src/store/events.ts";
+import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { StoredEvent, ThreadSummary } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
@@ -47,8 +51,37 @@ test("creating a thread appends thread.created with defaults and publishes it", 
   desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
   const id = await newThread({ title: "Plans" });
   const [created] = threadEvents(desk.db, id);
-  expect(created!.data).toEqual({ title: "Plans", model: "fake", effort: "medium", system: "Be brief." });
+  expect(created!.data).toEqual({
+    title: "Plans",
+    model: "fake",
+    effort: "medium",
+    system: "Be brief.",
+    workspace: desk.deps.defaults.workspace,
+    tools: toApiTools(builtinTools),
+  });
   expect(published).toEqual(["thread.created"]);
+});
+
+test("a named workspace is stored as its real path", async () => {
+  const real = join(desk.deps.defaults.workspace, "project");
+  mkdirSync(real);
+  symlinkSync(real, join(desk.deps.defaults.workspace, "link"));
+  const id = await newThread({ workspace: join(desk.deps.defaults.workspace, "link") });
+  expect(threadEvents(desk.db, id)[0]!.data).toMatchObject({ workspace: real });
+});
+
+test("a leading ~ means the home folder", async () => {
+  const id = await newThread({ workspace: "~" });
+  expect(threadEvents(desk.db, id)[0]!.data).toMatchObject({ workspace: homedir() });
+});
+
+test("a relative or missing workspace is a 400", async () => {
+  const relative = await desk.api("/api/threads", { workspace: "projects/x" });
+  expect(relative.status).toBe(400);
+  expect(await relative.text()).toContain("absolute");
+  const missing = await desk.api("/api/threads", { workspace: join(desk.deps.defaults.workspace, "nope") });
+  expect(missing.status).toBe(400);
+  expect(await missing.text()).toContain("not an existing folder");
 });
 
 test("the thread list marks running threads from the reply loop", async () => {

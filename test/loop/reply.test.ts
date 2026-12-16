@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 
 function setup(llm: Llm) {
-  return createReplies({ db, node: "node-a", clock, llm, bus });
+  return createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 64000 });
 }
 
 function say(text: string) {
@@ -150,32 +150,40 @@ test("snapshots and status frames cover a running reply", async () => {
   expect(replies.snapshots()).toEqual([]);
 });
 
-test("every assistant turn follows exactly the messages its request had", async () => {
-  const requests: string[] = [];
+test("a failed reply waits for the next message, then answers both", async () => {
+  let calls = 0;
   const replies = setup(
-    createFakeLlm((req) => {
-      requests.push(JSON.stringify(req.messages));
-      if (requests.length === 2) throw new Error("overloaded");
-      return { text: `reply ${requests.length}`, delayMs: 5 };
+    createFakeLlm(() => {
+      calls++;
+      if (calls === 1) throw new Error("overloaded");
+      return { text: "answer" };
     }),
   );
   say("u1");
   let done = ended(1);
   replies.start("t1");
-  say("u2"); // arrives mid-reply
   await done;
-  done = ended(2);
-  replies.start("t1"); // fails
-  say("u3");
-  replies.start("t1"); // coalesced
+  expect(replies.isRunning("t1")).toBe(false);
+
+  say("u2");
+  done = ended(1);
+  replies.start("t1");
   await done;
 
-  const final = buildRequest(threadEvents(db, "t1"), { maxTokens: 1 }).messages;
-  expect(final.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
-  for (const [index, message] of final.entries()) {
-    if (message.role !== "assistant") continue;
-    const text = (message.content as { text: string }[])[0]!.text;
-    const requestNumber = Number(text.split(" ")[1]);
-    expect(JSON.stringify(final.slice(0, index))).toBe(requests[requestNumber - 1]!);
-  }
+  expect(calls).toBe(2);
+  expect(buildRequest(threadEvents(db, "t1"), { maxTokens: 1 }).messages).toEqual([
+    { role: "user", content: [{ type: "text", text: "u1" }, { type: "text", text: "u2" }] },
+    { role: "assistant", content: [{ type: "text", text: "answer", citations: null }] },
+  ]);
+});
+
+test("start does nothing when the conversation needs no reply", async () => {
+  const replies = setup(createFakeLlm([{ text: "only one" }]));
+  say("Hi");
+  const done = ended(1);
+  replies.start("t1");
+  await done;
+
+  replies.start("t1");
+  expect(replies.isRunning("t1")).toBe(false);
 });
