@@ -13,13 +13,24 @@ export const guardMigrations: Migration[] = [
     id: "guard-001-sessions",
     sql: "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, created_at TEXT NOT NULL)",
   },
+  {
+    // So the owner can tell their sessions apart. Every session before this
+    // was made with a link, and desk never learned which browser opened it.
+    id: "guard-002-session-browser",
+    sql: "ALTER TABLE sessions ADD COLUMN browser TEXT; ALTER TABLE sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'link'",
+  },
 ];
+
+// What /setup knows about whoever opened a link: the program's name, which
+// the peer check read from the kernel, and the request's Cookie header.
+export type LinkOpener = { browser?: string; cookie?: string | null };
 
 export type Guard = {
   readonly setupCode: string; // the newest code
   newSetupCode(): string;
   check(req: Request, server: { upgrade?: unknown }): Response | null;
-  redeem(code: string): string | null;
+  codeWorks(code: string): boolean; // would redeem accept it now? Uses nothing up.
+  redeem(code: string, opener?: LinkOpener): string | null;
   sessionCookie(token: string): string;
 };
 
@@ -87,7 +98,8 @@ export function createGuard(opts: {
   const findSession = opts.db.query<{ token_hash: string }, [string]>(
     "SELECT token_hash FROM sessions WHERE token_hash = ?",
   );
-  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, created_at) VALUES (?, ?)");
+  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, created_at, browser, method) VALUES (?, ?, ?, 'link')");
+  const deleteSession = opts.db.query("DELETE FROM sessions WHERE token_hash = ?");
 
   function check(req: Request, _server: { upgrade?: unknown }): Response | null {
     // A rebound DNS name reaches 127.0.0.1 but carries the attacker's Host.
@@ -117,15 +129,25 @@ export function createGuard(opts: {
     return null;
   }
 
-  function redeem(code: string): string | null {
-    if (setupCodeUsed) return null;
-    if (now() > setupCodeExpiresAt) return null;
-    if (!sameSecret(code, setupCode)) return null;
+  function codeWorks(code: string): boolean {
+    if (setupCodeUsed) return false;
+    if (now() > setupCodeExpiresAt) return false;
+    return sameSecret(code, setupCode);
+  }
+
+  function redeem(code: string, opener: LinkOpener = {}): string | null {
+    if (!codeWorks(code)) return null;
     setupCodeUsed = true;
     if (opts.setupCodeFile) rmSync(opts.setupCodeFile, { force: true });
 
+    // A browser that is already signed in trades its session for the new one,
+    // so opening link after link (dev mode does) never piles up sessions. Only
+    // once the code proved good: a bad link must not sign anyone out.
+    const replaced = readCookie(opener.cookie ?? null, cookieName);
+    if (replaced !== null) deleteSession.run(sha256(replaced));
+
     const token = randomHex(32);
-    insertSession.run(sha256(token), new Date().toISOString());
+    insertSession.run(sha256(token), new Date().toISOString(), opener.browser ?? null);
     return token;
   }
 
@@ -139,6 +161,7 @@ export function createGuard(opts: {
     },
     newSetupCode,
     check,
+    codeWorks,
     redeem,
     sessionCookie,
   };

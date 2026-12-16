@@ -225,7 +225,7 @@ export function createRoutes(deps: HttpDeps) {
 
   return {
     ...createEnvFileRoutes({ guard, permissionsFile: join(config.home, "permissions.json") }),
-    ...createSetupRoutes(guard),
+    ...createSetupRoutes(guard, { checkPeer: "self-test-not-passed" }), // serve.ts runs no self-test yet, so /setup can't check who opened a link
     ...createThreadRoutes(deps),
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
     "/api/threads/:id/stop": { POST: guarded(postStop) },

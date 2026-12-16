@@ -204,6 +204,68 @@ describe("setup code", () => {
   });
 });
 
+describe("a link's session", () => {
+  const sessions = () => db.query<{ browser: string | null; method: string }, []>("SELECT browser, method FROM sessions").all();
+  const cookieOf = (session: string) => `${COOKIE}=${session}`;
+  const passes = (session: string) => status(request("/", { headers: { cookie: cookieOf(session) } })) === null;
+
+  test("records the browser that opened the link, and that a link made it", () => {
+    guard.redeem(guard.newSetupCode(), { browser: "Safari (WebKit)" });
+    expect(sessions()).toEqual([
+      { browser: null, method: "link" },
+      { browser: "Safari (WebKit)", method: "link" },
+    ]);
+  });
+
+  test("replaces the session the browser already has", () => {
+    const fresh = guard.redeem(guard.newSetupCode(), { cookie: `a=1; ${cookieOf(token)}` })!;
+    expect(passes(token)).toBe(false);
+    expect(passes(fresh)).toBe(true);
+    expect(sessions()).toHaveLength(1);
+  });
+
+  test("leaves another browser's session alone", () => {
+    const other = guard.redeem(guard.newSetupCode(), { cookie: "" })!;
+    expect(passes(token)).toBe(true);
+    expect(passes(other)).toBe(true);
+  });
+
+  test("a wrong, used or expired code signs nobody out", () => {
+    let now = 1_000_000;
+    const timed = createGuard({ port: PORT, db, now: () => now });
+    const used = guard.setupCode;
+    now += 10 * 60 * 1000 + 1;
+    expect(guard.redeem("wrong", { cookie: cookieOf(token) })).toBeNull();
+    expect(guard.redeem(used, { cookie: cookieOf(token) })).toBeNull();
+    expect(timed.redeem(timed.setupCode, { cookie: cookieOf(token) })).toBeNull();
+    expect(passes(token)).toBe(true);
+  });
+
+  test("codeWorks says whether a code would be redeemed, and uses nothing up", () => {
+    let now = 1_000_000;
+    const fresh = createGuard({ port: PORT, db, now: () => now });
+    const code = fresh.setupCode;
+    expect(fresh.codeWorks("wrong")).toBe(false);
+    expect(fresh.codeWorks(code)).toBe(true);
+    expect(fresh.codeWorks(code)).toBe(true);
+    expect(fresh.redeem(code)).not.toBeNull();
+    expect(fresh.codeWorks(code)).toBe(false);
+    const late = fresh.newSetupCode();
+    now += 10 * 60 * 1000 + 1;
+    expect(fresh.codeWorks(late)).toBe(false);
+  });
+
+  test("a session made before desk recorded browsers still works, as a link's", () => {
+    const old = new Database(":memory:");
+    old.exec(guardMigrations[0]!.sql);
+    old.query("INSERT INTO sessions (token_hash, created_at) VALUES (?, ?)").run(new Bun.CryptoHasher("sha256").update("kept").digest("hex"), "2026-12-01T00:00:00.000Z");
+    for (const migration of guardMigrations.slice(1)) old.exec(migration.sql);
+    const after = createGuard({ port: PORT, db: old });
+    expect(after.check(request("/", { headers: { cookie: cookieOf("kept") } }), server)).toBeNull();
+    expect(old.query("SELECT browser, method FROM sessions").all()).toEqual([{ browser: null, method: "link" }]);
+  });
+});
+
 test("session cookie is HttpOnly, SameSite=Strict, whole-site", () => {
   expect(guard.sessionCookie("abc")).toBe("desk_session_4141=abc; HttpOnly; SameSite=Strict; Path=/");
 });
