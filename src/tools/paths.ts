@@ -116,3 +116,9 @@ export function expandHome(path: string): string {
 export function shown(workspace: string, absolute: string): string {
   return relative(realpathSync(workspace), absolute) || ".";
 }
+
+// shown() for many paths, with one realpath of the workspace for all of them.
+export function shownPaths(workspace: string, paths: string[]): string[] {
+  const realWorkspace = realpathSync(workspace);
+  return paths.map((path) => relative(realWorkspace, path) || ".");
+}

@@ -1,25 +1,30 @@
 // list_files: files in the workspace whose path matches a glob, newest first.
 // The walk is by hand so it never enters or follows a symlink: a link to a
 // folder outside the workspace must not leak what is there.
-import { lstatSync, statSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { realpathSync, statSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { join, matchesGlob, relative } from "node:path";
 import { z } from "zod";
 import type { ToolDef } from "../types.ts";
-import { hiddenPaths, isHidden } from "../sandbox/index.ts";
-import { insideWorkspace, shown } from "./paths.ts";
+import { hiddenPaths } from "../sandbox/index.ts";
+import { insideWorkspace, isInside, shownPaths } from "./paths.ts";
 
 const MAX_RESULTS = 500;
 const SKIPPED_FOLDERS = new Set([".git", "node_modules", "dist", "build", ".venv"]);
+const GLOB_SLICE = 2048;
+const LSTAT_BATCH = 256;
 
-// Absolute paths of the regular files under root. Symlinks, FIFOs and other
-// special files are left out, and so are hidden paths and folders the process
-// can't read.
+// Absolute paths of the regular files under root's real path. Symlinks, FIFOs
+// and other special files are left out, and so are hidden paths and folders
+// the process can't read.
+// Starting at the real path and never following a symlink, every path the walk
+// builds is already real, so hidden paths are matched by prefix: a realpath
+// per entry was most of the walk's time.
 // The readdir is async so a Stop, which arrives as an HTTP request, can run
 // between folders and be seen by the signal check.
 export async function walkFiles(root: string, signal: AbortSignal): Promise<string[]> {
   const files: string[] = [];
-  const folders = [root];
+  const folders = [realpathSync(root)];
   const hidden = hiddenPaths();
   while (folders.length > 0) {
     signal.throwIfAborted();
@@ -32,13 +37,43 @@ export async function walkFiles(root: string, signal: AbortSignal): Promise<stri
     }
     for (const entry of entries) {
       const path = join(folder, entry.name);
-      if (isHidden(path, hidden)) continue;
+      const isHiddenPath = hidden.some((hiddenPath) => isInside(hiddenPath, path));
+      if (isHiddenPath) continue;
       if (entry.isFile()) files.push(path);
       const isWalkedFolder = entry.isDirectory() && !SKIPPED_FOLDERS.has(entry.name);
       if (isWalkedFolder) folders.push(path);
     }
   }
   return files;
+}
+
+// A 50k-file listing held the event loop for over 300 ms in one turn, so the
+// glob runs in slices and lstat in batches, with a turn between each, where
+// other chats run and a Stop is seen.
+const nextTurn = () => new Promise((resume) => setImmediate(resume));
+
+async function matching(files: string[], root: string, pattern: string, signal: AbortSignal): Promise<string[]> {
+  const matches: string[] = [];
+  for (let start = 0; start < files.length; start += GLOB_SLICE) {
+    await nextTurn();
+    signal.throwIfAborted();
+    for (const file of files.slice(start, start + GLOB_SLICE)) {
+      if (matchesGlob(relative(root, file), pattern)) matches.push(file);
+    }
+  }
+  return matches;
+}
+
+async function newestFirst(files: string[], signal: AbortSignal): Promise<string[]> {
+  const stamped: { file: string; mtime: number }[] = [];
+  for (let start = 0; start < files.length; start += LSTAT_BATCH) {
+    signal.throwIfAborted();
+    const batch = files.slice(start, start + LSTAT_BATCH);
+    const stats = await Promise.all(batch.map((file) => lstat(file)));
+    batch.forEach((file, i) => stamped.push({ file, mtime: stats[i]!.mtimeMs }));
+  }
+  stamped.sort((a, b) => b.mtime - a.mtime);
+  return stamped.slice(0, MAX_RESULTS).map(({ file }) => file);
 }
 
 const schema = z.object({
@@ -73,19 +108,14 @@ export const listFilesTool: ToolDef<Input> = {
     const root = insideWorkspace(ctx.workspace, input.path ?? ".");
     if (!statSync(root).isDirectory()) return { output: `${input.path} is not a folder.`, isError: true };
     const files = await walkFiles(root, ctx.signal);
-    const matches = files.filter((file) => matchesGlob(relative(root, file), input.pattern));
+    const matches = await matching(files, root, input.pattern, ctx.signal);
     if (matches.length === 0) return { output: `No files match ${input.pattern}.` };
 
-    const newestFirst = matches
-      .map((file) => ({ file, mtime: lstatSync(file).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, MAX_RESULTS)
-      .map(({ file }) => shown(ctx.workspace, file));
-
-    const lines = [...newestFirst];
+    const shownNewest = shownPaths(ctx.workspace, await newestFirst(matches, ctx.signal));
+    const lines = [...shownNewest];
     if (matches.length > MAX_RESULTS) {
       lines.push(`(showing the newest ${MAX_RESULTS} of ${matches.length} files; narrow the pattern or the path)`);
     }
-    return { output: lines.join("\n"), display: { type: "files", paths: newestFirst } };
+    return { output: lines.join("\n"), display: { type: "files", paths: shownNewest } };
   },
 };

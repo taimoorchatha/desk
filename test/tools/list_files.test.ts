@@ -1,9 +1,11 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { listFilesTool } from "../../src/tools/list_files.ts";
+import { join, matchesGlob, relative } from "node:path";
+import { listFilesTool, walkFiles } from "../../src/tools/list_files.ts";
 import { runTool } from "../../src/tools/registry.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-list-")));
@@ -87,3 +89,89 @@ test("the walk stops when the signal fires mid-walk", async () => {
   stop.abort();
   expect((await listing).status).toBe("error");
 });
+
+// A realpath per walked file was most of the walk's time.
+test("a listing realpaths as often for 501 files as for one", async () => {
+  for (let i = 0; i < 501; i++) write(`wide/f${i}.txt`, 1);
+  write("narrow/f.txt", 1);
+  const savedHome = process.env.HOME;
+  process.env.HOME = base;
+  const realpaths = spyOn(fs, "realpathSync");
+  try {
+    const counts = [];
+    for (const path of ["narrow", "wide"]) {
+      realpaths.mockClear();
+      expect((await list({ pattern: "*.txt", path })).status).toBe("completed");
+      counts.push(realpaths.mock.calls.length);
+    }
+    expect(counts[1]).toBe(counts[0]!);
+  } finally {
+    realpaths.mockRestore();
+    process.env.HOME = savedHome;
+  }
+});
+
+// The listing as it was before it yielded: one synchronous glob, lstat and sort.
+async function listedInOneTurn(pattern: string): Promise<string> {
+  const files = await walkFiles(ws, new AbortController().signal);
+  const matches = files.filter((file) => matchesGlob(relative(ws, file), pattern));
+  const stamped = matches.map((file) => ({ file, mtime: lstatSync(file).mtimeMs }));
+  const newest = stamped.sort((a, b) => b.mtime - a.mtime).slice(0, 500);
+  const lines = newest.map(({ file }) => relative(ws, file));
+  if (matches.length > 500) lines.push(`(showing the newest 500 of ${matches.length} files; narrow the pattern or the path)`);
+  return lines.join("\n");
+}
+
+test("the output is the same as a listing in one turn", async () => {
+  for (const pattern of ["**", "**/*.ts", "*.ts", "src/*", "many/*.txt"]) {
+    expect((await list({ pattern })).output).toBe(await listedInOneTurn(pattern));
+  }
+});
+
+test("a Stop between lstat batches ends the listing", async () => {
+  for (let i = 0; i < 600; i++) write(`batches/f${i}.txt`, 1);
+  const stop = new AbortController();
+  const ctx = { workspace: ws, thread: "t1", signal: stop.signal, seen: new Map() };
+  const lstat = fsPromises.lstat;
+  const abortThenLstat = (path: string) => {
+    stop.abort();
+    return lstat(path);
+  };
+  const lstats = spyOn(fsPromises, "lstat").mockImplementation(abortThenLstat as typeof lstat);
+  try {
+    const result = await runTool([listFilesTool], { name: "list_files", input: { pattern: "batches/*" } }, ctx);
+    expect(result.status).toBe("error");
+    expect(lstats.mock.calls.length).toBe(256);
+  } finally {
+    lstats.mockRestore();
+  }
+});
+
+test("a 20k-file listing never holds the event loop for 50 ms", async () => {
+  const big = join(base, "big");
+  for (let i = 0; i < 20_000; i++) {
+    const folder = join(big, `pkg${i % 10}`, `mod${i % 100}`);
+    if (i < 100) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `f${i}.ts`), "x");
+  }
+  const savedHome = process.env.HOME;
+  process.env.HOME = base;
+  let longest = 0;
+  let last = performance.now();
+  const probe = setInterval(() => {
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+  }, 2);
+  try {
+    const ctx = { workspace: big, thread: "t1", signal: new AbortController().signal, seen: new Map() };
+    const result = await runTool([listFilesTool], { name: "list_files", input: { pattern: "**/*.ts" } }, ctx);
+    expect(result.output).toEndWith("(showing the newest 500 of 20000 files; narrow the pattern or the path)");
+    // The probe sees the last stretch after the listing only once it runs again.
+    await new Promise((resume) => setTimeout(resume, 10));
+    expect(longest).toBeLessThan(50);
+  } finally {
+    clearInterval(probe);
+    process.env.HOME = savedHome;
+  }
+}, 30_000);

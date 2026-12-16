@@ -66,6 +66,7 @@ test("redacting a tool's output blanks the output and its display", () => {
 test("a redaction that names an event this browser doesn't hold changes nothing", () => {
   const { events } = ranCommand();
   const store = storeWith(events);
+  store.apply({ type: "synced", cursor: 0 });
   const before = store.get().events.get("t1");
   store.apply({ type: "event", event: event("event.redacted", { target: "elsewhere", reason: "" }) });
   expect(store.get().events.get("t1")!.slice(0, -1)).toEqual(before!);

@@ -1,5 +1,14 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendEvent } from "../../src/store/events.ts";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import type { ServerWebSocket } from "bun";
+import { createBus } from "../../src/bus.ts";
+import type { Guard } from "../../src/http/guard.ts";
+import { createLive, type LiveSocket } from "../../src/http/live.ts";
+import type { Replies } from "../../src/http/routes.ts";
+import { createClock } from "../../src/node/clock.ts";
+import { createTyping, type Typing } from "../../src/peers/typing.ts";
+import { migrate } from "../../src/store/db.ts";
+import { appendEvent, coreMigrations } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
@@ -117,4 +126,213 @@ test("closing the socket unsubscribes it from the bus", async () => {
   expect(active).toBe(1);
   ws.close();
   await until(() => active === 0);
+});
+
+// The live handler on its own, with sockets whose queue empties only when the
+// test calls drain, as a slow reader's would.
+function bareLive(highWaterMark = 64 * 1024, typing?: Typing) {
+  const db = new Database(":memory:", { strict: true });
+  migrate(db, coreMigrations);
+  const bus = createBus();
+  let subscribers = 0;
+  const subscribe = bus.subscribe;
+  bus.subscribe = (fn) => {
+    subscribers++;
+    const off = subscribe(fn);
+    return () => {
+      subscribers--;
+      off();
+    };
+  };
+  const clock = createClock();
+  const snapshots: ServerFrame[] = [];
+  const replies = { snapshots: () => snapshots } as unknown as Replies;
+  const guard = { check: () => null } as unknown as Guard;
+  const live = createLive({ db, bus, replies, guard, highWaterMark, typing });
+
+  function add(n: number, data: unknown = "x") {
+    const added = [];
+    for (let i = 0; i < n; i++) added.push(appendEvent(db, "node-test", clock, { thread: "t1", type: "note", data }));
+    return added;
+  }
+
+  function socket() {
+    const sent: ServerFrame[] = [];
+    const texts: string[] = [];
+    let buffered = 0;
+    let dropping = false;
+    const fake = {
+      data: { replay: null, behind: false } as LiveSocket,
+      readyState: 1,
+      closedWith: 0,
+      send(text: string) {
+        if (dropping) return 0;
+        sent.push(JSON.parse(text));
+        texts.push(text);
+        buffered += text.length;
+        return -1;
+      },
+      getBufferedAmount: () => buffered,
+      close(code: number) {
+        fake.readyState = 3;
+        fake.closedWith = code;
+        live.websocket.close?.(ws, code, "");
+      },
+    };
+    const ws = fake as unknown as ServerWebSocket<LiveSocket>;
+    const hello = () => live.websocket.message?.(ws, JSON.stringify({ type: "hello", after: 0 }));
+    const drain = () => {
+      buffered = 0;
+      live.websocket.drain?.(ws);
+    };
+    const drop = () => (dropping = true);
+    const backUp = () => (buffered = highWaterMark + 1);
+    return { fake, sent, texts, hello, drain, drop, backUp, buffered: () => buffered };
+  }
+
+  return { db, bus, live, add, socket, snapshots, subscribers: () => subscribers };
+}
+
+const cursorsOf = (frames: ServerFrame[]) => frames.flatMap((f) => (f.type === "event" ? [f.event.cursor] : []));
+const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+test("a replay waits for drain whenever the socket backs up, and sends each event once", () => {
+  const desk = bareLive();
+  desk.add(3000);
+  const s = desk.socket();
+  s.hello();
+  let drains = 0;
+  while (s.sent.at(-1)?.type !== "synced") {
+    expect(s.buffered()).toBeLessThan(65 * 1024);
+    s.drain();
+    drains++;
+  }
+  expect(drains).toBeGreaterThan(5);
+  expect(cursorsOf(s.sent)).toEqual(upTo(3000));
+  expect(s.sent.at(-1)).toEqual({ type: "synced", cursor: 3000 });
+
+  desk.bus.publish({ type: "live.text", thread: "t1", executionId: "x1", delta: "hi" });
+  expect(s.sent.at(-1)?.type).toBe("live.text");
+});
+
+test("events appended between drains arrive once, and so do those after the subscription", () => {
+  const desk = bareLive();
+  let appended = 0;
+  const publishNew = (n: number) => {
+    for (const event of desk.add(n)) desk.bus.publish({ type: "event", event });
+    appended += n;
+  };
+  desk.add(1000);
+  appended = 1000;
+  const s = desk.socket();
+  s.hello();
+  publishNew(50);
+  while (!s.sent.some((f) => f.type === "synced")) {
+    s.drain();
+    publishNew(1);
+  }
+  publishNew(3);
+  expect(cursorsOf(s.sent)).toEqual(upTo(appended));
+});
+
+test("a dropped frame closes the socket so the client replays from its cursor", () => {
+  const desk = bareLive();
+  expect(desk.live.websocket.backpressureLimit).toBe(16 * 1024 * 1024);
+  expect(desk.live.websocket.closeOnBackpressureLimit).toBe(true);
+  const live = desk.socket();
+  live.hello();
+  live.drop();
+  desk.bus.publish({ type: "live.text", thread: "t1", executionId: "x1", delta: "hi" });
+  expect(live.fake.closedWith).toBe(1013);
+  expect(desk.subscribers()).toBe(0);
+
+  desk.add(10);
+  const replaying = desk.socket();
+  replaying.drop();
+  replaying.hello();
+  expect(replaying.fake.closedWith).toBe(1013);
+  expect(desk.subscribers()).toBe(0);
+});
+
+test("a log past Bun's 16 MB queue limit arrives in full through a real socket", async () => {
+  const desk = bareLive();
+  desk.add(70, "x".repeat(256 * 1024));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    routes: { "/api/live": desk.live.upgrade },
+    websocket: desk.live.websocket,
+    fetch: () => new Response("Not found", { status: 404 }),
+  });
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/live`);
+  const frames: ServerFrame[] = [];
+  let closed = false;
+  ws.onmessage = (e) => frames.push(JSON.parse(e.data as string));
+  ws.onclose = () => (closed = true);
+  await new Promise((resolve) => (ws.onopen = resolve));
+  ws.send(JSON.stringify({ type: "hello", after: 0 }));
+  for (let i = 0; i < 400 && !closed && frames.at(-1)?.type !== "synced"; i++) await Bun.sleep(25);
+  ws.close();
+  server.stop(true);
+  expect(cursorsOf(frames)).toEqual(upTo(70));
+  expect(frames.at(-1)).toEqual({ type: "synced", cursor: 70 });
+});
+
+test("four tabs share one subscription, and each frame is encoded once", () => {
+  const desk = bareLive();
+  const tabs = [desk.socket(), desk.socket(), desk.socket(), desk.socket()];
+  for (const tab of tabs) tab.hello();
+  expect(desk.subscribers()).toBe(1);
+
+  const stringify = spyOn(JSON, "stringify");
+  desk.bus.publish({ type: "live.text", thread: "t1", executionId: "x1", delta: "hi" });
+  expect(stringify).toHaveBeenCalledTimes(1);
+  stringify.mockRestore();
+  const texts = tabs.map((tab) => tab.texts.at(-1));
+  expect(new Set(texts).size).toBe(1);
+
+  for (const tab of tabs) tab.fake.close(1000);
+  expect(desk.subscribers()).toBe(0);
+});
+
+test("a backed-up tab skips deltas, never durable events, and catches up with a snapshot at drain", () => {
+  const desk = bareLive();
+  const [slow, quick] = [desk.socket(), desk.socket()];
+  slow.hello();
+  quick.hello();
+  slow.backUp();
+  const delta = (text: string) => desk.bus.publish({ type: "live.text", thread: "t1", executionId: "x1", delta: text });
+  delta("a");
+  for (const event of desk.add(1)) desk.bus.publish({ type: "event", event });
+  delta("b");
+  desk.snapshots.push({ type: "live.snapshot", thread: "t1", executionId: "x1", text: "ab" });
+  slow.drain();
+  delta("c");
+
+  const shapesAfterSync = (frames: ServerFrame[]) => shapes(frames.slice(frames.findIndex((f) => f.type === "synced") + 1));
+  expect(shapesAfterSync(quick.sent)).toEqual(["live.text", "event 1", "live.text", "live.text"]);
+  expect(shapesAfterSync(slow.sent)).toEqual(["event 1", "live.snapshot", "live.text"]);
+  expect(slow.sent.at(-2)).toEqual({ type: "live.snapshot", thread: "t1", executionId: "x1", text: "ab" });
+});
+
+// Closing a socket runs its close handler at once. When the closing tab was the
+// last one typing in a chat, the lapse wakes a held message, which appends and
+// publishes again. Done inside the loop, that next event would reach the
+// remaining tabs before the one being sent, and the browser drops the older one.
+test("a tab dropped mid-broadcast does not reorder events for the other tabs", () => {
+  let onLapse = (_thread: string) => {};
+  const desk = bareLive(undefined, createTyping((thread) => onLapse(thread)));
+  const publishNew = () => {
+    for (const event of desk.add(1)) desk.bus.publish({ type: "event", event });
+  };
+  onLapse = publishNew;
+  const [slow, other] = [desk.socket(), desk.socket()];
+  slow.hello();
+  other.hello();
+  const slowWs = slow.fake as unknown as ServerWebSocket<LiveSocket>;
+  desk.live.websocket.message?.(slowWs, JSON.stringify({ type: "typing", thread: "t2" }));
+  slow.drop();
+  publishNew();
+  expect(slow.fake.closedWith).toBe(1013);
+  expect(cursorsOf(other.sent)).toEqual([1, 2]);
 });

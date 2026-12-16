@@ -6,22 +6,41 @@ import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import type { Typing } from "../peers/typing.ts";
 import { eventsAfter } from "../store/events.ts";
-import type { ServerFrame } from "../types.ts";
+import type { ServerFrame, StoredEvent } from "../types.ts";
 import type { Guard } from "./guard.ts";
 import type { Replies } from "./routes.ts";
 
-export type LiveDeps = { db: Database; bus: Bus; replies: Replies; guard: Guard; typing?: Typing };
+// highWaterMark: bytes queued on a socket before the replay waits for Bun's drain.
+export type LiveDeps = { db: Database; bus: Bus; replies: Replies; guard: Guard; typing?: Typing; highWaterMark?: number };
 
-// Null until the client's hello; set once the socket is subscribed to the bus.
-export type LiveSocket = { unsubscribe: (() => void) | null };
+// A replay under way: the last event sent, and the batch it came from. The
+// batch is kept so a replay that waits for drain never reads a row twice. A
+// redaction landing meanwhile is still honoured: its event.redacted comes later
+// in the same replay, and the browser blanks its copy.
+type Replay = { cursor: number; batch: StoredEvent[]; next: number };
+
+// replay is null before the hello and once live. behind marks a live socket
+// that skipped deltas and is owed snapshots at drain.
+export type LiveSocket = { replay: Replay | null; behind: boolean };
 
 const REPLAY_BATCH = 500;
+const HIGH_WATER_MARK = 1024 * 1024;
+const OPEN = 1;
+// 1013 is "try again later": the client reconnects from its cursor.
+const TRY_AGAIN_LATER = 1013;
 
 const helloFrame = z.object({ type: z.literal("hello"), after: z.number().int().min(0) });
 const typingFrame = z.object({ type: z.literal("typing"), thread: z.string().min(1).max(200) });
 
+// Bun returns 0 when it drops a frame. A gap in the stream would hide history
+// until the next page load, so the socket closes and the client replays instead.
+function sendText(ws: ServerWebSocket<LiveSocket>, text: string): void {
+  const sent = ws.send(text);
+  if (sent === 0) ws.close(TRY_AGAIN_LATER, "Fell behind");
+}
+
 function send(ws: ServerWebSocket<LiveSocket>, frame: ServerFrame): void {
-  ws.send(JSON.stringify(frame));
+  sendText(ws, JSON.stringify(frame));
 }
 
 function parseFrame<T>(message: string | Buffer, schema: z.ZodType<T>): T | null {
@@ -35,31 +54,98 @@ function parseFrame<T>(message: string | Buffer, schema: z.ZodType<T>): T | null
 }
 
 export function createLive(deps: LiveDeps) {
+  const highWaterMark = deps.highWaterMark ?? HIGH_WATER_MARK;
+  // One bus subscription serves every live socket, so each frame is encoded
+  // once however many tabs are open. It exists only while a socket is live.
+  const liveSockets = new Set<ServerWebSocket<LiveSocket>>();
+  let unsubscribe: (() => void) | null = null;
+
   // Bun only upgrades a request we hand it, so the guard sees the request first.
   function upgrade(req: Request, server: Server<LiveSocket>): Response | undefined {
     const refused = deps.guard.check(req, server);
     if (refused) return refused;
-    const upgraded = server.upgrade(req, { data: { unsubscribe: null } });
+    const upgraded = server.upgrade(req, { data: { replay: null, behind: false } });
     if (!upgraded) return new Response("Expected a WebSocket upgrade", { status: 400 });
     return undefined;
   }
 
-  // Replay and subscribe happen in one synchronous turn: nothing can be appended
-  // between the last replayed event and the subscription, so no frame is lost or doubled.
-  function goLive(ws: ServerWebSocket<LiveSocket>, after: number): void {
-    let cursor = after;
-    while (true) {
-      const batch = eventsAfter(deps.db, cursor, REPLAY_BATCH);
-      for (const event of batch) send(ws, { type: "event", event });
-      cursor = batch.at(-1)?.cursor ?? cursor;
-      if (batch.length < REPLAY_BATCH) break;
+  // Sends the log after the socket's cursor until it ends or the socket backs
+  // up; Bun's drain calls it again.
+  function pump(ws: ServerWebSocket<LiveSocket>): void {
+    const replay = ws.data.replay;
+    if (replay === null) return;
+    while (ws.readyState === OPEN) {
+      if (ws.getBufferedAmount() > highWaterMark) return;
+      if (replay.next === replay.batch.length) {
+        replay.batch = eventsAfter(deps.db, replay.cursor, REPLAY_BATCH);
+        replay.next = 0;
+      }
+      const event = replay.batch[replay.next];
+      if (!event) return goLive(ws, replay.cursor);
+      replay.next += 1;
+      replay.cursor = event.cursor;
+      send(ws, { type: "event", event });
     }
+  }
+
+  // Called in the same synchronous turn as the replay's last read: nothing can be
+  // appended between the last replayed event and the subscription, so no frame
+  // is lost or doubled.
+  function goLive(ws: ServerWebSocket<LiveSocket>, cursor: number): void {
+    ws.data.replay = null;
     send(ws, { type: "synced", cursor });
     for (const snapshot of deps.replies.snapshots()) send(ws, snapshot);
-    ws.data.unsubscribe = deps.bus.subscribe((frame) => send(ws, frame));
+    // A dropped frame above has already closed the socket and run its close handler.
+    if (ws.readyState !== OPEN) return;
+    liveSockets.add(ws);
+    if (unsubscribe === null) unsubscribe = deps.bus.subscribe(broadcast);
+  }
+
+  function leave(ws: ServerWebSocket<LiveSocket>): void {
+    liveSockets.delete(ws);
+    if (liveSockets.size > 0 || unsubscribe === null) return;
+    unsubscribe();
+    unsubscribe = null;
+  }
+
+  // Closing runs the close handler at once, and that can publish again (a typing
+  // lapse wakes a held message). Inside the loop, that newer event would reach
+  // the remaining tabs first, so dropped sockets leave at once and close after.
+  function broadcast(frame: ServerFrame): void {
+    const text = JSON.stringify(frame);
+    const isDelta = frame.type === "live.text";
+    const dropped: ServerWebSocket<LiveSocket>[] = [];
+    for (const ws of liveSockets) {
+      if (isDelta && skipsDeltas(ws)) continue;
+      if (ws.send(text) !== 0) continue;
+      liveSockets.delete(ws);
+      dropped.push(ws);
+    }
+    for (const ws of dropped) ws.close(TRY_AGAIN_LATER, "Fell behind");
+  }
+
+  // A socket over the high-water mark gets no deltas until drain, so a slow
+  // tab never queues a stream it can't keep up with. Durable events and every
+  // other frame still go, in order.
+  function skipsDeltas(ws: ServerWebSocket<LiveSocket>): boolean {
+    if (ws.getBufferedAmount() > highWaterMark) ws.data.behind = true;
+    return ws.data.behind;
+  }
+
+  // At drain, a socket that skipped deltas gets one snapshot per running reply,
+  // which holds the text it missed; deltas resume after it.
+  function catchUp(ws: ServerWebSocket<LiveSocket>): void {
+    const isBackedUp = ws.getBufferedAmount() > highWaterMark;
+    if (!ws.data.behind || isBackedUp) return;
+    ws.data.behind = false;
+    for (const snapshot of deps.replies.snapshots()) send(ws, snapshot);
   }
 
   const websocket: WebSocketHandler<LiveSocket> = {
+    // The backstop: should a socket still pass 16 MB queued, Bun closes it
+    // rather than drop frames silently.
+    backpressureLimit: 16 * 1024 * 1024,
+    closeOnBackpressureLimit: true,
     message(ws, message) {
       const typing = parseFrame(message, typingFrame);
       if (typing) {
@@ -67,12 +153,18 @@ export function createLive(deps: LiveDeps) {
         return;
       }
       const hello = parseFrame(message, helloFrame);
-      const alreadyLive = ws.data.unsubscribe !== null;
-      if (!hello || alreadyLive) return;
-      goLive(ws, hello.after);
+      const alreadyStarted = ws.data.replay !== null || liveSockets.has(ws);
+      if (!hello || alreadyStarted) return;
+      ws.data.replay = { cursor: hello.after, batch: [], next: 0 };
+      pump(ws);
+    },
+    // One handler for both kinds of wait: a replay continues, a live socket catches up.
+    drain(ws) {
+      if (ws.data.replay !== null) return pump(ws);
+      catchUp(ws);
     },
     close(ws) {
-      ws.data.unsubscribe?.();
+      leave(ws);
       deps.typing?.closed(ws.data);
     },
   };

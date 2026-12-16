@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { editFileTool } from "../../src/tools/edit-file.ts";
-import { listFilesTool } from "../../src/tools/list_files.ts";
+import { listFilesTool, walkFiles } from "../../src/tools/list_files.ts";
 import { readFileTool } from "../../src/tools/read_file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { scanFiles, searchTool } from "../../src/tools/search.ts";
@@ -106,6 +106,21 @@ test("write_file and edit_file refuse a repo's git config, hooks, commondir and 
 test("list_files leaves hidden folders out", async () => {
   const result = await call(listFilesTool, { pattern: "**/*.txt" });
   expect(result.output).toBe("No files match **/*.txt.");
+});
+
+// The walk matches hidden paths by prefix, so it must start from the real path.
+test("a hidden folder reached through a symlinked root is still left out", async () => {
+  const link = join(tmpdir(), `desk-hidden-link-${process.pid}`);
+  symlinkSync(ws, link);
+  try {
+    const files = await walkFiles(link, signal);
+    expect(files).toContain(join(ws, "notes.md"));
+    expect(files.filter((file) => file.includes("vault"))).toEqual([]);
+    const found = await scanFiles({ pattern: "needle" }, link, signal);
+    expect(found.map((match) => match.text)).toEqual(["needle here"]);
+  } finally {
+    rmSync(link);
+  }
 });
 
 test("search leaves hidden folders out, with or without rg", async () => {

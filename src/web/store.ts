@@ -1,6 +1,7 @@
 // Client-side view of the event log plus in-flight reply text. Every change
 // replaces the map and value it touches, so React can compare snapshots by
-// identity, and only the keys whose data changed are notified.
+// identity, and only the keys whose data changed are notified. The first
+// replay is the exception: it writes in place and tells everyone once, at sync.
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { rewritesFor } from "../store/redact.ts";
 import type { ClientFrame, EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
@@ -33,8 +34,26 @@ export function createStore() {
   // How to reach the server: set by the live socket while it's open.
   let send: ((frame: ClientFrame) => void) | null = null;
   const typedAt = new Map<string, number>();
+  // Keys the first replay changed, told all at once when it ends.
+  const replayed = new Set<string>();
+  // Keys changed since the last animation frame. Telling them once per frame
+  // makes a burst of frames one render, and a background tab, where frames
+  // don't run, renders nothing until it is shown again.
+  const pending = new Set<string>();
+  let flushQueued = false;
 
   function notify(keys: string[]) {
+    for (const key of keys) pending.add(key);
+    if (typeof requestAnimationFrame !== "function") return flush();
+    if (flushQueued) return;
+    flushQueued = true;
+    requestAnimationFrame(flush);
+  }
+
+  function flush() {
+    flushQueued = false;
+    const keys = [...pending];
+    pending.clear();
     for (const key of keys) {
       for (const fn of listeners.get(key) ?? []) fn();
     }
@@ -47,12 +66,31 @@ export function createStore() {
     state = { ...state, live };
   }
 
+  // Until the first sync nobody is told of changes, so the first replay
+  // writes into the maps and arrays in place: copying them per event made a
+  // long log quadratic to load. The first `synced` copies them once.
+  function addEvent(event: StoredEvent): StoredEvent[] {
+    const replaying = !state.synced;
+    const current = state.events.get(event.thread) ?? [];
+    let list = replaying ? current : [...current];
+    list.push(event);
+    if (event.type === "event.redacted") list = blankRedacted(list, event);
+    const events = replaying ? state.events : new Map(state.events);
+    events.set(event.thread, list);
+    state = { ...state, cursor: event.cursor, events };
+    return list;
+  }
+
+  function setThread(summary: ThreadSummary) {
+    const threads = state.synced ? new Map(state.threads) : state.threads;
+    threads.set(summary.id, summary);
+    state = { ...state, threads };
+  }
+
   function updateThread(thread: string, change: Partial<ThreadSummary>): boolean {
     const summary = state.threads.get(thread);
     if (!summary) return false;
-    const threads = new Map(state.threads);
-    threads.set(thread, { ...summary, ...change });
-    state = { ...state, threads };
+    setThread({ ...summary, ...change });
     return true;
   }
 
@@ -61,18 +99,12 @@ export function createStore() {
     if (event.cursor <= state.cursor) return [];
 
     const thread = event.thread;
-    const events = new Map(state.events);
-    let list = [...(events.get(thread) ?? []), event];
-    if (event.type === "event.redacted") list = blankRedacted(list, event);
-    events.set(thread, list);
-    state = { ...state, cursor: event.cursor, events };
+    const list = addEvent(event);
     const changed = [`thread:${thread}`];
 
     if (event.type === "thread.created") {
       const data = event.data as EventData["thread.created"];
-      const threads = new Map(state.threads);
-      threads.set(thread, { id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false });
-      state = { ...state, threads };
+      setThread({ id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false });
       changed.push("threads");
       return changed;
     }
@@ -107,11 +139,26 @@ export function createStore() {
   }
 
   function apply(frame: ServerFrame) {
-    if (frame.type === "event") return notify(applyEvent(frame.event));
+    if (frame.type === "event") {
+      const changed = applyEvent(frame.event);
+      if (state.synced) return notify(changed);
+      for (const key of changed) replayed.add(key);
+      return;
+    }
     if (frame.type === "synced") {
-      const firstSync = !state.synced;
-      state = { ...state, cursor: Math.max(state.cursor, frame.cursor), synced: true, restart: null };
-      return notify(firstSync ? ["synced", "restart"] : ["restart"]);
+      const cursor = Math.max(state.cursor, frame.cursor);
+      if (state.synced) {
+        state = { ...state, cursor, restart: null };
+        return notify(["restart"]);
+      }
+      // New identities for everything the replay wrote in place, so React
+      // sees the change.
+      const events = new Map<string, StoredEvent[]>();
+      for (const [thread, list] of state.events) events.set(thread, [...list]);
+      state = { ...state, cursor, synced: true, restart: null, events, threads: new Map(state.threads) };
+      const keys = [...replayed, "synced", "restart"];
+      replayed.clear();
+      return notify(keys);
     }
     if (frame.type === "dev.restarting" || frame.type === "dev.failed") {
       state = { ...state, restart: frame.type === "dev.restarting" ? "restarting" : "failed" };
@@ -182,6 +229,13 @@ export function useThreads(store: Store): ThreadSummary[] {
 export function useThread(store: Store, id: string): StoredEvent[] {
   const snapshot = () => store.get().events.get(id) ?? NO_EVENTS;
   return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
+}
+
+// A boolean snapshot, so the threads map changing for another thread's events
+// doesn't re-render the caller.
+export function useRunning(store: Store, id: string): boolean {
+  const snapshot = () => store.get().threads.get(id)?.running ?? false;
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 
 export function useRestart(store: Store): ClientState["restart"] {

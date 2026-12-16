@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { createStore } from "../../src/web/store.ts";
+import { act, createElement } from "react";
+import { createStore, useRunning, useThread } from "../../src/web/store.ts";
 import type { ServerFrame, StoredEvent } from "../../src/types.ts";
+import { installDom } from "./dom.ts";
 
 let cursor = 0;
 function event(thread: string, type: string, data: unknown): ServerFrame {
@@ -21,6 +23,7 @@ function event(thread: string, type: string, data: unknown): ServerFrame {
 }
 
 const created = (thread: string) => event(thread, "thread.created", { title: "Hi", model: "m", effort: "medium", system: "" });
+const synced: ServerFrame = { type: "synced", cursor: 0 };
 
 function recordNotifications(store: ReturnType<typeof createStore>, keys: string[]) {
   const seen: string[] = [];
@@ -30,6 +33,7 @@ function recordNotifications(store: ReturnType<typeof createStore>, keys: string
 
 test("thread.created adds a summary and notifies threads and the thread", () => {
   const store = createStore();
+  store.apply(synced);
   const seen = recordNotifications(store, ["threads", "thread:a", "thread:b", "live:a"]);
   store.apply(created("a"));
   expect(seen).toEqual(["thread:a", "threads"]);
@@ -76,6 +80,7 @@ test("execution events toggle running and rename changes the title", () => {
 
 test("msg.assistant clears the live entry", () => {
   const store = createStore();
+  store.apply(synced);
   store.apply(created("a"));
   store.apply({ type: "live.snapshot", thread: "a", executionId: "x", text: "partial" });
   const seen = recordNotifications(store, ["live:a"]);
@@ -127,6 +132,7 @@ test("redacting the message an auto title came from blanks the thread's title", 
   store.apply(event("t", "thread.renamed", { title: "my key is sk-123", auto: true }));
   const message = event("t", "msg.user", { text: "my key is sk-123", clientId: "c" });
   store.apply(message);
+  store.apply(synced);
   const seen = recordNotifications(store, ["threads"]);
 
   const target = (message as Extract<ServerFrame, { type: "event" }>).event.id;
@@ -134,4 +140,179 @@ test("redacting the message an auto title came from blanks the thread's title", 
 
   expect(store.get().threads.get("t")?.title).toBe("[redacted]");
   expect(seen).toEqual(["threads"]);
+});
+
+function replay(store: ReturnType<typeof createStore>, frames: ServerFrame[]) {
+  for (const frame of frames) store.apply(frame);
+}
+
+function oneThreadLog(count: number): ServerFrame[] {
+  const frames = [created("long")];
+  for (let i = 1; i < count; i++) frames.push(event("long", "msg.user", { text: `turn ${i}`, clientId: `c${i}` }));
+  return frames;
+}
+
+test("the first replay notifies each listener once, at sync", () => {
+  const store = createStore();
+  const keys = ["threads", "thread:a", "thread:b", "thread:c", "synced", "restart"];
+  const seen = recordNotifications(store, keys);
+  const frames = ["a", "b", "c"].map(created);
+  for (let i = 0; i < 20_000; i++) frames.push(event("abc"[i % 3]!, "execution.started", { executionId: `x${i}` }));
+
+  replay(store, frames);
+  expect(seen).toEqual([]);
+  store.apply(synced);
+
+  expect(seen.toSorted()).toEqual(keys.toSorted());
+  const held = [...store.get().events.values()].reduce((sum, list) => sum + list.length, 0);
+  expect(held).toBe(20_003);
+  expect(store.get().threads.get("c")?.running).toBe(true);
+});
+
+test("the first replay takes time linear in the log", () => {
+  const fastest = (count: number) => {
+    const frames = oneThreadLog(count);
+    let best = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const started = performance.now();
+      replay(createStore(), frames);
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  fastest(1000);
+  const small = fastest(5000);
+  const large = fastest(20_000);
+  expect(large).toBeLessThan(5 * small);
+});
+
+test("events after sync notify one by one, and a reconnect's resent events are dropped", () => {
+  const store = createStore();
+  const first = created("a");
+  replay(store, [first, synced]);
+  const before = store.get().events.get("a");
+  const seen = recordNotifications(store, ["threads", "thread:a"]);
+
+  store.apply(event("a", "execution.started", { executionId: "x" }));
+  expect(seen).toEqual(["thread:a", "threads"]);
+  expect(store.get().events.get("a")).not.toBe(before);
+  expect(before?.length).toBe(1);
+
+  replay(store, [first, synced]);
+  store.apply(event("a", "execution.ended", { executionId: "x", outcome: "done" }));
+  expect(seen).toEqual(["thread:a", "threads", "thread:a", "threads"]);
+  expect(store.get().events.get("a")?.length).toBe(3);
+});
+
+async function mount(element: ReturnType<typeof createElement>) {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () => root.render(element));
+  return {
+    text: () => dom.container.textContent as string,
+    async update(change: () => void) {
+      await act(async () => change());
+    },
+    async unmount() {
+      await act(async () => root.unmount());
+      dom.uninstall();
+    },
+  };
+}
+
+test("a component subscribed before sync shows the replay once it ends", async () => {
+  const store = createStore();
+  let renders = 0;
+  function Count() {
+    renders += 1;
+    return `${useThread(store, "long").length} events`;
+  }
+  const page = await mount(createElement(Count));
+
+  await page.update(() => replay(store, oneThreadLog(50)));
+  expect(page.text()).toBe("0 events");
+  await page.update(() => store.apply(synced));
+
+  expect(page.text()).toBe("50 events");
+  expect(renders).toBe(2);
+  await page.unmount();
+});
+
+test("useRunning re-renders for its own thread only", async () => {
+  const store = createStore();
+  replay(store, [created("a"), created("b"), synced]);
+  let renders = 0;
+  function Dot() {
+    renders += 1;
+    return useRunning(store, "a") ? "running" : "idle";
+  }
+  const page = await mount(createElement(Dot));
+
+  await page.update(() => replay(store, [event("b", "execution.started", { executionId: "y" }), event("b", "thread.renamed", { title: "B" })]));
+  expect(renders).toBe(1);
+  await page.update(() => store.apply(event("a", "execution.started", { executionId: "x" })));
+
+  expect(page.text()).toBe("running");
+  expect(renders).toBe(2);
+  await page.unmount();
+});
+
+// A fake requestAnimationFrame that runs its callbacks only when told to.
+function fakeFrames() {
+  const queued: (() => void)[] = [];
+  (globalThis as any).requestAnimationFrame = (fn: () => void) => queued.push(fn);
+  return {
+    queued,
+    run() {
+      for (const fn of queued.splice(0)) fn();
+    },
+    uninstall() {
+      delete (globalThis as any).requestAnimationFrame;
+    },
+  };
+}
+
+test("after sync, a burst of frames notifies each changed key once, at the next animation frame", () => {
+  const store = createStore();
+  replay(store, [created("a"), created("b"), synced]);
+  const seen = recordNotifications(store, ["threads", "thread:a", "thread:b", "live:a", "live:b"]);
+  const frames = fakeFrames();
+  try {
+    for (let i = 0; i < 99; i++) store.apply({ type: "live.text", thread: "a", executionId: "x", delta: "." });
+    store.apply(event("b", "execution.started", { executionId: "y" }));
+    expect(seen).toEqual([]);
+    expect(frames.queued.length).toBe(1);
+
+    frames.run();
+    expect(seen).toEqual(["live:a", "thread:b", "threads"]);
+    expect(store.get().live.get("a")?.text).toBe(".".repeat(99));
+  } finally {
+    frames.uninstall();
+  }
+});
+
+test("a component shows the state from after the last frame once the animation frame runs", async () => {
+  const store = createStore();
+  replay(store, [created("a"), synced]);
+  let renders = 0;
+  function Count() {
+    renders += 1;
+    return `${useThread(store, "a").length} events`;
+  }
+  const page = await mount(createElement(Count));
+  const frames = fakeFrames();
+  try {
+    await page.update(() => {
+      for (let i = 0; i < 100; i++) store.apply(event("a", "msg.user", { text: `${i}`, clientId: `c${i}` }));
+    });
+    expect(page.text()).toBe("1 events");
+    await page.update(() => frames.run());
+
+    expect(page.text()).toBe("101 events");
+    expect(renders).toBe(2);
+  } finally {
+    frames.uninstall();
+    await page.unmount();
+  }
 });

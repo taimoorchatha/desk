@@ -16,24 +16,41 @@ const KEEP_BYTES = 32 * 1024;
 export const ALLOWED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
 
 // Keeps only the first and last KEEP_BYTES of a stream, so a command that
-// prints gigabytes costs a fixed amount of memory.
-type Capture = { head: Buffer; tail: Buffer; dropped: number };
-function capture(stream: Readable): Capture {
-  const cap: Capture = { head: Buffer.alloc(0), tail: Buffer.alloc(0), dropped: 0 };
+// prints gigabytes costs a fixed amount of memory. Chunks are kept by
+// reference and joined once at the end: copying the tail on every chunk cost
+// seconds of main thread for a chatty command, and every chat waited on it.
+type Capture = { head: Buffer[]; headBytes: number; tail: Buffer[]; tailBytes: number; dropped: number };
+export function capture(stream: Readable): Capture {
+  const cap: Capture = { head: [], headBytes: 0, tail: [], tailBytes: 0, dropped: 0 };
   stream.on("data", (chunk: Buffer) => {
-    const room = KEEP_BYTES - cap.head.length;
-    if (room > 0) cap.head = Buffer.concat([cap.head, chunk.subarray(0, room)]);
-    const tail = Buffer.concat([cap.tail, chunk.subarray(Math.max(room, 0))]);
-    const excess = Math.max(tail.length - KEEP_BYTES, 0);
-    cap.dropped += excess;
-    cap.tail = tail.subarray(excess);
+    const room = KEEP_BYTES - cap.headBytes;
+    if (room > 0) {
+      const part = chunk.subarray(0, room);
+      cap.head.push(part);
+      cap.headBytes += part.length;
+    }
+    const rest = chunk.subarray(Math.max(room, 0));
+    if (rest.length === 0) return;
+    cap.tail.push(rest);
+    cap.tailBytes += rest.length;
+    // A whole chunk leaves the front only while the rest still covers KEEP_BYTES.
+    while (cap.tailBytes - cap.tail[0]!.length >= KEEP_BYTES) {
+      const first = cap.tail.shift()!;
+      cap.tailBytes -= first.length;
+      cap.dropped += first.length;
+    }
   });
   return cap;
 }
 
-function captured(cap: Capture): string {
-  if (cap.dropped === 0) return Buffer.concat([cap.head, cap.tail]).toString("utf8");
-  return `${cap.head.toString("utf8")}\n[... ${cap.dropped} bytes cut ...]\n${cap.tail.toString("utf8")}`;
+export function captured(cap: Capture): string {
+  const head = Buffer.concat(cap.head);
+  const joined = Buffer.concat(cap.tail);
+  const excess = Math.max(joined.length - KEEP_BYTES, 0);
+  const tail = joined.subarray(excess);
+  const dropped = cap.dropped + excess;
+  if (dropped === 0) return Buffer.concat([head, tail]).toString("utf8");
+  return `${head.toString("utf8")}\n[... ${dropped} bytes cut ...]\n${tail.toString("utf8")}`;
 }
 
 export function allowedEnv(): Record<string, string> {
