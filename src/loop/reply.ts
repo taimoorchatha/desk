@@ -3,7 +3,6 @@
 // the model, stores its answer with the tool calls it made, then runs them.
 // Everything it writes goes through the event log and is published on the bus;
 // streamed text lives here only while it runs.
-import type Anthropic from "@anthropic-ai/sdk";
 import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import type { Bus } from "../bus.ts";
@@ -13,15 +12,16 @@ import { createPeerSeam } from "../peers/seam.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { envFilesReadable, type PeerMode } from "../permissions/rules.ts";
-import { appendEvent, eventsOfTypes, openExecutions } from "../store/events.ts";
-import { builtinTools, runTool } from "../tools/registry.ts";
+import { appendEvent } from "../store/events.ts";
+import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
-import type { AppendInput, EventData, Llm, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
+import type { AppendInput, EventData, Llm, PeerStart, PermissionRule } from "../types.ts";
 import type { Seen, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createAsks } from "./asks.ts";
-import { batches, describe } from "./calls.ts";
+import { batches, createCalls, describe } from "./calls.ts";
 import { isBefore } from "./order.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
+import { resumeAfterRestart } from "./resume.ts";
 import { DrainedError, type StreamDeps, streamWithRetries } from "./stream.ts";
 import { createThreadCache } from "./thread-cache.ts";
 
@@ -57,7 +57,6 @@ const MAX_STEPS = 100;
 const STOP_GRACE_MS = 3000;
 const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
-const RESTARTED_OUTPUT = "desk restarted before this finished; it may or may not have taken effect";
 const DRAINED_OUTPUT = "desk restarted after a code change before this ran";
 
 type RunningReply = {
@@ -72,12 +71,7 @@ type RunningReply = {
   finished: Promise<void>;
   peer?: PeerStart; // the other chat's message this execution works for
 };
-// What the single writer needs: after a restart only the log has it.
-type CallLedger = Pick<RunningReply, "executionId" | "endedCalls">;
-type ToolCall = Anthropic.ToolUseBlock;
 type Ended = EventData["execution.ended"];
-type Asked = EventData["perm.asked"];
-type Answered = EventData["perm.answered"];
 // A reply cut short by a drain has no end yet: resume ends it after the restart.
 const DRAINED = "drained";
 
@@ -111,7 +105,9 @@ export function createReplies(deps: ReplyDeps) {
   const drainStarted = new AbortController();
   const stream: StreamDeps = { llm: deps.llm, bus: deps.bus, retryDelaysMs: deps.retryDelaysMs, isDraining: () => draining, drainStarted: drainStarted.signal };
   const cache = createThreadCache(deps.db, deps.bus);
-  // Asks the owner about calls no rule allows; writes through append and endCalls below.
+  // Runs tool calls and is the only writer of their results.
+  const { endCalls, endOpenCalls, runCall, checkpoint } = createCalls({ append, eventsOf: cache.eventsOf, readEnvFiles, checkpoint: deps.checkpoint });
+  // Asks the owner about calls no rule allows; writes through append and endCalls.
   const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
@@ -122,67 +118,6 @@ export function createReplies(deps: ReplyDeps) {
     const write = deps.db.transaction(() => inputs.map((input) => appendEvent(deps.db, deps.node, deps.clock, input)));
     const events = write.immediate();
     for (const event of events) deps.bus.publish({ type: "event", event });
-  }
-
-  // The only writer of tool.ended. A call that already ended is skipped, so
-  // whichever writer comes first wins. `alongWith` goes in the same transaction.
-  function endCalls(thread: string, reply: CallLedger, results: EventData["tool.ended"][], alongWith: AppendInput[] = []) {
-    const fresh = results.filter((result) => !reply.endedCalls.has(result.callId));
-    append(...alongWith, ...fresh.map((data): AppendInput => ({ thread, type: "tool.ended", data })));
-    // Only once written, so a failed write leaves the call open for another writer.
-    for (const result of fresh) reply.endedCalls.add(result.callId);
-  }
-
-  // Ends every call of this execution that has no result yet, so each tool_use
-  // stays paired when the execution stops early. Late results are then skipped.
-  // An ask still open is answered "cancelled" in the same transaction.
-  function endOpenCalls(thread: string, reply: CallLedger, output: string) {
-    const { executionId } = reply;
-    const events = cache.eventsOf(thread);
-    const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as Answered).askId));
-    const aborted: EventData["tool.ended"][] = [];
-    const cancelled: AppendInput[] = [];
-    for (const event of events) {
-      const started = event.data as EventData["tool.started"];
-      const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
-      if (isThisExecution) aborted.push({ executionId, callId: started.callId, status: "aborted", output, ms: 0 });
-      const asked = event.data as Asked;
-      const isOpenAsk = event.type === "perm.asked" && asked.executionId === executionId && !answered.has(asked.askId);
-      if (isOpenAsk) cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
-    }
-    endCalls(thread, reply, aborted, cancelled);
-  }
-
-  async function runCall(thread: string, reply: RunningReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx) {
-    if (!(await asks.mayRun(thread, reply, call, ctx.workspace))) return;
-    const startedAt = Date.now();
-    const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
-    // Read after any approval wait, so a switch turned off meanwhile holds.
-    const callCtx = { ...ctx, call: call.id, ask, readEnvFiles: readEnvFiles(ctx.workspace) };
-    const result = await runTool(defs, { name: call.name, input: call.input }, callCtx);
-    const ms = Date.now() - startedAt;
-    const { executionId } = reply;
-    // A tool that obeys Stop returns before the stop path ends the open calls,
-    // so its result is the one kept: it must still show as aborted. Its own
-    // output stays, since it says what the tool did before it stopped.
-    const status = reply.stopped ? "aborted" : result.status;
-    const data: EventData["tool.ended"] = { executionId, callId: call.id, status, output: result.output, ms };
-    if (result.display) data.display = result.display;
-    endCalls(thread, reply, [data]);
-  }
-
-  // Records the workspace before a step that may change it, so the owner can
-  // rewind to there. A failed snapshot is reported and the step still runs:
-  // the owner asked for the work, and rewind is the fallback, not the gate.
-  async function checkpoint(thread: string, reply: RunningReply, stepNumber: number, workspace: string): Promise<string | undefined> {
-    if (!deps.checkpoint || workspace === "") return;
-    try {
-      const commit = await deps.checkpoint(workspace);
-      append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit } });
-      return commit;
-    } catch (err) {
-      console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);
-    }
   }
 
   // Asks the model once, stores its answer and runs the tools it called.
@@ -230,7 +165,7 @@ export function createReplies(deps: ReplyDeps) {
       if (reply.stopped || draining) break;
       // A tool that ignores Stop is abandoned after the grace period; the
       // single writer then drops its late result.
-      await Promise.race([Promise.all(batch.map((call) => runCall(thread, reply, call, defs, ctx))), reply.abandoned]);
+      await Promise.race([Promise.all(batch.map((call) => runCall(asks, thread, reply, call, defs, ctx))), reply.abandoned]);
     }
     acceptShownChanges(ctx.seen);
     const ranCommand = calls.some((call) => call.name === "run_command");
@@ -427,26 +362,8 @@ export function createReplies(deps: ReplyDeps) {
     return withdrew || stopped.includes(true);
   }
 
-  // Ends each execution a previous desk left open when it died, then answers
-  // what still needs a reply. A tool is never run again: it may have acted.
   function resume(): void {
-    const open = openExecutions(deps.db);
-    for (const { thread, executionId } of open) {
-      const endedCalls = new Set<string>();
-      for (const event of cache.eventsOf(thread)) {
-        const ended = event.data as EventData["tool.ended"];
-        if (event.type === "tool.ended" && ended.executionId === executionId) endedCalls.add(ended.callId);
-      }
-      endOpenCalls(thread, { executionId, endedCalls }, RESTARTED_OUTPUT);
-      append({ thread, type: "execution.ended", data: { executionId, outcome: "cut" } });
-    }
-    // A cut execution still works for its message, which is answered once
-    // the thread goes idle.
-    for (const { thread, peer } of open) settle(thread, peer, true, true);
-    peers.answerUnanswered(new Set(open.map((execution) => execution.peer?.message)));
-    // Messages a desk that died stored but never took in.
-    const waiting = new Set(eventsOfTypes(deps.db, ["peer.pending"]).map((event) => event.thread));
-    for (const thread of waiting) wake(thread);
+    resumeAfterRestart({ db: deps.db, eventsOf: cache.eventsOf, append, endOpenCalls, settle, answerUnanswered: peers.answerUnanswered, wake });
   }
 
   // Lets running tool calls, a streaming model turn and a rewind restoring

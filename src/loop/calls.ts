@@ -1,10 +1,94 @@
-// How a step's tool calls are grouped to run, and how each shows in the timeline.
+// How a step's tool calls are grouped to run, how each shows in the timeline,
+// and how each gets its one result. Running state stays in reply.ts: these
+// take what they need from it.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { ToolDef, ToolKind } from "../types.ts";
+import { runTool } from "../tools/registry.ts";
+import type { AppendInput, EventData, OwnerAsk, PeerStart, StoredEvent, ToolCtx, ToolDef, ToolKind } from "../types.ts";
+import type { createAsks } from "./asks.ts";
 
 const MAX_PARALLEL = 8;
 
 type ToolCall = Anthropic.ToolUseBlock;
+type Asked = EventData["perm.asked"];
+type Answered = EventData["perm.answered"];
+// What the single writer needs: after a restart only the log has it.
+export type CallLedger = { executionId: string; endedCalls: Set<string> };
+type CallingReply = CallLedger & { stopped: boolean; controller: AbortController; peer?: PeerStart };
+// Passed to runCall rather than given here, since asks itself writes through endCalls.
+type Asks = Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
+
+export type CallDeps = {
+  append: (...inputs: AppendInput[]) => void;
+  // The thread's events, from the reply loop's cache.
+  eventsOf: (thread: string) => StoredEvent[];
+  readEnvFiles: (workspace: string) => boolean;
+  checkpoint?: (workspace: string) => Promise<string>;
+};
+
+export function createCalls(deps: CallDeps) {
+  // The only writer of tool.ended. A call that already ended is skipped, so
+  // whichever writer comes first wins. `alongWith` goes in the same transaction.
+  function endCalls(thread: string, reply: CallLedger, results: EventData["tool.ended"][], alongWith: AppendInput[] = []) {
+    const fresh = results.filter((result) => !reply.endedCalls.has(result.callId));
+    deps.append(...alongWith, ...fresh.map((data): AppendInput => ({ thread, type: "tool.ended", data })));
+    // Only once written, so a failed write leaves the call open for another writer.
+    for (const result of fresh) reply.endedCalls.add(result.callId);
+  }
+
+  // Ends every call of this execution that has no result yet, so each tool_use
+  // stays paired when the execution stops early. Late results are then skipped.
+  // An ask still open is answered "cancelled" in the same transaction.
+  function endOpenCalls(thread: string, reply: CallLedger, output: string) {
+    const { executionId } = reply;
+    const events = deps.eventsOf(thread);
+    const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as Answered).askId));
+    const aborted: EventData["tool.ended"][] = [];
+    const cancelled: AppendInput[] = [];
+    for (const event of events) {
+      const started = event.data as EventData["tool.started"];
+      const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
+      if (isThisExecution) aborted.push({ executionId, callId: started.callId, status: "aborted", output, ms: 0 });
+      const asked = event.data as Asked;
+      const isOpenAsk = event.type === "perm.asked" && asked.executionId === executionId && !answered.has(asked.askId);
+      if (isOpenAsk) cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
+    }
+    endCalls(thread, reply, aborted, cancelled);
+  }
+
+  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx) {
+    if (!(await asks.mayRun(thread, reply, call, ctx.workspace))) return;
+    const startedAt = Date.now();
+    const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
+    // Read after any approval wait, so a switch turned off meanwhile holds.
+    const callCtx = { ...ctx, call: call.id, ask, readEnvFiles: deps.readEnvFiles(ctx.workspace) };
+    const result = await runTool(defs, { name: call.name, input: call.input }, callCtx);
+    const ms = Date.now() - startedAt;
+    const { executionId } = reply;
+    // A tool that obeys Stop returns before the stop path ends the open calls,
+    // so its result is the one kept: it must still show as aborted. Its own
+    // output stays, since it says what the tool did before it stopped.
+    const status = reply.stopped ? "aborted" : result.status;
+    const data: EventData["tool.ended"] = { executionId, callId: call.id, status, output: result.output, ms };
+    if (result.display) data.display = result.display;
+    endCalls(thread, reply, [data]);
+  }
+
+  // Records the workspace before a step that may change it, so the owner can
+  // rewind to there. A failed snapshot is reported and the step still runs:
+  // the owner asked for the work, and rewind is the fallback, not the gate.
+  async function checkpoint(thread: string, reply: CallLedger, stepNumber: number, workspace: string): Promise<string | undefined> {
+    if (!deps.checkpoint || workspace === "") return;
+    try {
+      const commit = await deps.checkpoint(workspace);
+      deps.append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit } });
+      return commit;
+    } catch (err) {
+      console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);
+    }
+  }
+
+  return { endCalls, endOpenCalls, runCall, checkpoint };
+}
 
 // Neighbouring calls that change nothing run together; any other call runs alone.
 export function batches(calls: ToolCall[], defs: ToolDef[]): ToolCall[][] {
