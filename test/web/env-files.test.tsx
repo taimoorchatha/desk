@@ -77,5 +77,5 @@ test("the Settings notice says what the switch can't cover", () => {
   const text = renderToStaticMarkup(inStore(<EnvFilesSetting />));
   expect(text).toContain("through git history");
   expect(text).toContain("On Linux, commands are kept only from .env files at the top of the workspace");
-  expect(text).toContain("--no-env-file");
+  expect(text).toContain("desk runs Bun with BUN_OPTIONS=--no-env-file");
 });

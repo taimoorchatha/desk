@@ -13,8 +13,8 @@ const DEFAULT_TIMEOUT_S = 120;
 const MAX_TIMEOUT_S = 600;
 const PIPE_WAIT_MS = 1000;
 const KEEP_BYTES = 32 * 1024;
-// The only variables any spawned tool sees (run_command and search's rg), so
-// no credential such as ANTHROPIC_API_KEY reaches a child process.
+// The only variables of desk's own that any spawned tool sees (run_command and
+// search's rg), so no credential such as ANTHROPIC_API_KEY reaches a child process.
 export const ALLOWED_ENV = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"];
 
 // Keeps only the first and last KEEP_BYTES of a stream, so a command that
@@ -64,13 +64,23 @@ export function allowedEnv(): Record<string, string> {
   return env;
 }
 
-// Tools that load .env files themselves fail on a hidden one with no word of
-// why: on macOS Bun exits 1 with no output, or says only EPERM. So a failed
-// command in a workspace with one gets this line.
+// Bun loads .env by itself, and on a hidden one it fails with EPERM or exit 1
+// and no output, so `bun test` and `bun run` broke in any project with a .env.
+// BUN_OPTIONS is Bun's own variable for arguments to every bun started under
+// the command, nested ones too, so the model's command runs as written. It
+// loosens nothing: the sandbox still refuses the file's bytes.
+const NO_ENV_FILE = "--no-env-file";
+
+// A hidden .env is still a likely cause when a command fails: Bun runs
+// without its variables, and other tools that load .env files themselves get
+// EPERM or an empty file with no word of why. So a failed command in a
+// workspace with one gets this line.
 const ENV_HINT =
-  "Note: this workspace has a .env file that desk hides from commands. Bun and other tools that load .env files " +
-  "themselves can fail on it (EPERM, or exit 1 with no output) or run without its variables. Run Bun with " +
-  "--no-env-file, or ask the owner to let this workspace's .env files be read in Settings.";
+  "Note: this workspace has a .env file that desk hides from commands. desk runs Bun with " +
+  `BUN_OPTIONS=${NO_ENV_FILE}, so Bun skips the file and its variables are not set; a command that sets ` +
+  "BUN_OPTIONS itself must keep that flag. Other tools that load .env files themselves can fail on it (EPERM, or " +
+  "exit 1 with no output) or run without its variables. If the command needs them, ask the owner to let this " +
+  "workspace's .env files be read in Settings.";
 
 function hasHiddenEnv(workspace: string): boolean {
   return readdirSync(workspace, { withFileTypes: true }).some((entry) => !entry.isDirectory() && isSecretEnvName(entry.name));
@@ -119,7 +129,10 @@ export const runCommandTool: ToolDef<RunInput> = {
     // literal checked path, which a link swapped in later doesn't match.
     const moved = linkedPolicy(ctx.workspace, policy.workspace);
     if (moved) return { output: moved, isError: true };
-    const env = { ...allowedEnv(), TMPDIR: threadTmp };
+    const env = allowedEnv();
+    env.TMPDIR = threadTmp;
+    const envHidden = !ctx.readEnvFiles && !config.unsandboxed;
+    if (envHidden) env.BUN_OPTIONS = NO_ENV_FILE;
     const child = sandboxedSpawn(["/bin/sh", "-c", input.command], policy, { cwd: ctx.workspace, env });
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
       child.once("exit", (code, signal) => resolve({ code, signal }));
@@ -158,7 +171,6 @@ export const runCommandTool: ToolDef<RunInput> = {
     if (out) sections.push(`stdout:\n${out}`);
     if (err) sections.push(`stderr:\n${err}`);
     const failedByItself = stoppedBy === undefined && code !== 0;
-    const envHidden = !ctx.readEnvFiles && !config.unsandboxed;
     if (failedByItself && envHidden && hasHiddenEnv(ctx.workspace)) sections.push(ENV_HINT);
     // Unsandboxed, the command ran with the network whatever it asked for.
     const network = config.unsandboxed || policy.network;

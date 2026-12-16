@@ -108,16 +108,4 @@ describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("sandboxed
     expect(hidden.output).toContain("TEMPLATE");
     expect((await call(runCommandTool, { command }, true)).output).toContain("SECRET in .ENV.local");
   });
-
-  // Seatbelt denies the bytes, so Bun exits 1 with no output; bwrap gives it /dev/null.
-  test.skipIf(process.platform !== "darwin")("a command that fails on the hidden .env says why and what to do", async () => {
-    writeFileSync(join(ws, "a.js"), 'console.log("ran a.js")\n');
-    const failed = await call(runCommandTool, { command: "bun a.js" });
-    expect(failed.output).toContain("Exit code 1.");
-    expect(failed.output).toContain("--no-env-file");
-    expect(failed.output).toContain("Settings");
-    const worked = await call(runCommandTool, { command: "bun --no-env-file a.js" });
-    expect(worked.output).toContain("ran a.js");
-    expect(worked.output).not.toContain("--no-env-file");
-  });
 });

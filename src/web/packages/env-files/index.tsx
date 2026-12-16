@@ -82,8 +82,8 @@ export function EnvFilesSetting() {
       <p className="notice">
         What it can't cover: a .env committed to git stays readable through git history (git show HEAD:.env). On Linux,
         commands are kept only from .env files at the top of the workspace; deeper ones are hidden from desk's file tools
-        and search only. While it is off, Bun and other tools that load .env files themselves can fail in a workspace that
-        has one; Bun runs with --no-env-file.
+        and search only. While it is off, desk runs Bun with BUN_OPTIONS=--no-env-file, so bun test and bun run work in a
+        workspace that has one, without its variables. Other tools that load .env files themselves can fail there.
       </p>
       {error && <p className="error">{error}</p>}
       {workspaces.map((workspace) => (
