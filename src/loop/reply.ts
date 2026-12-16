@@ -10,7 +10,9 @@ import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
-import type { PeerMode } from "../permissions/rules.ts";
+import { join } from "node:path";
+import { config } from "../config.ts";
+import { envFilesReadable, type PeerMode } from "../permissions/rules.ts";
 import { appendEvent, eventsOfTypes, openExecutions } from "../store/events.ts";
 import { builtinTools, runTool } from "../tools/registry.ts";
 import type { AppendInput, EventData, Llm, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
@@ -28,7 +30,9 @@ import { createThreadCache } from "./thread-cache.ts";
 // checkpoint snapshots a workspace and returns the commit to rewind to; with
 // none, steps run without checkpoints. typing says whether the owner is
 // typing in a thread, which holds messages from other chats back. now is
-// the time file claims lapse by.
+// the time file claims lapse by. readEnvFiles is the owner's switch for a
+// workspace's .env files, read as each tool call starts so turning it off
+// applies at once; by default from $DESK_HOME/permissions.json.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -41,6 +45,7 @@ export type ReplyDeps = {
   retryDelaysMs?: number[];
   ownerRules?: () => PermissionRule[];
   peerMode?: (workspace: string) => PeerMode;
+  readEnvFiles?: (workspace: string) => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
   changedSince?: (workspace: string, commit: string) => Promise<string[]>;
   typing?: (thread: string) => boolean;
@@ -94,6 +99,8 @@ export function createReplies(deps: ReplyDeps) {
   // Files each thread's model has read or written. Memory only, so after a
   // restart a file must be read again before it can be changed.
   const seenByThread = new Map<string, Map<string, string>>();
+  // config.home is read at call time, so a test can point it at a temp folder.
+  const readEnvFiles = deps.readEnvFiles ?? ((workspace: string) => envFilesReadable(join(config.home, "permissions.json"), workspace));
   // Threads a rewind is restoring, each with a promise that settles on release.
   const holds = new Map<string, { released: Promise<void>; release: () => void }>();
   // Set once desk is about to restart: no new model request or tool call starts.
@@ -149,7 +156,9 @@ export function createReplies(deps: ReplyDeps) {
     if (!(await asks.mayRun(thread, reply, call, ctx.workspace))) return;
     const startedAt = Date.now();
     const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
-    const result = await runTool(defs, { name: call.name, input: call.input }, { ...ctx, call: call.id, ask });
+    // Read after any approval wait, so a switch turned off meanwhile holds.
+    const callCtx = { ...ctx, call: call.id, ask, readEnvFiles: readEnvFiles(ctx.workspace) };
+    const result = await runTool(defs, { name: call.name, input: call.input }, callCtx);
     const ms = Date.now() - startedAt;
     const { executionId } = reply;
     // A tool that obeys Stop returns before the stop path ends the open calls,

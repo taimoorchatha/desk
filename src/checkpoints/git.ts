@@ -80,6 +80,8 @@ async function git(repo: Repo, args: string[]): Promise<string> {
     hidden: [],
     protected: [],
     network: false,
+    // Only desk's own git runs here, and a snapshot that can't read a .env fails.
+    readEnvFiles: true,
   };
   const child = repo.spawn(argv, policy, { cwd: repo.workspace, env });
   const stdout: Buffer[] = [];

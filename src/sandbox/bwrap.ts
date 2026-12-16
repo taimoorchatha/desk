@@ -1,11 +1,12 @@
 // Linux: the bubblewrap command line for a policy. Written from bwrap's
 // documentation; it has not run on Linux yet (release W adds that CI job).
 // Later mounts cover earlier ones, so the hidden and protected paths come last.
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
+import { isSecretEnvName } from "./index.ts";
 
 export const BWRAP_MISSING =
   "desk runs commands inside bubblewrap (bwrap), which isn't installed. Install it with " +
@@ -19,10 +20,19 @@ const SOCKET_FOLDERS = ["/tmp", `/run/user/${process.getuid?.()}`];
 const DOCKER_SOCKETS = ["/var/run/docker.sock", "/run/docker.sock"];
 
 // bwrap can't glob, so only the .env files that already exist at the top of
-// the workspace are protected.
+// the workspace are protected, and hidden (see bwrapArgs), in any letter case.
 function envFiles(workspace: string): string[] {
-  const names = readdirSync(workspace).filter((name) => name.startsWith(".env"));
+  const names = readdirSync(workspace).filter((name) => name.toLowerCase().startsWith(".env"));
   return names.map((name) => join(workspace, name));
+}
+
+// A secret .env gets /dev/null bound over it unless the owner lets the
+// workspace's .env files be read. bwrap follows a symlink to its target, so a
+// .env that links elsewhere hides its target; a folder can't take /dev/null.
+function hiddenEnvFiles(policy: SandboxPolicy): string[] {
+  if (policy.readEnvFiles) return [];
+  const secret = envFiles(policy.workspace).filter((path) => isSecretEnvName(basename(path)));
+  return secret.filter((path) => existsSync(path) && statSync(path).isFile());
 }
 
 // A symlink is skipped: bwrap follows it, and its real path is in the list too.
@@ -88,9 +98,10 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
     else args.push("--ro-bind", "/dev/null", path);
   }
   // A bind mount moves with its folder, so renaming a parent can't free the file.
-  for (const path of [...policy.protected, ...envFiles(policy.workspace)].filter(isRealEntry)) {
-    args.push("--ro-bind", path, path);
-  }
+  const hiddenEnv = hiddenEnvFiles(policy);
+  const bound = [...policy.protected, ...envFiles(policy.workspace)].filter(isRealEntry);
+  for (const path of bound.filter((path) => !hiddenEnv.includes(path))) args.push("--ro-bind", path, path);
+  for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);
   args.push(...gitBinds(policy.workspace));
   for (const socket of DOCKER_SOCKETS.filter(existsSync)) args.push("--ro-bind", "/dev/null", socket);
   args.push("--unshare-pid", "--die-with-parent", "--new-session");

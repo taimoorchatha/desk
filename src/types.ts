@@ -205,6 +205,7 @@ export type ToolCtx = {
   peer?: PeerStart; // set when another chat's message started this execution
   ask?: (request: OwnerAsk) => Promise<boolean>; // asks the owner; true when allowed
   claims?: ToolClaims;
+  readEnvFiles?: boolean; // the owner's switch for this workspace's .env files; unset hides them
 };
 
 export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay };
@@ -243,6 +244,7 @@ export type SandboxPolicy = {
   hidden: string[]; // never readable or writable, even outside home or inside the workspace
   protected: string[]; // readable, never writable (desk's own guard-rail files)
   network: boolean; // outbound IP only; unix sockets and localhost stay closed either way
+  readEnvFiles?: boolean; // true only when the owner lets this workspace's .env files be read; unset hides them
 };
 
 // ---------- Models ----------

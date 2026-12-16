@@ -61,7 +61,7 @@ test("git runs with only the workspace and the shadow repo writable, no network 
   const shadow = shadowDir(ws, storeRoot);
   expect(calls.length).toBeGreaterThan(0);
   for (const call of calls) {
-    expect(call.policy).toEqual({ workspace: realpathSync(ws), writable: [shadow], readable: [], hidden: [], protected: [], network: false });
+    expect(call.policy).toEqual({ workspace: realpathSync(ws), writable: [shadow], readable: [], hidden: [], protected: [], network: false, readEnvFiles: true });
     expect(Object.keys(call.env).sort()).toEqual(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_DIR", "GIT_WORK_TREE", "PATH"]);
     expect(call.env.GIT_DIR).toBe(shadow);
     expect(call.env.PATH).toBe("/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin");

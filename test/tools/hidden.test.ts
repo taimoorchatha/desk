@@ -45,7 +45,9 @@ test("read_file refuses a hidden path, directly or through a symlink", async () 
 
 test("write_file and edit_file refuse a protected file", async () => {
   const seen = new Map<string, string>();
-  expect((await call(readFileTool, { path: ".env" }, seen)).status).toBe("completed");
+  // Read with the owner's switch on, so only the protection stands in the way.
+  const ownerCtx: ToolCtx = { workspace: ws, thread: "t-hidden", signal, seen, readEnvFiles: true };
+  expect((await runTool([readFileTool], { name: "read_file", input: { path: ".env" } }, ownerCtx)).status).toBe("completed");
   const write = await call(writeFileTool, { path: ".env", content: "KEY=changed\n" }, seen);
   expect(write.status).toBe("error");
   expect(write.output).toContain(".env is protected");

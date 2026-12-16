@@ -41,7 +41,7 @@ export const readFileTool: ToolDef<Input> = {
   title: (input) => `read ${input.path}`,
 
   async run(input, ctx) {
-    const path = insideWorkspace(ctx.workspace, input.path);
+    const path = insideWorkspace(ctx.workspace, input.path, "read", ctx.readEnvFiles);
     const name = shown(ctx.workspace, path);
     // Stat before opening: opening a FIFO would block until a writer shows up.
     const stats = statSync(path);

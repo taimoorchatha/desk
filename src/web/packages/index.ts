@@ -4,6 +4,7 @@ import { register, unregister, type DeskPackage } from "../slots.tsx";
 import { chat } from "./chat.tsx";
 import { chatView } from "./chat-view/index.ts";
 import { connect } from "./connect.tsx";
+import { envFiles } from "./env-files/index.tsx";
 import { panes } from "./panes/shell.tsx";
 import { peers } from "./peers/package.ts";
 import { pickers } from "./pickers.tsx";
@@ -14,7 +15,7 @@ import { settings } from "./settings/index.tsx";
 import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, settings];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings];
 
 // A package whose register throws is left out and listed here with why, so
 // the rest of desk still loads and Settings can say what failed.

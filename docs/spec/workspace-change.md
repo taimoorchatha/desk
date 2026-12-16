@@ -58,10 +58,11 @@ The stored folder is a real path checked once, but the disk can change after the
 **The fix: the stored folder must still be its own real path.** `realpathSync(stored) === stored`, checked:
 - **at the start of every step,** in `forStep`. If it fails, the execution ends before the model is asked, with the error "This chat's folder <stored> no longer exists, or is now a link to <real>; desk won't follow it. Move the chat to a folder to go on." No checkpoint, no tool, no claim;
 - **in `insideWorkspace`,** before it resolves anything, since the swap can happen mid-step. It throws `OutsideWorkspaceError` with the same reason;
-- **in `run_command`,** right before `defaultPolicy`. The policy is then built from that checked path, so a swap after the check leaves the sandbox granting the literal path, which a link no longer matches;
+- **in `run_command` and `search`'s rg,** right before `defaultPolicy`, and again on its result: the command is refused unless the policy's workspace is the stored path itself. The sandbox then grants only that literal path, which a link swapped in later no longer matches;
+- **in `list_files`' walk** (and `search`'s fallback scan), after each folder is read: the folder must still be its own real path, or the listing is refused;
 - **in the rewind and changes routes,** for the checkpoint's own folder: 409 "<folder> was moved, removed or replaced by a link since this checkpoint, so desk won't restore into it."
 
-**What's left.** A swap in the microseconds between the check and the sandbox reading its profile can still win on Linux, where bwrap binds the path when it starts. Open question 14 moves the check into `sandboxedSpawn` (a guard rail), where it sits closest to the spawn. A folder the owner renamed, or moved to another disk behind a link, now stops its chats with that message, and a move fixes it.
+**What's left.** A swap in the microseconds between the check and the sandbox reading its profile can still win on Linux, where bwrap binds the path when it starts. Open question 14 moves the check into `sandboxedSpawn` (a guard rail), where it sits closest to the spawn. The walk's check runs after each read, so a swap that is undone before the check (link in, read, real folder back) still shows that one folder's names; only opening each folder with no-follow, as the file tools do, would close it. A folder the owner renamed, or moved to another disk behind a link, now stops its chats with that message, and a move fixes it.
 
 ## The owner's change
 

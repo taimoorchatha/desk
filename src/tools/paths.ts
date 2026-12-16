@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { isHidden, isProtected } from "../sandbox/index.ts";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { isHidden, isProtected, isSecretEnvName } from "../sandbox/index.ts";
 
 export class OutsideWorkspaceError extends Error {}
 
@@ -41,16 +41,54 @@ export function realish(path: string, depth = 0): string {
   }
 }
 
+// Why a .env file is refused, and the owner's way to allow reading it.
+export const ENV_REFUSAL =
+  "desk hides .env files from its tools and commands because they usually hold secrets (.env.example, .env.sample and .env.template stay readable). " +
+  "The owner can let this workspace's .env files be read in Settings, or with readEnvFiles in permissions.json; writing them stays refused either way.";
+
+// A workspace is stored as its real path. If the folder is later removed or
+// swapped for a symlink, resolving it again would follow the link wherever it
+// points, so every use first checks the stored path is still its own real path.
+export function swappedFolder(workspace: string): string | undefined {
+  let real: string;
+  try {
+    real = realpathSync(workspace);
+  } catch {
+    return `This chat's folder ${workspace} no longer exists; desk won't work in it.`;
+  }
+  if (real === workspace) return undefined;
+  return linkMessage(workspace, real);
+}
+
+// For a sandbox policy built from the stored folder: the folder it actually
+// grants must be the stored one, or it was swapped since swappedFolder passed.
+export function linkedPolicy(workspace: string, granted: string): string | undefined {
+  if (granted === workspace) return undefined;
+  return linkMessage(workspace, granted);
+}
+
+function linkMessage(workspace: string, real: string): string {
+  return `This chat's folder ${workspace} is now a link to ${real}; desk won't follow it.`;
+}
+
 // Returns the absolute real path for `input` (relative to the workspace or
-// absolute), or throws OutsideWorkspaceError.
-export function insideWorkspace(workspace: string, input: string, access: "read" | "write" = "read"): string {
-  const root = realpathSync(workspace);
+// absolute), or throws OutsideWorkspaceError. readEnvFiles is the owner's
+// switch for the workspace (ToolCtx.readEnvFiles), never the model's.
+export function insideWorkspace(workspace: string, input: string, access: "read" | "write" = "read", readEnvFiles = false): string {
+  const swapped = swappedFolder(workspace);
+  if (swapped) throw new OutsideWorkspaceError(swapped);
+  const root = workspace;
   const given = resolve(root, input);
   const target = realish(given);
   if (!isInside(root, target)) {
     throw new OutsideWorkspaceError(`${input} is outside the workspace (${root})`);
   }
   if (isHidden(given)) throw new OutsideWorkspaceError(`${input} is hidden from desk's tools`);
+  // Both names, so a symlink to a .env and a .env linking elsewhere are
+  // refused alike. A write is refused below as protected, switch or not.
+  const isSecretEnv = [given, target].some((path) => isSecretEnvName(basename(path)));
+  const isHiddenEnvRead = access === "read" && isSecretEnv && !readEnvFiles;
+  if (isHiddenEnvRead) throw new OutsideWorkspaceError(`${input} is a .env file: ${ENV_REFUSAL}`);
   if (access === "write" && isProtected(given)) {
     throw new OutsideWorkspaceError(`${input} is protected: desk's tools can't change it; the owner edits it by hand`);
   }

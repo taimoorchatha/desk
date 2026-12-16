@@ -1,0 +1,2 @@
+/* Louder than a peer mark: it says a guard rail is loosened. */
+.env-mark { flex: none; font-size: 11px; color: var(--text); background: var(--warn-bg); border: 1px solid var(--border); border-radius: 6px; padding: 0 4px; }

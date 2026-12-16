@@ -44,6 +44,10 @@ const GIT_HEADS = ["/\\.git(/worktrees/[^/]+)?/(logs/)?(refs/remotes/[^/]+/)?hea
 // modules/ can move.
 const GIT_PINNED = ["/\\.git/worktrees(/[^/]+)?$", "/\\.git/modules(/|$)", "/\\.git(/worktrees/[^/]+)?/(logs|(logs/)?refs(/remotes(/[^/]+)?)?)$"];
 
+// Every .env file, and the templates that stay readable (ENV_TEMPLATES in index.ts).
+const ENV_FILE = "/\\.env[^/]*$";
+const ENV_TEMPLATE = "/\\.env\\.(example|sample|template)$";
+
 // No HEAD can be written elsewhere in the workspace, or a command could make
 // the workspace, or a folder in it, a repo with a config it wrote.
 function gitRules(workspace: string): string[] {
@@ -109,6 +113,17 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   const aboveProtected = [...new Set(policy.protected.flatMap(ancestors))];
   rules.push(`(deny file-write* ${literals(aboveProtected)})`);
   rules.push('(deny file-write* (regex #"/\\.env[^/]*$"))');
+  // .env files usually hold secrets (isSecretEnvName in index.ts says which).
+  // Only their bytes are denied: stat stays allowed, so ls and git status
+  // still work in a repo that tracks one. Rules match the real path, so a
+  // symlink to a .env is refused; a symlink named .env is refused by denying
+  // its lookup, or it would open a target with any name. A folder is left
+  // alone: Python virtualenvs are often named .env.
+  if (!policy.readEnvFiles) {
+    const secretEnv = `(require-all ${regexes([ENV_FILE])} (require-not ${regexes([ENV_TEMPLATE])}) (require-not (vnode-type DIRECTORY)))`;
+    rules.push(`(deny file-read-data ${secretEnv})`);
+    rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secretEnv}))`);
+  }
   rules.push(...gitRules(`(subpath ${param(policy.workspace)})`));
 
   if (policy.network) {

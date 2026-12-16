@@ -1,11 +1,13 @@
 // run_command: a shell command in the workspace, confined by the OS sandbox.
 // When it ends, by itself, by timeout or by Stop, everything it started is
 // killed. The environment allow-list keeps desk's own secrets out of it.
+import { readdirSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { defaultPolicy, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { defaultPolicy, isSecretEnvName, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
+import { linkedPolicy, swappedFolder } from "./paths.ts";
 
 const DEFAULT_TIMEOUT_S = 120;
 const MAX_TIMEOUT_S = 600;
@@ -62,6 +64,18 @@ export function allowedEnv(): Record<string, string> {
   return env;
 }
 
+// Tools that load .env files themselves fail on a hidden one with no word of
+// why: on macOS Bun exits 1 with no output, or says only EPERM. So a failed
+// command in a workspace with one gets this line.
+const ENV_HINT =
+  "Note: this workspace has a .env file that desk hides from commands. Bun and other tools that load .env files " +
+  "themselves can fail on it (EPERM, or exit 1 with no output) or run without its variables. Run Bun with " +
+  "--no-env-file, or ask the owner to let this workspace's .env files be read in Settings.";
+
+function hasHiddenEnv(workspace: string): boolean {
+  return readdirSync(workspace, { withFileTypes: true }).some((entry) => !entry.isDirectory() && isSecretEnvName(entry.name));
+}
+
 const runInput = z.object({
   command: z.string().min(1),
   timeout_s: z.number().positive().optional(),
@@ -96,8 +110,15 @@ export const runCommandTool: ToolDef<RunInput> = {
   async run(input, ctx) {
     if (ctx.signal.aborted) return { output: "Stopped before it started.", isError: true };
     const timeoutS = Math.min(input.timeout_s ?? DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S);
+    const swapped = swappedFolder(ctx.workspace);
+    if (swapped) return { output: swapped, isError: true };
     const threadTmp = threadTempDir(ctx.thread);
-    const policy = defaultPolicy(ctx.workspace, threadTmp, input.network === true);
+    const policy = defaultPolicy(ctx.workspace, threadTmp, input.network === true, ctx.readEnvFiles);
+    // The policy realpaths the workspace again, so a swap since the check
+    // above shows up here. Once they match, the sandbox grants only the
+    // literal checked path, which a link swapped in later doesn't match.
+    const moved = linkedPolicy(ctx.workspace, policy.workspace);
+    if (moved) return { output: moved, isError: true };
     const env = { ...allowedEnv(), TMPDIR: threadTmp };
     const child = sandboxedSpawn(["/bin/sh", "-c", input.command], policy, { cwd: ctx.workspace, env });
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
@@ -136,6 +157,9 @@ export const runCommandTool: ToolDef<RunInput> = {
     const sections = [summary];
     if (out) sections.push(`stdout:\n${out}`);
     if (err) sections.push(`stderr:\n${err}`);
+    const failedByItself = stoppedBy === undefined && code !== 0;
+    const envHidden = !ctx.readEnvFiles && !config.unsandboxed;
+    if (failedByItself && envHidden && hasHiddenEnv(ctx.workspace)) sections.push(ENV_HINT);
     // Unsandboxed, the command ran with the network whatever it asked for.
     const network = config.unsandboxed || policy.network;
     return {

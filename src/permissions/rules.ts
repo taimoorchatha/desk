@@ -155,6 +155,9 @@ const rulesFile = z.object({
   ),
   // The global setting, and each workspace's own, by real path.
   peers: z.object({ mode: peerMode.optional(), workspaces: z.record(z.string(), peerMode).optional() }).optional(),
+  // Workspaces, by real path, whose .env files tools and commands may read.
+  // Off unless the owner sets it here or in Settings (docs/principles.md 6).
+  readEnvFiles: z.record(z.string(), z.boolean()).optional(),
 });
 
 // The owner's rules, `{"rules": [...]}`. A missing file means none. A broken
@@ -173,6 +176,21 @@ export function loadPeerMode(file: string, workspace: string): PeerMode {
 export function loadPeerSetting(file: string): { mode: PeerMode; workspaces: Record<string, PeerMode> } {
   const peers = readOwnerFile(file).peers;
   return { mode: peers?.mode ?? "ask", workspaces: peers?.workspaces ?? {} };
+}
+
+// Each workspace's readEnvFiles switch, as Settings shows it.
+export function loadEnvFileSwitches(file: string): Record<string, boolean> {
+  return readOwnerFile(file).readEnvFiles ?? {};
+}
+
+// A broken file hides .env files rather than stopping a reply: that is the
+// safe side, and the owner sees the error in Settings.
+export function envFilesReadable(file: string, workspace: string): boolean {
+  try {
+    return loadEnvFileSwitches(file)[workspace] === true;
+  } catch {
+    return false;
+  }
 }
 
 function readOwnerFile(file: string): z.infer<typeof rulesFile> {

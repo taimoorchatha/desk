@@ -2,17 +2,19 @@
 // it touches anything, and every appended event is also published on the bus.
 import type { Database } from "bun:sqlite";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
+import { config } from "../config.ts";
 import { threadSettings } from "../loop/request.ts";
 import { workspaceProblem } from "../sandbox/index.ts";
 import { effortFor } from "../settings/file.ts";
 import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
-import { expandHome } from "../tools/paths.ts";
+import { expandHome, swappedFolder } from "../tools/paths.ts";
 import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
+import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createSettingsRoutes, newThreadDefaults } from "./settings.ts";
 
@@ -114,6 +116,18 @@ function workspaceFolder(input: string): string | Response {
   const problem = workspaceProblem(expanded);
   if (problem) return badRequest(problem);
   return realpathSync(expanded);
+}
+
+// A checkpoint's folder may have been moved, removed or swapped for a link
+// since; git run through a link would diff or restore wherever it points.
+function unsafeCheckpointFolder(folder: string): Response | undefined {
+  if (swappedFolder(folder)) {
+    const reason = `${folder} was moved, removed or replaced by a link since this checkpoint, so desk won't restore into it.`;
+    return new Response(reason, { status: 409 });
+  }
+  const problem = workspaceProblem(folder);
+  if (problem) return new Response(problem, { status: 409 });
+  return undefined;
 }
 
 // On every guarded response, refusals included: the browser never sniffs a
@@ -350,6 +364,8 @@ export function createRoutes(deps: HttpDeps) {
   async function getChanges(req: Request & { params: { id: string; eventId: string } }): Promise<Response> {
     const checkpoint = findCheckpoint(req.params.id, req.params.eventId);
     if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
+    const unsafe = unsafeCheckpointFolder(checkpoint.workspace);
+    if (unsafe) return unsafe;
     return Response.json({ files: await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit) });
   }
 
@@ -362,6 +378,8 @@ export function createRoutes(deps: HttpDeps) {
     if (typeof body === "string") return badRequest(body);
     const checkpoint = findCheckpoint(thread, body.checkpointEventId);
     if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
+    const unsafe = unsafeCheckpointFolder(checkpoint.workspace);
+    if (unsafe) return unsafe;
     if (!deps.replies.hold(thread)) return new Response("Stop the reply before rewinding", { status: 409 });
     try {
       // A file that changed after the owner's confirm would be restored unseen,
@@ -414,6 +432,7 @@ export function createRoutes(deps: HttpDeps) {
   }
 
   return {
+    ...createEnvFileRoutes({ guard, permissionsFile: join(config.home, "permissions.json") }),
     "/setup": { GET: guarded(setup) },
     "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) },
     "/api/threads/:id/messages": { POST: guarded(postMessage) },

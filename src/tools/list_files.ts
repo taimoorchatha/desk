@@ -6,8 +6,8 @@ import { lstat, readdir } from "node:fs/promises";
 import { join, matchesGlob, relative } from "node:path";
 import { z } from "zod";
 import type { ToolDef } from "../types.ts";
-import { hiddenPaths } from "../sandbox/index.ts";
-import { insideWorkspace, isInside, shownPaths } from "./paths.ts";
+import { hiddenPaths, isSecretEnvName } from "../sandbox/index.ts";
+import { OutsideWorkspaceError, insideWorkspace, isInside, shownPaths } from "./paths.ts";
 
 const MAX_RESULTS = 500;
 const SKIPPED_FOLDERS = new Set([".git", "node_modules", "dist", "build", ".venv"]);
@@ -18,11 +18,14 @@ const LSTAT_BATCH = 256;
 // and other special files are left out, and so are hidden paths and folders
 // the process can't read.
 // Starting at the real path and never following a symlink, every path the walk
-// builds is already real, so hidden paths are matched by prefix: a realpath
-// per entry was most of the walk's time.
+// builds is real, so hidden paths are matched by prefix: a realpath per entry
+// was most of the walk's time. A folder on that path can still be swapped for
+// a link mid-walk, so after each readdir the folder must still be its own real
+// path. A swap undone before that check still slips through.
 // The readdir is async so a Stop, which arrives as an HTTP request, can run
-// between folders and be seen by the signal check.
-export async function walkFiles(root: string, signal: AbortSignal): Promise<string[]> {
+// between folders and be seen by the signal check. Secret .env files are left
+// out unless the owner's readEnvFiles switch is on (see insideWorkspace).
+export async function walkFiles(root: string, signal: AbortSignal, readEnvFiles = false): Promise<string[]> {
   const files: string[] = [];
   const folders = [realpathSync(root)];
   const hidden = hiddenPaths();
@@ -30,15 +33,22 @@ export async function walkFiles(root: string, signal: AbortSignal): Promise<stri
     signal.throwIfAborted();
     const folder = folders.pop()!;
     let entries;
+    let realNow;
     try {
       entries = await readdir(folder, { withFileTypes: true });
+      realNow = realpathSync(folder);
     } catch {
       continue;
+    }
+    if (realNow !== folder) {
+      const message = `A folder on ${folder} was swapped for a link during the listing (it now leads to ${realNow}); desk won't follow it.`;
+      throw new OutsideWorkspaceError(message);
     }
     for (const entry of entries) {
       const path = join(folder, entry.name);
       const isHiddenPath = hidden.some((hiddenPath) => isInside(hiddenPath, path));
-      if (isHiddenPath) continue;
+      const isHiddenEnv = !readEnvFiles && entry.isFile() && isSecretEnvName(entry.name);
+      if (isHiddenPath || isHiddenEnv) continue;
       if (entry.isFile()) files.push(path);
       const isWalkedFolder = entry.isDirectory() && !SKIPPED_FOLDERS.has(entry.name);
       if (isWalkedFolder) folders.push(path);
@@ -105,9 +115,9 @@ export const listFilesTool: ToolDef<Input> = {
   title: (input) => (input.path ? `list ${input.pattern} in ${input.path}` : `list ${input.pattern}`),
 
   async run(input, ctx) {
-    const root = insideWorkspace(ctx.workspace, input.path ?? ".");
+    const root = insideWorkspace(ctx.workspace, input.path ?? ".", "read", ctx.readEnvFiles);
     if (!statSync(root).isDirectory()) return { output: `${input.path} is not a folder.`, isError: true };
-    const files = await walkFiles(root, ctx.signal);
+    const files = await walkFiles(root, ctx.signal, ctx.readEnvFiles);
     const matches = await matching(files, root, input.pattern, ctx.signal);
     if (matches.length === 0) return { output: `No files match ${input.pattern}.` };
 

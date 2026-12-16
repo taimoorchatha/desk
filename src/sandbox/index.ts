@@ -83,6 +83,16 @@ function isStrayHead(path: string): boolean {
   return isHead && !GIT_HEADS.some((rule) => rule.test(path));
 }
 
+// .env files usually hold secrets, so commands and file tools can't read them
+// unless the owner turns readEnvFiles on for the workspace. These three names
+// are committed templates without values, so they stay readable. Any letter
+// case, as in isProtected.
+const ENV_TEMPLATES = [".env.example", ".env.sample", ".env.template"];
+export function isSecretEnvName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith(".env") && !ENV_TEMPLATES.includes(lower);
+}
+
 // The checks ignore case because macOS file systems do: `.ENV.local` is the
 // file a loader opens as `.env.local`.
 export function isProtected(path: string): boolean {
@@ -114,7 +124,8 @@ export function threadTempDir(thread: string): string {
   return realpathSync(folder);
 }
 
-export function defaultPolicy(workspace: string, threadTmp: string, network: boolean): SandboxPolicy {
+// readEnvFiles comes from the owner's switch for this workspace, never from the model.
+export function defaultPolicy(workspace: string, threadTmp: string, network: boolean, readEnvFiles = false): SandboxPolicy {
   const home = userHome();
   const readable = [...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable];
   const policy: SandboxPolicy = {
@@ -124,6 +135,7 @@ export function defaultPolicy(workspace: string, threadTmp: string, network: boo
     hidden: hiddenPaths(),
     protected: protectedPaths(),
     network,
+    readEnvFiles,
   };
   for (const folder of [policy.workspace, ...policy.writable]) {
     const problem = workspaceProblem(folder);

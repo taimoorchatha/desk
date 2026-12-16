@@ -5,10 +5,10 @@ import { statSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { basename, matchesGlob, relative } from "node:path";
 import { z } from "zod";
-import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { defaultPolicy, isSecretEnvName, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
-import { insideWorkspace, shown } from "./paths.ts";
+import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, shown } from "./paths.ts";
 import { allowedEnv } from "./run-command.ts";
 
 const MAX_MATCHES = 500;
@@ -31,8 +31,15 @@ type RgMessage = { type: string; data: { path?: { text?: string }; line_number?:
 // in the sandbox with network off, like any command.
 async function runRg(input: Input, root: string, ctx: ToolCtx) {
   const glob = input.glob;
-  const args = ["rg", "--json", "--no-config", "--max-count=200", "-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), "--", root];
-  const policy = defaultPolicy(ctx.workspace, threadTempDir(ctx.thread), false);
+  // Last, so it beats the model's glob. Bwrap hides only the top folder's .env
+  // files, so this keeps deeper ones out on Linux. The templates go too: rg
+  // can't exclude by exception, and read_file still reads them.
+  const envExclude = ctx.readEnvFiles ? [] : ["--iglob=!.env*"];
+  const args = ["rg", "--json", "--no-config", "--max-count=200", "-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), ...envExclude, "--", root];
+  const policy = defaultPolicy(ctx.workspace, threadTempDir(ctx.thread), false, ctx.readEnvFiles);
+  // insideWorkspace checked the folder; a swap since then shows up here (see run_command).
+  const moved = linkedPolicy(ctx.workspace, policy.workspace);
+  if (moved) throw new OutsideWorkspaceError(moved);
   // The allow-list also keeps out RIPGREP_CONFIG_PATH (--no-config covers that too).
   const proc = sandboxedSpawn(args, policy, { cwd: ctx.workspace, env: allowedEnv(), signal: ctx.signal });
   const closed = new Promise<number | null>((resolve, reject) => {
@@ -67,9 +74,9 @@ async function runRg(input: Input, root: string, ctx: ToolCtx) {
 
 // The fallback when rg is missing. walkFiles already leaves out symlinks and
 // special files; the lstat here catches a file swapped for one since the walk.
-export async function scanFiles(input: Input, root: string, signal: AbortSignal): Promise<Match[]> {
+export async function scanFiles(input: Input, root: string, signal: AbortSignal, readEnvFiles = false): Promise<Match[]> {
   const regex = new RegExp(input.pattern);
-  const files = statSync(root).isDirectory() ? await walkFiles(root, signal) : [root];
+  const files = statSync(root).isDirectory() ? await walkFiles(root, signal, readEnvFiles) : [root];
   const matches: Match[] = [];
   for (const file of files) {
     // Like rg, a glob without a slash matches the file name in any folder.
@@ -127,13 +134,20 @@ export const searchTool: ToolDef<Input> = {
   title: (input) => `search ${input.pattern}`,
 
   async run(input, ctx) {
-    const root = insideWorkspace(ctx.workspace, input.path ?? ".");
+    const root = insideWorkspace(ctx.workspace, input.path ?? ".", "read", ctx.readEnvFiles);
+    // A glob that names .env files gets the reason, not an empty result. Only
+    // one that names them: "*" or "!test/**" must still search everything
+    // else, and rg's --iglob=!.env* (or the scan) keeps the .env files out.
+    const glob = input.glob ?? "";
+    const lastSegment = glob.split("/").at(-1) ?? "";
+    const namesEnv = !glob.startsWith("!") && isSecretEnvName(lastSegment);
+    if (namesEnv && !ctx.readEnvFiles) return { output: `${input.glob} matches .env files: ${ENV_REFUSAL}`, isError: true };
     // rg opens a path it is given even if it is a FIFO, and then blocks until
     // something writes to it, which may be never.
     const stats = statSync(root);
     const searchable = stats.isDirectory() || stats.isFile();
     if (!searchable) return { output: `${input.path} is not a file or folder, so it can't be searched.`, isError: true };
-    if (!Bun.which("rg")) return { output: formatMatches(await scanFiles(input, root, ctx.signal), input, ctx.workspace) };
+    if (!Bun.which("rg")) return { output: formatMatches(await scanFiles(input, root, ctx.signal, ctx.readEnvFiles), input, ctx.workspace) };
 
     const rg = await runRg(input, root, ctx);
     // rg exits 2 on any error, even one unreadable file among good matches.
