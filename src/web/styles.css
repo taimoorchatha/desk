@@ -119,7 +119,10 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 
 /* The pane shell package (src/web/packages/panes/). */
 .panes { position: relative; flex: 1; min-height: 0; }
-.pane { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid transparent; }
+/* A short pane shrinks its message list and clips the rest, so it never draws over the pane below or makes the page scroll.
+   clip, not hidden: hidden makes a scroll container that focus() can scroll but the user can't, hiding the tabs. */
+.pane { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; border: 1px solid transparent; }
+.pane .messages { min-height: 0; }
 .panes.split > .pane { border-color: var(--border); }
 .panes.split > .pane.focused { border-top-color: var(--accent); }
 .tabs { display: flex; gap: 2px; padding: 4px 6px 0; background: var(--sunken); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
@@ -130,7 +133,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .tab-menu { position: relative; }
 .tab-menu summary { list-style: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
 .tab-menu summary::-webkit-details-marker { display: none; }
-.tab-menu .menu { position: absolute; z-index: 10; right: 0; top: 100%; display: flex; flex-direction: column; min-width: 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
+/* Fixed, so it escapes the clipping of .tabs and .pane. TabMenu sets top and left when it opens, because fixed doesn't follow the strip's scroll. */
+.tab-menu .menu { position: fixed; z-index: 10; display: flex; flex-direction: column; min-width: 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
 .tab-menu .menu button { border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 4px 8px; cursor: pointer; border-radius: 4px; }
 .tab-menu .menu button:hover { background: var(--sunken); }
 .divider { position: absolute; z-index: 2; background: var(--border); }

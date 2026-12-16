@@ -301,3 +301,38 @@ test("focus moving into a pane, by Tab or a click, makes it the focused pane", a
   });
   expect(JSON.parse(saved.get("desk.panes")!).focused).toBe(left);
 });
+
+// The menu is position: fixed, so it doesn't follow the tab strip's scroll.
+// When it opens it is placed under the ⋯ by hand, kept inside the window.
+test("the tab menu opens under its ⋯, and is pulled back inside the window at the right and bottom edges", async () => {
+  const store = createStore();
+  store.apply({ type: "event", event: created("t1") });
+  save(openThread(EMPTY_LAYOUT, "t1"));
+  const globals = globalThis as any;
+  await mounted(store, async (container) => {
+    const details = findTag(container, "details");
+    const [summary, menu] = details.childNodes;
+    menu.getBoundingClientRect = () => ({ width: 130, height: 90 });
+    const openAt = (left: number, top: number, innerWidth: number, innerHeight: number) => {
+      summary.getBoundingClientRect = () => ({ left, top, bottom: top + 20 });
+      Object.assign(globals, { innerWidth, innerHeight });
+      details.open = true;
+      reactProps(details).onToggle({ currentTarget: details });
+      return [menu.style.left, menu.style.top];
+    };
+    expect(openAt(100, 20, 1400, 800)).toEqual(["100px", "40px"]);
+    // The strip scrolled so the ⋯ sits at the window's right edge, in a short pane at the bottom.
+    expect(openAt(1371, 380, 1400, 405)).toEqual(["1270px", "290px"]);
+  });
+  delete globals.innerWidth;
+  delete globals.innerHeight;
+});
+
+function findTag(root: any, tag: string): any {
+  if (root.tagName === tag) return root;
+  for (const child of root.childNodes ?? []) {
+    const found = findTag(child, tag);
+    if (found) return found;
+  }
+  return null;
+}

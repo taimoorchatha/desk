@@ -12,6 +12,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type SetStateAction,
+  type SyntheticEvent,
 } from "react";
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
@@ -321,10 +322,29 @@ function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps)
 type TabMenuProps = { thread: string; leaf: string; setLayout: Ctx["setLayout"] };
 
 function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
+  const summary = useRef<HTMLElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // The menu is position: fixed so the tab strip can't clip it, which also
+  // means it doesn't follow the strip's scroll. So it is placed under the ⋯
+  // by hand, flipped up or pulled left to stay inside the window.
+  const place = (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (!event.currentTarget.open) return;
+    const style = menu.current!.style;
+    // Measured at the window's corner, where it has room for its natural size.
+    style.left = "0px";
+    style.top = "0px";
+    const size = menu.current!.getBoundingClientRect();
+    const anchor = summary.current!.getBoundingClientRect();
+    const fitsBelow = anchor.bottom + size.height <= window.innerHeight;
+    const top = fitsBelow ? anchor.bottom : anchor.top - size.height;
+    const left = Math.min(anchor.left, window.innerWidth - size.width);
+    style.left = `${Math.max(0, left)}px`;
+    style.top = `${Math.max(0, top)}px`;
+  };
   return (
-    <details className="tab-menu">
-      <summary aria-label="Tab menu">⋯</summary>
-      <div className="menu">
+    <details className="tab-menu" onToggle={place}>
+      <summary ref={summary} aria-label="Tab menu">⋯</summary>
+      <div ref={menu} className="menu">
         <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "right"))}>Split right</button>
         <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "bottom"))}>Split down</button>
         <button onClick={() => setLayout((now) => closeThread(now, thread))}>Close</button>
