@@ -3,10 +3,10 @@
 // the chat claimed, so another chat may write it anyway. Only this route
 // writes them, never a tool.
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
-import { loadPeerSetting, loadRules } from "../permissions/rules.ts";
+import { writePermissions } from "../permissions/file.ts";
+import { loadPeerSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsOfTypes, threadWorkspace } from "../store/events.ts";
 import type { AppendInput } from "../types.ts";
 import type { Guard } from "./guard.ts";
@@ -38,32 +38,29 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
   }
 
   // The owner's answer in Settings is the only way the setting changes; no
-  // tool can write the file. The rest of the file is kept as it was.
+  // tool can write the file. The rest of the file is kept as it was, and
+  // the file before the change is kept as a version, so it can be undone.
   async function putSetting(req: Request): Promise<Response> {
     const file = deps.permissionsFile;
     if (!file) return new Response("Not found", { status: 404 });
     const body = await readBody(req, settingBody);
     if (typeof body === "string") return new Response(body, { status: 400 });
     if (body.mode === "default" && !body.workspace) return new Response("Only a workspace's setting can go back to the default", { status: 400 });
-    let owner: { rules?: unknown[]; peers?: { mode?: string; workspaces?: Record<string, string> } } = {};
+    const { mode, workspace } = body;
     try {
-      loadRules(file);
-      if (existsSync(file)) owner = JSON.parse(readFileSync(file, "utf8"));
+      writePermissions(file, (owner) => {
+        const peers = { ...owner.peers };
+        // "default" with no workspace was refused above.
+        if (!workspace && mode !== "default") peers.mode = mode;
+        if (!workspace) return { ...owner, peers };
+        const workspaces = { ...peers.workspaces };
+        if (mode === "default") delete workspaces[workspace];
+        else workspaces[workspace] = mode;
+        return { ...owner, peers: { ...peers, workspaces } };
+      });
     } catch (err) {
       return new Response(`Fix ${file} first: ${err instanceof Error ? err.message : String(err)}`, { status: 409 });
     }
-    const peers = owner.peers ?? {};
-    if (body.workspace) {
-      const workspaces = { ...peers.workspaces };
-      if (body.mode === "default") delete workspaces[body.workspace];
-      else workspaces[body.workspace] = body.mode;
-      peers.workspaces = workspaces;
-    } else {
-      peers.mode = body.mode;
-    }
-    // A new file gets an empty rules list, which the rules file requires.
-    const rules = owner.rules ?? [];
-    writeFileSync(file, `${JSON.stringify({ ...owner, rules, peers }, null, 2)}\n`, { mode: 0o600 });
     return Response.json({ ok: true });
   }
 

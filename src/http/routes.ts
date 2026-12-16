@@ -11,6 +11,7 @@ import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
+import { createGuardRailRoutes } from "./guard-rails.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSettingsRoutes } from "./settings.ts";
 import { createSetupRoutes } from "./setup.ts";
@@ -241,5 +242,6 @@ export function createRoutes(deps: HttpDeps) {
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
     ...createSettingsRoutes(deps),
+    ...createGuardRailRoutes(deps),
   };
 }
