@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { allTargets, binaryName, build } from "../../scripts/build.ts";
+import { allTargets, binaryName, build, compileArgs } from "../../scripts/build.ts";
 
 const outDir = mkdtempSync(join(tmpdir(), "desk-build-"));
 afterAll(() => rmSync(outDir, { recursive: true, force: true }));
@@ -11,6 +11,18 @@ afterAll(() => rmSync(outDir, { recursive: true, force: true }));
 test("binary names carry the version and the target", () => {
   expect(binaryName("0.1.0", "darwin-arm64")).toBe("desk-0.1.0-darwin-arm64");
   expect(allTargets).toEqual(["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]);
+});
+
+test("binaries are compiled to bytecode as ESM, for a faster start", () => {
+  const args = compileArgs("linux-x64", "/out/desk");
+  expect(args).toContain("--bytecode");
+  expect(args).toContain("--format=esm");
+});
+
+test("the release publishes install.sh beside the binaries", () => {
+  const workflow = readFileSync(join(import.meta.dir, "../../.github/workflows/release.yml"), "utf8");
+  const publish = workflow.split("\n").find((line) => line.includes("gh release create"));
+  expect(publish).toContain("dist/* install.sh");
 });
 
 // Only this machine's own target, so the test needs no download and stays fast.

@@ -98,4 +98,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "desk $TAG" --generate-notes
+        # This job has no checkout, so install.sh comes from the tagged commit
+        # through the API; the README's install command downloads it from here.
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/install.sh?ref=$TAG" -H "Accept: application/vnd.github.raw" > install.sh
+          gh release create "$TAG" dist/* install.sh --repo "$GITHUB_REPOSITORY" --verify-tag --title "desk $TAG" --generate-notes

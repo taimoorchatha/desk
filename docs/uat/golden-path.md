@@ -6,7 +6,7 @@ Unit tests can't replace this. The blank-page bug in M1 passed 112 tests and onl
 
 ## How a run works
 
-1. Start desk in a fresh home: `DESK_HOME=/tmp/desk-uat DESK_LLM=fake bun src/main.ts`. Repeat a flow with the real model when credentials exist.
+1. Start desk in a fresh home: `DESK_HOME=/tmp/desk-uat DESK_LLM=fake bun src/main.ts`. Repeat a flow with the real model when credentials exist. With the fake model, a fresh tab opens the connect screen (`#connect`); click "Try the fake model" to reach the chat.
 2. Open the printed setup link in a new tab, then run the flows in order.
 3. For every flow: record a GIF named `uat-<milestone>-<flow id>.gif`, check each expected result, and read the console for errors. Any console error fails the flow.
 4. Append one line per flow to `docs/uat/runs.md`: date, commit, flow id, pass or fail, and a note.
@@ -15,7 +15,7 @@ Unit tests can't replace this. The blank-page bug in M1 passed 112 tests and onl
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
-| G1 | Sign in | Open the setup link. Open it a second time. | The first visit lands on desk. The second shows "not signed in" and never reveals data. |
+| G1 | Sign in | Open the setup link. Open it a second time. | The first visit lands on desk. The second gets a 403, "Setup code is invalid, expired or already used", and never reveals data. |
 | G2 | Start a thread | Click "New thread". | An empty thread opens, the URL shows `#t-…`, and the thread appears in the sidebar. |
 | G3 | Send and stream | Type a message and press Enter. | The message appears at once, the reply streams in, and the composer clears and keeps focus. No console errors. |
 | G4 | New line | Type, press Shift+Enter, type more, then press Enter. | One message with two lines. |
@@ -23,7 +23,7 @@ Unit tests can't replace this. The blank-page bug in M1 passed 112 tests and onl
 | G6 | Reload | Reload the page mid-thread. | The same thread opens with all messages. |
 | G7 | Restart | Stop desk and start it again, then reload. | All threads and messages are still there and the session still works. |
 | G8 | Switch threads | Create a second thread, send a message, switch back. | Each thread shows only its own messages. |
-| G9 | Fake-model banner | Run with no credentials. | A banner says replies are canned. |
+| G9 | Fake-model banner | Run with no credentials. | The connect screen opens first. After "Try the fake model", a banner says replies are canned and links back to it. |
 | G10 | Narrow screen | Resize the window to 400 px wide and repeat G3. | Everything is usable, nothing scrolls sideways. |
 | G11 | Dark and light | Switch the system theme. | Both are readable. |
 | G12 | Safe output | Send: `Show this exactly: <img src=x onerror=alert(1)> [link](javascript:alert(1))` (with the real model). | The text shows literally, no dialog opens, and the link isn't clickable. |
@@ -70,3 +70,19 @@ M2 is done when G1 to G22 pass.
 | G52 | Start typing in chat B, have chat A send it a message, and send your own message in B before pausing. | While you type, the message waits. Your message is answered first; A's message then arrives in a turn of its own. |
 | G53 | Earlier in chat B, answer a network ask with "Always for this thread". Then, from chat A in another workspace, ask B to run `curl -sI https://example.com`. | You're asked once whether A may message B, with the text shown. In B, the curl asks again despite the "Always" rule, marked "caused by a message from chat A", with no Always button. |
 | G54 | In two chats in one workspace, ask both to change the same function in the same file. | The second chat is told the first is working on that file, asks it with ask_chat, and they settle an order. Both changes land; neither is lost. |
+
+## v0.1 connecting, the desk command and dev mode (packages U, V, AA)
+
+**Set-up.** Run G160 to G165 on the built binary, or with `bun src/main.ts` from a checkout, in a fresh `DESK_HOME`, without `DESK_LLM=fake`. G160 and G161 start with no working credentials: no `ANTHROPIC_API_KEY` in the shell and no `ant` sign-in. Run G166 to G168 from a checkout with `DESK_HOME=/tmp/desk-uat-dev bun run dev`, and undo each source edit afterwards. G167 needs the real model, because the fake one never calls tools.
+
+| Id | Flow | Steps | Expected |
+|---|---|---|---|
+| G160 | A bad key, then a good one | On the connect screen, paste `sk-ant-not-a-key` and click Connect. Then paste a working key. | The bad key is refused with the API's reason under the form, and `$DESK_HOME/credentials.json` doesn't exist. The good key returns to the chat with no fake-model banner, and a message gets a real reply. `credentials.json` now exists with mode 0600. The key appears in no response in the Network tab, and not in `/api/log`. |
+| G161 | Check again after signing in | On the connect screen, click "Check again". Then run `ant auth login` in a terminal and click "Check again" once more. | The first click says "Still no working credentials" with the reason. The second returns to the chat with no banner, and replies are real. |
+| G162 | A second browser | With desk running, run `desk link` twice with the same `DESK_HOME`. Open the first link in a private window, then the second. Open desk in a window with no session. | The first link gets the 403, because the second replaced it. The second signs the window in without a restart, and the first browser stays signed in. The window with no session says "This browser is not signed in" and to run `desk link`. |
+| G163 | Doctor beside a running desk | With desk running, run `desk doctor` with the same `DESK_HOME`. Then run it with `DESK_HOME` set to an empty folder. | The first run prints only `ok` lines, the port line says "desk is already running on" its port, and it exits 0. The second run's port line fails: "another desk (data in a different folder) is serving" that port. |
+| G164 | `--port` | Run `DESK_PORT=nope desk --port 4317`. Stop it, then run `DESK_PORT=nope desk`. | The first starts and prints a sign-in link on port 4317: the flag wins over the bad variable. The second prints one plain line about `DESK_PORT` and exits 2. |
+| G165 | `--workspace` | Run `desk --workspace /tmp/desk-uat-ws` with that folder missing, and click "New thread". | desk creates the folder, and the new-thread form is filled with it. With the real model, "Run `pwd`" in that thread prints its real path. |
+| G166 | A UI edit keeps the panes | Open two chats side by side and type a draft in one without sending. Change a visible string under `src/web/`, such as the "New thread" button's label, and save. | The page changes in place, without a reload. Both panes, their tabs and the draft stay as they were, and the terminal prints no restart. |
+| G167 | A server edit waits for a command | Send "Run `sleep 20`, then say done." During the sleep, add a comment to `src/loop/retry.ts` and save. | The banner says "desk is restarting after a code change". The sleep finishes and isn't marked aborted, desk restarts once, the page reloads, and the reply carries on to "done". |
+| G168 | A broken edit recovers | Save a server file with a syntax error. Then fix it and save again. | The terminal prints the error and keeps watching, and the browser says "desk failed to start after a code change; fix it and save". After the fix desk starts, the message goes, and threads and panes are as they were. |

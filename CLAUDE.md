@@ -4,7 +4,7 @@ A self-hosted AI agent workspace: you talk to it in a browser, it acts through t
 
 **Read `docs/principles.md` first.** The core tenet: desk has no fixed shape. A small core runs the mechanism; everything else, even what we ship, is an optional, replaceable package; everything is easy to configure and modify, by the owner or by desk itself, and every change can be undone. When a spec conflicts with the principles, the principles win.
 
-Then read the current milestone's spec in `docs/spec/`. Shared types live in `src/types.ts`.
+Then read the current spec, `docs/spec/release-v0.1.md`. Shared types live in `src/types.ts`.
 
 When you build a feature, write it as if it were already a package: its own files, registered through one list, with no reach into other features' internals.
 
@@ -22,13 +22,19 @@ When you build a feature, write it as if it were already a package: its own file
 3. **The request builder is pure.** Same events in, same bytes out. Request N must be a prefix of request N+1.
 4. **One owner for reply state** (`src/loop/reply.ts`). Nothing else tracks whether a thread is running.
 5. **Nothing whose cost grows with history runs on the request path.**
-6. **Security:** bind to 127.0.0.1; every HTTP and WebSocket request passes the Host/Origin/session guard; never render model or tool output as HTML.
+6. **Security:** bind to 127.0.0.1; every HTTP and WebSocket request passes the Host/Origin/session guard; never render model or tool output as HTML. Three exceptions skip the guard:
+   - the static `/` bundle, which holds no data; everything it fetches is guarded;
+   - in dev mode, Bun's `/_bun/` hot-reload routes, where Bun checks Host and Origin but not the session;
+   - `$DESK_HOME/link.sock`, the unix socket `desk link` uses, guarded by its file mode (0600 inside the 0700 data folder).
 
 ## Commands
+- `bun install`, then `git config core.hooksPath .githooks` once per clone, so the pre-commit hook checks the 150-line rule
 - `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)
 - `bun run dev link`: print a fresh sign-in link for the running dev desk
 - `bun test`: all tests, offline, on the fake model
 - `bun run typecheck`
+- `bun src/main.ts doctor` (`desk doctor` when installed): check the sandbox, model, port, data folder and toolchain
+- `bun run build [target]`: build the binaries and `SHASUMS256.txt` into `dist/`
 
 ## The living docs artifact
 The private "Desk docs" artifact (https://claude.ai/artifact/MgmSLsr7iAWRv9Tr58QrJF) is the owner's live view of `docs/principles.md`, this file, the specs, the UAT flows and runs, and the GitHub issues. Whenever any of those change, or a batch of work is merged, run the `show-docs` skill so the artifact matches the repo. A change to these docs isn't finished until the artifact shows it.

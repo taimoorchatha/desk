@@ -1,6 +1,6 @@
 # Tonight's build plan (2026-12-16, owner away)
 
-Status: plan only, nothing built yet. Decisions marked **taken while away** follow the owner's standing rule: take a spec's recommended answer, record it, and keep it reversible.
+Status: EC, ED, EF, EH (db.ts half), EI and EJ are merged; O1, O2 and O3 wait on owner-review branches; the rest follows "Unified build order" at the end. Decisions marked **taken while away** follow the owner's standing rule: take a spec's recommended answer, record it, and keep it reversible.
 
 Sources: six gap audits of main at 2cd1289 (principles, plan and Done-means, web UI, performance, security, owner and contributor experience). Duplicates are merged. Work already covered by S, Y, AB, AC, editing.md or quality.md is dropped (the list is at the end). I checked the top claims by reading the code (see "Verified"). The audits' timings are their own measurements; I didn't re-run them.
 
@@ -608,3 +608,150 @@ Dropped as too small or later: raw SQL outside `src/store/` (reply.ts resume, no
 - **Release and checkpoints:** release.yml chains `needs: attest`; git.ts defaults to `~/.desk-checkpoints`.
 
 **Taken from the audits without re-measuring:** every timing, the 16 MB drop reproduction, the procargs read of the dev desk's environment, the temp-folder listing, the WAL finding, and the bytecode start-up times.
+
+## Unified build order (after wave B)
+
+Planned 2026-12-16, owner away. This is the one order for the rest of tonight's packages and for isolation.md (HA to HK), editing.md (CA to CL) and quality.md (DA to DF). It replaces those specs' build-order tables and this file's waves 1 to 4 above; each spec stays the source of its packages' detail. Decisions marked **taken while away, reversible** take the spec's own recommendation.
+
+**Starting point:** main after wave B (S, Y, AB and AC from m3.md, release-v0.1.md and chats.md).
+- **Already merged from this file:** EC, ED, EF, EH's `db.ts` half, EI, EJ.
+- **Not planned here:** O1, O2 and O3, built on owner-review branches.
+
+**What wave B changed that this order relies on:**
+- `src/loop/reply.ts` is 499 lines after AB, so CL's first commit moves a block out before anything grows it.
+- AC built the Settings page (`src/web/packages/settings.tsx`) and the `settings.section`, `thread.mark` and `chat.header` slots. So EM loses its commit 1, and EE defines only the core slots still missing. EE moves AC's sidebar marks and chat header unchanged, along with Sidebar and Chat.
+- S, Y and AC grew `app.tsx`, `web/store.ts`, `slots.tsx`, `packages/chat.tsx`, `packages/tools.tsx`, `socket.ts` and `styles.css`. AB added `src/peers/` and `src/loop/calls.ts`, and changed `live.ts`, `asks.ts`, `events.ts`, `redact.ts` and `types.ts`.
+
+### Rules on top of "Rules for every package"
+- **One guard-rail exception: CF commit 1** (`src/sandbox/processes.ts`, libproc through `bun:ffi`). The orchestrator approved it at the owner's direct request, because the `ps` scan is the main reason chats slow each other down. No other package edits a guard-rail file.
+- **File ownership, tests included.** Within a wave, no two packages edit the same file. Only the package a wave's table names may edit a shared test helper (`test/web/dom.ts`, `test/http/server.ts`); any other package defines what it needs in its own test file.
+- **Merging.** Cherry-pick in the stated order. Run the full suite (`bun test --timeout 20000`) and typecheck after each package. If a merge turns a later package red, that package's builder fixes it on top.
+- **Pulling forward.** A later wave's package may start early only if every file it owns is free in the current wave and everything it needs has merged.
+- **No real-model benchmark runs** (CA, DA) while the owner is away, because they spend tokens. Fake-model runs and the model-free benches (HA, and CA's `tools` and `turn`) are fine. **Taken while away, reversible.**
+- **No package waits for a baseline.** HA's `--ref` and CA's `--src` run the wave-B commit from a temporary worktree, so before-and-after runs are paired at any time.
+
+### Who owns each fix
+
+| Fix | Owner | Merged into the owner, or dropped |
+|---|---|---|
+| A tab more than 16 MB behind loses frames; a replay in one turn; a subscription and a stringify per socket | **EA** | HB commit 1 (same file, `live.ts`). Isolation rows 6a, 7, 8 |
+| Quadratic browser replay; a render per frame; `useRunning` | **EB** | HF (same file, `web/store.ts`). Isolation C3, C5 |
+| Every delta re-renders and re-lexes the pane; renderers scan the thread; long threads render every row | **EK** | HG and HH (they need EK's `LiveReply` and `chat-view/chat.tsx`). Isolation C1, C4 |
+| Every event re-renders every pane's tab and chat | **HI** | The label half of EL commit 4 (`useThreadLabel`, `DEFAULT_TITLE`). Isolation C2 |
+| Whole-thread reads per step and per POST; the drain ignores a rewind; one frame per delta | **CL** | EQ and HB commit 2 (all in `reply.ts`). Isolation rows 5, 6b |
+| `ps -A` after every exit; a realpath per walked file; `list_files` blocking in one turn | **CF** | HD commit 1 (same file, `list_files.ts`). CF commit 3 is split: "`edit_file` reads and hashes once" goes to CD; "`protectedPaths()` once" is a guard-rail edit and goes to the owner (N1). Isolation rows 1, 2a, 2b |
+| `Buffer.concat` per output chunk | **HC** | Isolation row 4 |
+| 5 git calls per checkpoint; the first snapshot lands on the model's first edit | **CK** | |
+| Two harnesses, each with an in-process desk and a stall probe | **HA** | CA's `bench/turn.ts` and `bench/tools.ts` import HA's desk builder and probe instead of their own |
+| Benchmark runner, metrics, variants, result files | **CA** | DA adds only its task set, scorers and judge to CA's runner, as quality.md says ("DA, inside CA") |
+| Settings page | AC (built) | EM commit 1 dropped |
+| Diff displays stored whole and cut wrongly | **EO** | Waits for CC, as EO says |
+| Editing's "not in this spec": browser replay, a lighter `hello`, start-up | EB; HJ (not planned); O13 (owner) | |
+
+### Wave 1: a heavy chat stops slowing the others (7 packages, 21 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| HA | The isolation bench: in-process desk and probe; runs and tree; paired `--ref` and `--budget`; page bench | isolation HA | 4 | `bench/isolation/*`, new `test/bench/isolation.test.ts` | Adds `--sync normal`, which sets the pragma on the bench's own database only, so the owner can judge HE from numbers without a change in `src/`. **Taken while away, reversible.** |
+| HC | `capture()` keeps chunk references and joins once | isolation HC | 1 | `src/tools/run-command.ts`, new `test/tools/capture.test.ts` | |
+| CF | 1: the libproc process table (short form), and `killAll([])` returns at once. 2: the walk without a realpath per entry, and `shown()` realpaths once. 3 (HD 1): glob in slices of 2,048 and async `lstat` in batches of 256 | editing CF 1-2, isolation HD 1 | 3 | `src/sandbox/processes.ts` (commit 1 only), `src/tools/list_files.ts`, `src/tools/paths.ts`; new `test/sandbox/processes.test.ts`, `test/tools/list_files.test.ts`, `test/tools/hidden.test.ts` | **Linux: no scan.** bwrap's pid namespace already ends everything, so there is no `/proc` scan (editing.md correction 23). **Commit 2 stays out of `src/sandbox/`:** the real-path prefix check sits beside the walk and is built from `hiddenPaths()`. Every hidden-path test must pass unchanged, and the commit is reviewed as enforcement code. If it can't be done without editing `isHidden`, the commit stops and goes to the owner. **Taken while away, reversible.** |
+| EA | 1: paced replay with `drain`, close 1013 on a dropped send, the 16 MB backstop. 2 (HB 1): one bus subscription for every socket, one stringify per frame; a backed-up socket skips `live.text` and gets snapshots at `drain` | tonight EA, isolation HB 1 | 2 | `src/http/live.ts`, `test/http/live.test.ts` | 1 MB high-water mark. One `drain` handler serves both the replay and the catch-up. |
+| EB | 1: linear replay, one notification at sync, `useRunning`. 2 (HF): after sync, one notification per animation frame | tonight EB, isolation HF | 2 | `src/web/store.ts`, `test/web/store.test.ts` | |
+| CL | 1: a pure move of one self-contained block out of `reply.ts`. 2: parsed events per thread (CL 1). 3: POST `/messages` answers first (CL 2), inside `start`, so `routes.ts` is untouched. 4 (EQ): the drain waits for holds. 5 (HB 2): deltas coalesced every 16 ms on `RunningReply` | editing CL, tonight EQ, isolation HB 2 | 5 | `src/loop/reply.ts`, `src/loop/asks.ts`, the file the moved block goes to (`src/loop/calls.ts` or a new one), new `src/loop/thread-cache.ts`, `test/loop/*`, `test/http/server.ts` | **Where the cache is fed:** where a committed event is published, never inside `appendEvent`, which stays unchanged because it is a core primitive. If publishing isn't synchronous with the commit, stop and report. **Taken while away, reversible.** |
+| EE | As specified above: the threads and chat-view packages, core slots, failures contained | tonight EE | 4 | `app.tsx`, `slots.tsx`, `packages/index.ts`, `panes/shell.tsx`, `packages/connect.tsx`, new `web/api.ts`, new `packages/threads/*` and `packages/chat-view/*`; the web tests `app`, `shell`, `panes-shell`, `connect`, `slots`, `status` and `controls`; `test/web/dom.ts` | Defines only the core slots wave B didn't add. Moves AC's `thread.mark` and `chat.header` uses unchanged. |
+
+**Cherry-pick order:** HA, HC, CF, EA, EB, CL, EE. Single-file server fixes go first. CL follows EA, so HB's two halves meet in order. EE goes last because it is the widest refactor.
+
+### Wave 2: panes on their own; correctness (6 packages, 14 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| EH | The rest of EH: `wal_checkpoint(TRUNCATE)` after a redaction, and the backup rewritten | tonight EH | 1 | `src/store/redact.ts`, `test/store/redact-files.test.ts` | The backup is never deleted automatically (already taken above). |
+| EP | `rebuildProjections`, with its test | tonight EP | 1 | `src/store/events.ts`, new `test/store/rebuild.test.ts` | EL extends the test in wave 4. |
+| EG | CSP, nosniff, no-store, refuse to run framed | tonight EG | 1 | `web/index.html`, `web/main.tsx`, new `web/framed.ts`, `http/routes.ts` (`guarded()` only), `http/credentials.ts`, new `test/http/headers.test.ts`, `test/http/server.ts` | If HMR breaks under the CSP, stop and report; never loosen it. |
+| CA | The edit benchmark: runner and metrics; fake and real modes, fixtures; `desk-agentic`, `tools` and `turn` | editing CA | 3 | `bench/edit/*`, `bench/tools.ts`, `bench/turn.ts`, new `test/bench/edit.test.ts` | **Fixtures:** copy omp's 40 with both MIT notices (editing question 4). **Baselines:** `--src <folder>` runs them. **Real-model mode:** built and tested on a fake, never run. **Taken while away, reversible.** |
+| HI | 1: `useThreadLabel` and one exported `DEFAULT_TITLE`, used by the sidebar. 2: one `TabLabel` per tab, reading `useThreadLabel` and `useRunning`; `LeafView` calls no whole-list hook | isolation HI, tonight EL 4 (label half) | 2 | `web/store.ts`, `panes/shell.tsx`, `packages/threads/*`, `test/web/store.test.ts`, `test/web/panes-shell.test.tsx`, new `test/web/pane-renders.test.tsx` | |
+| EK | 1: `LiveReply`, memoised rows, `useRunning`. 2: the standing perf test. 3 (HG): `StreamingMarkdown`. 4: lookup maps (an additive `index` prop; report it). 5 (HH): the newest 200 events, the window frozen while scrolled up. 6: the thinking line | tonight EK, isolation HG, HH | 6 | `chat-view/chat.tsx`, `slots.tsx`, `packages/chat.tsx`, `packages/tools.tsx`, `web/markdown.tsx`; new `test/web/perf.test.tsx`, `test/web/timeline.test.tsx`, `test/web/markdown.test.tsx`, new `test/web/chat-window.test.tsx`, `test/web/dom.ts` | |
+
+**Cherry-pick order:** EH, EP, EG, CA, HI, EK.
+
+**After wave 2 (the orchestrator, no package):**
+- Run HA's full bench, `--ref <wave-B commit> --budget`, plus the page bench, and once more with `--sync normal` for the owner's HE decision. Commit the results to `bench/results/` with a short note.
+- A row that misses names its cause from the profile. If walk x6 misses with `rg`'s JSON parsing on top, moving that parse off the main thread becomes the next package (isolation.md, "Not in this spec").
+
+### Wave 3: the budget enforced; editing (5 packages, 12 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| HK | The budget as tests (server and browser) | isolation HK | 1 | new `test/perf/isolation.test.ts`, new `test/web/isolation.test.tsx` | Merges first and must pass on the merged main. If it fails, report the metric; never loosen a ceiling. |
+| CK | 1: 5 git calls become 3, no empty commit, `gc.auto=0`. 2: the first snapshot runs in the background at thread creation, and a step waits for it | editing CK | 2 | `src/checkpoints/git.ts`, `src/http/routes.ts` (one call in `postThread` and the `Checkpoints` type), `test/checkpoints/git.test.ts`, `test/loop/checkpoints.test.ts`, `test/http/server.ts` | |
+| CE | Lean search: shape, then options | editing CE | 2 | `src/tools/search.ts`, `test/tools/search.test.ts` | |
+| CB·CD | One builder, because both edit `read_file.ts` and `edit-file.ts`. CB 1: line endings, prefixes, small cases. CB 2: misses and duplicates. CD 1: `read_file` shaping. CD 2: `seen` keeps text, and `edit_file` reads and hashes once (from CF 3) | editing CB, CD, CF 3 (half) | 4 | `src/tools/edit-file.ts`, `read_file.ts`, `write-file.ts`, `src/types.ts` (`Seen`; report it), `src/loop/reply.ts` (the two `seen` map types only), their tests in `test/tools/` | **Stale edits:** keep refusing every one, and show the diff (editing question 7). No fuzzy matching. **Taken while away, reversible.** |
+| DA | The quality bench: task format, scorers and clean resolve rate, the judge | quality DA | 3 | `bench/quality/*`, new `test/bench/quality.test.ts` | **Tasks:** an agent drafts the three validation tasks and the 12-task set, marked "draft, for the owner's approval". Reference patches for the bug fixes wait for the owner (quality question 9). **Judge:** a different Claude model from the agent's (question 8). No real-model runs. **Taken while away, reversible.** |
+
+**Cherry-pick order:** HK, CK, CE, CB·CD, DA.
+
+### Wave 4: editing finished; threads, Settings, composer (4 packages, 11 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| CC | 1: `edits[]`. 2: results that show the change | editing CC | 2 | `src/tools/edit-file.ts`, `test/tools/edit-file.test.ts` | |
+| EM | 1: move `packages/settings.tsx` to `packages/settings/index.tsx` (a pure move), and add the Packages section (ids and `failedPackages`). 2: the Connection section | tonight EM 2 | 2 | new `packages/settings/*`, `packages/index.ts` (the import path), new `test/web/settings.test.tsx`, `test/web/peers-settings.test.tsx` (the import path) | The folder matches the paths ER, EZ and EV expect. **Taken while away, reversible.** |
+| EN | 1: drafts survive, Send button. 2: plain error text | tonight EN | 2 | `chat-view/composer.tsx`, `web/delivery.ts`, `web/api.ts`, `packages/connect.tsx`, new `test/web/composer.test.tsx`, `test/web/connect.test.tsx` | |
+| EL | 1: rename. 2: archive on the server. 3: archive in the UI. 4: one-click new thread in the last workspace, and the Settings link. 5: the narrow drawer and labels | tonight EL (without commit 4's label half, now in HI) | 5 | new `http/threads.ts`, `http/routes.ts` (one spread line), `src/types.ts`, `src/store/events.ts`, `web/store.ts`, `packages/threads/*`, `styles.css` (the narrow rule only); new `test/http/threads.test.ts`, `test/store/events.test.ts`, `test/store/rebuild.test.ts`, `test/web/store.test.ts`, new `test/web/threads.test.tsx`, `test/web/dom.ts` | Archive answers 409 while running. If AB exposes a claim release, archive calls it; otherwise the commit body says so. |
+
+**Cherry-pick order:** CC, EM, EN, EL.
+
+### Wave 5: configuration and keys; checks library (6 packages, 12 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| EO | Diff displays stored trimmed; command output not stored twice | tonight EO | 1 | `src/tools/write-file.ts`, `src/tools/registry.ts`, `src/tools/run-command.ts`, `src/types.ts` (an optional `line`; report it), `packages/tools.tsx`, `test/tools/write-file.test.ts`, `test/tools/registry.test.ts`, `test/web/timeline.test.tsx` | |
+| ET | A lost connection is shown | tonight ET | 1 | `web/socket.ts`, `web/store.ts`, `packages/connect.tsx`, `test/web/socket.test.ts`, `test/web/store.test.ts`, `test/web/connect.test.tsx` | |
+| EZ | Disconnect a saved key | tonight EZ | 1 | `http/credentials.ts`, `llm/connection.ts`, `packages/settings/connection.tsx`, `test/http/credentials.test.ts`, `test/llm/connection.test.ts`, new `test/web/disconnect.test.tsx` | |
+| ES | 1: the core key listener. 2: the palette. 3: panes on the same slots | tonight ES | 3 | new `web/keys.ts`, `app.tsx`, `slots.tsx` (prop types only, if EE left one out), new `packages/palette/*`, `panes/keys.ts`, `panes/shell.tsx`, `packages/index.ts`; new `test/web/keys.test.tsx`, `test/web/panes-keys.test.ts`, `test/web/dom.ts` | |
+| ER | `~/.desk/settings.json`: the file, the routes, the UI | tonight ER | 3 | new `src/settings/file.ts`, new `http/settings.ts`, `http/routes.ts`, `web/main.tsx`, `packages/settings/index.tsx`, new `packages/settings/defaults.tsx`, `packages/threads/*`; new `test/settings/file.test.ts`, new `test/http/settings.test.ts`, `test/web/settings.test.tsx`, `test/http/server.ts` | `config.ts` isn't edited; moving the defaults out of it is O4. |
+| DB (part 1) | DB 1: the check interface and parsers. DB 2: definitions, detection and config. DF: house rules | quality DB 1-2, DF | 3 | new `src/quality/check.ts`, `checks.ts`, `parsers.ts`, `definitions.ts`, `detect.ts`, `config.ts`, `house-rules.ts`; new `test/quality/*` | DF goes in the same builder because it uses DB 1's types. It lands registered in no list, so desk behaves as before. |
+
+**Cherry-pick order:** EO, ET, EZ, ES, ER, DB.
+
+### Wave 6: polish, search; check runner (4 packages, 9 commits)
+
+| Key | What, by commit | Source | Commits | Owns | Decisions |
+|---|---|---|---|---|---|
+| EW | 1: the chat view (jump to latest, times, empty thread, live region). 2: show thinking | tonight EW | 2 | `chat-view/chat.tsx`, `packages/chat.tsx`, new `test/web/chat-polish.test.tsx` | |
+| EV | 1: contrast and focus. 2: package CSS moves out of `styles.css`. 3: the theme slot and Appearance | tonight EV | 3 | `styles.css`, new CSS files for connect, panes and timeline, `packages/connect.tsx`, `panes/shell.tsx`, `packages/tools.tsx`, `app.tsx`, `slots.tsx` (theme props only, if missing), new `packages/settings/appearance.tsx`, `packages/settings/index.tsx`; new `test/web/theme.test.tsx`, `test/web/dom.ts` | |
+| EU | 1: the FTS5 index and route. 2: the search box | tonight EU | 2 | new `src/search/index.ts`, new `http/search.ts`, `http/routes.ts`, `packages/threads/*`; new `test/search/index.test.ts`, new `test/http/search.test.ts`, `test/http/server.ts` | If Bun's Linux SQLite lacks FTS5, the package turns itself off and says so in Settings, under Packages. |
+| DB (part 2) | DB 4: `run.ts`. DB 5: `baseline.ts` | quality DB 4-5 | 2 | new `src/quality/run.ts`, `baseline.ts`, `test/quality/*` | **`run.ts` takes its sandbox policy from its caller.** Production has none until the owner approves `checkPolicy` (N6), so every check would report `blocked`, with "waits for the owner's checkPolicy" as the reason. Tests pass `run_command`'s policy. Still registered in no list. **Taken while away, reversible.** |
+
+**Cherry-pick order:** EW, EV, EU, DB.
+
+### Wave 7: UAT and after-runs (EY, docs and runs only)
+
+EY runs as specified above, with these additions:
+- **After-runs:** HA's bench, `--ref <wave-B commit> --budget`, plus the page bench; and CA's `tools` and `turn` against the wave-B commit, on the fake model. Results go to `bench/results/`.
+- **Golden paths:** add G110 to G114 to `docs/uat/golden-path.md`, and run them with the other flows.
+- **As-built notes:** one per package, in this file and in isolation.md, editing.md and quality.md, saying what was merged into what.
+- **Last:** run `show-docs`.
+
+### Not planned, and why
+- **HE** (`synchronous = NORMAL`): the owner's call. HA's `--sync normal` run gives the numbers for it (isolation question 2).
+- **HJ**: needs O18.
+- **HD commit 2** (the listing Worker): editing question 12 recommends A (native), and isolation question 4 builds the Worker only with C or D. So it waits for that answer.
+- **CM, CN, CO, CP**: native code, waiting for the owner.
+- **CG to CJ**: CG commit 1 (the sandbox seam) and CI's permission rows are guard-rail edits (editing questions 3 and 13), and CH, CI and CJ need CG.
+- **DC, DD, DE, DG, DH and DK** wait for `checkPolicy`. Every check spawns under it, and it is a guard-rail edit (quality question 3). Built now, DD would add a loop to `reply.ts` that can only report `blocked`, and DE would pin into every new thread a prompt section naming checks desk can't run. DG also needs CH.
+- **DI and DJ**: need M5a.
+
+### Needs the owner (added by this order; O4 to O26 above still stand)
+
+| # | Item | Recommendation (from its spec) |
+|---|---|---|
+| N1 | CF commit 3's other half: `protectedPaths()` computed once at start (`src/sandbox/index.ts`) | Approve; it saves rebuilding the list on every edit and spawn |
+| N2 | HE: `synchronous = NORMAL` | Decide from HA's paired run with `--sync normal`; adopt only if it cuts the walk or mix stall or p99 by 20% (isolation question 2) |
+| N3 | HJ, per-thread subscription (O18) | Approve the design; build it last, and keep it only if HA shows a gain (isolation question 3) |
+| N4 | Native code: CM, CN, CO, CP and the choice of HD commit 2 (editing questions 12 to 14, isolation question 4) | A, all of it, each behind its tests and fallback |
+| N5 | The language-server sandbox seam and the `code` and `rename_symbol` permission rows (editing question 3), which unblock CG to CJ | Approve all four |
+| N6 | `checkPolicy`, the `check` and `quality_report` permission rows, and `DESK_QUALITY_BUDGET` in `config.ts` (quality question 3); the gate continuing a running execution (question 2); the default level (question 1) | Approve; `balanced`; yes, bounded. This unblocks DC, DD, DE, DH and DK |
+| N7 | Real-model benchmark runs (CA, DA): tokens, and DA's task set and reference patches (quality question 9); running omp yourself for the comparison (editing question 9) | Run the baselines on Opus 5.5 and Haiku 5.5 once you approve the drafted tasks |
+| N8 | A process per chat, the literal "terminal pane" (isolation question 6) | No: the measured fixes bring a light chat to within 26 ms of idle beside six heavy ones. Revisit only if HA's after-run still shows garbage-collection stalls over 100 ms as the top cost |
