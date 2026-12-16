@@ -8,7 +8,9 @@ const EDIT_TOOLS = new Set(["edit_file", "rename_symbol"]);
 const FAILURES: [string, RegExp][] = [
   ["not_found", /^old_text was not found in /],
   ["ambiguous", /^old_text matches \d+ places in /],
-  ["stale", /: read it first, it changed since you saw it$/],
+  // A third identical refusal adds a sentence, so nothing is anchored at the end.
+  ["stale", /: read it first, it changed since you saw it/],
+  ["stale", / changed since you read it, so this change was not made\./],
   ["invalid_input", /^Invalid input for /],
 ];
 

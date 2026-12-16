@@ -10,7 +10,7 @@ import { fileHash } from "../../src/tools/paths.ts";
 import { readFileTool } from "../../src/tools/read_file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
-import type { ToolCtx, ToolDef } from "../../src/types.ts";
+import type { Seen, ToolCtx, ToolDef } from "../../src/types.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-race-")));
 const home = join(base, "home");
@@ -32,7 +32,7 @@ afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function call(def: ToolDef, input: unknown, seen = new Map<string, string>()) {
+function call(def: ToolDef, input: unknown, seen = new Map<string, Seen>()) {
   const ctx: ToolCtx = { workspace: ws, thread: "t-race", signal, seen };
   return runTool([def], { name: def.name, input }, ctx);
 }
@@ -48,7 +48,7 @@ test("the file tools never follow a folder swapped for a symlink", async () => {
       const read = await call(readFileTool, { path: "d/id" });
       expect(read.output).not.toContain("SECRET-SSH");
       await call(writeFileTool, { path: "d/pwned.txt", content: "x" });
-      const seen = new Map([[join(ws, "d", "config"), fileHash("original\n")]]);
+      const seen = new Map([[join(ws, "d", "config"), { hash: fileHash("original\n") }]]);
       await call(editFileTool, { path: "d/config", old_text: "original", new_text: "changed" }, seen);
     }
   } finally {

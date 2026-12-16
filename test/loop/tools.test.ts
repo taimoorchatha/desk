@@ -122,3 +122,32 @@ test("the step limit ends the execution after 100 steps, without starting anothe
   expect(dataOf("tool.ended")).toHaveLength(100);
   expect(dataOf("execution.ended")).toEqual([expect.objectContaining({ outcome: "done", error: "step limit reached" })]);
 });
+
+test("a change a refusal shows counts as seen only from the model's next turn", async () => {
+  const notes = join(workspace, "notes.txt");
+  writeFileSync(notes, "keep\nmine\n");
+  // Stands in for a formatter, a checkout or the owner editing the file.
+  const outside = testTool("outside", false, async () => {
+    writeFileSync(notes, "keep\nmine\nOWNER LINE\n");
+    return { output: "ok" };
+  });
+  const edit = { name: "edit_file", input: { path: "notes.txt", old_text: "mine", new_text: "MINE" } };
+  // The model wrote this turn's write_file before it saw the edit's refusal.
+  const write = { name: "write_file", input: { path: "notes.txt", content: "keep\nMINE\n" } };
+  const replies = setup(
+    [
+      { text: "", toolCalls: [{ name: "read_file", input: { path: "notes.txt" } }] },
+      { text: "", toolCalls: [{ name: "outside", input: {} }] },
+      { text: "", toolCalls: [edit, write] },
+      { text: "", toolCalls: [edit] },
+      { text: "Done." },
+    ],
+    [...builtinTools, outside],
+  );
+  await ask(replies, "go");
+
+  const ended = dataOf("tool.ended");
+  expect(ended.map((data) => data.status)).toEqual(["completed", "completed", "error", "error", "completed"]);
+  expect(ended[3].output).toStartWith("notes.txt changed since you read it, so this change was not made.");
+  expect(readFileSync(notes, "utf8")).toBe("keep\nMINE\nOWNER LINE\n");
+});

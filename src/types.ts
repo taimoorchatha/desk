@@ -193,13 +193,18 @@ export type ToolDisplay =
   | { type: "command"; command: string; exitCode: number | null; stdout: string; stderr: string; sandboxed?: boolean; network?: boolean }
   | { type: "files"; paths: string[] };
 
+// The hash of the file's raw bytes, and for small files the text, so a stale
+// refusal can show what changed. The text may be dropped to bound memory.
+// `shown` is a newer version a refusal showed, seen from the model's next turn.
+export type Seen = { hash: string; text?: string; shown?: { hash: string; text: string } };
+
 export type ToolCtx = {
   workspace: string; // absolute, real path; file tools stay inside it
   thread: string;
   signal: AbortSignal; // aborted on Stop; tools should finish quickly when it fires
-  // Content hash of each file as the model last read or wrote it, per thread.
+  // Each file as the model last read or wrote it, per thread.
   // edit/write refuse a file that changed since, so the model never edits blind.
-  seen: Map<string, string>;
+  seen: Map<string, Seen>;
   threads?: ThreadsSeam; // absent where chats can't message each other
   call?: string; // the id of the call being run
   peer?: PeerStart; // set when another chat's message started this execution

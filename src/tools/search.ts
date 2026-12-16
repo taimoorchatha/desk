@@ -8,34 +8,53 @@ import { z } from "zod";
 import { defaultPolicy, isSecretEnvName, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
-import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, shown } from "./paths.ts";
+import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, shownPaths } from "./paths.ts";
 import { allowedEnv } from "./run-command.ts";
 
-const MAX_MATCHES = 500;
+// Collected before the search stops. Enough that a typical search is complete,
+// so its sorted output is the same on every run.
+const MAX_MATCHES = 5_000;
 const MAX_MATCHES_PER_FILE = 200;
+const SHOWN_PER_FILE = 20;
 const MAX_LINE_CHARS = 500;
+// Whole files only, and under the registry's OUTPUT_CAP, so the result is
+// never cut in the middle of a line.
+const OUTPUT_BUDGET = 20_000;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+// rg ignores --max-columns with --json, so one line can be a whole minified
+// file, or carry thousands of submatches. A JSON line past this is dropped as
+// it streams, so its size can't stall the event loop or fill memory.
+const MAX_JSON_LINE = 1_000_000;
 
 const schema = z.object({
   pattern: z.string().min(1),
   path: z.string().min(1).optional(),
   glob: z.string().min(1).optional(),
+  context: z.number().int().min(0).max(3).optional(),
+  files_only: z.boolean().optional(),
+  ignore_case: z.boolean().optional(),
 });
 
 type Input = z.infer<typeof schema>;
-type Match = { file: string; line: number; text: string };
+// context marks a line shown around a match, not a match itself.
+type Match = { file: string; line: number; text: string; context?: boolean };
 type RgMessage = { type: string; data: { path?: { text?: string }; line_number?: number; lines?: { text?: string } } };
 
-// Reads rg's JSON lines as they arrive and kills it once there are more
-// matches than we will show, so a huge result never sits in memory. rg runs
-// in the sandbox with network off, like any command.
-async function runRg(input: Input, root: string, ctx: ToolCtx) {
+// Reads rg's JSON lines as they arrive and kills it past MAX_MATCHES, so a
+// huge result never sits in memory. rg runs in the sandbox with network off,
+// like any command.
+async function runRg(input: Input, root: string, ctx: ToolCtx, plainText: boolean) {
   const glob = input.glob;
   // Last, so it beats the model's glob. Bwrap hides only the top folder's .env
   // files, so this keeps deeper ones out on Linux. The templates go too: rg
   // can't exclude by exception, and read_file still reads them.
   const envExclude = ctx.readEnvFiles ? [] : ["--iglob=!.env*"];
-  const args = ["rg", "--json", "--no-config", "--max-count=200", "-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), ...envExclude, "--", root];
+  const args = ["rg", "--json", "--no-config", `--max-count=${MAX_MATCHES_PER_FILE}`, ...(plainText ? ["--fixed-strings"] : [])];
+  // Only validated values become flags: a number from 0 to 3 and two booleans.
+  const context = input.files_only ? 0 : (input.context ?? 0);
+  if (context > 0) args.push(`--context=${context}`);
+  if (input.ignore_case) args.push("--ignore-case");
+  args.push("-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), ...envExclude, "--", root);
   const policy = defaultPolicy(ctx.workspace, threadTempDir(ctx.thread), false, ctx.readEnvFiles);
   // insideWorkspace checked the folder; a swap since then shows up here (see run_command).
   const moved = linkedPolicy(ctx.workspace, policy.workspace);
@@ -50,34 +69,63 @@ async function runRg(input: Input, root: string, ctx: ToolCtx) {
   proc.stderr!.on("data", (chunk) => (stderr += chunk));
 
   const matches: Match[] = [];
+  let hits = 0;
+  let hugeMatches = 0;
   const decoder = new TextDecoder();
   let pending = "";
+  // Set while the rest of a line past MAX_JSON_LINE streams in.
+  let dropping = false;
   for await (const chunk of proc.stdout!) {
-    pending += decoder.decode(chunk, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
+    // Only the new text is searched for line ends, so the time spent on a
+    // long line grows with its length, not with its length squared.
+    const decoded = decoder.decode(chunk, { stream: true });
+    let start = 0;
+    let end = decoded.indexOf("\n");
+    while (end !== -1) {
+      const line = pending + decoded.slice(start, end);
+      const wasDropped = dropping;
+      pending = "";
+      dropping = false;
+      start = end + 1;
+      end = decoded.indexOf("\n", start);
+      if (wasDropped) continue;
       const message = JSON.parse(line) as RgMessage;
-      if (message.type !== "match") continue;
+      const isContext = message.type === "context";
+      if (message.type !== "match" && !isContext) continue;
+      if (!isContext) hits++;
       const data = message.data;
-      matches.push({ file: data.path?.text ?? "(a path that is not UTF-8)", line: data.line_number ?? 0, text: data.lines?.text ?? "" });
+      const text = clipLine(data.lines?.text ?? "");
+      matches.push({ file: data.path?.text ?? "(a path that is not UTF-8)", line: data.line_number ?? 0, text, context: isContext });
     }
-    if (matches.length > MAX_MATCHES) {
+    pending += decoded.slice(start);
+    const isHuge = pending.length > MAX_JSON_LINE;
+    const isHugeMatch = isHuge && !dropping && pending.startsWith('{"type":"match"');
+    if (isHugeMatch) hugeMatches++;
+    if (isHuge) {
+      dropping = true;
+      pending = "";
+    }
+    if (hits > MAX_MATCHES) {
       proc.kill();
       break;
     }
   }
+  // rg prints each file's matches together, so if it was stopped, only the
+  // file it was printing last may be missing some.
+  const cutFile = hits > MAX_MATCHES ? matches.at(-1)?.file : undefined;
   const exitCode = await closed;
   ctx.signal.throwIfAborted();
-  return { matches, exitCode, stderr };
+  return { matches, exitCode, stderr, cutFile, hugeMatches };
 }
 
 // The fallback when rg is missing. walkFiles already leaves out symlinks and
 // special files; the lstat here catches a file swapped for one since the walk.
-export async function scanFiles(input: Input, root: string, signal: AbortSignal, readEnvFiles = false): Promise<Match[]> {
-  const regex = new RegExp(input.pattern);
+export async function scanFiles(input: Input, root: string, signal: AbortSignal, readEnvFiles = false, plainText = false): Promise<Match[]> {
+  const regex = new RegExp(plainText ? RegExp.escape(input.pattern) : input.pattern, input.ignore_case ? "i" : "");
+  const context = input.files_only ? 0 : (input.context ?? 0);
   const files = statSync(root).isDirectory() ? await walkFiles(root, signal, readEnvFiles) : [root];
   const matches: Match[] = [];
+  let hits = 0;
   for (const file of files) {
     // Like rg, a glob without a slash matches the file name in any folder.
     const globTarget = input.glob?.includes("/") ? relative(root, file) : basename(file);
@@ -89,38 +137,138 @@ export async function scanFiles(input: Input, root: string, signal: AbortSignal,
     if (text.includes("\0")) continue;
 
     const lines = text.split("\n");
-    let inThisFile = 0;
-    for (let i = 0; i < lines.length && inThisFile < MAX_MATCHES_PER_FILE; i++) {
-      if (!regex.test(lines[i]!)) continue;
-      matches.push({ file, line: i + 1, text: lines[i]! });
-      inThisFile++;
-      if (matches.length > MAX_MATCHES) return matches;
+    if (lines.at(-1) === "") lines.pop();
+    const hitLines: number[] = [];
+    for (let i = 0; i < lines.length && hitLines.length < MAX_MATCHES_PER_FILE; i++) {
+      if (regex.test(lines[i]!)) hitLines.push(i);
     }
+    // The lines to show: each hit and its context, each line once, in order.
+    const shownLines = new Set<number>();
+    for (const hit of hitLines) {
+      const last = Math.min(lines.length - 1, hit + context);
+      for (let i = Math.max(0, hit - context); i <= last; i++) shownLines.add(i);
+    }
+    const isHit = new Set(hitLines);
+    for (const i of [...shownLines].sort((a, b) => a - b)) {
+      matches.push({ file, line: i + 1, text: clipLine(lines[i]!), context: !isHit.has(i) });
+    }
+    hits += hitLines.length;
+    if (hits > MAX_MATCHES) return matches;
   }
   return matches;
 }
 
-function formatMatches(matches: Match[], input: Input, workspace: string): string {
-  if (matches.length === 0) return `No matches for ${input.pattern}.`;
-  const lines = matches.slice(0, MAX_MATCHES).map((match) => {
-    const text = match.text.trimEnd();
-    const clipped = text.length > MAX_LINE_CHARS ? text.slice(0, MAX_LINE_CHARS) + " ..." : text;
-    return `${shown(workspace, match.file)}:${match.line}: ${clipped}`;
-  });
-  if (matches.length > MAX_MATCHES) lines.push(`(stopped at ${MAX_MATCHES} matches; narrow the pattern, path or glob)`);
+function clipLine(text: string): string {
+  const line = text.trimEnd();
+  return line.length > MAX_LINE_CHARS ? line.slice(0, MAX_LINE_CHARS) + " ..." : line;
+}
+
+// One group per file, files sorted by path and lines by number, so the same
+// matches always print the same way, whatever order rg found them in.
+function groupByFile(matches: Match[]): Match[][] {
+  const sorted = matches.toSorted((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
+  const groups: Match[][] = [];
+  for (const match of sorted) {
+    const last = groups.at(-1);
+    if (last && last[0]!.file === match.file) last.push(match);
+    else groups.push([match]);
+  }
+  return groups;
+}
+
+function countHits(entries: Match[]): number {
+  return entries.filter((entry) => !entry.context).length;
+}
+
+// Matches print as path:line: text and context lines as path-line- text, as
+// rg does. A file shows its first 20 matches, with their context, in whole
+// lines that fit in budget. A file cut off when the search stopped, or at the
+// per-file cap, may hold more matches than were counted.
+function formatGroup(group: Match[], name: string, filesOnly: boolean, wasCut: boolean, budget = Infinity): string {
+  const hits = countHits(group);
+  const countIsFloor = wasCut || hits >= MAX_MATCHES_PER_FILE;
+  if (filesOnly) return `${name}: ${hits}${countIsFloor ? " or more" : ""} ${hits === 1 ? "match" : "matches"}`;
+
+  const lines: string[] = [];
+  let shownHits = 0;
+  let used = 0;
+  for (const entry of group) {
+    if (!entry.context && shownHits === SHOWN_PER_FILE) break;
+    const mark = entry.context ? "-" : ":";
+    const line = `${name}${mark}${entry.line}${mark} ${entry.text}`;
+    if (used + line.length > budget) break;
+    if (!entry.context) shownHits++;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  const more = hits - shownHits;
+  if (more <= 0) return lines.join("\n");
+  lines.push(countIsFloor ? `(+${more} or more in this file)` : `(+${more} more in this file)`);
   return lines.join("\n");
+}
+
+function formatMatches({ matches, cutFile, hugeMatches = 0 }: Found, input: Input, workspace: string): string {
+  if (matches.length === 0 && hugeMatches === 0) return `No matches for ${input.pattern}.`;
+  const groups = groupByFile(matches);
+  const names = shownPaths(workspace, groups.map((group) => group[0]!.file));
+  const filesOnly = input.files_only ?? false;
+  const parts: string[] = [];
+  let used = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const wasCut = groups[i]![0]!.file === cutFile;
+    const text = formatGroup(groups[i]!, names[i]!, filesOnly, wasCut);
+    const fits = used + text.length <= OUTPUT_BUDGET;
+    // A first file too big for the budget shows what fits of it, because
+    // narrowing the search to that one file would otherwise show nothing.
+    if (!fits && i === 0) parts.push(formatGroup(groups[0]!, names[0]!, filesOnly, wasCut, OUTPUT_BUDGET));
+    if (!fits) break;
+    parts.push(text);
+    used += text.length + 1;
+  }
+
+  const hidden = groups.slice(parts.length);
+  const hiddenMatches = hidden.reduce((sum, group) => sum + countHits(group), 0);
+  const notes: string[] = [];
+  if (hidden.length > 0) notes.push(`${hiddenMatches} more matches in ${hidden.length} files`);
+  if (countHits(matches) > MAX_MATCHES) notes.push(`the search stopped after ${MAX_MATCHES} matches`);
+  if (notes.length > 0) parts.push(`(${notes.join("; ")}; narrow the pattern, path or glob)`);
+  if (hugeMatches > 0) parts.push(`(${hugeMatches} matching lines are over 1 MB, so they aren't shown)`);
+  return parts.join("\n");
+}
+
+// cutFile: the file rg was printing when it was stopped. hugeMatches: matches
+// on lines too long to show.
+type Found = { matches: Match[]; cutFile?: string; hugeMatches?: number; error?: string; badRegex?: boolean };
+
+async function findMatches(input: Input, root: string, ctx: ToolCtx, plainText: boolean): Promise<Found> {
+  if (!Bun.which("rg")) {
+    try {
+      return { matches: await scanFiles(input, root, ctx.signal, ctx.readEnvFiles, plainText) };
+    } catch (error) {
+      if (error instanceof SyntaxError) return { matches: [], error: error.message, badRegex: true };
+      throw error;
+    }
+  }
+  const rg = await runRg(input, root, ctx, plainText);
+  // rg exits 2 on any error, even one unreadable file among good matches.
+  const failed = rg.exitCode === 2 && rg.matches.length === 0;
+  if (!failed) return { matches: rg.matches, cutFile: rg.cutFile, hugeMatches: rg.hugeMatches };
+  return { matches: [], error: rg.stderr.trim(), badRegex: rg.stderr.includes("regex parse error") };
 }
 
 export const searchTool: ToolDef<Input> = {
   name: "search",
   description:
-    "Search file contents with a regular expression (ripgrep syntax). Returns path:line: text for each match. Use glob to limit the files, e.g. \"*.ts\" or \"src/**/*.py\". Skips hidden and git-ignored files when ripgrep is installed.",
+    "Search file contents with a regular expression (ripgrep syntax). Returns path:line: text for each match, sorted and grouped by file, at most 20 per file; context lines show as path-line- text. An invalid regex is searched as plain text. Use glob to limit the files, e.g. \"*.ts\" or \"src/**/*.py\". Skips hidden and git-ignored files when ripgrep is installed.",
   inputSchema: {
     type: "object",
     properties: {
       pattern: { type: "string", description: "Regular expression to look for." },
       path: { type: "string", description: "Folder or file to search, relative to the workspace. Default: the workspace." },
       glob: { type: "string", description: 'Only search files matching this glob, e.g. "*.ts".' },
+      context: { type: "integer", minimum: 0, maximum: 3, description: "Lines to show before and after each match. Default: 0." },
+      files_only: { type: "boolean", description: "List only the matching files, with their match counts." },
+      ignore_case: { type: "boolean", description: "Match upper and lower case alike." },
     },
     required: ["pattern"],
   },
@@ -147,12 +295,16 @@ export const searchTool: ToolDef<Input> = {
     const stats = statSync(root);
     const searchable = stats.isDirectory() || stats.isFile();
     if (!searchable) return { output: `${input.path} is not a file or folder, so it can't be searched.`, isError: true };
-    if (!Bun.which("rg")) return { output: formatMatches(await scanFiles(input, root, ctx.signal, ctx.readEnvFiles), input, ctx.workspace) };
 
-    const rg = await runRg(input, root, ctx);
-    // rg exits 2 on any error, even one unreadable file among good matches.
-    const failed = rg.exitCode === 2 && rg.matches.length === 0;
-    if (failed) return { output: `search failed: ${rg.stderr.trim()}`, isError: true };
-    return { output: formatMatches(rg.matches, input, ctx.workspace) };
+    const found = await findMatches(input, root, ctx, false);
+    if (!found.error) return { output: formatMatches(found, input, ctx.workspace) };
+    if (!found.badRegex) return { output: `search failed: ${found.error}`, isError: true };
+
+    // A pattern like "foo(" is almost always meant literally, so searching it
+    // as text saves the turn a regex error would cost.
+    const plain = await findMatches(input, root, ctx, true);
+    if (plain.error) return { output: `search failed: ${plain.error}`, isError: true };
+    const note = `${JSON.stringify(input.pattern)} isn't valid regex, so it was searched as plain text.`;
+    return { output: note + "\n" + formatMatches(plain, input, ctx.workspace) };
   },
 };

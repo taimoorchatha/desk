@@ -9,7 +9,7 @@ import { readFileTool } from "../../src/tools/read_file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { scanFiles, searchTool } from "../../src/tools/search.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
-import type { ToolCtx, ToolDef } from "../../src/types.ts";
+import type { Seen, ToolCtx, ToolDef } from "../../src/types.ts";
 
 const ws = realpathSync(mkdtempSync(join(tmpdir(), "desk-hidden-")));
 const vault = join(ws, "vault");
@@ -31,7 +31,7 @@ afterAll(() => {
   rmSync(ws, { recursive: true, force: true });
 });
 
-function call(def: ToolDef, input: unknown, seen = new Map<string, string>()) {
+function call(def: ToolDef, input: unknown, seen = new Map<string, Seen>()) {
   const ctx: ToolCtx = { workspace: ws, thread: "t-hidden", signal, seen };
   return runTool([def], { name: def.name, input }, ctx);
 }
@@ -44,7 +44,7 @@ test("read_file refuses a hidden path, directly or through a symlink", async () 
 });
 
 test("write_file and edit_file refuse a protected file", async () => {
-  const seen = new Map<string, string>();
+  const seen = new Map<string, Seen>();
   // Read with the owner's switch on, so only the protection stands in the way.
   const ownerCtx: ToolCtx = { workspace: ws, thread: "t-hidden", signal, seen, readEnvFiles: true };
   expect((await runTool([readFileTool], { name: "read_file", input: { path: ".env" } }, ownerCtx)).status).toBe("completed");
@@ -90,7 +90,7 @@ test("with desk's checkout as the workspace, write_file refuses its guard rails 
 test("write_file and edit_file refuse a repo's git config, hooks, commondir and .git file", async () => {
   mkdirSync(join(ws, "repo", ".git", "hooks"), { recursive: true });
   writeFileSync(join(ws, "repo", ".git", "config"), "[core]\n");
-  const seen = new Map<string, string>();
+  const seen = new Map<string, Seen>();
   expect((await call(readFileTool, { path: "repo/.git/config" }, seen)).status).toBe("completed");
   const edit = await call(editFileTool, { path: "repo/.git/config", old_text: "[core]", new_text: "[core] hooksPath = x" }, seen);
   expect(edit.output).toContain("is protected");

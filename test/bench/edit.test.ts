@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agenticTasks } from "../../bench/edit/agentic.ts";
-import { taskMetrics } from "../../bench/edit/metrics.ts";
+import { failureCategory, taskMetrics } from "../../bench/edit/metrics.ts";
 import { markdown, summarise } from "../../bench/edit/report.ts";
 import { runBench, runTask, type TaskResult } from "../../bench/edit/run.ts";
 import { exactEdit, type Task, taskScript } from "../../bench/edit/scripts.ts";
@@ -135,13 +135,17 @@ test("the fake reads, makes the smallest exact edit, and is done in three turns"
 });
 
 test("each mistake is refused, and following the hint recovers in one more read and edit", async () => {
-  const expected = { "line-numbers": ["not_found", 5], unread: ["stale", 4], ambiguous: ["ambiguous", 5] } as const;
+  const expected = { unread: ["stale", 4], ambiguous: ["ambiguous", 5] } as const;
   for (const [mistake, [category, turns]] of Object.entries(expected)) {
     const result = await runTask(dupTask, { mistake: mistake as keyof typeof expected });
     expect(result.attempts).toEqual(["match"]);
     expect(result.metrics.failures).toEqual({ [category]: 1 });
     expect([result.metrics.turns, result.metrics.editCalls, result.metrics.editsCompleted]).toEqual([turns, 2, 1]);
   }
+  // Pasted read_file numbers that check out are removed, so that edit lands at once.
+  const numbered = await runTask(dupTask, { mistake: "line-numbers" });
+  expect(numbered.metrics.failures).toEqual({});
+  expect([numbered.metrics.turns, numbered.metrics.editCalls, numbered.metrics.editsCompleted]).toEqual([3, 1, 1]);
 });
 
 test("a failed attempt's retry prompt carries the diff from the file to the expected text", async () => {
@@ -328,3 +332,10 @@ test("the typical turn makes its 10 calls in a long thread, here and on another 
     process.env.HOME = savedHome;
   }
 }, 30_000);
+
+test("stale refusals count as stale, the shown change and a third repeat included", () => {
+  const repeat = " This is the third identical refused edit in a row: stop and re-read the file.";
+  const readFirst = "f.ts: read it first, it changed since you saw it";
+  const shown = "notes.txt changed since you read it, so this change was not made. Lines 3-3 now read (new, after line 2):\n3\tx\nThe rest is as you saw it.";
+  for (const output of [readFirst, readFirst + repeat, shown, shown + repeat]) expect(failureCategory(output)).toBe("stale");
+});

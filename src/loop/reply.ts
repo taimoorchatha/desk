@@ -15,8 +15,9 @@ import { config } from "../config.ts";
 import { envFilesReadable, type PeerMode } from "../permissions/rules.ts";
 import { appendEvent, eventsOfTypes, openExecutions } from "../store/events.ts";
 import { builtinTools, runTool } from "../tools/registry.ts";
+import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, OwnerAsk, PeerStart, PermissionRule } from "../types.ts";
-import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
+import type { Seen, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createAsks } from "./asks.ts";
 import { batches, describe } from "./calls.ts";
 import { isBefore } from "./order.ts";
@@ -98,7 +99,7 @@ export function createReplies(deps: ReplyDeps) {
   const running = new Map<string, RunningReply>();
   // Files each thread's model has read or written. Memory only, so after a
   // restart a file must be read again before it can be changed.
-  const seenByThread = new Map<string, Map<string, string>>();
+  const seenByThread = new Map<string, Map<string, Seen>>();
   // config.home is read at call time, so a test can point it at a temp folder.
   const readEnvFiles = deps.readEnvFiles ?? ((workspace: string) => envFilesReadable(join(config.home, "permissions.json"), workspace));
   // Threads a rewind is restoring, each with a promise that settles on release.
@@ -231,6 +232,7 @@ export function createReplies(deps: ReplyDeps) {
       // single writer then drops its late result.
       await Promise.race([Promise.all(batch.map((call) => runCall(thread, reply, call, defs, ctx))), reply.abandoned]);
     }
+    acceptShownChanges(ctx.seen);
     const ranCommand = calls.some((call) => call.name === "run_command");
     if (commit && ranCommand) await claims.afterCommand(thread, ctx.workspace, commit);
     return undefined;
@@ -257,7 +259,7 @@ export function createReplies(deps: ReplyDeps) {
     // A thread from before M2 pins none, so its missing workspace is never used.
     const pinned = new Set((data.tools ?? []).map((tool) => tool.name));
     const defs = (deps.tools ?? builtinTools).filter((def) => pinned.has(def.name));
-    const seen = seenByThread.get(thread) ?? new Map<string, string>();
+    const seen = seenByThread.get(thread) ?? new Map<string, Seen>();
     seenByThread.set(thread, seen);
     // An execution the owner started is its own origin.
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };

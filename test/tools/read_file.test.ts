@@ -29,12 +29,13 @@ test("returns numbered lines and records the file in seen", async () => {
   const ctx = newCtx();
   expect(await read({ path: "src/a.ts" }, ctx)).toEqual({ status: "completed", output: "1\tone\n2\ttwo\n3\tthree" });
   const path = join(ws, "src", "a.ts");
-  expect(ctx.seen.get(path)).toBe(fileHash("one\ntwo\nthree\n"));
+  expect(ctx.seen.get(path)?.hash).toBe(fileHash("one\ntwo\nthree\n"));
 });
 
 test("offset and limit read part of the file and say so", async () => {
   const result = await read({ path: "src/a.ts", offset: 2, limit: 1 });
-  expect(result.output).toBe("2\ttwo\n(lines 2-2 of 3; use offset to read more)");
+  expect(result.output).toBe("2\ttwo\n(lines 2-2 of 3; next: offset=3)");
+  expect((await read({ path: "src/a.ts", offset: 2 })).output).toBe("2\ttwo\n3\tthree\n(lines 2-3 of 3)");
   expect((await read({ path: "src/a.ts", offset: 9 })).status).toBe("error");
 });
 
@@ -71,4 +72,34 @@ test("a missing file and bad input are errors", async () => {
   expect((await read({ path: "nope.ts" })).status).toBe("error");
   expect((await read({ path: "" })).status).toBe("error");
   expect((await read({ path: "src/a.ts", limit: 0 })).status).toBe("error");
+});
+
+test("a CRLF file reads without carriage returns and with a note", async () => {
+  writeFileSync(join(ws, "crlf.txt"), "one\r\ntwo\r\n");
+  expect((await read({ path: "crlf.txt" })).output).toBe("1\tone\n2\ttwo\n(CRLF line endings; edit_file keeps them)");
+  writeFileSync(join(ws, "mixed.txt"), "one\r\ntwo\n");
+  expect((await read({ path: "mixed.txt" })).output).toBe("1\tone\n2\ttwo");
+});
+
+test("a long file stops at a whole line, and reading on gets every line once", async () => {
+  const lines = Array.from({ length: 887 }, (_, i) => `line ${i + 1} ${"x".repeat(80)}`);
+  writeFileSync(join(ws, "long.md"), `${lines.join("\n")}\n`);
+  const got: string[] = [];
+  let offset: number | undefined = 1;
+  while (offset !== undefined) {
+    const { output } = await read({ path: "long.md", offset });
+    expect(output).not.toContain("characters cut from the middle");
+    const rows = output.split("\n");
+    const footer = rows.pop()!;
+    got.push(...rows.map((row) => row.slice(row.indexOf("\t") + 1)));
+    const next = footer.match(/; next: offset=(\d+)\)$/);
+    offset = next ? Number(next[1]) : undefined;
+  }
+  expect(got).toEqual(lines);
+});
+
+test("a line over 2,000 characters is clipped with its count", async () => {
+  writeFileSync(join(ws, "min.js"), "y".repeat(50_000));
+  const { output } = await read({ path: "min.js" });
+  expect(output).toBe(`1\t${"y".repeat(2000)}… [48,000 more characters on this line]`);
 });

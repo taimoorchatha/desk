@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolCtx } from "../../src/types.ts";
 import { fileHash } from "../../src/tools/paths.ts";
-import { writeFileTool } from "../../src/tools/write-file.ts";
+import { readFileTool } from "../../src/tools/read_file.ts";
+import { acceptShownChanges, writeFileTool } from "../../src/tools/write-file.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-write-")));
 const ws = join(base, "ws");
@@ -29,7 +30,7 @@ test("creates a new file and its parent folders, and records it as seen", async 
   expect(result.isError).toBeUndefined();
   expect(result.output).toBe("Created a/b/new.txt (2 lines)");
   expect(readFileSync(abs, "utf8")).toBe("one\ntwo\n");
-  expect(c.seen.get(abs)).toBe(fileHash("one\ntwo\n"));
+  expect(c.seen.get(abs)?.hash).toBe(fileHash("one\ntwo\n"));
   expect(result.display).toEqual({ type: "diff", path: "a/b/new.txt", before: "", after: "one\ntwo\n" });
 });
 
@@ -45,7 +46,7 @@ test("refuses a file that changed since it was seen", async () => {
   const c = ctx();
   const abs = join(ws, "changed.txt");
   writeFileSync(abs, "v1");
-  c.seen.set(abs, fileHash("v1"));
+  c.seen.set(abs, { hash: fileHash("v1") });
   writeFileSync(abs, "v2 from someone else");
   const result = await write(c, "changed.txt", "mine");
   expect(result.isError).toBe(true);
@@ -56,7 +57,7 @@ test("overwrites a seen file with a diff, and can write it again", async () => {
   const c = ctx();
   const abs = join(ws, "seen.txt");
   writeFileSync(abs, "old");
-  c.seen.set(abs, fileHash("old"));
+  c.seen.set(abs, { hash: fileHash("old") });
   const first = await write(c, "seen.txt", "new");
   expect(first.output).toBe("Wrote seen.txt (1 lines)");
   expect(first.display).toEqual({ type: "diff", path: "seen.txt", before: "old", after: "new" });
@@ -90,4 +91,18 @@ test("a large rewrite skips the diff display", async () => {
   const big = "x".repeat(250 * 1024);
   const result = await write(ctx(), "big.txt", big);
   expect(result.display).toBeUndefined();
+});
+
+test("a stale write shows lines that are gone, and the next turn's write needs no read", async () => {
+  const c = ctx();
+  const abs = join(ws, "shrink.txt");
+  writeFileSync(abs, "a\nb\nc\n");
+  await readFileTool.run({ path: "shrink.txt" }, c);
+  writeFileSync(abs, "a\nc\n");
+  const refused = await write(c, "shrink.txt", "mine\n");
+  expect(refused.output).toBe("shrink.txt changed since you read it, so this change was not made. Lines 2-2 as you saw them are gone; the rest is as you saw it.");
+  expect(readFileSync(abs, "utf8")).toBe("a\nc\n");
+  expect((await write(c, "shrink.txt", "mine\n")).isError).toBe(true);
+  acceptShownChanges(c.seen);
+  expect((await write(c, "shrink.txt", "mine\n")).isError).toBeUndefined();
 });
