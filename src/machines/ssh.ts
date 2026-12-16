@@ -1,6 +1,8 @@
 // The only file that starts ssh or ssh-keygen. Every run gets the same fixed
 // options, a small environment and capped, cleaned output, so a box can't
 // steer desk's ssh, read desk's secrets or write to the owner's terminal.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export type RunResult = { exitCode: number; stdout: string; stderr: string; timedOut: boolean };
@@ -133,9 +135,20 @@ export async function runRemote(
   const hasBadWord = words.some((word) => !SAFE_WORD.test(word));
   if (words.length === 0 || hasBadWord) throw new Error("refused a remote command word outside [A-Za-z0-9._/:=@+,-]");
 
-  const noStdin = opts.stdinFile === undefined ? ["-n"] : [];
-  const options = sshOptions(machine.id, knownHostsPath(opts.home), "command");
-  const result = await runSsh([...options, ...noStdin, "--", machine.dest, ...words], opts);
-  const saysKeyChanged = KEY_CHANGED.some((text) => result.stderr.includes(text));
-  return { ...result, hostKeyChanged: result.exitCode === 255 && saysKeyChanged };
+  // The box's stderr and exit status reach us mixed with ssh's own, so a box
+  // could print the changed-key warning and exit 255. ssh's own messages go
+  // to a file in a fresh 0700 folder instead, which the box can't write.
+  const folder = mkdtempSync(join(tmpdir(), "desk-ssh-log-"));
+  const logFile = join(folder, "ssh.log");
+  writeFileSync(logFile, "", { mode: 0o600 });
+  try {
+    const noStdin = opts.stdinFile === undefined ? ["-n"] : [];
+    const options = sshOptions(machine.id, knownHostsPath(opts.home), "command");
+    const result = await runSsh([...options, "-E", logFile, ...noStdin, "--", machine.dest, ...words], opts);
+    const log = cleanOutput(readFileSync(logFile).subarray(0, OUTPUT_CAP).toString());
+    const saysKeyChanged = KEY_CHANGED.some((text) => log.includes(text));
+    return { ...result, stderr: result.stderr + log, hostKeyChanged: result.exitCode === 255 && saysKeyChanged };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }

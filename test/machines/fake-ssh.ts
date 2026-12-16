@@ -5,8 +5,9 @@ import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// knownHostsLine is written into the -o UserKnownHostsFile= path.
-export type Scenario = { exitCode?: number; stdout?: string; stderr?: string; knownHostsLine?: string; hang?: boolean; ignoreTerm?: boolean };
+// knownHostsLine is written into the -o UserKnownHostsFile= path, and log
+// into the -E file, where ssh writes its own messages.
+export type Scenario = { exitCode?: number; stdout?: string; stderr?: string; log?: string; knownHostsLine?: string; hang?: boolean; ignoreTerm?: boolean };
 export type Run = { argv: string[]; env: Record<string, string>; stdin: string };
 
 // runSsh limits the environment, so the folder reaches the fake as its first argument.
@@ -37,6 +38,8 @@ if (import.meta.main) {
 
   const knownHosts = argv.find((arg) => arg.startsWith("UserKnownHostsFile="));
   if (scenario.knownHostsLine && knownHosts) appendFileSync(knownHosts.split("=")[1]!, scenario.knownHostsLine + "\n");
+  const logFile = argv.includes("-E") ? argv[argv.indexOf("-E") + 1] : undefined;
+  if (scenario.log && logFile) appendFileSync(logFile, scenario.log);
   if (scenario.hang) {
     if (scenario.ignoreTerm) process.on("SIGTERM", () => {});
     setInterval(() => {}, 1000);

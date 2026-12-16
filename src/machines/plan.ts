@@ -1,0 +1,156 @@
+// The steps of setting desk up on another machine, as data (docs/spec/cloud.md,
+// "Every step shows its command and waits for you"). setupPlan is pure: the
+// setup calls it again whenever it learns a fact, so a desk found on the box
+// drops the install steps. The model never writes a step.
+import { randomBytes } from "node:crypto";
+import { releaseTarget, type ReleaseFound, type ReleaseMissing } from "./release.ts";
+
+export type SetupKind = "add" | "update" | "remove";
+export type StepKind = "run" | "trust" | "you-run" | "open";
+// defaultSkip: a step that loses the owner's data. Only the owner's own Run
+// runs it; "run the remaining steps without asking" stops there.
+export type Step = { id: string; title: string; why: string; kind: StepKind; commands: string[][]; defaultSkip?: true };
+
+// What `<desk> service status --json` prints on the box.
+export type BoxStatus = { installed: boolean; running: boolean; port: number | null; version: string; linger: boolean | null };
+
+export type Facts = {
+  dest: string; // [user@]host, already checked
+  port: number; // the box's port, free here and among this laptop's machines
+  laptopPort: number;
+  otherPorts: number[]; // the ports of this laptop's other machines
+  upload: string; // the upload's temporary name, from newUploadName
+  os?: "Linux" | "Darwin";
+  arch?: string;
+  user?: string;
+  found?: { desk: string; version: string; status: BoxStatus | null }; // a desk already on the box
+  sandbox?: boolean;
+  linger?: boolean;
+  release?: ReleaseFound | ReleaseMissing;
+  leftovers?: string[]; // what a remove found still there
+};
+
+export const INSTALLED_DESK = ".local/bin/desk";
+
+export function newUploadName(): string {
+  return `.desk-upload-${randomBytes(8).toString("hex")}`;
+}
+
+function onBox(facts: Facts, ...words: string[]): string[] {
+  return ["ssh", facts.dest, ...words];
+}
+
+function isClash(facts: Facts, port: number): boolean {
+  return port === facts.laptopPort || facts.otherPorts.includes(port);
+}
+
+// A desk already running as a service, on a port nothing here needs, is used as it is.
+export function keepsFoundDesk(facts: Facts): boolean {
+  const status = facts.found?.status;
+  if (!status) return false;
+  // No port to tunnel to, so the service step installs on facts.port.
+  if (status.port === null) return false;
+  const isService = status.installed && status.running;
+  return isService && !isClash(facts, status.port);
+}
+
+export function boxPort(facts: Facts): number {
+  if (keepsFoundDesk(facts)) return facts.found!.status!.port!;
+  return facts.port;
+}
+
+function deskOnBox(facts: Facts): string {
+  return facts.found?.desk ?? INSTALLED_DESK;
+}
+
+function sandboxStep(facts: Facts): Step {
+  const title = "Check the sandbox";
+  if (facts.sandbox === false) {
+    const why = "desk runs commands inside bubblewrap, and installing it needs root. Run this yourself on Ubuntu or Debian; otherwise install bubblewrap with your package manager. Then press \"I ran it\".";
+    return { id: "sandbox", title, why, kind: "you-run", commands: [["ssh", "-t", facts.dest, "sudo", "apt-get", "install", "-y", "bubblewrap"]] };
+  }
+  return { id: "sandbox", title, why: "desk runs commands inside bubblewrap.", kind: "run", commands: [onBox(facts, "bwrap", "--version")] };
+}
+
+function lingerStep(facts: Facts): Step {
+  const title = "Keep desk running after you log out";
+  const user = facts.user;
+  if (facts.linger === false && user) {
+    const why = "Without linger, a user service stops when your last SSH session closes. Turning it on needs root, so run this yourself, then press \"I ran it\".";
+    return { id: "linger", title, why, kind: "you-run", commands: [["ssh", "-t", facts.dest, "sudo", "loginctl", "enable-linger", user]] };
+  }
+  const commands = user ? [onBox(facts, "loginctl", "show-user", user, "--property=Linger")] : [];
+  return { id: "linger", title, why: "Without linger, a user service stops when your last SSH session closes.", kind: "run", commands };
+}
+
+function releaseStep(facts: Facts): Step {
+  const title = "Find the desk binary";
+  const release = facts.release;
+  if (release && "kind" in release) return { id: "release", title, ...release };
+  const target = facts.os && facts.arch ? releaseTarget(facts.os, facts.arch) : "the box";
+  return { id: "release", title, why: `desk finds the desk binary for ${target} at this laptop's version, and hashes it here.`, kind: "run", commands: [] };
+}
+
+function installSteps(facts: Facts): Step[] {
+  const upload = `.local/bin/${facts.upload}`;
+  const hashWords = facts.os === "Darwin" ? ["shasum", "-a", "256", upload] : ["sha256sum", upload];
+  return [
+    releaseStep(facts),
+    { id: "upload", title: "Upload it", why: "The binary goes to a temporary name, so nothing is replaced until its hash is checked.", kind: "run", commands: [onBox(facts, "mkdir", "-p", ".local/bin"), onBox(facts, "dd", `of=${upload}`, "bs=1048576")] },
+    { id: "check", title: "Check its hash on the box", why: "Only a copy whose SHA-256 matches the one checked here is installed.", kind: "run", commands: [onBox(facts, ...hashWords), onBox(facts, "chmod", "755", upload), onBox(facts, "mv", "-f", upload, INSTALLED_DESK)] },
+  ];
+}
+
+function serviceStep(facts: Facts): Step {
+  const why = facts.found ? `The desk there isn't a service, or its port is one this laptop needs. Skip keeps it as it is.` : "The service keeps desk running on the box's own 127.0.0.1.";
+  return { id: "service", title: `Run desk as a service on port ${facts.port}`, why, kind: "run", commands: [onBox(facts, deskOnBox(facts), "service", "install", "--port", String(facts.port))] };
+}
+
+function doctorStep(facts: Facts): Step {
+  return { id: "doctor", title: "Check desk there", why: "Ready when every check but the model is ok; you connect a model in its own Settings.", kind: "run", commands: [onBox(facts, deskOnBox(facts), "doctor", "--json")] };
+}
+
+function addPlan(facts: Facts): Step[] {
+  const desk = deskOnBox(facts);
+  const port = String(boxPort(facts));
+  const steps: Step[] = [
+    { id: "config", title: "Check your SSH config", why: "desk refuses a destination whose config adds forwards or a KnownHostsCommand.", kind: "run", commands: [["ssh", "-G", facts.dest]] },
+    { id: "host-key", title: "Trust the box's host key", why: "A probe that logs in with nothing reads the key the box offers. Check it on the box before you trust it.", kind: "trust", commands: [] },
+    { id: "login", title: "Log in", why: "desk uses your own SSH agent and keys, and never asks for a password.", kind: "run", commands: [onBox(facts, "true")] },
+    { id: "read", title: "Read the box", why: "Its system, your user there, and any desk already installed.", kind: "run", commands: [onBox(facts, "uname", "-sm"), onBox(facts, "id", "-un"), onBox(facts, INSTALLED_DESK, "--version"), onBox(facts, "desk", "--version"), onBox(facts, desk, "service", "status", "--json")] },
+  ];
+  if (facts.os !== "Darwin") steps.push(sandboxStep(facts), lingerStep(facts));
+  if (!facts.found) steps.push(...installSteps(facts));
+  if (!keepsFoundDesk(facts)) steps.push(serviceStep(facts));
+  steps.push(
+    doctorStep(facts),
+    { id: "tunnel", title: "Open the tunnel", why: "The box's desk stays on its own 127.0.0.1; this laptop reaches it through SSH.", kind: "run", commands: [["ssh", "-L", `127.0.0.1:${port}:127.0.0.1:${port}`, facts.dest, "cat"]] },
+    { id: "open", title: "Open it", why: "A one-time code signs this browser in to the box's desk.", kind: "open", commands: [onBox(facts, desk, "link")] },
+  );
+  return steps;
+}
+
+function leftoversWhy(facts: Facts): string {
+  if (!facts.leftovers) return "desk checks for a service, a binary, a tunnel or a known_hosts line left behind.";
+  if (facts.leftovers.length === 0) return "Nothing is left.";
+  return `Still there: ${facts.leftovers.join(", ")}.`;
+}
+
+// No backup to copy down until M7's `desk backup`, so deleting the box's data
+// is its own step, Skip by default, and auto never runs it.
+function removePlan(facts: Facts): Step[] {
+  const desk = deskOnBox(facts);
+  return [
+    { id: "tunnel-stop", title: "Stop the tunnel", why: "This laptop stops reaching the box's desk.", kind: "run", commands: [] },
+    { id: "uninstall", title: "Remove the service", why: "desk stops running on the box.", kind: "run", commands: [onBox(facts, desk, "service", "uninstall")] },
+    { id: "rm-binary", title: "Delete the desk binary", why: "Skip keeps it on the box.", kind: "run", commands: [onBox(facts, "rm", "-f", INSTALLED_DESK)] },
+    { id: "rm-data", title: "Delete desk's data on the box", why: "The box's threads would be gone for good: desk has no backup to copy down yet. Skip keeps them.", kind: "run", commands: [onBox(facts, "rm", "-rf", ".desk")], defaultSkip: true },
+    { id: "leftovers", title: "Check what's left", why: leftoversWhy(facts), kind: "run", commands: [onBox(facts, desk, "service", "status", "--json"), onBox(facts, "test", "-e", INSTALLED_DESK)] },
+  ];
+}
+
+export function setupPlan(kind: SetupKind, facts: Facts): Step[] {
+  if (kind === "remove") return removePlan(facts);
+  if (kind === "update") return [...installSteps(facts), serviceStep(facts), doctorStep(facts)];
+  return addPlan(facts);
+}

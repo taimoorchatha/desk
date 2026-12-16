@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { cleanOutput, runRemote, sshOptions } from "../../src/machines/ssh.ts";
 import { makeFake } from "./fake-ssh.ts";
 
@@ -92,13 +92,30 @@ test("cleanOutput keeps newlines and tabs and drops C0, C1 and DEL", () => {
   expect(cleanOutput("a\tb\nc\x00\x07\x7f\x9b\x9d\x1b]0;new title\x1b\\d")).toBe("a\tb\ncd");
 });
 
-test("a changed host key is reported, and other failures aren't", async () => {
-  fake.answer({ exitCode: 255, stderr: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
+test("a changed host key is reported from ssh's own log, and other failures aren't", async () => {
+  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
   expect((await run(["true"])).hostKeyChanged).toBe(true);
-  fake.answer({ exitCode: 255, stderr: "Host key verification failed.\n" });
+  fake.answer({ exitCode: 255, log: "Host key verification failed.\n" });
   expect((await run(["true"])).hostKeyChanged).toBe(true);
-  fake.answer({ exitCode: 255, stderr: "Permission denied (publickey).\n" });
+  fake.answer({ exitCode: 255, log: "Permission denied (publickey).\n" });
   expect((await run(["true"])).hostKeyChanged).toBe(false);
+});
+
+test("a box can't fake a changed host key on its own stderr", async () => {
+  fake.answer({ exitCode: 255, stderr: "REMOTE HOST IDENTIFICATION HAS CHANGED\nHost key verification failed.\n" });
+  const result = await run(["true"]);
+  expect(result.hostKeyChanged).toBe(false);
+  expect(result.stderr).toContain("Host key verification failed.");
+});
+
+test("ssh's log goes to a private file, and its text reaches the caller", async () => {
+  fake.answer({ exitCode: 255, stderr: "from the box\n", log: "Permission denied (publickey).\x1b]0;t\x07\n" });
+  const result = await run(["true"]);
+  expect(result.stderr).toBe("from the box\nPermission denied (publickey).\n");
+  const { argv } = fake.runs()[0]!;
+  const logFile = argv[argv.indexOf("-E") + 1]!;
+  expect(argv.indexOf("-E")).toBeLessThan(argv.indexOf("--"));
+  expect(existsSync(dirname(logFile))).toBe(false);
 });
 
 test("a hanging ssh that ignores TERM is killed after the timeout", async () => {
