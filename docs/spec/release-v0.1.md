@@ -42,6 +42,12 @@ Comes after M2 and M3. Out of scope: always-on service install (M4), self-editin
   - `install.sh` against a local HTTP server: the right file, mismatch refusal, an unknown platform.
   - The compiled binary passes G1 to G12 in the UAT run.
 
+### Notes from W, as built
+- **The version lives in `package.json`** (0.1.0). W added it, and V reads it. The release job refuses a tag that isn't `v<version>`.
+- **Attestations need a public repo.** GitHub doesn't attest builds in private repositories on Free, Pro or Team plans, so the release job can't run until the repo is public.
+- **`install.sh` isn't published anywhere yet.** X's README points `curl -fsSL … | sh` at the raw file on the main branch, and the release workflow should also upload it as a release asset.
+- **Binaries are about 92 to 112 MB.** `linux-x64` needs AVX2, so a `linux-x64-baseline` target can be added if anyone asks.
+
 ### X: docs for strangers (1 commit, no code)
 
 - **`README.md`:**
