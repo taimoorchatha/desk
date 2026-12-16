@@ -17,8 +17,19 @@ import type { Guard } from "./guard.ts";
 export type Replies = {
   start(thread: string): void;
   stop(thread: string): Promise<boolean>;
+  answer(thread: string, askId: string, decision: "allow_once" | "allow_always" | "deny"): "answered" | "unknown" | "closed";
   isRunning(thread: string): boolean;
+  hold(thread: string): boolean;
+  release(thread: string): void;
+  untilReleased(thread: string): Promise<void>;
   snapshots(): ServerFrame[];
+};
+
+// Checkpoints as src/checkpoints/git.ts implements them.
+export type Checkpoints = {
+  snapshot(workspace: string): Promise<string>;
+  changedSince(workspace: string, commit: string): Promise<string[]>;
+  restore(workspace: string, commit: string): Promise<string[]>;
 };
 
 export type HttpDeps = {
@@ -27,6 +38,7 @@ export type HttpDeps = {
   clock: { tick(): string };
   bus: Bus;
   replies: Replies;
+  checkpoints: Checkpoints;
   guard: Guard;
   models: () => Promise<ModelInfo[]>;
   defaults: { title: string; model: string; effort: Effort; system: string; workspace: string };
@@ -50,6 +62,14 @@ const newMessageBody = z.object({
 const redactBody = z.object({
   eventId: z.string().min(1),
   reason: z.string().max(1000),
+});
+
+const answerBody = z.object({
+  decision: z.enum(["allow_once", "allow_always", "deny"]),
+});
+
+const rewindBody = z.object({
+  checkpointEventId: z.string().min(1),
 });
 
 const logQuery = z.object({
@@ -99,6 +119,11 @@ export function createRoutes(deps: HttpDeps) {
     return event;
   });
 
+  const storeRewind = db.transaction((thread: string, restored: EventData["checkpoint.restored"], note: EventData["msg.system"]) => [
+    appendEvent(db, deps.node, deps.clock, { thread, type: "checkpoint.restored", data: restored }),
+    appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: note }),
+  ]);
+
   function append(thread: string, type: keyof EventData, data: unknown) {
     const event = appendEvent(db, deps.node, deps.clock, { thread, type, data });
     deps.bus.publish({ type: "event", event });
@@ -144,6 +169,8 @@ export function createRoutes(deps: HttpDeps) {
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
     const body = await readBody(req, newMessageBody);
     if (typeof body === "string") return badRequest(body);
+    // During a rewind the message waits, so it is stored after the rewind's note.
+    await deps.replies.untilReleased(thread);
 
     // A client retrying after a dropped response must not post the message twice.
     const earlier = findByClientId.get(thread, body.clientId);
@@ -181,6 +208,83 @@ export function createRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  // The owner's answer to a call that waits for permission.
+  async function postAnswer(req: Request & { params: { id: string; askId: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, answerBody);
+    if (typeof body === "string") return badRequest(body);
+    const result = deps.replies.answer(thread, req.params.askId, body.decision);
+    if (result === "unknown") return new Response("No such permission request in this thread", { status: 404 });
+    if (result === "closed") return new Response("Already answered, or its call has ended", { status: 409 });
+    return Response.json({ ok: true });
+  }
+
+  // A point this thread's files can be rewound to, with its workspace: a
+  // checkpoint before a step, or the files as they were just before a rewind,
+  // so that rewind can itself be undone.
+  function findCheckpoint(thread: string, eventId: string) {
+    const events = threadEvents(db, thread);
+    const point = events.find((event) => event.id === eventId);
+    const created = events.find((event) => event.type === "thread.created");
+    const workspace = (created?.data as EventData["thread.created"] | undefined)?.workspace;
+    if (!workspace) return undefined;
+    if (point?.type === "checkpoint.created") {
+      const { commit, step } = point.data as EventData["checkpoint.created"];
+      return { workspace, commit, label: `to before step ${step}` };
+    }
+    if (point?.type === "checkpoint.restored") {
+      const { commitBefore } = point.data as EventData["checkpoint.restored"];
+      return { workspace, commit: commitBefore, label: "back to before an earlier rewind" };
+    }
+    return undefined;
+  }
+
+  async function getChanges(req: Request & { params: { id: string; eventId: string } }): Promise<Response> {
+    const checkpoint = findCheckpoint(req.params.id, req.params.eventId);
+    if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
+    return Response.json({ files: await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit) });
+  }
+
+  // Only while idle, and the thread is held until the note is stored, so no
+  // tool changes files as they are restored and no reply misses the note.
+  async function postRewind(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, rewindBody);
+    if (typeof body === "string") return badRequest(body);
+    const checkpoint = findCheckpoint(thread, body.checkpointEventId);
+    if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
+    if (!deps.replies.hold(thread)) return new Response("Stop the reply before rewinding", { status: 409 });
+    try {
+      return await rewind(thread, body.checkpointEventId, checkpoint);
+    } finally {
+      deps.replies.release(thread);
+    }
+  }
+
+  // The files as they are now are recorded first, so the rewind loses nothing:
+  // not the last step's writes, which no checkpoint holds, nor the owner's
+  // own edits. The note and the file list are stored together; the request
+  // builder places them after the next user message.
+  async function rewind(thread: string, checkpointEventId: string, checkpoint: { workspace: string; commit: string; label: string }) {
+    let files: string[];
+    let commitBefore: string;
+    try {
+      commitBefore = await deps.checkpoints.snapshot(checkpoint.workspace);
+      files = await deps.checkpoints.restore(checkpoint.workspace, checkpoint.commit);
+    } catch (err) {
+      // Either way no file has changed: snapshot only records, and restore
+      // refuses as a whole, before changing anything, when files are in its way.
+      return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
+    }
+    const restored = files.length === 1 ? "1 file was restored" : `${files.length} files were restored`;
+    const text = `The owner rewound workspace files ${checkpoint.label}; ${restored}. Re-read files before editing them.`;
+    const events = storeRewind.immediate(thread, { checkpointEventId, files, commitBefore }, { text });
+    for (const event of events) deps.bus.publish({ type: "event", event });
+    return Response.json({ files });
+  }
+
   function getLog(req: Request): Response {
     const params = Object.fromEntries(new URL(req.url).searchParams);
     const query = logQuery.safeParse(params);
@@ -204,6 +308,9 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
     "/api/threads/:id/stop": { POST: guarded(postStop) },
     "/api/threads/:id/redact": { POST: guarded(postRedact) },
+    "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
+    "/api/threads/:id/checkpoints/:eventId/changes": { GET: guarded(getChanges) },
+    "/api/threads/:id/rewind": { POST: guarded(postRewind) },
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
   };

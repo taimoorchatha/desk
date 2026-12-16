@@ -129,6 +129,25 @@ function replyBlocks(item: StoredEvent, dropThinking: boolean): Anthropic.Conten
   return content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
 }
 
+// Operator notes: a msg.system, and the file list of a checkpoint.restored.
+// They go in as user text right after the first user message stored after
+// them, so anything said later in that turn comes after them and each request
+// still extends the last, even when one is stopped or fails before its reply.
+// Not as a role "system" message: the API rejects a user message right after
+// one, so a stopped request that ended in the note could never be extended.
+function noteBlocks(notes: StoredEvent[]): Anthropic.TextBlockParam[] {
+  const blocks: Anthropic.TextBlockParam[] = [];
+  for (const note of notes) {
+    if (note.type === "msg.system") {
+      blocks.push({ type: "text", text: (note.data as EventData["msg.system"]).text });
+      continue;
+    }
+    const { files } = note.data as EventData["checkpoint.restored"];
+    if (files.length > 0) blocks.push({ type: "text", text: `Files the rewind restored:\n${files.join("\n")}` });
+  }
+  return blocks;
+}
+
 export function buildRequest(events: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
@@ -138,12 +157,19 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
   // turn: tool results and steering text share a user turn, and two replies in
   // a row (#9) share an assistant turn.
   const messages: Anthropic.MessageParam[] = [];
+  const notes = events.filter((event) => event.type === "msg.system" || event.type === "checkpoint.restored");
+  let nextNote = 0;
   const order = conversationOrder(events);
   const staleThinking = repliesWithStaleThinking(events, order);
   for (const item of order) {
     const isReply = item.type === "msg.assistant";
+    const dueNotes: StoredEvent[] = [];
+    while (item.type === "msg.user" && nextNote < notes.length && notes[nextNote]!.cursor < item.cursor) {
+      dueNotes.push(notes[nextNote]!);
+      nextNote++;
+    }
     // The API rejects an empty assistant turn.
-    const blocks = isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item)];
+    const blocks = isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item), ...noteBlocks(dueNotes)];
     if (blocks.length === 0) continue;
 
     const role = isReply ? "assistant" : "user";

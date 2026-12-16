@@ -5,16 +5,20 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
+import { changedSince, restore, snapshot } from "../../src/checkpoints/git.ts";
 import { createGuard, guardMigrations } from "../../src/http/guard.ts";
 import { createLive } from "../../src/http/live.ts";
-import { createRoutes, type Replies } from "../../src/http/routes.ts";
+import { type Checkpoints, createRoutes, type Replies } from "../../src/http/routes.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate } from "../../src/store/db.ts";
 import { coreMigrations } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 
-export function startDesk(opts: { signedIn?: boolean } = {}) {
+// What a real reply loop needs from the test server, for end-to-end tests.
+export type Core = { db: Database; bus: ReturnType<typeof createBus>; clock: { tick(): string }; storeRoot: string };
+
+export function startDesk(opts: { signedIn?: boolean; replies?: (core: Core) => Replies } = {}) {
   const db = new Database(":memory:", { strict: true });
   migrate(db, [...coreMigrations, ...guardMigrations]);
   const bus = createBus();
@@ -22,14 +26,24 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
   const stopped: string[] = [];
   const running = new Set<string>();
   const snapshots: ServerFrame[] = [];
-  const replies: Replies = {
+  // What answer() returns for each askId; any other is unknown.
+  const asks: Record<string, "answered" | "closed"> = {};
+  const answers: { thread: string; askId: string; decision: string }[] = [];
+  const stubReplies: Replies = {
     start: (thread) => started.push(thread),
     stop: async (thread) => {
       stopped.push(thread);
       return running.has(thread);
     },
     isRunning: (thread) => running.has(thread),
+    hold: (thread) => !running.has(thread),
+    release: () => {},
+    untilReleased: async () => {},
     snapshots: () => snapshots,
+    answer: (thread, askId, decision) => {
+      answers.push({ thread, askId, decision });
+      return asks[askId] ?? "unknown";
+    },
   };
   // The guard needs the port before serving, so borrow a free one from a throwaway server.
   const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -37,12 +51,22 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
   probe.stop(true);
   const host = `127.0.0.1:${port}`;
   const guard = createGuard({ port, db });
+  // Real checkpoints, with their store in a temp folder rather than the home.
+  const storeRoot = realpathSync(mkdtempSync(join(tmpdir(), "desk-ckpt-")));
+  const clock = createClock();
+  const replies = opts.replies ? opts.replies({ db, bus, clock, storeRoot }) : stubReplies;
+  const checkpoints: Checkpoints = {
+    snapshot: (workspace) => snapshot(workspace, { storeRoot }),
+    changedSince: (workspace, commit) => changedSince(workspace, commit, { storeRoot }),
+    restore: (workspace, commit) => restore(workspace, commit, { storeRoot }),
+  };
   const deps = {
     db,
     node: "node-test",
-    clock: createClock(),
+    clock,
     bus,
     replies,
+    checkpoints,
     guard,
     models: () => createFakeLlm([]).listModels(),
     defaults: {
@@ -70,5 +94,5 @@ export function startDesk(opts: { signedIn?: boolean } = {}) {
     return fetch(`http://${host}${path}`, { ...post, body: JSON.stringify(body) });
   }
 
-  return { db, bus, deps, server, host, headers, api, started, stopped, running, snapshots, stop: () => server.stop(true) };
+  return { db, bus, deps, server, host, headers, api, started, stopped, running, snapshots, asks, answers, storeRoot, stop: () => server.stop(true) };
 }

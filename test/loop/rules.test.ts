@@ -14,6 +14,9 @@ import { appendEvent, coreMigrations, threadEvents } from "../../src/store/event
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { Delivery, Llm, LlmRequest, ServerFrame, ToolDef } from "../../src/types.ts";
 
+// These tests are about the loop, not permissions: every call may run.
+const allowAll = () => [{ tool: "*", effect: "allow" as const }];
+
 const clock = createClock();
 let db: Database;
 let workspace: string;
@@ -54,7 +57,7 @@ function setup(llm: Llm, tools: ToolDef[], newThread = true) {
   const bus = createBus();
   frames = [];
   bus.subscribe((frame) => frames.push(frame));
-  replies = createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools, stopGraceMs: 50, retryDelaysMs: [1, 1, 1] });
+  replies = createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools, stopGraceMs: 50, retryDelaysMs: [1, 1, 1], ownerRules: allowAll });
 }
 
 // The fake model, recording each request; an Error turn makes that call fail.
@@ -443,4 +446,22 @@ test("the prefix property holds through steer, queue, retry, stop and resume", a
   expect(dataOf("execution.ended").map((data) => data.outcome)).toEqual(["done", "done", "stopped", "cut", "done"]);
   expect(lastTurnOf(requests[5]!)).toEqual(["u2", "u3"]);
   expect(hangRuns).toBe(1);
+});
+
+test.each(["is stopped", "fails"])("a rewind note keeps its place when the request carrying it %s and a message follows", async (ending) => {
+  const cut = ending === "fails" ? new Error("bad request") : { text: "slow", delayMs: 10_000 };
+  const { llm, requests } = recordingLlm([{ text: "hello" }, cut, { text: "ok" }]);
+  setup(llm, [probe]);
+  await ask("hi");
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "checkpoint.restored", data: { checkpointEventId: "c1", files: ["a.txt"] } });
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.system", data: { text: "rewound" } });
+  say("A");
+  while (requests.length < 2) await Bun.sleep(1);
+  if (ending === "is stopped") await replies.stop("t1");
+  while (replies.isRunning("t1")) await Bun.sleep(1);
+  await ask("B");
+
+  expect(requests).toHaveLength(3);
+  expectEachExtendsTheLast(requests);
+  expect(lastTurnOf(requests[2]!)).toEqual(["A", "Files the rewind restored:\na.txt", "rewound", "B"]);
 });

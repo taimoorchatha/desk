@@ -4,6 +4,7 @@ import type { Server } from "bun";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createBus } from "./bus.ts";
+import { changedSince, restore, snapshot } from "./checkpoints/git.ts";
 import { config } from "./config.ts";
 import { createGuard, guardMigrations } from "./http/guard.ts";
 import { createLive } from "./http/live.ts";
@@ -11,6 +12,7 @@ import { createRoutes } from "./http/routes.ts";
 import { createAnthropicLlm } from "./llm/anthropic.ts";
 import { chooseLlm } from "./llm/choose.ts";
 import { createReplies } from "./loop/reply.ts";
+import { loadRules } from "./permissions/rules.ts";
 import { sandboxStatus } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
@@ -32,12 +34,14 @@ const bus = createBus();
 const { llm, mode, reason } = await chooseLlm(createAnthropicLlm(), config.forceFakeLlm);
 console.log(`desk: using the ${mode} model (${reason})`);
 
-const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens });
+const ownerRules = () => loadRules(join(config.home, "permissions.json"));
+const replies = createReplies({ db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, checkpoint: snapshot });
 // Before serving, so no request sees a reply a crash left half-finished.
 replies.resume();
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
-const deps = { db, node, clock, bus, replies, guard, models: () => llm.listModels(), defaults: config.defaults };
+const checkpoints = { snapshot, changedSince, restore };
+const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults };
 const live = createLive(deps);
 
 function getStatus(req: Request, server: Server<unknown>): Response {

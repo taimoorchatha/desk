@@ -11,6 +11,9 @@ import { redact } from "../../src/store/redact.ts";
 import { toApiTools } from "../../src/tools/registry.ts";
 import type { LlmRequest, ToolDef } from "../../src/types.ts";
 
+// These tests are about the loop, not permissions: every call may run.
+const allowAll = () => [{ tool: "*", effect: "allow" as const }];
+
 const SECRET = "sk-test-123";
 const clock = createClock();
 
@@ -43,7 +46,7 @@ test("after redacting a tool call, its output and a message, no secret is sent a
   const requests: LlmRequest[] = [];
   const fake = createFakeLlm(turns);
   const llm = { ...fake, stream: (req: LlmRequest, ...rest: [any, AbortSignal]) => (requests.push(structuredClone(req)), fake.stream(req, ...rest)) };
-  const replies = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [shout] });
+  const replies = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [shout], ownerRules: allowAll });
 
   async function ask(text: string) {
     appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text, clientId: text } });

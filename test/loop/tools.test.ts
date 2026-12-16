@@ -12,6 +12,9 @@ import { appendEvent, coreMigrations, threadEvents } from "../../src/store/event
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { ToolDef } from "../../src/types.ts";
 
+// These tests are about the loop, not permissions: every call may run.
+const allowAll = () => [{ tool: "*", effect: "allow" as const }];
+
 const clock = createClock();
 let db: Database;
 let workspace: string;
@@ -31,7 +34,7 @@ function testTool(name: string, parallel: boolean, run: ToolDef["run"]): ToolDef
 function setup(turns: FakeTurn[], tools: ToolDef[] = builtinTools) {
   const data = { title: "T", model: "m", effort: "medium", system: "s", workspace, tools: toApiTools(tools) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
-  return createReplies({ db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, tools });
+  return createReplies({ db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
 }
 
 async function ask(replies: ReturnType<typeof setup>, text: string) {

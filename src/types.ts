@@ -42,17 +42,19 @@ export type EventData = {
   "msg.user": { text: string; clientId: string; delivery?: Delivery };
   // Stored before a tool runs, so a crash mid-call is visible on restart.
   "tool.started": { executionId: string; callId: string; name: string; input: unknown; title: string; kind: ToolKind };
-  // M3: an operator note appended to the conversation (sent as a mid-conversation
-  // role "system" message), e.g. "files were rewound to before step 4".
+  // M3: an operator note appended to the conversation (sent as user text after
+  // the next user message), e.g. "files were rewound to before step 4".
   "msg.system": { text: string };
   // M3: a tool call is waiting for the owner. Answered by exactly one perm.answered.
-  "perm.asked": { executionId: string; callId: string; askId: string; tool: string; reason: string; summary: string };
+  // summary is the command line or path; an "always" answer allows each of `asks`.
+  "perm.asked": { executionId: string; callId: string; askId: string; tool: string; reason: string; summary: string; asks: string[] };
   "perm.answered": { askId: string; decision: PermissionDecision };
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
   "perm.rule": { rule: PermissionRule };
   // M3: a snapshot of the workspace taken before a step's tools ran.
   "checkpoint.created": { executionId: string; step: number; commit: string };
-  "checkpoint.restored": { checkpointEventId: string; files: string[] };
+  // commitBefore records the files just before the rewind, so it can be undone.
+  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string };
   // M3: blanks another event's data everywhere it is shown or sent (secrets leak).
   "event.redacted": { target: string; reason: string };
   // Exactly one per tool.started. `output` is what the model sees, already capped.

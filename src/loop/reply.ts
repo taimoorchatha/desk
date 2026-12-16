@@ -7,14 +7,19 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import type { Bus } from "../bus.ts";
+import { alwaysRule, check, threadRules } from "../permissions/rules.ts";
 import { appendEvent, threadEvents } from "../store/events.ts";
 import { builtinTools, runTool } from "../tools/registry.ts";
-import type { AppendInput, EventData, Llm, LlmEvent, LlmRequest, LlmResult, ServerFrame, StoredEvent, ToolCtx, ToolDef, ToolKind } from "../types.ts";
+import type { AppendInput, EventData, Llm, LlmEvent, LlmRequest, LlmResult, PermissionDecision, PermissionRule } from "../types.ts";
+import type { ServerFrame, StoredEvent, ToolCtx, ToolDef, ToolKind } from "../types.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
 import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "./retry.ts";
 
 // tools defaults to builtinTools; stopGraceMs to 3 s and retryDelaysMs to
-// 1, 4 and 15 s (tests shorten them).
+// 1, 4 and 15 s (tests shorten them). ownerRules are the owner's permission
+// rules, read before each call so an edit applies at once; none by default.
+// checkpoint snapshots a workspace and returns the commit to rewind to; with
+// none, steps run without checkpoints.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -25,6 +30,8 @@ export type ReplyDeps = {
   tools?: ToolDef[];
   stopGraceMs?: number;
   retryDelaysMs?: number[];
+  ownerRules?: () => PermissionRule[];
+  checkpoint?: (workspace: string) => Promise<string>;
 };
 
 const MAX_STEPS = 100;
@@ -32,6 +39,8 @@ const MAX_PARALLEL = 8;
 const STOP_GRACE_MS = 3000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
 const RESTARTED_OUTPUT = "desk restarted before this finished; it may or may not have taken effect";
+const DENIED_BY_OWNER = "The owner denied this.";
+const DENIED_BY_RULE = "A permission rule refused this.";
 
 type RunningReply = {
   executionId: string;
@@ -46,6 +55,9 @@ type RunningReply = {
 type CallLedger = Pick<RunningReply, "executionId" | "endedCalls">;
 type ToolCall = Anthropic.ToolUseBlock;
 type Ended = EventData["execution.ended"];
+type Asked = EventData["perm.asked"];
+type Answered = EventData["perm.answered"];
+type Answer = Exclude<PermissionDecision, "cancelled">;
 
 // True when the conversation ends with something the model hasn't answered. A
 // queued message still waiting for its execution isn't in the order yet.
@@ -90,6 +102,10 @@ export function createReplies(deps: ReplyDeps) {
   // Files each thread's model has read or written. Memory only, so after a
   // restart a file must be read again before it can be changed.
   const seenByThread = new Map<string, Map<string, string>>();
+  // Asks waiting for the owner, by askId: each resolves its call's wait.
+  const waiting = new Map<string, (decision: PermissionDecision) => void>();
+  // Threads a rewind is restoring, each with a promise that settles on release.
+  const holds = new Map<string, { released: Promise<void>; release: () => void }>();
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -109,18 +125,89 @@ export function createReplies(deps: ReplyDeps) {
 
   // Ends every call of this execution that has no result yet, so each tool_use
   // stays paired when the execution stops early. Late results are then skipped.
+  // An ask still open is answered "cancelled" in the same transaction.
   function endOpenCalls(thread: string, reply: CallLedger, output: string) {
     const { executionId } = reply;
+    const events = threadEvents(deps.db, thread);
+    const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as Answered).askId));
     const aborted: EventData["tool.ended"][] = [];
-    for (const event of threadEvents(deps.db, thread)) {
+    const cancelled: AppendInput[] = [];
+    for (const event of events) {
       const started = event.data as EventData["tool.started"];
       const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
       if (isThisExecution) aborted.push({ executionId, callId: started.callId, status: "aborted", output, ms: 0 });
+      const asked = event.data as Asked;
+      const isOpenAsk = event.type === "perm.asked" && asked.executionId === executionId && !answered.has(asked.askId);
+      if (isOpenAsk) cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
     }
-    endCalls(thread, reply, aborted);
+    endCalls(thread, reply, aborted, cancelled);
+  }
+
+  // Resolves with the owner's answer, or "cancelled" once Stop fires; the stop
+  // path then records the cancellation along with the aborted call.
+  function waitForAnswer(askId: string, signal: AbortSignal): Promise<PermissionDecision> {
+    return new Promise((resolve) => {
+      function onAbort() {
+        waiting.delete(askId);
+        resolve("cancelled");
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+      waiting.set(askId, (decision) => {
+        signal.removeEventListener("abort", onAbort);
+        waiting.delete(askId);
+        resolve(decision);
+      });
+    });
+  }
+
+  // True when the call may run, after asking the owner if the rules say so. A
+  // refused call is ended here; one whose ask Stop cancelled is left to the
+  // stop path, which ends it.
+  async function mayRun(thread: string, reply: RunningReply, call: ToolCall, workspace: string): Promise<boolean> {
+    const { executionId } = reply;
+    const rules = { owner: deps.ownerRules?.() ?? [], thread: threadRules(threadEvents(deps.db, thread)) };
+    const { effect, summary, asks } = check(rules.owner, rules.thread, call.name, call.input, workspace);
+    if (effect === "allow") return true;
+    const refuse = (output: string) => endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
+    if (effect === "deny") {
+      refuse(DENIED_BY_RULE);
+      return false;
+    }
+    if (reply.stopped) return false;
+
+    const askId = crypto.randomUUID();
+    const reason = asks.includes("network") ? "The command asks for network access." : `No rule allows ${call.name} here.`;
+    const owner = waitForAnswer(askId, reply.controller.signal);
+    const data: Asked = { executionId, callId: call.id, askId, tool: call.name, reason, summary, asks };
+    append({ thread, type: "perm.asked", data });
+    const decision = await owner;
+    if (decision === "deny") refuse(DENIED_BY_OWNER);
+    return decision === "allow_once" || decision === "allow_always";
+  }
+
+  // The owner's answer to an ask: "unknown" when this thread never asked it,
+  // "closed" when it is already answered or its call has ended.
+  function answer(thread: string, askId: string, decision: Answer): "answered" | "unknown" | "closed" {
+    const events = threadEvents(deps.db, thread);
+    const asked = events.find((event) => event.type === "perm.asked" && (event.data as Asked).askId === askId);
+    if (!asked) return "unknown";
+    const { callId, tool, asks } = asked.data as Asked;
+    const isAnswered = events.some((event) => event.type === "perm.answered" && (event.data as Answered).askId === askId);
+    const hasEnded = events.some((event) => event.type === "tool.ended" && (event.data as EventData["tool.ended"]).callId === callId);
+    const resolve = waiting.get(askId);
+    if (isAnswered || hasEnded || !resolve) return "closed";
+
+    const writes: AppendInput[] = [{ thread, type: "perm.answered", data: { askId, decision } }];
+    if (decision === "allow_always") {
+      for (const resource of asks) writes.push({ thread, type: "perm.rule", data: { rule: alwaysRule({ tool, resource }) } });
+    }
+    append(...writes);
+    resolve(decision);
+    return "answered";
   }
 
   async function runCall(thread: string, reply: RunningReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx) {
+    if (!(await mayRun(thread, reply, call, ctx.workspace))) return;
     const startedAt = Date.now();
     const result = await runTool(defs, { name: call.name, input: call.input }, ctx);
     const ms = Date.now() - startedAt;
@@ -162,9 +249,22 @@ export function createReplies(deps: ReplyDeps) {
     }
   }
 
+  // Records the workspace before a step that may change it, so the owner can
+  // rewind to there. A failed snapshot is reported and the step still runs:
+  // the owner asked for the work, and rewind is the fallback, not the gate.
+  async function checkpoint(thread: string, reply: RunningReply, stepNumber: number, workspace: string) {
+    if (!deps.checkpoint || workspace === "") return;
+    try {
+      const commit = await deps.checkpoint(workspace);
+      append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit } });
+    } catch (err) {
+      console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);
+    }
+  }
+
   // Asks the model once, stores its answer and runs the tools it called.
   // Returns how the execution ends, or undefined when the model needs another step.
-  async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx): Promise<Ended | undefined> {
+  async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number): Promise<Ended | undefined> {
     const { executionId } = reply;
     const events = threadEvents(deps.db, thread);
     const request = buildRequest(events, { maxTokens: deps.maxTokens });
@@ -204,6 +304,9 @@ export function createReplies(deps: ReplyDeps) {
     reply.text = "";
     if (calls.length === 0) return { executionId, outcome: "done" };
 
+    const changesThings = calls.some((call) => defs.find((def) => def.name === call.name)?.parallel === false);
+    if (changesThings) await checkpoint(thread, reply, stepNumber, ctx.workspace);
+
     for (const batch of batches(calls, defs)) {
       if (reply.stopped) break;
       // A tool that ignores Stop is abandoned after the grace period; the
@@ -229,7 +332,7 @@ export function createReplies(deps: ReplyDeps) {
     const ctx: ToolCtx = { workspace: data.workspace ?? "", thread, signal: reply.controller.signal, seen };
 
     for (let steps = 1; ; steps++) {
-      const ended = await step(thread, reply, defs, ctx);
+      const ended = await step(thread, reply, defs, ctx, steps);
       if (ended) return ended;
       if (reply.stopped) return { executionId, outcome: "stopped" };
       if (steps >= MAX_STEPS) return { executionId, outcome: "done", error: "step limit reached" };
@@ -290,6 +393,28 @@ export function createReplies(deps: ReplyDeps) {
     reply.finished = runAndRelease(thread, reply);
   }
 
+  // A rewind holds its thread while it restores files: messages sent meanwhile
+  // wait (untilReleased), so no reply starts and each is stored after the
+  // rewind's note. Releasing starts nothing, since a thread stopped with tool
+  // results last still waits for the owner. False when a reply is running or
+  // another rewind holds the thread.
+  function hold(thread: string): boolean {
+    if (running.has(thread) || holds.has(thread)) return false;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    holds.set(thread, { released, release });
+    return true;
+  }
+
+  function release(thread: string): void {
+    holds.get(thread)?.release();
+    holds.delete(thread);
+  }
+
+  async function untilReleased(thread: string): Promise<void> {
+    await holds.get(thread)?.released;
+  }
+
   // Resolves once the stopped execution has ended; false when nothing was running.
   async function stop(thread: string): Promise<boolean> {
     const reply = running.get(thread);
@@ -327,6 +452,10 @@ export function createReplies(deps: ReplyDeps) {
     start,
     stop,
     resume,
+    answer,
+    hold,
+    release,
+    untilReleased,
     isRunning(thread: string): boolean {
       return running.has(thread);
     },

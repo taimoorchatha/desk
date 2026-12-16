@@ -10,6 +10,7 @@ export type FakeTurn = {
   delayMs?: number;
   toolCalls?: { name: string; input: unknown }[];
   stopReason?: string; // defaults to "tool_use" with calls, "end_turn" without
+  thinking?: string; // starts the reply with a thinking block, as the real model does
 };
 
 const DEFAULT_CHUNKS = 4;
@@ -31,6 +32,7 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
     },
 
     async stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult> {
+      checkSystemMessages(req.messages);
       const turn = turnFor(req);
       const pieces = splitText(turn.text, turn.chunks ?? DEFAULT_CHUNKS);
 
@@ -39,7 +41,9 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
         onEvent({ type: "text", delta: piece });
       }
 
-      const content: Anthropic.ContentBlock[] = [{ type: "text", text: turn.text, citations: null }];
+      const content: Anthropic.ContentBlock[] = [];
+      if (turn.thinking !== undefined) content.push({ type: "thinking", thinking: turn.thinking, signature: "fake-signature" });
+      content.push({ type: "text", text: turn.text, citations: null });
       const calls = turn.toolCalls ?? [];
       for (const [index, call] of calls.entries()) {
         // Stable across runs, and unique in a thread because each turn's request is longer.
@@ -56,6 +60,19 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
       };
     },
   };
+}
+
+// The API rejects a system message that doesn't follow a user turn (so never
+// right after an assistant turn) or that a user message follows. The fake
+// rejects them too, so tests catch a note placed where the real model fails.
+function checkSystemMessages(messages: LlmRequest["messages"]) {
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "system") continue;
+    const before = messages[index - 1]?.role;
+    const after = messages[index + 1]?.role;
+    if (before !== "user") throw new Error(`fake model: messages.${index} is a system message that doesn't follow a user turn`);
+    if (after === "user") throw new Error(`fake model: messages.${index + 1} is a user message right after a system message`);
+  }
 }
 
 function splitText(text: string, chunks: number): string[] {
