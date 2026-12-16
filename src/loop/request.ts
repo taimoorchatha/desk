@@ -92,6 +92,43 @@ function userBlock(item: StoredEvent): Anthropic.ContentBlockParam {
   return block;
 }
 
+// Where a redacted event sits in the order. A tool.started isn't an item, so
+// its call sits at the reply that holds the matching tool_use.
+function positionOf(targetId: string, events: StoredEvent[], order: StoredEvent[]): number {
+  const target = events.find((event) => event.id === targetId);
+  if (target?.type !== "tool.started") return order.findIndex((item) => item.id === targetId);
+  const { callId } = target.data as EventData["tool.started"];
+  return order.findIndex((item) => {
+    if (item.type !== "msg.assistant") return false;
+    return (item.data as EventData["msg.assistant"]).content.some((block) => block.type === "tool_use" && block.id === callId);
+  });
+}
+
+// Replies that came after a redacted event but were stored before its
+// redaction may quote the secret in their thinking. Thinking is signed and
+// can't be edited, so those replies are sent without it. Replies stored after
+// the redaction never saw the secret and keep theirs.
+function repliesWithStaleThinking(events: StoredEvent[], order: StoredEvent[]): Set<string> {
+  const stale = new Set<string>();
+  for (const redaction of events) {
+    if (redaction.type !== "event.redacted") continue;
+    const { target } = redaction.data as EventData["event.redacted"];
+    const from = positionOf(target, events, order);
+    if (from === -1) continue;
+    for (const item of order.slice(from + 1)) {
+      const isOlderReply = item.type === "msg.assistant" && item.cursor < redaction.cursor;
+      if (isOlderReply) stale.add(item.id);
+    }
+  }
+  return stale;
+}
+
+function replyBlocks(item: StoredEvent, dropThinking: boolean): Anthropic.ContentBlockParam[] {
+  const content = (item.data as EventData["msg.assistant"]).content;
+  if (!dropThinking) return [...content];
+  return content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
+}
+
 export function buildRequest(events: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
@@ -101,10 +138,12 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
   // turn: tool results and steering text share a user turn, and two replies in
   // a row (#9) share an assistant turn.
   const messages: Anthropic.MessageParam[] = [];
-  for (const item of conversationOrder(events)) {
+  const order = conversationOrder(events);
+  const staleThinking = repliesWithStaleThinking(events, order);
+  for (const item of order) {
     const isReply = item.type === "msg.assistant";
     // The API rejects an empty assistant turn.
-    const blocks = isReply ? [...(item.data as EventData["msg.assistant"]).content] : [userBlock(item)];
+    const blocks = isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item)];
     if (blocks.length === 0) continue;
 
     const role = isReply ? "assistant" : "user";

@@ -5,7 +5,8 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
-import { appendEvent, eventsAfter, listThreads } from "../store/events.ts";
+import { appendEvent, eventsAfter, listThreads, threadEvents } from "../store/events.ts";
+import { redact, redactableTypes } from "../store/redact.ts";
 import { expandHome } from "../tools/paths.ts";
 import { builtinTools, toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame } from "../types.ts";
@@ -43,6 +44,11 @@ const newMessageBody = z.object({
   text: z.string().min(1),
   clientId: z.string().min(1).max(200),
   delivery: z.enum(["steer", "queue"]).optional(),
+});
+
+const redactBody = z.object({
+  eventId: z.string().min(1),
+  reason: z.string().max(1000),
 });
 
 const logQuery = z.object({
@@ -155,6 +161,23 @@ export function createRoutes(deps: HttpDeps) {
     return Response.json({ stopped: await deps.replies.stop(thread) });
   }
 
+  // Only while the thread is idle: a reply streaming now was asked with the old
+  // text, and stored after the redaction it would keep thinking that may quote it.
+  async function postRedact(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, redactBody);
+    if (typeof body === "string") return badRequest(body);
+    if (deps.replies.isRunning(thread)) return new Response("Stop the reply before redacting", { status: 409 });
+
+    const target = threadEvents(db, thread).find((event) => event.id === body.eventId);
+    if (!target) return new Response("No such event in this thread", { status: 404 });
+    if (!redactableTypes.includes(target.type)) return badRequest(`a ${target.type} event can't be redacted`);
+    const event = redact(db, deps.node, deps.clock, target, body.reason);
+    deps.bus.publish({ type: "event", event });
+    return Response.json({ ok: true });
+  }
+
   function getLog(req: Request): Response {
     const params = Object.fromEntries(new URL(req.url).searchParams);
     const query = logQuery.safeParse(params);
@@ -177,6 +200,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) },
     "/api/threads/:id/messages": { POST: guarded(postMessage) },
     "/api/threads/:id/stop": { POST: guarded(postStop) },
+    "/api/threads/:id/redact": { POST: guarded(postRedact) },
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
   };

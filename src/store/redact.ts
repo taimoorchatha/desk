@@ -1,0 +1,132 @@
+// Redaction is the one exception to append-only history (docs/spec/m3.md, rule
+// 4): a secret that leaked into a thread must leave the log, the UI and every
+// later request. Each redacted event keeps the fields the API pairing needs, so
+// the conversation stays valid; only the fields that carry text are blanked.
+import type Anthropic from "@anthropic-ai/sdk";
+import type { Database } from "bun:sqlite";
+import type { EventData, StoredEvent } from "../types.ts";
+import { appendEvent, threadEvents } from "./events.ts";
+
+export const REDACTED = "[redacted]";
+export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended"];
+
+type Reply = EventData["msg.assistant"];
+type Started = EventData["tool.started"];
+type Ended = EventData["tool.ended"];
+
+function redactedUser(data: EventData["msg.user"]): EventData["msg.user"] {
+  const redacted: EventData["msg.user"] = { text: REDACTED, clientId: data.clientId };
+  if (data.delivery) redacted.delivery = data.delivery;
+  return redacted;
+}
+
+function redactedResult(data: Ended): Ended {
+  const { executionId, callId, status, ms } = data;
+  return { executionId, callId, status, output: REDACTED, ms };
+}
+
+function redactedStart(data: Started): Started {
+  const { executionId, callId, name, kind } = data;
+  return { executionId, callId, name, input: {}, title: REDACTED, kind };
+}
+
+// The turn that made a tool call, with that call's input blanked. Its thinking
+// planned the call, so it likely quotes the input too: it is left out, because
+// its signature forbids editing it and an earlier turn may omit its thinking.
+function withoutCallInput(content: Anthropic.ContentBlock[], callId: string): Anthropic.ContentBlock[] {
+  const kept: Anthropic.ContentBlock[] = [];
+  for (const block of content) {
+    if (block.type === "thinking" || block.type === "redacted_thinking") continue;
+    const isThisCall = block.type === "tool_use" && block.id === callId;
+    kept.push(isThisCall ? ({ ...block, input: {} } as Anthropic.ContentBlock) : block);
+  }
+  return kept;
+}
+
+// Only text and tool_use blocks are kept; thinking and anything else is left out.
+function redactedReply(data: Reply): Reply {
+  const content: Anthropic.ContentBlock[] = [];
+  for (const block of data.content) {
+    if (block.type === "text") content.push({ type: "text", text: REDACTED, citations: null });
+    if (block.type === "tool_use") content.push({ ...block, input: {} } as Anthropic.ContentBlock);
+  }
+  const { executionId, provider, model, stopReason, usage } = data;
+  const redacted: Reply = { executionId, model, content, stopReason, usage };
+  if (provider !== undefined) redacted.provider = provider;
+  return redacted;
+}
+
+function callIdsOf(reply: Reply): Set<string> {
+  return new Set(reply.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : [])));
+}
+
+// A result's display copies its call's input (a command, a file's new text), so
+// it goes with the call. Its output stays: redacting a call is not redacting
+// what it printed. display is UI-only, so the request pairing is unaffected.
+function withoutDisplay(data: Ended): Ended {
+  const { display, ...rest } = data;
+  return rest;
+}
+
+// The new data for the target and for the events that hold the same tool call:
+// a tool.started, its tool_use input in the assistant turn and its result's
+// display go together.
+function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<string, unknown> {
+  const rewrites = new Map<string, unknown>();
+  if (target.type === "msg.user") rewrites.set(target.id, redactedUser(target.data as EventData["msg.user"]));
+  if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));
+
+  let redactedCalls = new Set<string>();
+  if (target.type === "msg.assistant") {
+    const reply = target.data as Reply;
+    rewrites.set(target.id, redactedReply(reply));
+    redactedCalls = callIdsOf(reply);
+    for (const event of events) {
+      const started = event.data as Started;
+      const isItsCall = event.type === "tool.started" && redactedCalls.has(started.callId);
+      if (isItsCall) rewrites.set(event.id, redactedStart(started));
+    }
+  }
+
+  if (target.type === "tool.started") {
+    const started = target.data as Started;
+    rewrites.set(target.id, redactedStart(started));
+    redactedCalls = new Set([started.callId]);
+    const turn = events.find((event) => event.type === "msg.assistant" && callIdsOf(event.data as Reply).has(started.callId));
+    if (turn) {
+      const reply = turn.data as Reply;
+      rewrites.set(turn.id, { ...reply, content: withoutCallInput(reply.content, started.callId) });
+    }
+  }
+
+  for (const event of events) {
+    const ended = event.data as Ended;
+    const isItsResult = event.type === "tool.ended" && redactedCalls.has(ended.callId);
+    if (isItsResult) rewrites.set(event.id, withoutDisplay(ended));
+  }
+  return rewrites;
+}
+
+// Rewrites the target's stored data (and its tool call's partner) in the same
+// transaction as the event.redacted append, which it returns.
+export function redact(
+  db: Database,
+  node: string,
+  clock: { tick(): string },
+  target: StoredEvent,
+  reason: string,
+): StoredEvent {
+  const write = db.transaction(() => {
+    const events = threadEvents(db, target.thread);
+    const rewrites = rewritesFor(target, events);
+    const update = db.query("UPDATE events SET raw = ? WHERE id = ?");
+    for (const event of events) {
+      if (!rewrites.has(event.id)) continue;
+      const { cursor, ...stored } = event;
+      update.run(JSON.stringify({ ...stored, data: rewrites.get(event.id) }), event.id);
+    }
+    const data: EventData["event.redacted"] = { target: target.id, reason };
+    return appendEvent(db, node, clock, { thread: target.thread, type: "event.redacted", data });
+  });
+  return write.immediate();
+}

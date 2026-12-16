@@ -212,3 +212,42 @@ test("two replies in a row share one assistant turn (#9)", () => {
     { role: "assistant", content: [thinking, answer, answer] },
   ]);
 });
+
+// A user message, then a reply to it with thinking; returns the message.
+function ask(question: string): ReturnType<typeof append> {
+  const user = append("msg.user", { text: question, clientId: question });
+  reply(question, [thinking, answer], user.id);
+  return user;
+}
+
+test("after a redaction, only replies stored before it and after its target lose their thinking", () => {
+  ask("before");
+  const target = ask("secret");
+  ask("after");
+  append("event.redacted", { target: target.id, reason: "leak" });
+  ask("later");
+
+  const replies = messages().filter((message) => message.role === "assistant");
+  // The reply to the target itself came after it, so it loses its thinking too.
+  expect(replies.map((message) => message.content)).toEqual([[thinking, answer], [answer], [answer], [thinking, answer]]);
+});
+
+test("a redacted tool call counts from the reply that made it, and redacted thinking is dropped too", () => {
+  const redactedThinking: Anthropic.ContentBlock = { type: "redacted_thinking", data: "opaque" };
+  const user = append("msg.user", { text: "u1", clientId: "u1" });
+  reply("e1", [thinking, toolUse("a")], user.id);
+  const started = append("tool.started", { executionId: "e1", callId: "a", name: "read_file", input: {}, title: "", kind: "read" });
+  const result = toolEnded("a", "A");
+  reply("e1", [redactedThinking, answer], result.id);
+  append("event.redacted", { target: started.id, reason: "leak" });
+
+  const replies = messages().filter((message) => message.role === "assistant");
+  expect(replies.map((message) => message.content)).toEqual([[thinking, toolUse("a")], [answer]]);
+});
+
+test("a redaction whose target isn't in the conversation drops nothing", () => {
+  ask("u1");
+  append("event.redacted", { target: "no-such-event", reason: "leak" });
+
+  expect(messages().at(-1)).toEqual({ role: "assistant", content: [thinking, answer] });
+});
