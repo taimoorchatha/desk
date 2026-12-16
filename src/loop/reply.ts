@@ -17,6 +17,7 @@ import type { AppendInput, EventData, Llm, OwnerAsk, PeerStart, PermissionRule }
 import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createAsks } from "./asks.ts";
 import { batches, describe } from "./calls.ts";
+import { isBefore } from "./order.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
 import { DrainedError, type StreamDeps, streamWithRetries } from "./stream.ts";
 import { createThreadCache } from "./thread-cache.ts";
@@ -340,7 +341,7 @@ export function createReplies(deps: ReplyDeps) {
     const started = events.find((event) => event.type === "execution.started" && (event.data as { executionId: string }).executionId === executionId);
     const last = conversationOrder(events).at(-1);
     if (!started || last?.type !== "msg.user") return false;
-    return last.cursor > started.cursor;
+    return isBefore(started, last);
   }
 
   // Called by POST /messages right after it stores a message, so it reads

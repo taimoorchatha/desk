@@ -567,6 +567,11 @@ Added to `docs/uat/golden-path.md` as each package lands. A real exe.dev box, cl
 - Sleep detection on macOS when the lid closes with the browser open, and whether Bun's timers fire late or all at once on wake (research note 07 lists this as unverified).
 - That `desk sync --stdio` on a box with desk stopped fails with a distinct exit code, so "desk down" isn't confused with "unreachable".
 
+## Owner decisions (2026-12-16)
+
+- Open questions 15, 16 and 17: the recommendations are accepted. A server's code runs on the laptop sandboxed, after a one-time yes per server; one gateway laptop per server; a stale step finishes, then stops.
+- The owner's condition: "as long as we are secure, and we can't suffer from man in the middle attacks." Every link uses SSH with host-key checking never turned off, a first-connect fingerprint shown to the owner (and fetched from the provider by a separate route where one exists), and desk's own pinned keys with a signed handshake on top (cloud.md FH).
+
 ## Open questions, with recommendations
 
 1. **Should failover be automatic by default?** Recommendation: yes for threads that were idle as far as the laptop knows (`failover: "idle"`), but only when the evidence says the server isn't working: SSH reaches the box and desk isn't running, or the provider says the VM is stopped or gone. Ask when the box simply can't be reached, when this laptop is offline, and for threads that were mid-reply. Those are the cases where a fork is likely, and the owner asked for "default to local if the remote is down", not "if I can't see it".

@@ -16,14 +16,14 @@ Read first: `docs/principles.md`, `CLAUDE.md`, `PLAN.md` (sections 2.2, 4.9, 5 a
               │  reads mirrors offline                                            │  model calls, tools, sandbox
               │  forwards send / stop / approve ─────────────────────────────►   │  appends the events
               │  ◄────────────────── events + live text come back ─────────────  │
- desk cloud add exe.dev ──► provider package: create box · install · connect · status · destroy
+ desk remote create exe.dev ──► provider package: create box · install · connect · status · destroy
 ```
 
 ## What "seamless" means
 
 Every item here is a golden path below.
 
-1. **One step to a server.** `desk cloud add exe.dev` (or `aws`, or `ssh user@host`), or Settings → Machines → Add. It shows the monthly cost, and after you confirm it creates the box, installs the checked binary, starts it as a service, connects it privately, sets up model access and runs `desk doctor` on it. It ends with "cloud-1 is ready".
+1. **One step to a server.** `desk remote add user@host` for a machine you already have, `desk remote create exe.dev` (or `aws`) for a new one, or Settings → Machines → Add. Creating one shows the monthly cost, and after you confirm it creates the box, installs the checked binary, starts it as a service, connects it privately, sets up model access and runs `desk doctor` on it. It ends with "cloud-1 is ready".
 2. **One sidebar.** Server threads appear beside local ones with a machine badge. They open instantly from the local copy, even offline.
 3. **Run anywhere from one tab.** A new thread asks "Run on: this laptop / cloud-1". Sending, Stop, approvals and rewind work the same for a server thread. The browser only ever talks to `127.0.0.1` on the laptop.
 4. **Hand off.** "Move to cloud-1" and "Bring back here" move a thread and its working files between turns. "Continue here" forks a thread onto this machine even when its home is asleep.
@@ -89,7 +89,7 @@ Costs are from the providers' own pages, read 2026-12-16 (see Sources). They exc
 - **Every desk binds `127.0.0.1`.** On a box, `ss -ltn` shows desk on its port and loopback only. The install refuses a box where desk would be reachable from outside.
 - **SSH is spawned with fixed argv, never a shell string.** A destination starting with `-` is refused (option injection). Remote commands are fixed text with validated arguments (a port is an integer, a version matches `v<semver>`).
 - **desk's SSH never lends the box your agent.** desk holds a connection open all day, so every ssh it spawns passes `-o ForwardAgent=no -o ForwardX11=no`, which win over your config. Before first use desk runs `ssh -G <dest>` and refuses a destination whose config adds a `RemoteForward` or `DynamicForward`.
-- **desk keeps its own `known_hosts`** at `~/.desk/machines/known_hosts`, so remove can clear it without touching yours. A new box's host key is accepted on first use only during `create` (on AWS, checked against the fingerprints cloud-init prints to the console, read through the AWS API); after that a changed key stops the link. Provider control hosts (`exe.dev`) use your own `known_hosts`, where your interactive sign-up put them.
+- **desk keeps its own `known_hosts`** at `~/.desk/machines/known_hosts`, so remove can clear it without touching yours. Each machine's key is pinned under `HostKeyAlias=desk-<machine id>`. A key is never accepted silently: the first connect shows its fingerprint and asks you (Increment 2, "No man in the middle"), and for a box desk created the fingerprint is also fetched by a separate route where the provider has one (on AWS, the fingerprints cloud-init prints to the console, read through the AWS API). After that a changed key stops the link. Provider control hosts (`exe.dev`) use your own `known_hosts`, where your interactive sign-up put them.
 - **The sandbox runs on the box too.** Install checks for `bwrap` and installs it on boxes desk created. A box isn't "ready" until `desk doctor`'s sandbox check passes there, by running a real `bwrap` command, since some distributions restrict the user namespaces bwrap needs.
 - **Keyless doesn't mean unspendable.** With no key on the box, the box's model access lives in the network instead: exe.dev's gateway and workload identity, or AWS's instance metadata at `169.254.169.254`, which hands the role's credentials to any process that asks. Sandboxed commands with network off (the default) can't reach them. On Linux, a command with network on can. So on a box with keyless access, the network ask says "commands with network can use cloud-1's model access and its cloud role" and offers no "Always". The AWS role allows only invoking Claude models on Bedrock, plus SSM.
 - **Machine actions run no model input.** The SSH runner (`src/machines/ssh.ts`) joins M3 Rule 1's spawn allow-list. That list is in a guard-rail test, so adding it needs the owner (M7's signature once M7 lands).
@@ -132,7 +132,7 @@ Cheap now, painful later: each change is invisible on a single machine, and each
 
 ### C1: a desk of your own on any server
 
-You run `desk cloud add ssh me@box`. desk installs itself there, keeps it running, and opens it in a new browser tab over a private tunnel. No provider account, no sync yet: the server's threads live in that tab.
+You run `desk remote add me@box`. desk installs itself there, keeps it running, and opens it in a new browser tab over a private tunnel. No provider account, no sync yet: the server's threads live in that tab.
 
 #### FB: machines core (3 commits)
 
@@ -161,7 +161,7 @@ You run `desk cloud add ssh me@box`. desk installs itself there, keeps it runnin
 - **Commit 1: the tunnel.** `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -L 127.0.0.1:<port>:127.0.0.1:<port>` per machine. The explicit `127.0.0.1` keeps it off your network even if your SSH config sets `GatewayPorts`; `ExitOnForwardFailure` makes ssh quit, rather than run without the forward, if something else took the port. Restarted with backoff when it drops (lid closed, wifi change), stopped on remove.
   - **Sign-in:** `ssh <box> desk link` returns a one-time link. The laptop takes only the code from it (64 hex characters, else refused) and builds `http://127.0.0.1:<port>/setup?code=…` itself, so a box can't send your browser elsewhere.
   - **The guard:** the box sees `Host: 127.0.0.1:<port>`, so the Host and Origin lists don't change. The cookie name gains the port (decision 1), a guard-rail commit the owner signs, landing before this one.
-- **Commit 2: `desk cloud`.** `add <provider> [args]`, `ls`, `open <machine>`, `update <machine>`, `backup <machine>`, `key <machine>` (FG), `remove <machine>`. `add` prints the estimate and asks before creating anything.
+- **Commit 2: `desk remote`** (named in Increment 2 below). `add <[user@]host>`, `create <provider>` (Increment 4), `ls`, `open <machine>`, `update <machine>`, `backup <machine>`, `key <machine>` (FG), `remove <machine>`. `create` prints the estimate and asks before creating anything.
 - **Commit 3: Settings → Machines.** One card per machine: name, provider, state (ready, connecting, offline, updating, failed), version against the laptop's, monthly estimate, last backup. Buttons: Open, Update, Back up, Remove. Add opens a short form per provider, with the cost and Create. Long steps show progress lines as text, never HTML.
 - **Tests:** a killed tunnel comes back; a taken port makes the tunnel fail loudly, not run without its forward; `desk link` output that isn't a bare code is refused; `add` creates nothing without a yes; the card shows "update available" when versions differ; a `machine.creating` with no `machine.added` shows "create interrupted".
 
@@ -189,7 +189,7 @@ You run `desk cloud add ssh me@box`. desk installs itself there, keeps it runnin
 #### FF: AWS EC2 (4 commits)
 
 - **Driven through the installed `aws` CLI,** never the AWS SDK, so desk gains no dependency. Region and account come from your `aws` profile.
-- **Commit 1: one-time setup.** `desk cloud add aws` first checks for the CLI and the Session Manager plugin, then creates (once, tagged `desk:managed=true`) an IAM role and instance profile with `AmazonSSMManagedInstanceCore`, and, if you choose Bedrock, permission to invoke Claude models. It shows each resource before creating it.
+- **Commit 1: one-time setup.** `desk remote create aws` first checks for the CLI and the Session Manager plugin, then creates (once, tagged `desk:managed=true`) an IAM role and instance profile with `AmazonSSMManagedInstanceCore`, and, if you choose Bedrock, permission to invoke Claude models. It shows each resource before creating it.
 - **Commit 2: create.** `run-instances` with:
   - the newest Ubuntu LTS arm64 image, looked up through Canonical's public SSM parameter (the exact name is recorded under "Checked");
   - t4g.small, 20 GB gp3 with delete-on-termination, a security group with **no inbound rules**, the instance profile;
@@ -206,7 +206,7 @@ You run `desk cloud add ssh me@box`. desk installs itself there, keeps it runnin
 
 #### FG: credentials per machine (2 commits)
 
-- **Commit 1: send a key.** `desk cloud key <machine>` (or the card's "Use my key here") reads the key from the laptop's credentials and writes it over SSH stdin into the box's `~/.desk/credentials/…` (0600). It never appears in argv, an environment variable, the log or a prompt. The event records only `{provider, method: "sent", fingerprint}`. A key change is an auth change (principle 3), so this is an owner route only.
+- **Commit 1: send a key.** `desk remote key <machine>` (or the card's "Use my key here") reads the key from the laptop's credentials and writes it over SSH stdin into the box's `~/.desk/credentials/…` (0600). It never appears in argv, an environment variable, the log or a prompt. The event records only `{provider, method: "sent", fingerprint}`. A key change is an auth change (principle 3), so this is an owner route only.
 - **Commit 2: rotate and remove.** Replace or delete the key on one machine; the card shows which machines hold which fingerprint.
 - **Tests:** the key never appears in any event, any ssh argv or `/api/log`; removing it leaves the box on "Connect a model".
 
@@ -218,7 +218,7 @@ The laptop pairs with each machine and keeps a full copy of every shared thread.
 
 #### FH: pairing and the link (4 commits)
 
-- **Commit 1: pairing over SSH.** During `add` (or `desk cloud pair <machine>` for one added before C3), the laptop runs `ssh <box> desk pair --accept <laptop public key>`, which prints the box's public key. Both pin the other's key, like `known_hosts`. Having SSH to the box is the proof of ownership, so you never type a code. Before pinning, the laptop shows what pairing copies to the box (decision 9) and asks. `desk cloud unpair` removes both pins.
+- **Commit 1: pairing over SSH.** During `add` (or `desk remote pair <machine>` for one added before C3), the laptop runs `ssh <box> desk pair --accept <laptop public key>`, which prints the box's public key. Both pin the other's key, like `known_hosts`. Having SSH to the box is the proof of ownership, so you never type a code. Before pinning, the laptop shows what pairing copies to the box (decision 9) and asks. `desk remote unpair` removes both pins.
 - **Commit 2: `desk sync --stdio`.** The box's command bridges stdin and stdout to the running desk's unix socket (`$DESK_HOME/link.sock`, a new `/node` route). The socket's file permissions keep out other users and sandboxed commands, as for `/link`, but unlike `/link` they aren't the only check: nothing moves until commit 3's handshake passes with a pinned key. The route is a guard rail.
 - **Commit 3: framing and the handshake.** Newline-delimited JSON frames with a size cap: `hello {protocol, version, node}`, a signed challenge each way (unpinned key: refused), `ping` every 15 s, and the link dropped after 45 s of silence (half-open links after sleep).
 - **Commit 4: protocol versions.** The same protocol major is required to sync. Otherwise the link stays up for status only, and the card says "update cloud-1 to sync".
@@ -303,7 +303,7 @@ The laptop pairs with each machine and keeps a full copy of every shared thread.
 
 - **Commit 1: "Continue here".** A new thread on this machine whose parent is the source event, with the workspace from the last bundle. It works with the source home asleep, and an outbox entry can turn into one.
 - **Commit 2: forced takeover.** "Take over from cloud-1" (an explicit owner action, with a warning) moves the thread to epoch n+1 here without the old home. `thread.moved {epoch: n+1, from, upTo}` records the old home's last event it includes, so "after the takeover" means after `upTo` on every copy, never a clock time. When the old home reconnects and sees a newer epoch, it stops at once. Its events after `upTo` become a fork thread with an id every machine computes the same way, `hash(thread, staleEpoch, origin)`. Nothing is merged and nothing is lost. Both threads show a banner naming the other: "cloud-1 kept working after you took this over: see its fork".
-- **Commit 3: copies.** Two different event ids at one `(origin, originSeq)` mean a copied machine (exe.dev's `cp`, an AWS snapshot, a restored disk). The link is quarantined, the card says "cloud-1 looks like a copy", and `desk cloud rekey <machine>` gives the copy a new identity.
+- **Commit 3: copies.** Two different event ids at one `(origin, originSeq)` mean a copied machine (exe.dev's `cp`, an AWS snapshot, a restored disk). The link is quarantined, the card says "cloud-1 looks like a copy", and `desk remote rekey <machine>` gives the copy a new identity.
 - **Tests (simulator):** takeover then reconnect gives the same fork id on every copy; a cloned database is quarantined before any of its events are accepted.
 
 ### C6: optional extras
@@ -320,11 +320,11 @@ Added to `docs/uat/golden-path.md` as each milestone lands. Numbered from G130.
 
 | Id | Milestone | Do | Expect |
 |---|---|---|---|
-| G130 | C1 | `desk cloud add ssh <user@box>` on a fresh Ubuntu box. | It shows the steps, then "box is ready". A tab opens signed in to the box's desk, and the laptop's own tab stays signed in. On the box, desk listens only on `127.0.0.1:<port>`, and `desk doctor` is green. |
+| G130 | C1 | `desk remote add <user@box>` on a fresh Ubuntu box. | It shows the steps, then "box is ready". A tab opens signed in to the box's desk, and the laptop's own tab stays signed in. On the box, desk listens only on `127.0.0.1:<port>`, and `desk doctor` is green. |
 | G131 | C1 | Point the release at a binary with a wrong checksum, then add. | Refused before anything is installed; the card says "checksum mismatch". |
 | G132 | C1 | On the box, ask a thread to run `sleep 120; echo done`. Close the laptop for 5 minutes. | The tab reconnects by itself and shows `done`. The service never stopped, although no SSH session was open. |
-| G133 | C1 | `desk cloud update box` to a newer release. | The card shows the new version; threads and history are intact. |
-| G134 | C1 | `desk cloud remove box`. | A final backup is in `~/.desk/backups/box/`. Service, binary, data folder (after you confirm), tunnel and `known_hosts` entry are gone. The leftovers list is empty. |
+| G133 | C1 | `desk remote update box` to a newer release. | The card shows the new version; threads and history are intact. |
+| G134 | C1 | `desk remote remove box`. | A final backup is in `~/.desk/backups/box/`. Service, binary, data folder (after you confirm), tunnel and `known_hosts` entry are gone. The leftovers list is empty. |
 | G135 | C2 | Settings → Machines → Add → exe.dev. | The cost shows before Create. Within a few minutes (the binary upload is the slow step on a home connection) "cloud-1 is ready", and a reply works with no API key stored on the VM. |
 | G136 | C2 | Add an AWS machine. | Its security group has no inbound rules. A reply works through the instance role, or after "Use my key here". |
 | G137 | C2 | In a cloud-1 thread, ask to run `cat ~/.desk/credentials*` and `env`. | Refused by the sandbox; no key in `env`. |
@@ -506,7 +506,7 @@ This section replaces the Milestones order and "Build order" above for C0 to C4.
 | # | You get | Packages | Needs | Guard-rail files edited |
 |---|---|---|---|---|
 | 1 | Nothing you can see. The log is ready for a second machine. | FA1, FA2 | nothing | `src/serve.ts` (FA2, two lines) |
-| 2 | desk installs itself on another machine you reach over SSH, keeps it running, and opens it in a tab. Each step shows its command and waits for your yes. | FT, FB, FC, FD, FU | 1 | `src/main.ts`, `test/sandbox/audit.test.ts`, `src/sandbox/index.ts`, `src/http/guard.ts` (N9, then SH), `src/serve.ts` |
+| 2 | desk installs itself on another machine you reach over SSH, keeps it running, and opens it in a tab through a tunnel. Each step shows its command and waits for your yes. | FT, FB, FC, FV, FD, FU; SH from signin.md | 1 | `test/sandbox/audit.test.ts`, `src/sandbox/index.ts`, `src/main.ts`, `src/config.ts`, `src/serve.ts`, `src/http/link.ts`; `src/http/guard.ts` only through SH (N9 is merged) |
 | 3 | Sync. Each machine shows the other's threads, read-only, with a badge, and they read offline. | FA3, FH, FI, FJ commit 1, FK | 1, 2 | `src/http/link.ts`, `src/main.ts`, `src/serve.ts`, `test/sandbox/audit.test.ts` |
 | 4 | One command on exe.dev, then AWS. | FE, FF, FG | 2 | `test/sandbox/audit.test.ts`; FG is an auth change, so its route needs the owner's yes |
 | 5 | Run a thread on the other machine from this laptop's tab. | FL, FM, FJ commits 2 and 3; FN optional | 3 | none; FN edits `src/http/guard.ts` |
@@ -596,37 +596,203 @@ Two commits. The owner sees no change, and every existing log keeps working as i
 - **Golden path G155:** copy `~/.desk/desk.db` (without `node/`) into a new `DESK_HOME` and start desk there. It prints that it took a new identity, an old thread replies, and the new events carry the new origin.
 - `docs/spec/branches.md` doesn't exist. Forks (M6) make a new thread whose `parent` points into another, and FA1 orders events within one thread only, so forks aren't affected.
 
-### Increment 2: set up another machine from desk
+### Increment 2: desk on your other machine, through a tunnel
 
-`desk cloud add ssh me@box`, or Settings → Machines → Add, sets up desk on any machine you reach over SSH. It installs the checked binary, runs it as a service, checks it with `desk doctor`, and opens it in a new tab through a private tunnel. There is no sync yet. Linux comes first; a Mac with Remote Login is FT commit 2's target.
+The owner (2026-12-16): "i think most people who want remote would just set it up on their remote, and just have it run local there, and have a tunnel from their desktop over there. we should find a way to help them set that up." And: "as long as we are secure, and we can't suffer from man in the middle attacks, i am good."
 
-- **FT: `desk service install`, M4's, pulled forward (3 commits).**
-  1. **Linux:** a systemd user unit, with `desk service install [--port N] [--workspace P]`, `uninstall` and `status`.
-     - The unit runs the installed binary (`process.execPath`) with `Restart=on-failure`, `DESK_NO_OPEN=1` and O1's environment allow-list.
-     - It refuses from a checkout: "install the desk binary first".
-     - If linger is off, it names the root step, `sudo loginctl enable-linger $USER`, and stops there.
-  2. **macOS:** a launchd agent, `~/Library/LaunchAgents/dev.desk.plist` with `KeepAlive`, loaded with `launchctl bootstrap gui/<uid>`.
-  3. **doctor's service check:** installed, running, and linger on.
-  - **Owner question:** today serve.ts prints the setup link at start, and a service's log keeps it. signin.md's peer check makes a logged code useless to other users. Should service mode stop printing it anyway? Recommendation: yes.
-- **FB, FC and FD,** as written above: the machines core, install and friends, then connect, `desk cloud` and the Settings card. FC's install calls FT's command on the box.
-- **FU: the guided setup (2 commits).** This is how "desk helps set it up over there".
-  1. **Steps with their commands.**
-     - `setupPlan(machine)` returns a fixed list of steps, `{id, title, why, argv, root?}`, from FB's and FC's code. The model never writes a step.
-     - The list in order: check SSH (`ssh -G`, then `ssh -o BatchMode=yes <dest> true`); read the machine (`uname -sm`, systemd or launchd, a free port); the root steps; upload and check the binary; `desk service install --port <port>`; `desk doctor`; the tunnel and `desk link`.
-     - Add shows the whole list first. Then each step is a card with its title, why it's needed, and its exact command as plain text, with Run, Skip and Stop. Output streams in as text.
-     - **Root steps on a machine you brought** (`bwrap`, linger) are never run by desk. The card shows the command for you to run in your own terminal, and "I ran it" checks again.
-     - **The guard rail:** every step waits for your click by default. The card offers "Run the remaining steps without asking". Only your click turns that on, a badge shows while it's on, and it ends with that setup.
-     - Each finished step is a `machine.step {machine, step, exitCode, ms}` event in the system thread `desk`. Output is shown live, never stored.
-     - `desk cloud add` in a terminal prints the same steps and asks y/n for each.
-  2. **Ask desk about a failed step.** A failed card has "Ask desk about this". It opens a new thread with a draft message holding the step's title, command and last 50 lines of output. You read it and press Send. The model can explain and suggest. It has no machine tools (decision 7) and can't run a step; you run it again from the card.
-- **Its guard-rail edits, each on an `owner/` branch:**
-  - `src/main.ts`: the `desk service` and `desk cloud` commands (FT, FD);
-  - `test/sandbox/audit.test.ts`: the spawn sites of `launchctl`, `systemctl` and `loginctl` (FT) and of `src/machines/ssh.ts` (FB);
-  - `src/sandbox/index.ts`: `src/machines/ssh.ts` joins `GUARD_RAILS` (recommended), since it runs commands on your other machines;
-  - `src/serve.ts`: starting each machine's tunnel when desk starts (FD);
-  - `src/http/guard.ts`: N9, then SH (below).
-- **Before FD's direct tab:** N9 (the cookie name per port, branch `owner/n9-cookie-per-port`) is the cookie change decision 1 calls for. signin.md asks for SH (a second, origin-scoped token) too (its open question 5).
-- **Golden paths:** G130 to G134. Also **G156**: after `desk service install`, log out and back in, or reboot; desk answers on its port. And **G157**: add a box whose user can't run `bwrap`. The root step shows its command, desk doesn't run it, and after you run it, "I ran it" goes on.
+So this increment is exactly that shape. desk runs on the other machine as an ordinary desk on that machine's own `127.0.0.1`, kept running as a user service. This laptop reaches it through an SSH tunnel, and the browser signs in to it with a one-time link. There is no sync yet. Linux boxes come first; a Mac with Remote Login is FT commit 3's target.
+
+#### The command is `desk remote`
+
+`desk cloud` is renamed `desk remote` everywhere in this spec. Why:
+- It's the owner's word, and most of these machines aren't a cloud: a Mac mini at home, a desktop at work, a Hetzner box.
+- `git remote add` is a shape people already know.
+- Adopting a machine you have and making a new one are different acts, and only one of them bills. So they get different verbs: `desk remote add [user@]host` adopts; `desk remote create exe.dev|aws` (Increment 4) makes one and shows the cost first. A host that happens to be called `aws` can't be mistaken for the provider.
+- Settings keeps the section name "Machines".
+
+In this increment: `desk remote add <[user@]host> [--name N]`, `ls`, `open <name>`, `update <name>`, `remove <name>`. Later: `create` (FE, FF), `key` (FG), `pair` and `unpair` (FH), `rekey` (FP).
+
+#### Three ways in
+
+1. **"Set it up for me."** `desk remote add alice@box`, or Settings → Machines → Add. desk on this laptop, one step at a time:
+   1. checks your SSH config for the box, asks you about the box's host key, and checks your key logs in;
+   2. reads the box (`uname -sm`, `id -un`) and looks for a desk already there;
+   3. checks the two things that need root (bubblewrap, linger) and, if either is missing, shows you the line to run yourself;
+   4. finds the desk binary for the box at this laptop's version, uploads it, and checks its SHA-256 on the box;
+   5. runs `desk service install --port <port>` there, with a port free on both ends, from 14151 up;
+   6. runs `desk doctor --json` there;
+   7. opens the tunnel, `-L 127.0.0.1:<port>:127.0.0.1:<port>`;
+   8. runs `desk link` there, keeps only the code, and gives you "Open box", which signs this browser in to the box's desk in a new tab.
+2. **"I already run desk there."** The same command. Step 2 finds `desk --version` and `desk service status --json`, so desk skips the upload and install and goes to the tunnel and sign-in.
+   - If the box's desk isn't a service, or uses a port this laptop needs (4141 on both is the usual clash), one step offers `desk service install --port <free port>` there. Skip keeps yours as it is; the tunnel then works whenever it runs, on a port free here.
+   - An older desk there is fine: there's no sync to disagree about yet. The card shows both versions.
+3. **No desk on this laptop.** On the box, `desk service install` ends by printing this when it was run over SSH (`SSH_CONNECTION` is set), and `desk link --tunnel` prints it at any time:
+
+   ```
+   desk here listens on 127.0.0.1:14151 only. To open it from your laptop:
+   1. On your laptop, run this and leave it open (use the name you ssh to):
+        ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14151:127.0.0.1:14151 alice@box
+   2. The first time, ssh shows this machine's key. It must be one of:
+        ED25519  SHA256:...
+        ECDSA    SHA256:...
+      If ssh shows anything else, answer no: something may be in the middle.
+   3. Then open this in your laptop's browser. It works once, within 10 minutes:
+        http://127.0.0.1:14151/setup?code=...
+   If your laptop runs desk, `desk remote add alice@box` does all of this for you.
+   ```
+
+   - The fingerprints are read from `/etc/ssh/ssh_host_*_key.pub` and computed in desk (the SHA-256 of the key blob, unpadded base64, as `ssh-keygen -l` prints it), so this spawns nothing.
+   - `alice` is the box's user and `box` is its `hostname`, with "use the name you ssh to", since only you know what your laptop calls it.
+   - It never suggests turning host-key checking off.
+
+#### Every step shows its command and waits for you
+
+- **The steps are data.** FC's `setupPlan` returns a fixed list, each `{id, title, why, kind, commands}`. The model never writes one (decision 7). The kinds:
+  - `run`: desk runs it after your click. Buttons: Run, Skip, Stop.
+  - `trust`: the host-key question (below). Buttons: Trust this key, Stop.
+  - `you-run`: a root step on a machine you brought, such as `ssh -t alice@box sudo loginctl enable-linger alice`. desk shows the exact line for your own terminal and never runs it. "I ran it" runs the check again.
+  - `open`: the sign-in link.
+- **What you see.** Add lists every step first. Then each step is a card with its title, why it's needed, and its exact commands as plain text, such as `ssh alice@box uname -sm`; "desk's ssh options" expands to the full argv. Output streams in as text. In a terminal, `desk remote add` prints the same and asks y/n.
+- **The guard rail.** Each step waits for your click. "Run the remaining steps without asking" is the owner's switch: only your click turns it on, a badge shows while it's on, and it ends with that setup. It never answers a `trust` or `you-run` step.
+- **The record.** Each finished step appends `machine.step {machine, step, exitCode, ms}` to the system thread `desk`. Output is kept in memory only (the last 200 lines) and never stored.
+- **Ask desk about a failed step** (FU). A failed card has "Ask desk about this". It opens a new thread with a draft holding the step's title, commands and last 50 lines of output. You read it and press Send. The model can explain; it has no machine tools and can't run a step.
+
+The steps of an add, in order. A step that finds nothing to do says so and passes.
+
+| Step | Kind | Commands (shown without desk's ssh options) | Notes |
+|---|---|---|---|
+| config | run | `ssh -G alice@box` (local) | refuses forwards and `KnownHostsCommand` in your config (below) |
+| host-key | trust | a probe that logs in with nothing | the first-connect question |
+| login | run | `ssh alice@box true` | on failure: run `ssh-copy-id alice@box` and `ssh-add` yourself |
+| read | run | `uname -sm`, `id -un`, `.local/bin/desk --version`, else `desk --version`, then `<desk> service status --json` | each answer checked before use |
+| sandbox | run, then you-run | `bwrap --version` (Linux) | missing: `ssh -t alice@box sudo apt-get install -y bubblewrap` on Ubuntu or Debian, else "install bubblewrap with your package manager" |
+| linger | run, then you-run | `loginctl show-user alice --property=Linger` (Linux) | off: `ssh -t alice@box sudo loginctl enable-linger alice` |
+| release | run, then you-run | (local) find and hash the binary | missing: the line to build or fetch it (FC) |
+| upload | run | `mkdir -p .local/bin`, `dd of=.local/bin/.desk-upload-<16 hex> bs=1048576` with the binary on stdin | |
+| check | run | `sha256sum .local/bin/.desk-upload-<hex>` (`shasum -a 256` on macOS), then `chmod 755` and `mv -f` to `.local/bin/desk` | a mismatch runs `rm -f` on the upload and stops: "checksum mismatch, nothing installed" |
+| service | run | `.local/bin/desk service install --port 14151` | port taken there (exit 3): the next free port, shown again, waits again |
+| doctor | run | `.local/bin/desk doctor --json` | ready when every check but `model` is ok |
+| tunnel | run | (local) `ssh -L 127.0.0.1:14151:127.0.0.1:14151 alice@box cat` | see FD |
+| open | open | `ssh alice@box .local/bin/desk link` | only the code is kept |
+
+An adopted desk skips release, upload, check and service, unless the port or service step above applies. `update` is release, upload, check, service and doctor. `remove` stops the tunnel, runs `desk service uninstall`, offers `rm -f .local/bin/desk` and, separately, `rm -rf .desk` (default Skip: there's no backup to copy down until M7's `desk backup`, so the card says the box's threads would be gone for good), then lists leftovers: a service still installed, a binary still there, a tunnel, a `known_hosts` line.
+
+#### No man in the middle
+
+- **desk keeps its own `known_hosts`** at `~/.desk/machines/known_hosts`, 0600 in a 0700 folder. It's written from the `machine.trusted` and `machine.removed` events, so the log stays the truth and remove clears it.
+- **Each machine's key is pinned by alias.** Every ssh desk runs passes `-o HostKeyAlias=desk-<machine id>`. The pin follows the machine record, not a DNS name or an IP, so a name that later points somewhere else can't inherit the trust.
+- **The first connect asks you.**
+  1. A probe captures the key the box offers without logging in. Every way to log in is off (`PubkeyAuthentication=no`, `PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`, `GSSAPIAuthentication=no`, `HostbasedAuthentication=no`), and `StrictHostKeyChecking=accept-new` points at a throwaway file that desk reads and deletes. That file trusts nothing, and the box is offered no credential.
+  2. The card shows the key's type and SHA-256 fingerprint, and what your own `~/.ssh/known_hosts` says about this host (looked up with `ssh-keygen -F`): "matches the key your own ssh already trusts", "differs from the key your own ssh trusts: stop unless you know why", or "your own ssh hasn't seen this host".
+  3. It says how to check the key on the box, through a way in you already trust (its console, or a session you know is direct): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, for the type shown.
+  4. "Trust this key" appends `machine.trusted {machine, keyLine, fingerprint}` with the exact line the probe captured, never a second probe. The answer must name the fingerprint it was shown, so a page left open can't trust a key that appeared since.
+- **After that, a changed key stops everything.** Every ssh runs with `StrictHostKeyChecking=yes`, `UserKnownHostsFile=<desk's file>`, `GlobalKnownHostsFile=/dev/null`, `UpdateHostKeys=no`, `VerifyHostKeyDNS=no` and `CheckHostIP=no`. When ssh reports a changed key, desk stops that machine's steps and its tunnel, with no retries, and says:
+  > box answered with a different host key than the one you trusted on 16 Dec (was SHA256:…, now SHA256:…). desk won't connect. If you rebuilt or reinstalled box, check its new key on the box, then press "Check the new key". Otherwise someone may be in the middle.
+
+  "Check the new key" asks the first-connect question again, showing both fingerprints.
+- **No switch turns checking off.** That's the owner's condition. The one way past a changed key is the owner pressing Trust after seeing both fingerprints, which is the owner's call (principle 6).
+- **Nothing reuses a connection desk didn't check.** Every ssh passes `ControlMaster=no` and `ControlPath=none`, so a shared connection your config opened, checked against your own `known_hosts`, never carries desk's commands.
+- **Your SSH config stays yours, minus the risky parts.** desk uses your `~/.ssh/config` for aliases, `ProxyJump` and keys. Before first use it reads `ssh -G <dest>` and refuses a destination whose config adds `LocalForward`, `RemoteForward`, `DynamicForward` or `KnownHostsCommand`. Every ssh also passes `ForwardAgent=no`, `ForwardX11=no`, `ForwardX11Trusted=no`, `Tunnel=no`, `PermitLocalCommand=no` and, except the tunnel, `ClearAllForwardings=yes`. Options on the command line win over your config.
+- **Boxes desk creates (Increment 4)** also fetch the fingerprint by a separate route where the provider has one, as placement.md's owner decision says.
+
+#### No command injection
+
+- **The destination** must be `[user@]host`: user `[A-Za-z0-9_][A-Za-z0-9._-]{0,31}`, host `[A-Za-z0-9][A-Za-z0-9.-]{0,252}`. desk passes `--` before it.
+  - So it can't start with `-` (option injection), and can't carry `%`, spaces, quotes or `:`.
+  - That also keeps it safe inside a `ProxyCommand` from your own config, which ssh runs through a shell with the host put in for `%h`.
+  - A port or an IPv6 address goes in a `Host` block in `~/.ssh/config`, and the error says so.
+- **Remote commands are words from a fixed set of characters.** ssh joins a remote command into one string that the box's shell parses. So desk's runner refuses, before ssh starts, any word with a character outside `[A-Za-z0-9._/:=@+,-]`: never a space, quote, `$`, backtick, `;`, `|`, `&`, `<`, `>`, `*`, `?`, `~` or newline. The box's shell, whichever it is, then sees exactly the words desk meant.
+  - Paths are relative to the home folder, where OpenSSH starts a command: `.local/bin/desk`, never `~`.
+  - The upload is `dd of=<file>` with the binary on stdin, so it needs no redirection.
+- **Every value from the box is checked, and never put into a later command unchecked.** `uname -sm` must be `Linux` or `Darwin` with `x86_64`, `aarch64` or `arm64`; `id -un` a user name of the destination's form; `desk --version` `desk <semver>`; a hash 64 hex characters; `service status --json` and `doctor --json` fixed shapes; `desk link` exactly `http://127.0.0.1:<the machine's port>/setup?code=<64 hex>`.
+- **Spawned with argv, never a shell,** by absolute path (`/usr/bin/ssh`, `/usr/bin/ssh-keygen`), from one file, `src/machines/ssh.ts`.
+- **On the box, paths that go into service files are checked too.** `desk service install` refuses a binary or workspace path with a character outside `[A-Za-z0-9._/+-]`, because systemd expands `%` and `$` in a unit, and launchd reads a plist as XML.
+- **Output is cleaned text.** Each stream is capped at 1 MB. Control characters other than newline and tab are removed before output reaches your terminal or the page, so a box can't retitle your terminal, move its cursor or write your clipboard (OSC 52). The page renders it as text, never HTML.
+
+#### No leaked credentials
+
+- **desk never sees a password or a private key.** Every ssh runs with `BatchMode=yes`. It uses your agent and key files the way your own ssh does, and never prompts. If login fails, the card shows `ssh-copy-id alice@box` and `ssh-add` for you to run.
+- **ssh gets a small environment:** `HOME`, `USER`, `LOGNAME`, `PATH` and `SSH_AUTH_SOCK`. A `SendEnv` in your config can't send `ANTHROPIC_API_KEY`, or anything else desk was started with.
+- **No model key goes to the box in this increment.** The box's desk starts with no model, and you connect one in its own Settings, through the tunnel. desk sending a key is FG (Increment 4).
+- **The sign-in code.** The laptop keeps only the 64-hex code from `desk link` and builds the URL itself, so a box can't send your browser elsewhere. The code is never in an event or a log. The page gets it once, as the "Open box" link. In a terminal it's printed and opened with `open` (or `xdg-open`); on a Linux laptop with other users that shows it in `/proc` for a moment (signin.md question 10).
+- **The service on the box** runs from a unit with fixed text: the binary, `--port`, `DESK_NO_OPEN=1`, `DESK_SERVICE=1` and a fixed `PATH`. Nothing from the installing shell's environment is written into it. In service mode desk doesn't print the setup link at start, so journald and launchd's log never hold a live code. That was FT's owner question; its recommended answer is taken, and it's one line to undo.
+- **The laptop's cookie, until SH lands.** The tab at `127.0.0.1:<port>` gets its own `desk_session_<port>` (N9, merged). But cookies ignore ports, so the browser also sends this laptop's `desk_session_4141` to the box's desk. The box can't use it: the laptop's desk accepts it only with its own Host and Origin, which neither the box nor its page can send. SH (signin.md, a second token per origin) makes the cookie useless on its own. It should land before this increment is called done, and until then the Open card says the box receives the cookie.
+
+#### Packages
+
+Every commit is at most 150 lines of code and 150 of tests. Tests never ssh to a real host: they run against a fake `ssh` (FB's `test/machines/fake-ssh.ts`, a script that records its argv, environment and stdin, and answers from a scenario file), or against an injected runner. A manual check may use `ssh localhost` only if `ssh -o BatchMode=yes localhost true` already works without a password; otherwise skip it.
+
+- **FT: `desk service`, M4's, pulled forward (5 commits, `owner/ft-service`).**
+  1. **The spawn allow-list for the increment** (lands first, alone): `test/sandbox/audit.test.ts` allows `src/service/` (systemctl, loginctl, launchctl), `src/machines/ssh.ts` (ssh, ssh-keygen), and exactly the browser-open line in `src/cli/remote.ts`.
+  2. **Linux.** `desk service install [--port N] [--workspace P]`, `uninstall`, `status [--json]`.
+     - The unit is `desk.service` in `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config`): `ExecStart=<process.execPath> --port N`, `Restart=on-failure`, and the fixed environment above.
+     - It refuses from a checkout ("install the desk binary first"), and refuses a path outside the character set above.
+     - It checks the port is free on 127.0.0.1 before writing anything (exit 3). With linger off it prints `sudo loginctl enable-linger <user>` and exits 4, before writing anything.
+     - Then `systemctl --user daemon-reload` and `enable --now`. Installing again rewrites the unit and restarts it.
+     - `status --json` prints `{installed, running, port, version, linger}`.
+  3. **macOS.** `~/Library/LaunchAgents/dev.desk.plist` with `KeepAlive`, loaded with `launchctl bootstrap` (which domain works over SSH with nobody at the screen is in Checked).
+  4. **doctor and service mode.** A service check: not installed is fine; installed must be running, with linger on Linux. `desk doctor --json` prints the checks as `[{name, ok, detail, fix?}]`. `config.ts` gains `service` from `DESK_SERVICE=1`, and `serve.ts` skips printing the link when it's set.
+  5. **The third way in.** `desk link --tunnel`, and the same text after `service install`; `src/service/host-keys.ts` reads and fingerprints the host keys. Then `GUARD_RAILS` in `src/sandbox/index.ts` gains `src/service`, `src/machines/ssh.ts` and `src/machines/known-hosts.ts`, after the secrets wave's ENV merges, because ENV builds in `src/sandbox/`.
+- **FB: machines core (3 commits),** replacing FB above for this increment.
+  1. **The destination and the record.** `src/machines/dest.ts`: `parseDest` and `machineName`. `src/machines/records.ts`: `machine.added {id, name, dest, port}`, `machine.trusted {id, keyLine, fingerprint}`, `machine.read {id, os, arch, user, init}`, `machine.step {id, step, exitCode, ms}`, `machine.ready {id, port, version}` and `machine.removed {id}`, appended to the system thread `desk` with `appendEvent` and folded by `listMachines(db)`, which reads every machine type but `machine.step`. No new table and no migration. `machine.creating` and the provider list wait for Increment 4, when desk first makes boxes and has a second provider (no abstraction used once).
+  2. **The runner.** `src/machines/ssh.ts`: the fixed option list, `runRemote(machine, words, {stdinFile?, timeoutMs?})` returning `{exitCode, stdout, stderr, hostKeyChanged, timedOut}`, the word check, the small environment, the 1 MB cap, `cleanOutput`, and a timeout that sends TERM, then KILL after 2 s. The path of `ssh` is a parameter, so tests point it at the fake.
+  3. **Host keys.** `src/machines/known-hosts.ts`: `checkConfig` (`ssh -G`), `probeHostKey`, the lookup in your own `known_hosts`, `fingerprint(keyLine)`, and `writeKnownHosts(home, machines)`, which rewrites desk's file from the fold (temporary name, then rename). Its spawns go through `ssh.ts`.
+- **FC: the setup plan (4 commits),** replacing FC above for this increment. It is built against an injected runner with the same shape as FB's `runRemote`, so it needs nothing of FB's to build.
+  1. **The release.** `src/machines/release.ts`: `findRelease({version, os, arch})`. In order: this laptop's own binary when it's compiled for the same OS and CPU; `~/.desk/releases/<version>/desk-<version>-<target>` beside a `SHASUMS256.txt` whose line for that exact name matches; a checkout's `dist/` the same way. Otherwise the `you-run` line: `bun run build <target>` in the checkout, or "put desk-<version>-<target> and SHASUMS256.txt from the v<version> release into ~/.desk/releases/<version>/". The hash the laptop checked is the trust root.
+  2. **The plan.** `src/machines/plan.ts`: `setupPlan(kind, facts)` for `add`, `update` and `remove`, as in the table. It's pure, and is worked out again as facts arrive (after `read`, a desk already there drops the install steps).
+  3. **The setup.** `src/machines/setup.ts`: one setup's state, its answers (`run`, `skip`, `stop`, `trust`, `ran`, `auto`), running a step through the injected runner, turning checked answers into facts, appending `machine.step`, and the 200-line output tail. `auto` never answers `trust` or `you-run`.
+  4. **Update and remove,** with the leftovers check. Backup waits for M7's `desk backup`.
+- **FV: Settings → Machines (3 commits).** New `src/web/packages/machines/`, built against this contract with a fake `fetch` in its tests, and registered by FD.
+  - `GET /api/machines` gives `{machines: [{id, name, dest, port, state, version?, laptopVersion}]}`, where state is `setting-up`, `ready`, `connecting`, `offline`, `host-key-changed`, `port-taken` or `failed`.
+  - `POST /api/machines {dest, name?}` gives `{id}`.
+  - `GET /api/machines/:id/setup` gives `{kind, auto, current, done, steps: [{id, title, why, kind, commands, state, exitCode?, fingerprint?: {type, sha256, yours}, previous?: {sha256, trustedAt}, url?}], output}`.
+  - `POST /api/machines/:id/answer {step, answer, fingerprint?}` gives the same setup view.
+  - `POST /api/machines/:id/open` gives `{url}`; `POST /api/machines/:id/remove` starts a remove.
+  - The page polls the setup every 500 ms while one runs. It renders everything as text. It opens a sign-in URL only if it matches `^http://127\.0\.0\.1:\d+/setup\?code=[0-9a-f]{64}$`, as a link with `rel="noopener noreferrer"`.
+- **FD: the wiring (5 commits, `owner/fd-remote`),** after FT, FB, FC and FV merge.
+  1. **The tunnel.** `src/machines/tunnel.ts`: `ssh -T -o ExitOnForwardFailure=yes -o GatewayPorts=no -L 127.0.0.1:<port>:127.0.0.1:<port> -- <dest> cat`, with `ServerAliveInterval=15` and `ServerAliveCountMax=3`. Its stdin is a pipe from desk. When desk exits for any reason, a crash included, the pipe closes, `cat` on the box ends and so does ssh, so no stray tunnel keeps the port. It's up when a request through it gets an answer (401 without a session). It retries with backoff from 1 s to 60 s, but never after a changed host key or a port taken here.
+  2. **One owner of machine state.** `src/machines/index.ts`, `createMachines(...)`, holds the setups and the tunnels. `src/http/machines.ts` serves FV's routes, behind the guard as owner routes. `serve.ts` creates it, spreads the routes, starts the tunnels of ready machines once the port is taken, and stops them on shutdown and on the dev drain. FV's package is registered in `packages/index.ts`.
+  3. **The terminal's way in.** `link.sock` gains the same handlers under `/machines/`. It's the owner-only channel `desk link` already uses (0600 in a 0700 folder, which sandboxed commands can't reach), and machine actions are owner actions. A one-parameter change to `serveLinkSocket`, with that why in a comment.
+  4. **`desk remote`.** `args.ts` and `main.ts` dispatch to new `src/cli/remote.ts`: `add` prints each step, asks y/n and prints the output; `ls`, `open`, `update` and `remove`. With no desk running here it says: "desk isn't running on this laptop. Start it with `desk`, or run `desk link --tunnel` on the box and follow what it prints."
+  5. **Open.** `desk link` on the box, the code check, the URL built here, and the Open button and command.
+- **FU: Ask desk about a failed step (1 commit),** after FD: a web-only button in FV's package that opens a new thread with the draft.
+- **SH** (signin.md), when `src/http/routes.ts` is free of wave 3's CK and the secrets wave's WA0. It's signin.md's package, listed here because this increment should wait for it before it's called done.
+
+#### Build order
+
+| Wave | Packages | Needs |
+|---|---|---|
+| 2a | FT commit 1 merges first, alone. Then FT, FB, FC and FV in parallel. | Increment 1 |
+| 2b | FD | FT, FB, FC, FV |
+| 2c | FU · SH | FD; SH also needs `routes.ts` free |
+
+File ownership in wave 2a, so no two packages edit one file:
+- **FT:** new `src/service/*`, `src/cli/args.ts`, `src/main.ts`, `src/cli/doctor.ts`, `src/config.ts`, `src/serve.ts`, `src/sandbox/index.ts` (commit 5 only), `test/sandbox/audit.test.ts`, new `test/service/*`, `test/cli/main.test.ts`, `test/cli/doctor.test.ts`.
+- **FB:** new `src/machines/dest.ts`, `records.ts`, `ssh.ts`, `known-hosts.ts`, new `test/machines/fake-ssh.ts` and `test/machines/{dest,records,ssh,known-hosts}.test.ts`.
+- **FC:** new `src/machines/release.ts`, `plan.ts`, `setup.ts`, and `test/machines/{release,plan,setup}.test.ts`.
+- **FV:** new `src/web/packages/machines/*` and `test/web/machines.test.tsx`. It doesn't edit `test/web/dom.ts`.
+
+The guard-rail edits, each minimal with a why-comment, and each on an `owner/` branch: `test/sandbox/audit.test.ts` and `src/sandbox/index.ts` (FT); `src/main.ts`, `src/config.ts` and `src/serve.ts` (FT, then FD); `src/http/link.ts` (FD); `src/http/guard.ts` only through SH.
+
+#### Golden paths
+
+G130 to G134 with `desk remote`. In this increment G134 takes no final backup (M7's `desk backup` doesn't exist yet), and the box's `~/.desk` stays unless you confirm. Also:
+- **G156:** after `desk service install`, log out and back in, or reboot; desk answers on its port.
+- **G157:** add a box whose user can't run `bwrap`. The root step shows its command, desk doesn't run it, and after you run it, "I ran it" goes on.
+- **G158 (I already run desk there):** on a box running desk by hand on 4141, `desk remote add` finds it, offers the service on 14151, and opens it signed in. Nothing is uploaded.
+- **G159 (no desk on the laptop):** on the box, `desk service install`. On a laptop without desk, paste the printed ssh line. The key ssh asks about matches one the box printed. The printed link signs the browser in.
+- **G239 (first connect):** the trust card's fingerprint equals `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the box, and it says "matches the key your own ssh already trusts" when your `known_hosts` has the host.
+- **G240 (changed key):** after an add, give the box a new host key (move `/etc/ssh/ssh_host_*` aside, run `sudo ssh-keygen -A`, restart sshd). The tunnel stops and doesn't retry, the card shows both fingerprints, and nothing runs until "Check the new key" and Trust.
+- **G241 (injection):** `desk remote add -oProxyCommand=touch\ /tmp/x` and `desk remote add 'a;touch /tmp/x'` are refused before any ssh runs, and `/tmp/x` doesn't exist.
+
+#### Checked (to fill in while building)
+
+- That the probe with every login method off records the key in the throwaway file and exits before any authentication, on Ubuntu 22.04 and 24.04's OpenSSH and on macOS's.
+- That `ControlPath=none` on the command line wins over a `ControlMaster auto` in your config.
+- That the tunnel ends within a minute of desk being killed with `-9`, with a browser tab open through it.
+- Which `launchctl` domain (`gui/<uid>` or `user/<uid>`) keeps an agent running when installed over SSH with nobody at the Mac's screen.
+- What Ubuntu 24.04's stock `bwrap` does under `kernel.apparmor_restrict_unprivileged_userns=1`, and what the root step must then say.
+- That OpenSSH runs a remote command in the home folder, so relative paths land in `~/.local/bin`.
 
 ### Increment 3: sync
 

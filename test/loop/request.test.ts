@@ -5,20 +5,25 @@ import { buildRequest } from "../../src/loop/request.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
+import type { StoredEvent } from "../../src/types.ts";
 
 const clock = createClock();
 const opts = { maxTokens: 64000 };
 let db: Database;
+let origin: string;
 
-beforeEach(() => {
+function freshThread() {
   db = openDb(":memory:");
   migrate(db, coreMigrations);
+  origin = "node-a";
   const data = { title: "T", model: "claude-opus-5-5", effort: "high", system: "Be brief." };
   append("thread.created", data);
-});
+}
+
+beforeEach(freshThread);
 
 function append(type: string, data: unknown, parent?: string) {
-  return appendEvent(db, "node-a", clock, { thread: "t1", type, data, parent });
+  return appendEvent(db, origin, clock, { thread: "t1", type, data, parent });
 }
 
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
@@ -250,4 +255,96 @@ test("a redaction whose target isn't in the conversation drops nothing", () => {
   append("event.redacted", { target: "no-such-event", reason: "leak" });
 
   expect(messages().at(-1)).toEqual({ role: "assistant", content: [thinking, answer] });
+});
+
+// A copy that received the events reversed, its cursors numbered by that arrival.
+function asCopyReceived(events: StoredEvent[]): StoredEvent[] {
+  return [...events].reverse().map((event, index) => ({ ...event, cursor: index + 1 }));
+}
+
+const arrivalCases: Record<string, () => void> = {
+  "a thinking drop after a redaction": () => {
+    ask("before");
+    const target = ask("secret");
+    ask("after");
+    append("event.redacted", { target: target.id, reason: "leak" });
+    ask("later");
+  },
+  "a note": () => {
+    exchange("Hi", [thinking, answer]);
+    append("msg.system", { text: "The owner rewound the files." });
+    exchange("Next", [answer]);
+  },
+  "a queued message": () => {
+    const user = append("msg.user", { text: "u1", clientId: "u1" });
+    append("execution.started", { executionId: "e1" });
+    reply("e1", [toolUse("a")], user.id);
+    append("msg.user", { text: "later", clientId: "q", delivery: "queue" });
+    const result = toolEnded("a", "A");
+    reply("e1", [answer], result.id);
+    append("execution.ended", { executionId: "e1", outcome: "done" });
+  },
+  "a steer": () => {
+    const user = append("msg.user", { text: "u1", clientId: "u1" });
+    append("execution.started", { executionId: "e1" });
+    reply("e1", [toolUse("a")], user.id);
+    const steer = append("msg.user", { text: "look at b too", clientId: "s", delivery: "steer" });
+    toolEnded("a", "A");
+    reply("e1", [answer], steer.id);
+  },
+  "an effort change": () => {
+    exchange("Hi", [thinking, answer]);
+    append("thread.effort_changed", { effort: "low" });
+    exchange("Again", [answer]);
+  },
+};
+
+for (const [name, write] of Object.entries(arrivalCases)) {
+  test(`${name} builds the same request whatever order a copy received it in`, () => {
+    write();
+    const events = threadEvents(db, "t1");
+    const fromCopy = JSON.stringify(buildRequest(asCopyReceived(events), opts));
+    expect(fromCopy).toBe(JSON.stringify(buildRequest(events, opts)));
+  });
+}
+
+// A copied database's new identity (cloud.md FA2) counts again from 1 in the same epoch.
+test("a thread a new identity carries on builds the same request as one identity alone", () => {
+  function write(secondOrigin: string) {
+    exchange("Hi", [thinking, answer]);
+    origin = secondOrigin;
+    append("msg.system", { text: "A note." });
+    exchange("Again", [answer]);
+    append("thread.effort_changed", { effort: "low" });
+    ask("More");
+  }
+  write("node-b");
+  const twoOrigins = threadEvents(db, "t1");
+  freshThread();
+  write("node-a");
+
+  const fromTwoOrigins = JSON.stringify(buildRequest(asCopyReceived(twoOrigins), opts));
+
+  expect(twoOrigins.at(-1)).toMatchObject({ origin: "node-b", originSeq: 8 });
+  expect(fromTwoOrigins).toBe(JSON.stringify(buildRequest(threadEvents(db, "t1"), opts)));
+});
+
+test("on a copy, each exchange's request is a prefix of the next one's", () => {
+  const copyMessages = () => buildRequest(asCopyReceived(threadEvents(db, "t1")), opts).messages;
+  const steps = [
+    () => exchange("Hi", [thinking, answer]),
+    () => append("thread.effort_changed", { effort: "low" }),
+    () => exchange("Again", [answer]),
+    () => append("msg.system", { text: "A note." }),
+    () => ask("More"),
+  ];
+  let before = copyMessages();
+  for (const [index, step] of steps.entries()) {
+    origin = index % 2 === 0 ? "node-a" : "node-b";
+    step();
+    const after = copyMessages();
+    expect(JSON.stringify(after.slice(0, before.length))).toBe(JSON.stringify(before));
+    before = after;
+  }
+  expect(before.length).toBe(7);
 });

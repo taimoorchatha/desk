@@ -22,6 +22,7 @@ import { loadPeerMode, loadRules } from "./permissions/rules.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
+import { adoptMachineKey } from "./node/key.ts";
 import { migrate, openDb } from "./store/db.ts";
 import { coreMigrations, newestAt } from "./store/events.ts";
 import index from "./web/index.html";
@@ -88,7 +89,9 @@ if (workspaceRefused) {
   process.exit(1);
 }
 
+const machine = await adoptMachineKey(db, config.home);
 const node = nodeId(db);
+if (machine.newIdentity) console.log(`desk: this database was copied from another machine; this desk now writes as ${node}`);
 const clock = createClock(Date.now, newestAt(db) ?? undefined);
 const bus = createBus();
 

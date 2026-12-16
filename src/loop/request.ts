@@ -4,6 +4,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { takesEffortMessages } from "../llm/models.ts";
 import type { Effort, EventData, LlmRequest, StoredEvent } from "../types.ts";
+import { isBefore, threadOrder } from "./order.ts";
 
 // The conversation items (msg.user, msg.assistant, tool.ended) in the order the
 // model sees them. The API rejects history that differs from what the model saw
@@ -16,7 +17,9 @@ import type { Effort, EventData, LlmRequest, StoredEvent } from "../types.ts";
 //   and is left out while that execution runs;
 // - any other user message (a steer) goes in log order, after the results of
 //   the step that was running when it arrived.
-export function conversationOrder(events: StoredEvent[]): StoredEvent[] {
+// "Log order" is the thread's order (order.ts), which every copy shares.
+export function conversationOrder(logEvents: StoredEvent[]): StoredEvent[] {
+  const events = threadOrder(logEvents);
   const firstResults = new Map<string, StoredEvent>();
   for (const event of events) {
     const callId = event.type === "tool.ended" ? (event.data as EventData["tool.ended"]).callId : undefined;
@@ -117,7 +120,7 @@ function repliesWithStaleThinking(events: StoredEvent[], order: StoredEvent[]): 
     const from = positionOf(target, events, order);
     if (from === -1) continue;
     for (const item of order.slice(from + 1)) {
-      const isOlderReply = item.type === "msg.assistant" && item.cursor < redaction.cursor;
+      const isOlderReply = item.type === "msg.assistant" && isBefore(item, redaction);
       if (isOlderReply) stale.add(item.id);
     }
   }
@@ -151,7 +154,8 @@ function noteBlocks(notes: StoredEvent[]): Anthropic.TextBlockParam[] {
 
 // The model and effort the thread's next reply uses: thread.created's, unless
 // a later change says otherwise.
-export function threadSettings(events: StoredEvent[]): { model: string; effort: Effort } {
+export function threadSettings(logEvents: StoredEvent[]): { model: string; effort: Effort } {
+  const events = threadOrder(logEvents);
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
   let { model, effort } = created.data as EventData["thread.created"];
@@ -162,7 +166,8 @@ export function threadSettings(events: StoredEvent[]): { model: string; effort: 
   return { model, effort };
 }
 
-export function buildRequest(events: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
+export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
+  const events = threadOrder(logEvents);
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
   const thread = created.data as EventData["thread.created"];
@@ -180,9 +185,12 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
   const usesEffortMessages = takesEffortMessages(settings.model);
   const effortChanges = usesEffortMessages ? events.filter((event) => event.type === "thread.effort_changed") : [];
   let nextChange = 0;
-  function placeEffortChanges(before: number) {
-    while (nextChange < effortChanges.length && effortChanges[nextChange]!.cursor < before) {
-      const { effort } = effortChanges[nextChange]!.data as EventData["thread.effort_changed"];
+  // With no item given, places every change left.
+  function placeEffortChanges(before?: StoredEvent) {
+    while (nextChange < effortChanges.length) {
+      const change = effortChanges[nextChange]!;
+      if (before && !isBefore(change, before)) return;
+      const { effort } = change.data as EventData["thread.effort_changed"];
       messages.push({ role: "system", content: [], output_config: { effort } });
       nextChange++;
     }
@@ -192,10 +200,10 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
   const order = conversationOrder(events);
   const staleThinking = repliesWithStaleThinking(events, order);
   for (const item of order) {
-    placeEffortChanges(item.cursor);
+    placeEffortChanges(item);
     const isReply = item.type === "msg.assistant";
     const dueNotes: StoredEvent[] = [];
-    while (item.type === "msg.user" && nextNote < notes.length && notes[nextNote]!.cursor < item.cursor) {
+    while (item.type === "msg.user" && nextNote < notes.length && isBefore(notes[nextNote]!, item)) {
       dueNotes.push(notes[nextNote]!);
       nextNote++;
     }
@@ -211,7 +219,7 @@ export function buildRequest(events: StoredEvent[], opts: { maxTokens: number })
     }
     messages.push({ role, content: blocks });
   }
-  placeEffortChanges(Infinity);
+  placeEffortChanges();
 
   return {
     // Earlier replies' thinking goes back unchanged on a new model too: the API
