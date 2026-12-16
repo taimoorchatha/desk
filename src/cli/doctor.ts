@@ -1,6 +1,7 @@
 // `desk doctor`: checks that this machine can run desk, one line per check,
 // and says how to fix each failure. It changes nothing.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,13 +9,24 @@ import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
 import type { Connection } from "../llm/connection.ts";
-import { defaultPolicy, sandboxAvailable, sandboxedSpawn } from "../sandbox/index.ts";
+import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import type { Llm } from "../types.ts";
 
 export type Check = { name: string; ok: boolean; detail: string; fix?: string };
 
 const MIN_BUN = "1.4.5";
-const MODEL_FIX = "put ANTHROPIC_API_KEY in ~/.env, run `ant auth login`, or connect a model in the browser.";
+
+// A compiled desk runs from /$bunfs/ and is built never to read ~/.env; only
+// `bun run dev` in a checkout loads it.
+function isCompiled(moduleDir: string): boolean {
+  return moduleDir.startsWith("/$bunfs/");
+}
+
+export function modelFix(moduleDir = import.meta.dir): string {
+  const ways = "start desk and paste a key on the connect screen, export ANTHROPIC_API_KEY in the shell that starts desk";
+  if (isCompiled(moduleDir)) return `${ways}, or run \`ant auth login\`.`;
+  return `${ways}, put it in ~/.env, or run \`ant auth login\`.`;
+}
 
 export function formatCheck(check: Check): string {
   const fix = check.fix ? `. To fix: ${check.fix}` : "";
@@ -66,7 +78,7 @@ export async function checkModel(llm: Llm | null, timeoutMs = 10_000): Promise<C
     const models = await Promise.race([llm.listModels(), timedOut]);
     return { name, ok: true, detail: `the credentials work (${models.length} models)` };
   } catch (err) {
-    return { name, ok: false, detail: `listing models failed: ${(err as Error).message}`, fix: MODEL_FIX };
+    return { name, ok: false, detail: `listing models failed: ${(err as Error).message}`, fix: modelFix() };
   } finally {
     clearTimeout(timer);
   }
@@ -78,15 +90,16 @@ export async function checkModel(llm: Llm | null, timeoutMs = 10_000): Promise<C
 export async function checkCredentials(connection: Connection): Promise<Check> {
   const reason = await connection.connect();
   if (connection.status().llm === "anthropic") return checkModel(connection.llm);
-  return { name: "model", ok: false, detail: `no credentials work: ${reason}`, fix: MODEL_FIX };
+  // The SDK's words for "no key and no `ant` sign-in" are long and say neither.
+  const plainReason = reason.replace(/(no working credentials: )?Could not resolve authentication method[^;]*/g, "not signed in");
+  return { name: "model", ok: false, detail: `no credentials work: ${plainReason}`, fix: modelFix() };
 }
 
 // A compiled desk runs the Bun built into it, so there is nothing on the
-// machine to check; its modules live under /$bunfs/.
+// machine to check.
 export function checkBun(moduleDir = import.meta.dir): Check {
   const version = process.versions.bun!;
-  const isCompiled = moduleDir.startsWith("/$bunfs/");
-  if (isCompiled) return { name: "bun", ok: true, detail: `built in (${version})` };
+  if (isCompiled(moduleDir)) return { name: "bun", ok: true, detail: `built in (${version})` };
   const isNewEnough = Bun.semver.order(version, MIN_BUN) >= 0;
   if (isNewEnough) return { name: "bun", ok: true, detail: version };
   return { name: "bun", ok: false, detail: `${version} is older than ${MIN_BUN}`, fix: "run `bun upgrade`." };
@@ -133,12 +146,67 @@ export function checkDataFolder(home: string): Check {
   const name = "data folder";
   if (!existsSync(home)) return { name, ok: true, detail: `${home} will be made at the first start, readable only by you` };
   const stat = statSync(home);
+  if (!stat.isDirectory()) {
+    return { name, ok: false, detail: `${home} is not a folder`, fix: "move that file away, or set DESK_HOME to a folder." };
+  }
   if (stat.uid !== process.getuid?.()) {
     return { name, ok: false, detail: `${home} belongs to another user`, fix: "give it back to your user, or set DESK_HOME to a folder of your own." };
   }
   const isPrivate = (stat.mode & 0o077) === 0;
   if (!isPrivate) return { name, ok: false, detail: `${home} can be read by other users`, fix: `run \`chmod 700 ${home}\`.` };
   return { name, ok: true, detail: `${home} is readable only by you` };
+}
+
+// serve.ts makes the default workspace at start-up, so a missing one is fine
+// as long as the nearest path above it that exists is a folder it can write.
+export function checkWorkspace(workspace = config.defaults.workspace): Check {
+  const name = "workspace";
+  let existing = workspace;
+  while (!existsSync(existing)) existing = dirname(existing);
+  const isMissing = existing !== workspace;
+  if (!statSync(existing).isDirectory()) {
+    const detail = isMissing ? `${workspace} can't be made, because ${existing} is a file` : `${workspace} is not a folder`;
+    return { name, ok: false, detail, fix: "move that file away, or start desk with --workspace and a folder." };
+  }
+  const problem = workspaceProblem(workspace);
+  if (problem) return { name, ok: false, detail: problem, fix: "start desk with --workspace and another folder." };
+  if (!isMissing) return { name, ok: true, detail: `${workspace} is a folder desk can work in` };
+  if (!isWritable(existing)) {
+    const detail = `${workspace} can't be made, because ${existing} is not writable`;
+    return { name, ok: false, detail, fix: "start desk with --workspace and another folder." };
+  }
+  return { name, ok: true, detail: `${workspace} will be made at the first start` };
+}
+
+function isWritable(path: string): boolean {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The environment this process was started with, as " NAME=value" pairs. It
+// is what another process can read; process.env also holds what bun loaded
+// from .env files, which stays in this process's memory.
+function startingEnvironment(): string {
+  if (process.platform === "linux") return " " + readFileSync("/proc/self/environ", "utf8").split("\0").join(" ");
+  return execFileSync("/bin/ps", ["-wwE", "-o", "command=", "-p", String(process.pid)], { encoding: "utf8" });
+}
+
+// On macOS a sandboxed command can read the environment of the process that
+// started it (KERN_PROCARGS2), and no Seatbelt rule blocks that, so desk can't
+// keep an exported secret from its commands. Only names are shown, never values.
+export function checkExportedSecrets(env: Record<string, string | undefined> = process.env, startedWith = startingEnvironment()): Check {
+  const name = "exported secrets";
+  const looksSecret = /(SECRET|TOKEN|PASSWORD|CREDENTIAL|_KEY)$/i;
+  const isExported = (key: string) => startedWith.includes(` ${key}=`);
+  const names = Object.keys(env).filter((key) => looksSecret.test(key) && env[key] !== "" && isExported(key));
+  if (names.length === 0) return { name, ok: true, detail: "no exported variable is named like a secret" };
+  const fix =
+    "unset these in the shell that starts desk; every program started from that shell exposes them to sandboxed commands; use the connect screen for the model key.";
+  return { name, ok: false, detail: names.sort().join(", "), fix };
 }
 
 // The default leaves room for the event log, checkpoints and a model's builds to grow.
@@ -159,9 +227,11 @@ export async function doctor(settings: { connection: Connection | null; home: st
     settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
     await checkPort(settings.port, settings.home),
     checkDataFolder(settings.home),
+    checkWorkspace(),
     checkBun(),
     checkRipgrep(),
     checkGit(),
     checkDiskSpace(settings.home),
+    checkExportedSecrets(),
   ];
 }

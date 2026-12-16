@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
-import { checkBun, checkCredentials, checkDataFolder, checkDiskSpace, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, formatCheck } from "../../src/cli/doctor.ts";
+import { checkBun, checkCredentials, checkDataFolder, checkDiskSpace, checkExportedSecrets, checkGit, checkModel, checkPort, checkRipgrep, checkSandbox, checkWorkspace, formatCheck, modelFix } from "../../src/cli/doctor.ts";
 import { config } from "../../src/config.ts";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
 import { createConnection } from "../../src/llm/connection.ts";
@@ -48,7 +48,7 @@ test("the model check lists models, and says why and how to fix it when that fai
   const failed = await checkModel(refused);
   expect(failed.ok).toBe(false);
   expect(failed.detail).toBe("listing models failed: invalid x-api-key");
-  expect(failed.fix).toContain("ANTHROPIC_API_KEY");
+  expect(failed.fix).toBe(modelFix());
 
   const hung: Llm = { listModels: () => new Promise(() => {}), stream: () => Promise.reject() };
   expect((await checkModel(hung, 10)).detail).toBe("listing models failed: no answer in 0.01 s");
@@ -61,14 +61,20 @@ test("the model check tries credentials in desk's order, so a key saved from the
     const connection = () => createConnection({ home: fake.home, env: {}, forceFake: false, fetch: api.fetch });
     const none = await checkCredentials(connection());
     expect(none.ok).toBe(false);
-    expect(none.detail).toStartWith("no credentials work: the ant profile: ");
-    expect(none.fix).toContain("connect a model in the browser");
+    expect(none.detail).toBe("no credentials work: the ant profile: not signed in");
+    expect(none.fix).toBe(modelFix());
 
     writeFileSync(join(fake.home, "credentials.json"), JSON.stringify({ anthropic: { apiKey: GOOD_KEY } }));
     expect(await checkCredentials(connection())).toEqual({ name: "model", ok: true, detail: "the credentials work (1 models)" });
   } finally {
     fake.restore();
   }
+});
+
+test("the model advice names ~/.env only when desk runs from a checkout, which reads it", () => {
+  const ways = "start desk and paste a key on the connect screen, export ANTHROPIC_API_KEY in the shell that starts desk";
+  expect(modelFix("/$bunfs/root")).toBe(`${ways}, or run \`ant auth login\`.`);
+  expect(modelFix()).toBe(`${ways}, put it in ~/.env, or run \`ant auth login\`.`);
 });
 
 test("bun's version is checked, and a missing rg or git says how to install it", () => {
@@ -106,6 +112,36 @@ test("the data folder must be readable only by its owner", () => {
   expect(checkDataFolder(home).detail).toBe(`${home} is readable only by you`);
   chmodSync(home, 0o755);
   expect(formatCheck(checkDataFolder(home))).toBe(`FAIL  data folder: ${home} can be read by other users. To fix: run \`chmod 700 ${home}\`.`);
+  const file = join(base, "data-file");
+  writeFileSync(file, "", { mode: 0o644 });
+  expect(formatCheck(checkDataFolder(file))).toBe(`FAIL  data folder: ${file} is not a folder. To fix: move that file away, or set DESK_HOME to a folder.`);
+});
+
+test("the workspace must be a folder, or makeable, and somewhere desk may work", () => {
+  const folder = join(base, "work");
+  mkdirSync(folder);
+  expect(checkWorkspace(folder)).toMatchObject({ ok: true, detail: `${folder} is a folder desk can work in` });
+  expect(checkWorkspace(join(folder, "a", "b"))).toMatchObject({ ok: true, detail: `${join(folder, "a", "b")} will be made at the first start` });
+  const file = join(base, "work-file");
+  writeFileSync(file, "");
+  expect(checkWorkspace(file)).toMatchObject({ ok: false, detail: `${file} is not a folder` });
+  expect(formatCheck(checkWorkspace(join(file, "ws")))).toBe(
+    `FAIL  workspace: ${join(file, "ws")} can't be made, because ${file} is a file. To fix: move that file away, or start desk with --workspace and a folder.`,
+  );
+  expect(checkWorkspace(env.HOME)).toMatchObject({ ok: false, detail: `${env.HOME} can't be a workspace: it is / or your home folder` });
+});
+
+test("a missing workspace under a folder desk can't write fails", () => {
+  const readOnly = join(base, "read-only");
+  mkdirSync(readOnly);
+  chmodSync(readOnly, 0o555);
+  try {
+    expect(formatCheck(checkWorkspace(join(readOnly, "ws")))).toBe(
+      `FAIL  workspace: ${join(readOnly, "ws")} can't be made, because ${readOnly} is not writable. To fix: start desk with --workspace and another folder.`,
+    );
+  } finally {
+    chmodSync(readOnly, 0o755);
+  }
 });
 
 test("the disk check reports free space and fails below the minimum", () => {
@@ -114,13 +150,44 @@ test("the disk check reports free space and fails below the minimum", () => {
   expect(checkDiskSpace(missing, 1e12)).toMatchObject({ ok: false, fix: "free up space; desk wants at least 1000000000000 GB." });
 });
 
+test("exported secrets are named, never shown, and fail the check", () => {
+  const value = "sk_live_do-not-print-me";
+  const env = { STRIPE_SECRET: value, NPM_TOKEN: value, db_password: value, PATH: "/bin", KEYBOARD: "us", EMPTY_TOKEN: "" };
+  const startedWith = Object.entries(env).map(([name, value]) => ` ${name}=${value}`).join("");
+  const check = checkExportedSecrets(env, startedWith);
+  expect(check).toMatchObject({ ok: false, detail: "NPM_TOKEN, STRIPE_SECRET, db_password" });
+  expect(formatCheck(check)).toBe(
+    "FAIL  exported secrets: NPM_TOKEN, STRIPE_SECRET, db_password. To fix: unset these in the shell that starts desk; " +
+      "every program started from that shell exposes them to sandboxed commands; use the connect screen for the model key.",
+  );
+  expect(formatCheck(check)).not.toContain(value);
+  expect(checkExportedSecrets({ PATH: "/bin", HOME: "/h" }, " PATH=/bin HOME=/h").detail).toBe("no exported variable is named like a secret");
+});
+
+// bun keeps what it loads from an env file in its own memory, where no
+// sandboxed command can read it, so only the exported name is flagged.
+test("a secret loaded from an env file isn't flagged, an exported one is", () => {
+  const envFile = join(base, "secrets.env");
+  writeFileSync(envFile, "FILE_ONLY_SECRET=from-file\n");
+  const doctorPath = join(import.meta.dir, "../../src/cli/doctor.ts");
+  const script = `import { checkExportedSecrets } from ${JSON.stringify(doctorPath)}; console.log(checkExportedSecrets().detail);`;
+  const childEnv = { PATH: "/usr/bin:/bin", HOME: env.HOME, EXPORTED_TOKEN: "from-shell" };
+  const run = Bun.spawnSync([process.execPath, `--env-file=${envFile}`, "-e", script], { env: childEnv });
+  expect(run.stderr.toString()).toBe("");
+  expect(run.stdout.toString()).toBe("EXPORTED_TOKEN\n");
+});
+
 test("desk doctor prints one line per check and fails if any check fails", () => {
   expect(parseArgs(["doctor", "--port", "5000"])).toEqual({ action: "doctor", port: 5000 });
   expect(parseArgs(["doctor", "link"])).toBe("give one command at a time, not both doctor and link");
   const run = runDesk(["doctor", "--port", String(freePort())], env);
   const lines = run.stdout.trim().split("\n");
   const names = lines.map((line) => line.slice(6).split(":")[0]);
-  expect(names).toEqual(["sandbox", "model", "port", "data folder", "bun", "ripgrep", "git", "disk space"]);
+  expect(names).toEqual(["sandbox", "model", "port", "data folder", "workspace", "bun", "ripgrep", "git", "disk space", "exported secrets"]);
   const allOk = lines.every((line) => line.startsWith("ok  "));
   expect(run.code).toBe(allOk ? 0 : 1);
-}, 20_000);
+  const leaky = runDesk(["doctor", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_do-not-print-me" });
+  expect(leaky.code).toBe(1);
+  expect(leaky.stdout).toContain("FAIL  exported secrets: STRIPE_SECRET. To fix:");
+  expect(leaky.stdout + leaky.stderr).not.toContain("sk_live_do-not-print-me");
+}, 40_000);

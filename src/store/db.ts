@@ -8,6 +8,9 @@ export function openDb(path: string): Database {
   db.run("PRAGMA journal_mode = WAL");
   db.run("PRAGMA busy_timeout = 5000");
   db.run("PRAGMA foreign_keys = ON");
+  // A redaction must not leave the secret in freed pages. The default "fast"
+  // mode zeroes freed space inside a page but not whole freed pages.
+  db.run("PRAGMA secure_delete = ON");
   return db;
 }
 
