@@ -15,8 +15,9 @@ import { rewind } from "./safety/rewind.tsx";
 import { settings } from "./settings/index.tsx";
 import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
+import { workspace } from "./workspace/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace];
 
 registerPackages(builtinPackages);
 // In dev mode an edit to a package runs this module again: the old versions

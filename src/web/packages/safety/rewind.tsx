@@ -18,6 +18,8 @@ async function call(path: string, init?: RequestInit): Promise<any> {
 function RewindAction({ event, store }: MessageRendererProps) {
   // The files the rewind would restore, once asked; null while the confirm step is closed.
   const [files, setFiles] = useState<string[] | null>(null);
+  // The checkpoint's folder, when this chat has moved away from it since.
+  const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const thread = event.thread;
@@ -27,6 +29,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
     try {
       const changes = await call(`/api/threads/${thread}/checkpoints/${event.id}/changes`);
       setFiles(changes.files);
+      setElsewhere(changes.current === false ? changes.workspace : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -61,6 +64,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
       {files === null && <button onClick={() => void confirm()}>Rewind files to before this step</button>}
       {files !== null && (
         <div className="confirm">
+          {elsewhere && <p>These files are in {elsewhere}, which this chat no longer works in.</p>}
           {files.length === 0 ? "No files changed since this step." : "Rewinding restores these files as they were before this step:"}
           <ul>
             {files.map((file) => <li key={file}><code>{file}</code></li>)}

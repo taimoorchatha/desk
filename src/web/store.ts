@@ -107,13 +107,14 @@ export function createStore() {
 
     if (event.type === "thread.created") {
       const data = event.data as EventData["thread.created"];
-      setThread({ id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false });
+      setThread({ id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false, workspace: data.workspace });
       changed.push("threads");
       return changed;
     }
 
     const change: Partial<ThreadSummary> = { updatedAt: event.at };
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
+    if (event.type === "thread.workspace_changed") change.workspace = (event.data as EventData["thread.workspace_changed"]).workspace;
     // The redaction may have blanked the rename the title came from.
     if (event.type === "event.redacted") change.title = titleOf(list);
     if (event.type === "execution.started") change.running = true;
@@ -238,6 +239,13 @@ export function useThread(store: Store, id: string): StoredEvent[] {
 // doesn't re-render the caller.
 export function useRunning(store: Store, id: string): boolean {
   const snapshot = () => store.get().threads.get(id)?.running ?? false;
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
+}
+
+// The folder a thread works in now. A string snapshot, so other threads'
+// events don't re-render the caller.
+export function useWorkspace(store: Store, id: string): string | undefined {
+  const snapshot = () => store.get().threads.get(id)?.workspace;
   return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 

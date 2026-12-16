@@ -62,7 +62,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
       <pre>{asked.summary}</pre>
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowOnce}</button>
-        <button disabled={disabled} onClick={() => void answer("allow_always")}>Always for this thread</button>
+        {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>Always for this thread</button>}
         <button disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
       </div>
       {outcome && <div className="notice">{outcome}</div>}

@@ -2,8 +2,10 @@
 // Queue buttons, and Enter on a touch screen.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
+import type { StoredEvent } from "../../src/types.ts";
 import { Composer } from "../../src/web/packages/chat-view/composer.tsx";
-import { createStore, StoreContext } from "../../src/web/store.ts";
+import "../../src/web/packages/index.ts";
+import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
 const realFetch = globalThis.fetch;
@@ -46,15 +48,14 @@ function find(root: any, match: (node: any) => boolean): any {
 const propsOf = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
 
 // Mounts a composer for thread t1 and gives back handles on its parts.
-async function mount(running = false) {
+async function mount(running = false, store: Store = createStore()) {
   const dom = installDom();
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(dom.container);
-  const store = createStore();
   const props = { store, thread: "t1", running, events: [], autoFocus: false };
   // Packages other test files registered may put pickers beside the buttons; they read the store.
-  const composer = <StoreContext.Provider value={store}><Composer {...props} /></StoreContext.Provider>;
-  await act(async () => root.render(composer));
+  const render = (events: StoredEvent[]) => root.render(<StoreContext.Provider value={store}><Composer {...props} events={events} /></StoreContext.Provider>);
+  await act(async () => render([]));
   const textarea = () => propsOf(find(dom.container, (node) => node.tagName === "textarea"));
   const button = (label: string) => propsOf(find(dom.container, (node) => node.tagName === "button" && node.textContent === label));
   return {
@@ -63,6 +64,7 @@ async function mount(running = false) {
     text: () => dom.container.textContent as string,
     type: (value: string) => act(async () => textarea().onChange({ target: { value } })),
     click: (label: string) => act(async () => button(label).onClick()),
+    rerender: (events: StoredEvent[]) => act(async () => render(events)),
     async unmount() {
       await act(async () => root.unmount());
       dom.uninstall();
@@ -183,5 +185,68 @@ test("words typed while a send posts are kept after it, whether it fails or succ
   await act(async () => ok(Response.json({ ok: true })));
   expect(ui.textarea().value).toBe("fourth");
   expect(saved.get("desk.draft.t1")).toBe("fourth");
+  await ui.unmount();
+});
+
+// Thread t1 in /home/me/ws-a, as the store knows it from the log.
+function inWorkspace(): Store {
+  const store = createStore();
+  const data = { title: "New thread", model: "m", effort: "medium", system: "s", workspace: "/home/me/ws-a" };
+  const at = "0000000000001-000000";
+  store.apply({ type: "event", event: { id: "e1", origin: "n", originSeq: 1, thread: "t1", type: "thread.created", v: 1, at, epoch: 0, data, cursor: 1 } });
+  return store;
+}
+
+test("/workspace <folder> moves the chat from the folder shown and posts no message", async () => {
+  const ui = await mount(false, inWorkspace());
+  await ui.type("/workspace ../b");
+  await ui.click("Send");
+  expect(posted).toEqual([{ url: "/api/threads/t1/workspace", body: { path: "../b", from: "/home/me/ws-a", keepRules: false } }]);
+  expect(ui.textarea().value).toBe("");
+  expect(saved.has("desk.draft.t1")).toBe(false);
+
+  await ui.type("/workspace");
+  await ui.click("Send");
+  expect(posted.length).toBe(1);
+  expect(ui.text()).toContain("This chat works in /home/me/ws-a. Type /workspace <folder> to move it.");
+  await ui.unmount();
+});
+
+test("an unknown /word is sent as a message", async () => {
+  const ui = await mount(false, inWorkspace());
+  await ui.type("/unknown x");
+  await ui.click("Send");
+  expect(posted).toEqual([{ url: "/api/threads/t1/messages", body: { text: "/unknown x", clientId: expect.any(String), delivery: "steer" } }]);
+  await ui.unmount();
+});
+
+test("a refused /workspace keeps the text and shows the server's words", async () => {
+  answer = () => new Response("Wait for the reply to end before moving this chat to another folder.", { status: 409 });
+  const ui = await mount(true, inWorkspace());
+  await ui.type("/workspace ~/ws-b");
+  await ui.click("Send");
+  expect(posted.map((each) => each.url)).toEqual(["/api/threads/t1/workspace"]);
+  expect(ui.textarea().value).toBe("/workspace ~/ws-b");
+  expect(ui.text()).toContain("Wait for the reply to end before moving this chat to another folder.");
+  await ui.unmount();
+});
+
+test("the bare /workspace line goes once the thread moves on or the owner types", async () => {
+  const store = inWorkspace();
+  const ui = await mount(false, store);
+  const said = "This chat works in /home/me/ws-a.";
+  await ui.type("/workspace");
+  await ui.click("Send");
+  expect(ui.text()).toContain(said);
+  const data = { workspace: "/home/me/ws-b", previous: "/home/me/ws-a", by: "owner" };
+  const moved: StoredEvent = { id: "e2", origin: "n", originSeq: 2, thread: "t1", type: "thread.workspace_changed", v: 1, at: "0000000000002-000000", epoch: 0, data, cursor: 2 };
+  await ui.rerender([moved]);
+  expect(ui.text()).not.toContain(said);
+
+  await ui.type("/workspace");
+  await ui.click("Send");
+  expect(ui.text()).toContain("This chat works in");
+  await ui.type("/w");
+  expect(ui.text()).not.toContain("This chat works in");
   await ui.unmount();
 });

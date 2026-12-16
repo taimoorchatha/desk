@@ -1,7 +1,6 @@
 // "Work requested by another chat" in Settings: globally, and for each
 // workspace a chat works in. Only the owner's answer here changes it.
 import { useEffect, useState } from "react";
-import type { EventData } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { useStore, useThreads } from "../../store.ts";
 
@@ -43,10 +42,7 @@ export function PeerSetting() {
     await load();
   }
 
-  const used = threads.map((thread) => {
-    const created = store.get().events.get(thread.id)?.find((event) => event.type === "thread.created");
-    return (created?.data as EventData["thread.created"] | undefined)?.workspace;
-  });
+  const used = threads.map((thread) => thread.workspace);
   const workspaces = [...new Set([...used, ...Object.keys(setting?.workspaces ?? {})])].filter((each) => each !== undefined).sort();
   const options = MODES.map(([mode, label]) => <option key={mode} value={mode}>{label}</option>);
   return (

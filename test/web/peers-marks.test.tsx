@@ -30,8 +30,8 @@ test("the sidebar marks a chat that asked and waits, and one with a message wait
   (globalThis as any).location = { hash: "" };
   const events = [created("A", "Asker"), created("B", "Builder"), event("B", "peer.pending", ask)];
   const html = renderToStaticMarkup(<App store={storeWith(events)} />);
-  expect(html).toMatch(/>Asker<\/a>.*?>asking<\/span>/);
-  expect(html).toMatch(/>Builder<\/a>.*?>1 waiting<\/span>/);
+  expect(html).toMatch(/>Asker(<span class="thread-folder"[^<]*<\/span>)?<\/a>.*?>asking<\/span>/);
+  expect(html).toMatch(/>Builder(<span class="thread-folder"[^<]*<\/span>)?<\/a>.*?>1 waiting<\/span>/);
 
   const done = [...events, event("B", "msg.user", { text: "[desk]", clientId: "peer-m1", from: { peer: "m1" } }), event("B", "peer.answered", { message: "m1" })];
   const after = renderToStaticMarkup(<App store={storeWith(done)} />);
@@ -44,11 +44,11 @@ test("a chat whose note waits elsewhere is marked sent, and one with an open que
   const note: PeerPending = { ...ask, message: "m3", kind: "send" };
   const events = [created("A", "Asker"), created("B", "Builder"), event("B", "peer.pending", note)];
   const html = renderToStaticMarkup(<App store={storeWith(events)} />);
-  expect(html).toMatch(/>Asker<\/a>.*?>sent<\/span>/);
+  expect(html).toMatch(/>Asker(<span class="thread-folder"[^<]*<\/span>)?<\/a>.*?>sent<\/span>/);
   expect(html).not.toContain(">asking</span>");
 
   const both = renderToStaticMarkup(<App store={storeWith([...events, event("B", "peer.pending", ask)])} />);
-  expect(both).toMatch(/>Asker<\/a>.*?>asking<\/span>/);
+  expect(both).toMatch(/>Asker(<span class="thread-folder"[^<]*<\/span>)?<\/a>.*?>asking<\/span>/);
   expect(both).not.toContain(">sent</span>");
 
   const takenIn = event("B", "msg.user", { text: "[desk]", clientId: "peer-m3", from: { peer: "m3" } });
@@ -131,4 +131,23 @@ test("Stop shows only while the latest origin's work waits or runs", () => {
 
   const relay: PeerPending = { ...ask, message: "m2", from: { thread: "B", call: "c2" }, hops: 2 };
   expect(stops([...worked, created("C", "Checker"), event("C", "peer.pending", relay)], "B")).toBe(0);
+});
+
+// As the server counts a pair: the owner approved two folders, not wherever either chat goes next.
+test("the paired list keeps a pair only while both chats are in the folders it was made for", () => {
+  const chats = [created("A", "Asker"), created("C", "Elsewhere")];
+  const listed = (events: StoredEvent[]) => {
+    const store = storeWith([...chats, ...events]);
+    return renderToStaticMarkup(<StoreContext.Provider value={store}><PeerHeader thread="A" /></StoreContext.Provider>);
+  };
+  const move = (thread: string, workspace: string, previous: string) => event(thread, "thread.workspace_changed", { workspace, previous, by: "owner" });
+  const named = event("A", "peer.paired", { target: "C", workspaces: { sender: "/w", target: "/w" } });
+  expect(listed([named])).toContain("Messages chat Elsewhere without asking");
+  const away = move("C", "/w2", "/w");
+  expect(listed([named, away])).not.toContain("without asking");
+  expect(listed([named, away, move("C", "/w", "/w2")])).toContain("without asking");
+
+  const older = event("A", "peer.paired", { target: "C" });
+  expect(listed([older])).toContain("without asking");
+  expect(listed([older, move("A", "/w2", "/w")])).not.toContain("without asking");
 });

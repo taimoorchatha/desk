@@ -65,3 +65,23 @@ test("the section shows the setting for every workspace and each one in use, and
   }
   expect(requests).toEqual([{ method: "GET" }, { method: "PUT", body: { mode: "own_rules", workspace: "/w2" } }, { method: "GET" }]);
 });
+
+test("a chat that moved lists the folder it works in now", async () => {
+  globalThis.fetch = (async () => Response.json({ mode: "ask", workspaces: {} })) as unknown as typeof fetch;
+  const first = created("a", "/w1");
+  cursor += 1;
+  const data = { workspace: "/w3", previous: "/w1", by: "owner" };
+  const moved: StoredEvent = { id: `e${cursor}`, origin: "n", originSeq: cursor, thread: "a", type: "thread.workspace_changed", v: 1, at: `${cursor}`, epoch: 0, data, cursor };
+  const store = storeWith([first, moved]);
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<StoreContext.Provider value={store}><PeerSetting /></StoreContext.Provider>));
+    expect(dom.container.textContent).toContain("/w3");
+    expect(dom.container.textContent).not.toContain("/w1");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});

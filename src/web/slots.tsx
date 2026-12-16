@@ -10,8 +10,15 @@ import type { Store } from "./store.ts";
 export type SlotDef = { kind: "single" | "many"; keyedBy?: string };
 
 // A keyed slot's contribution names its key in the slot's keyedBy field,
-// e.g. { type: "msg.user", render } for message.renderer.
-export type Contribution = { render: ComponentType<any>; [field: string]: unknown };
+// e.g. { type: "msg.user", render } for message.renderer. A command has
+// nothing to render, only something to run.
+export type Contribution = { render?: ComponentType<any>; [field: string]: unknown };
+
+// A `command` contribution. With `slash`, the composer runs it for
+// "/<slash> <args>" instead of sending the text; a returned string is shown
+// there, and a thrown error keeps the text with the error's words.
+export type CommandContext = { store: Store; thread: string };
+export type Command = { id: string; title: string; slash?: string; run: (ctx: CommandContext, args: string) => Promise<string | void> };
 
 export type DeskPackage = {
   id: string;
@@ -100,6 +107,12 @@ export function register(pkg: DeskPackage): void {
   }
 }
 
+// What the packages that are on contribute to a slot, for code that uses
+// contributions without rendering them, such as the composer's commands.
+export function contributionsOf(name: string): Contribution[] {
+  return (contributions.get(name) ?? []).map(({ contribution }) => contribution);
+}
+
 // The registry answers what is on, so Settings never infers it from failures:
 // a copy that failed on its id says nothing about the copy that runs.
 export function registeredIds(): string[] {
@@ -143,17 +156,20 @@ type SlotProps = {
 export function Slot({ name, props = {}, keyedBy, fallback }: SlotProps) {
   const def = slotDefs.get(name);
   if (!def) throw new Error(`no slot named ${name}`);
-  let matching = contributions.get(name) ?? [];
+  let matching = (contributions.get(name) ?? []).filter(({ contribution }) => contribution.render !== undefined);
   if (def.keyedBy) matching = matching.filter(({ contribution }) => contribution[def.keyedBy!] === keyedBy);
   // The newest contribution wins a single slot, so a package can replace a default.
   if (def.kind === "single") matching = matching.slice(-1);
   if (matching.length === 0 && fallback) matching = [{ packageId: "core", contribution: { render: fallback } }];
 
-  return matching.map(({ packageId, contribution }, i) => (
-    <Contained key={`${packageId}:${i}`} packageId={packageId}>
-      <contribution.render {...props} />
-    </Contained>
-  ));
+  return matching.map(({ packageId, contribution }, i) => {
+    const Render = contribution.render!;
+    return (
+      <Contained key={`${packageId}:${i}`} packageId={packageId}>
+        <Render {...props} />
+      </Contained>
+    );
+  });
 }
 
 // Each contribution renders inside one of these, so a package that throws

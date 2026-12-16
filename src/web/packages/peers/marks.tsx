@@ -1,12 +1,13 @@
 // What a chat has going on with other chats: marks in the sidebar, and the
 // chat's own switches in its header. The switches post to the peers route,
 // the only writer of mutes and unpairs.
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { waitingMessages } from "../../../peers/release.ts";
 import type { EventData, PeerPending, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
+import { currentWorkspace } from "../../../workspace/current.ts";
 import type { ChatHeaderProps, ComposerActionProps, ThreadMarkProps } from "../../slots.tsx";
-import { useStore, useThread, useThreads } from "../../store.ts";
+import { useStore, useThread, useThreads, type Store } from "../../store.ts";
 
 // waiting: messages held until the chat is free. asking: a question it asked
 // is unanswered. sending: a note it sent still waits in the other chat.
@@ -105,20 +106,45 @@ export function ChainStop({ thread, running }: ComposerActionProps) {
   return <button title="Withdraw what this chat asked other chats, and stop their work on it" onClick={() => void stop()}>Stop</button>;
 }
 
-// The chats this one may message across workspaces without asking.
-export function pairedTargets(events: StoredEvent[]): string[] {
-  const paired = new Set<string>();
+// The latest pair mark this chat holds for each chat it paired with.
+function pairMarks(events: StoredEvent[]): Map<string, StoredEvent> {
+  const latest = new Map<string, StoredEvent>();
   for (const event of events) {
-    const { target } = event.data as EventData["peer.paired"];
-    if (event.type === "peer.paired") paired.add(target);
-    if (event.type === "peer.unpaired") paired.delete(target);
+    const isMark = event.type === "peer.paired" || event.type === "peer.unpaired";
+    if (isMark) latest.set((event.data as EventData["peer.unpaired"]).target, event);
   }
-  return [...paired];
+  return latest;
+}
+
+// The chats this one may message across workspaces without asking, counted
+// as seam.mayReach does: the owner approved a pair of folders, so a pair
+// holds only while both chats are in them. A pair from before chats could
+// move names no folders, and holds only while neither has moved.
+export function pairedTargets(events: StoredEvent[], byThread: Map<string, StoredEvent[]>): string[] {
+  const moved = (list: StoredEvent[]) => list.some((event) => event.type === "thread.workspace_changed");
+  const paired: string[] = [];
+  for (const [target, mark] of pairMarks(events)) {
+    if (mark.type !== "peer.paired") continue;
+    const targetEvents = byThread.get(target) ?? [];
+    const { workspaces } = mark.data as EventData["peer.paired"];
+    const inApprovedFolders = workspaces?.sender === currentWorkspace(events) && workspaces?.target === currentWorkspace(targetEvents);
+    const holds = workspaces ? inApprovedFolders : !moved(events) && !moved(targetEvents);
+    if (holds) paired.push(target);
+  }
+  return paired;
+}
+
+// Hears a move of any chat this one paired with, and no other chat's events.
+function usePartnerFolders(store: Store, events: StoredEvent[]): string {
+  const partners = [...pairMarks(events).keys()];
+  const snapshot = () => partners.map((id) => store.get().threads.get(id)?.workspace).join("\n");
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 
 export function PeerHeader({ thread }: ChatHeaderProps) {
   const store = useStore();
   const events = useThread(store, thread);
+  usePartnerFolders(store, events);
   const [error, setError] = useState<string | null>(null);
   const created = events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
   const takesMessages = (created?.tools ?? []).some((tool) => tool.name === "read_message");
@@ -136,7 +162,7 @@ export function PeerHeader({ thread }: ChatHeaderProps) {
       <label>
         <input type="checkbox" checked={muted} onChange={(e) => void post({ mute: e.target.checked })} /> Mute messages from other chats
       </label>
-      {pairedTargets(events).map((target) => (
+      {pairedTargets(events, store.get().events).map((target) => (
         <span key={target} className="peer-pair">
           Messages chat {store.get().threads.get(target)?.title ?? target} without asking{" "}
           <button className="link" onClick={() => void post({ unpair: target })}>Remove</button>

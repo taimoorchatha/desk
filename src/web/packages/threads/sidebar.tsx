@@ -4,6 +4,7 @@ import { Logo } from "../../logo.tsx";
 import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreadLabel, useThreads, type Store } from "../../store.ts";
 import { NewThread } from "./new-thread.tsx";
+import "./sidebar.css";
 
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
@@ -18,7 +19,10 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       <ul>
         {threads.map((thread) => (
           <li key={thread.id} className={thread.id === active ? "active" : undefined}>
-            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}><ThreadLabel store={store} id={thread.id} /></a>
+            <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)}>
+              <ThreadLabel store={store} id={thread.id} />
+              {thread.workspace && <span className="thread-folder" title={thread.workspace}>{folderName(thread.workspace)}</span>}
+            </a>
             {thread.running && <span className="running" title="Replying" />}
             <Slot name="thread.mark" props={{ thread: thread.id }} />
           </li>
@@ -28,6 +32,10 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       {version && <footer className="version">desk {version}</footer>}
     </nav>
   );
+}
+
+function folderName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
 }
 
 // Its own component, so each row's label hears only its own thread.

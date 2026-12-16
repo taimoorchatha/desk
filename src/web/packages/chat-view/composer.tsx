@@ -1,11 +1,11 @@
 // The message box under a chat: Enter or Send sends or steers, Alt+Enter or
 // Queue queues, and Stop ends a running reply. The unsent words survive a
 // reload, a dev restart or closing the chat's tab.
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Delivery, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { deliveryForKey } from "../../delivery.ts";
-import { Slot } from "../../slots.tsx";
+import { contributionsOf, Slot, type Command } from "../../slots.tsx";
 import { useHeld, type Store } from "../../store.ts";
 import "./composer.css";
 
@@ -53,6 +53,15 @@ function forgetUnsent(thread: string) {
   sessionStorage.removeItem(`desk.unsent.${thread}`);
 }
 
+// "/<word> <args>" runs the command whose slash is <word>. Anything else, an
+// unknown /word included, is sent as a message.
+function slashCommand(message: string): { command: Command; args: string } | undefined {
+  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(message);
+  if (!match) return undefined;
+  const command = contributionsOf("command").find((each) => each.slash === match[1]) as Command | undefined;
+  return command && { command, args: match[2]! };
+}
+
 function isTouchScreen(): boolean {
   if (typeof matchMedia === "undefined") return false;
   return matchMedia("(pointer: coarse)").matches;
@@ -62,8 +71,14 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
   const held = useHeld(store, thread);
   const [text, setText] = useState(() => readDraft(thread));
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [posting, setPosting] = useState<string | null>(null);
   const touch = isTouchScreen();
+  // A command's note answers the thread as it was, so it goes once the thread
+  // moves on (the chat moved some other way, say) or the owner types again.
+  useEffect(() => {
+    setNote(null);
+  }, [events.length]);
 
   async function post(path: string, body: unknown): Promise<boolean> {
     try {
@@ -76,18 +91,37 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
     }
   }
 
+  async function sendMessage(message: string, delivery: Delivery): Promise<boolean> {
+    const clientId = clientIdFor(thread, message);
+    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId, delivery });
+    if (sent) forgetUnsent(thread);
+    return sent;
+  }
+
+  async function runCommand(command: Command, args: string): Promise<boolean> {
+    try {
+      setNote((await command.run({ store, thread }, args)) || null);
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(String(err));
+      return false;
+    }
+  }
+
   // One send at a time, so the stored draft is at most one message plus the box.
+  // A command's text is kept the same way until it has run.
   async function send(delivery: Delivery) {
     const message = text.trim();
     if (!message || posting !== null) return;
-    const clientId = clientIdFor(thread, message);
     setPosting(message);
+    setNote(null);
     setText("");
     writeDraft(thread, message);
-    const sent = await post(`/api/threads/${thread}/messages`, { text: message, clientId, delivery });
+    const slash = slashCommand(message);
+    const sent = slash ? await runCommand(slash.command, slash.args) : await sendMessage(message, delivery);
     setPosting(null);
     if (sent) {
-      forgetUnsent(thread);
       writeDraft(thread, withoutSent(readDraft(thread), message));
       return;
     }
@@ -105,6 +139,7 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
 
   function onChange(value: string) {
     setText(value);
+    setNote(null);
     writeDraft(thread, posting === null ? value : inFront(posting, value));
     if (value !== "") store.typed(thread);
   }
@@ -118,6 +153,7 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
+      {note && <p className="notice">{note}</p>}
       <textarea aria-label="Message" value={text} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} placeholder="Message desk" autoFocus={autoFocus} disabled={held !== undefined} />
       <div className="composer-bar">
         <span className="hint">{hint}</span>

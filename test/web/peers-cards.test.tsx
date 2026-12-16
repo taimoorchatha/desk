@@ -87,3 +87,13 @@ test("a card posts the owner's answer to its own thread's ask", async () => {
   }
   expect(posted).toEqual([{ url: "/api/threads/A/permissions/k1", body: { decision: "allow_always" } }]);
 });
+
+test("the pair card shows the folders the ask pinned, and a chat's folder now when it pinned none", () => {
+  const moved = event("B", "thread.workspace_changed", { workspace: "/w/three", previous: "/w/two", by: "owner" });
+  const pinned = { sender: "A", target: "B", workspaces: { sender: "/w/one", target: "/w/two" } };
+  const ask = (pairs: unknown) => ({ ...base, tool: "peer", reason: "", summary: "hi", pairs });
+  const html = renderToStaticMarkup(card(event("A", "perm.asked", ask([pinned])), [moved]));
+  expect(html).toContain("chat Builder (B, workspace /w/two, anthropic, untrusted)");
+  const unpinned = renderToStaticMarkup(card(event("A", "perm.asked", ask([{ sender: "A", target: "B" }])), [moved]));
+  expect(unpinned).toContain("chat Builder (B, workspace /w/three, anthropic, untrusted)");
+});

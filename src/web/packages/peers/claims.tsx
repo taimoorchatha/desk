@@ -33,8 +33,8 @@ export function ClaimMarks({ thread }: ChatHeaderProps) {
   const now = useNow(30_000);
   const [error, setError] = useState<string | null>(null);
   const byThread = store.get().events;
-  const created = byThread.get(thread)?.find((event) => event.type === "thread.created");
-  const workspace = (created?.data as EventData["thread.created"] | undefined)?.workspace;
+  // Claims never cross folders, so a chat that moved sees its new folder's.
+  const workspace = threads.find((summary) => summary.id === thread)?.workspace;
   if (!workspace) return null;
 
   const live: { path: string; holder: string }[] = [];

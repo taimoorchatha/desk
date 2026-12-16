@@ -28,10 +28,11 @@ function decisionFor(askId: string, events: StoredEvent[]): PermissionDecision |
 }
 
 // A chat as the owner checks it: title, id, workspace, provider and trust.
-function ChatName({ id, self }: { id: string; self: string }) {
+// `shown` is the folder the ask pinned, which is what Allow approves;
+// without one, the chat's folder now.
+function ChatName({ id, self, shown }: { id: string; self: string; shown?: string }) {
   const store = useStore();
-  const created = store.get().events.get(id)?.find((event) => event.type === "thread.created");
-  const workspace = (created?.data as EventData["thread.created"] | undefined)?.workspace ?? "";
+  const workspace = shown ?? store.get().threads.get(id)?.workspace ?? "";
   const title = store.get().threads.get(id)?.title ?? id;
   const name = id === self ? "this chat" : `chat ${title}`;
   return <strong>{`${name} (${id}, workspace ${workspace}, anthropic, untrusted)`}</strong>;
@@ -45,7 +46,8 @@ function PairDetail({ asked, thread, isAsk }: { asked: Asked; thread: string; is
     <>
       {pairs.map((pair) => (
         <div key={pair.sender} className="approval-why">
-          <ChatName id={pair.sender} self={thread} /> wants to {isAsk ? "ask" : "message"} <ChatName id={pair.target} self={thread} />
+          <ChatName id={pair.sender} self={thread} shown={pair.workspaces?.sender} /> wants to {isAsk ? "ask" : "message"}{" "}
+          <ChatName id={pair.target} self={thread} shown={pair.workspaces?.target} />
         </div>
       ))}
       <pre>{asked.summary}</pre>

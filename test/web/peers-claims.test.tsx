@@ -71,3 +71,11 @@ test("the override releases the holder's claim through the peers route", async (
   }
   expect(posted).toEqual([{ url: "/api/threads/A/peers", body: { release: "src/a.ts" } }]);
 });
+
+test("a chat that moved sees the claims of the folder it works in now", () => {
+  const events = [...chats, event("A", "execution.started", { executionId: "x1" }), claim("src/a.ts", "A")];
+  events.push(event("C", "thread.workspace_changed", { workspace: "/w", previous: "/other", by: "owner" }));
+  expect(renderToStaticMarkup(header(events, "C"))).toContain("src/a.ts: chat Writer is working on it");
+  const away = event("B", "thread.workspace_changed", { workspace: "/other", previous: "/w", by: "owner" });
+  expect(renderToStaticMarkup(header([...events, away], "B"))).toBe("");
+});
