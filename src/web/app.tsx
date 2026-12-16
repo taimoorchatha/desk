@@ -1,27 +1,30 @@
 // The whole UI: thread list on the left, the selected thread on the right.
 // Everything shown comes from the store, which the live socket fills; the
-// only requests made here are the POSTs and a status check.
+// only requests made here are the POSTs and a status check. This file exports
+// only components, so in dev mode an edit hot-swaps in place and keeps drafts.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from "react";
 import { conversationOrder } from "../loop/request.ts";
 import type { Delivery, EventData, StoredEvent, ThreadSummary } from "../types.ts";
+import { deliveryForKey } from "./delivery.ts";
 import { Logo } from "./logo.tsx";
 import { Markdown } from "./markdown.tsx";
-import { builtinPackages } from "./packages/index.ts";
-import { register, Slot } from "./slots.tsx";
-import { useLive, useThread, useThreads, type Store } from "./store.ts";
-
-for (const pkg of builtinPackages) register(pkg);
+import "./packages/index.ts";
+import { Slot } from "./slots.tsx";
+import { useLive, useRestart, useThread, useThreads, type Store } from "./store.ts";
 
 type Status = { llm: "anthropic" | "fake"; defaultWorkspace: string } | "signed-out" | null;
 
 export function App({ store }: { store: Store }) {
   const status = useStatus();
   const thread = useHashThread();
+  const restart = useRestart(store);
   if (status === "signed-out") return <SignedOut />;
   return (
     <div className="app">
       <Sidebar store={store} active={thread} defaultWorkspace={status?.defaultWorkspace ?? ""} />
       <main className="chat">
+        {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
+        {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
         {status?.llm === "fake" && (
           <div className="banner">Fake model: replies are canned. Set up Anthropic credentials and restart desk to talk to Claude.</div>
         )}
@@ -209,15 +212,6 @@ function displayOrder(events: StoredEvent[]): StoredEvent[] {
     following.set(anchor, after);
   }
   return [...leading, ...ordered.flatMap((event) => [event, ...(following.get(event.id) ?? [])])];
-}
-
-// Enter sends; while a reply runs, it steers that reply at its next step.
-// Alt+Enter queues the message until the running reply ends.
-export function deliveryForKey(key: { key: string; shiftKey: boolean; altKey: boolean; isComposing: boolean }): Delivery | null {
-  // isComposing: Enter that confirms an IME candidate must not send.
-  const isSend = key.key === "Enter" && !key.shiftKey && !key.isComposing;
-  if (!isSend) return null;
-  return key.altKey ? "queue" : "steer";
 }
 
 function Composer({ thread, running }: { thread: string; running: boolean }) {

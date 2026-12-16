@@ -1,0 +1,98 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import type { Subprocess } from "bun";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// dev.ts runs for real, watching a fake src folder whose entry stands in for
+// main.ts: it logs each start and each drain, and serves "ok" on the port.
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-devloop-")));
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+const devPath = join(import.meta.dir, "../src/dev.ts");
+
+const GOOD_ENTRY = `
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.TEST_LOG!, "start\\n");
+process.on("SIGUSR2", () => { appendFileSync(process.env.TEST_LOG!, "drain\\n"); process.exit(0); });
+Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
+`;
+const BROKEN_ENTRY = `throw new Error("a broken edit");\n`;
+
+let dev: Subprocess | undefined;
+afterEach(async () => {
+  dev?.kill();
+  await dev?.exited;
+});
+
+function freePort(): number {
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = probe.port!;
+  probe.stop(true);
+  return port;
+}
+
+function startDev(name: string) {
+  const root = join(base, name);
+  const src = join(root, "src");
+  mkdirSync(join(src, "web"), { recursive: true });
+  mkdirSync(join(root, "home"));
+  writeFileSync(join(root, "home", ".env"), "");
+  writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
+  const harness = join(root, "harness.ts");
+  writeFileSync(harness, `import { runDev } from ${JSON.stringify(devPath)};\nrunDev(process.argv[2], process.argv[3]);\n`);
+  const log = join(root, "log");
+  writeFileSync(log, "");
+  const port = freePort();
+  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), DESK_HOME: join(root, "data"), DESK_PORT: String(port), TEST_LOG: log };
+  dev = Bun.spawn(["bun", "--no-env-file", harness, src, join(src, "main.ts")], { env, stdout: "ignore", stderr: "ignore" });
+  const lines = () => readFileSync(log, "utf8").split("\n").filter((line) => line !== "");
+  return { src, port, lines };
+}
+
+async function until(condition: () => boolean | Promise<boolean>) {
+  for (let tries = 0; tries < 300; tries++) {
+    if (await condition()) return;
+    await Bun.sleep(50);
+  }
+  throw new Error("timed out");
+}
+
+test("a save under web/ doesn't restart desk; three saves within a second restart it once, after a drain", async () => {
+  const { src, lines } = startDev("settle");
+  await until(() => lines().length === 1);
+
+  writeFileSync(join(src, "web", "app.tsx"), "// edited\n");
+  await Bun.sleep(1500);
+  expect(lines()).toEqual(["start"]);
+
+  for (const name of ["a.ts", "b.ts", "a.ts"]) {
+    writeFileSync(join(src, name), `// ${Math.random()}\n`);
+    await Bun.sleep(300);
+  }
+  await until(() => lines().length === 3);
+  await Bun.sleep(1500);
+  expect(lines()).toEqual(["start", "drain", "start"]);
+}, 20_000);
+
+test("a broken edit leaves dev.ts watching, tells the browser, and the next good save recovers", async () => {
+  const { src, port, lines } = startDev("broken");
+  await until(() => lines().length === 1);
+
+  writeFileSync(join(src, "main.ts"), BROKEN_ENTRY);
+  const page = `http://127.0.0.1:${port}/`;
+  const failedPage = async () => (await fetch(page).catch(() => null))?.status === 503;
+  await until(failedPage);
+  expect(await (await fetch(page)).text()).toContain("desk failed to start after a code change; fix it and save");
+
+  const origin = `http://127.0.0.1:${port}`;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: origin } } as any);
+  const frame = await new Promise((resolve) => (socket.onmessage = (message) => resolve(JSON.parse(String(message.data)))));
+  expect(frame).toEqual({ type: "dev.failed" });
+  const foreign = await fetch(page, { headers: { Host: `evil.example:${port}` } });
+  expect(foreign.status).toBe(421);
+
+  writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
+  await until(async () => (await fetch(page).catch(() => null))?.status === 200);
+  expect(await (await fetch(page)).text()).toBe("ok");
+  expect(lines()).toEqual(["start", "drain", "start"]);
+}, 20_000);

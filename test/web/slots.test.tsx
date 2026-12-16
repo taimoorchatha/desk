@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { definePackage, register, Slot } from "../../src/web/slots.tsx";
+import { definePackage, register, Slot, unregister } from "../../src/web/slots.tsx";
 import { installDom } from "./dom.ts";
 
 // The registry is shared by the whole page, so each test uses its own
@@ -71,4 +71,14 @@ test("a throwing contribution is contained and its neighbours still render", asy
   } finally {
     dom.uninstall();
   }
+});
+
+test("an unregistered package's slots and contributions go, and it can register again", () => {
+  const first = definePackage({ id: "test-again", defines: { "test-again.card": { kind: "many" } }, slots: { "test-again.card": { render: () => <p>first</p> } } });
+  register(first);
+  expect(renderToStaticMarkup(<Slot name="test-again.card" />)).toBe("<p>first</p>");
+  unregister(first);
+  expect(() => renderToStaticMarkup(<Slot name="test-again.card" />)).toThrow("no slot named test-again.card");
+  register(definePackage({ ...first, slots: { "test-again.card": { render: () => <p>second</p> } } }));
+  expect(renderToStaticMarkup(<Slot name="test-again.card" />)).toBe("<p>second</p>");
 });

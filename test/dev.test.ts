@@ -62,3 +62,7 @@ test("the API key reaches desk only from ~/.env, never through its exec environm
   expect(env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(Bun.spawnSync(cmd, { env, cwd: repo }).stdout.toString()).toBe("from-home-env\n");
 });
+
+test("desk launched by dev.ts runs in dev mode, whatever the shell says", () => {
+  expect(deskLaunch({ HOME: home, DESK_DEV: "0" }).env.DESK_DEV).toBe("1");
+});

@@ -129,3 +129,11 @@ test("a failed follow-up with no reply shows its notice after the message it fai
   ]);
   expectInOrder(html, ["First question", "The answer", "Sent while replying", "The reply failed: overloaded"]);
 });
+
+test("says when desk is restarting after a code change, and when that failed", () => {
+  const store = createStore();
+  store.apply({ type: "dev.restarting" });
+  expect(renderToStaticMarkup(<App store={store} />)).toContain("desk is restarting after a code change");
+  store.apply({ type: "dev.failed" });
+  expect(renderToStaticMarkup(<App store={store} />)).toContain("desk failed to start after a code change; fix it and save");
+});

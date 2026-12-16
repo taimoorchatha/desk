@@ -193,4 +193,6 @@ export type ServerFrame =
   | { type: "synced"; cursor: number } // replay finished; live from here
   | { type: "live.text"; thread: string; executionId: string; delta: string }
   | { type: "live.snapshot"; thread: string; executionId: string; text: string }
-  | { type: "live.status"; thread: string; executionId: string; text: string };
+  | { type: "live.status"; thread: string; executionId: string; text: string }
+  | { type: "dev.restarting" } // dev mode: desk is draining to restart after a code change
+  | { type: "dev.failed" }; // dev mode: desk failed to start after a code change

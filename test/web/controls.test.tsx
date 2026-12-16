@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { App, deliveryForKey } from "../../src/web/app.tsx";
+import { App } from "../../src/web/app.tsx";
+import { deliveryForKey } from "../../src/web/delivery.ts";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 
@@ -63,4 +64,10 @@ test("a queued message stops saying so once that reply ends", () => {
   const html = render(events);
   expect(html).toContain("Then this");
   expect(html).not.toContain("Queued until");
+});
+
+// Bun's hot reload swaps a module in place, keeping React state such as a
+// composer draft, only when every export is a component.
+test("app.tsx exports only components, so an edit to it hot-swaps in place", async () => {
+  expect(Object.keys(await import("../../src/web/app.tsx"))).toEqual(["App"]);
 });

@@ -108,3 +108,15 @@ test("synced moves the cursor forward but never back", () => {
   store.apply({ type: "synced", cursor: 10 });
   expect(store.get().cursor).toBe(40);
 });
+
+test("dev restart frames set the notice until the next connection syncs", () => {
+  const store = createStore();
+  const seen = recordNotifications(store, ["restart"]);
+  store.apply({ type: "dev.restarting" });
+  expect(store.get().restart).toBe("restarting");
+  store.apply({ type: "dev.failed" });
+  expect(store.get().restart).toBe("failed");
+  store.apply({ type: "synced", cursor: 0 });
+  expect(store.get().restart).toBeNull();
+  expect(seen).toEqual(["restart", "restart", "restart"]);
+});

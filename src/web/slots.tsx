@@ -50,6 +50,16 @@ export function register(pkg: DeskPackage): void {
   }
 }
 
+// Takes a registered package's slots and contributions out again; one that
+// isn't registered changes nothing.
+export function unregister(pkg: DeskPackage): void {
+  if (!registered.delete(pkg.id)) return;
+  for (const name of Object.keys(pkg.defines ?? {})) slotDefs.delete(name);
+  for (const [name, list] of contributions) {
+    contributions.set(name, list.filter((entry) => entry.packageId !== pkg.id));
+  }
+}
+
 type SlotProps = {
   name: string;
   props?: Record<string, unknown>;

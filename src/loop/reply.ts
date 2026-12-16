@@ -37,10 +37,12 @@ export type ReplyDeps = {
 const MAX_STEPS = 100;
 const MAX_PARALLEL = 8;
 const STOP_GRACE_MS = 3000;
+const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
 const RESTARTED_OUTPUT = "desk restarted before this finished; it may or may not have taken effect";
 const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
+const DRAINED_OUTPUT = "desk restarted after a code change before this ran";
 
 type RunningReply = {
   executionId: string;
@@ -58,6 +60,10 @@ type Ended = EventData["execution.ended"];
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 type Answer = Exclude<PermissionDecision, "cancelled">;
+// A reply cut short by a drain has no end yet: resume ends it after the restart.
+const DRAINED = "drained";
+// Thrown when a drain catches a reply waiting to retry, to leave it open as DRAINED.
+class DrainedError extends Error {}
 
 // True when the conversation ends with something the model hasn't answered. A
 // queued message still waiting for its execution isn't in the order yet.
@@ -106,6 +112,11 @@ export function createReplies(deps: ReplyDeps) {
   const waiting = new Map<string, (decision: PermissionDecision) => void>();
   // Threads a rewind is restoring, each with a promise that settles on release.
   const holds = new Map<string, { released: Promise<void>; release: () => void }>();
+  // Set once desk is about to restart: no new model request or tool call starts.
+  // A reply started meanwhile is logged and left open, so the next desk answers it.
+  let draining = false;
+  // Aborted by the drain, to cut a retry wait short.
+  const drainStarted = new AbortController();
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -233,6 +244,7 @@ export function createReplies(deps: ReplyDeps) {
     const { executionId } = reply;
     const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;
     for (let attempt = 0; ; attempt++) {
+      if (draining) throw new DrainedError();
       try {
         return await deps.llm.stream(request, onEvent, signal);
       } catch (err) {
@@ -244,7 +256,11 @@ export function createReplies(deps: ReplyDeps) {
         deps.bus.publish({ type: "live.snapshot", thread, executionId, text: "" });
         const text = `${reason}; retrying in ${Math.ceil(waitMs / 1000)}s (${attempt + 1} of ${delays.length})`;
         deps.bus.publish({ type: "live.status", thread, executionId, text });
-        await waitToRetry(waitMs, signal);
+        // A drain ends the wait early; the next attempt then sends nothing.
+        const waitSignal = AbortSignal.any([signal, drainStarted.signal]);
+        await waitToRetry(waitMs, waitSignal).catch((waitErr) => {
+          if (signal.aborted) throw waitErr;
+        });
       }
     }
   }
@@ -308,7 +324,7 @@ export function createReplies(deps: ReplyDeps) {
     if (changesThings) await checkpoint(thread, reply, stepNumber, ctx.workspace);
 
     for (const batch of batches(calls, defs)) {
-      if (reply.stopped) break;
+      if (reply.stopped || draining) break;
       // A tool that ignores Stop is abandoned after the grace period; the
       // single writer then drops its late result.
       await Promise.race([Promise.all(batch.map((call) => runCall(thread, reply, call, defs, ctx))), reply.abandoned]);
@@ -316,7 +332,7 @@ export function createReplies(deps: ReplyDeps) {
     return undefined;
   }
 
-  async function run(thread: string, reply: RunningReply): Promise<Ended> {
+  async function run(thread: string, reply: RunningReply): Promise<Ended | typeof DRAINED> {
     const { executionId } = reply;
     append({ thread, type: "execution.started", data: { executionId } });
     const created = threadEvents(deps.db, thread).find((event) => event.type === "thread.created");
@@ -332,8 +348,11 @@ export function createReplies(deps: ReplyDeps) {
     const ctx: ToolCtx = { workspace: data.workspace ?? "", thread, signal: reply.controller.signal, seen };
 
     for (let steps = 1; ; steps++) {
+      if (draining) return DRAINED;
       const ended = await step(thread, reply, defs, ctx, steps);
       if (ended) return ended;
+      // Before the step limit, so the calls this step skipped get a result.
+      if (draining) return DRAINED;
       if (reply.stopped) return { executionId, outcome: "stopped" };
       if (steps >= MAX_STEPS) return { executionId, outcome: "done", error: "step limit reached" };
     }
@@ -342,8 +361,11 @@ export function createReplies(deps: ReplyDeps) {
   async function runAndRelease(thread: string, reply: RunningReply) {
     let ended: Ended;
     try {
-      ended = await run(thread, reply);
+      const outcome = await run(thread, reply);
+      if (outcome === DRAINED) return releaseDrained(thread, reply);
+      ended = outcome;
     } catch (err) {
+      if (err instanceof DrainedError) return releaseDrained(thread, reply);
       const { executionId } = reply;
       const error = err instanceof Error ? err.message : String(err);
       const isStop = reply.stopped && isAbortError(err);
@@ -367,6 +389,17 @@ export function createReplies(deps: ReplyDeps) {
     // starts another execution, so a broken model can't loop on its own.
     const isClean = ended.outcome === "done" && ended.error === undefined;
     if (isClean || endsWithMessageSince(thread, reply.executionId)) start(thread);
+  }
+
+  // Leaves the execution open, so the next desk's resume ends it and answers
+  // again. Calls the drain kept from running say so, rather than "may have run".
+  function releaseDrained(thread: string, reply: RunningReply) {
+    try {
+      endOpenCalls(thread, reply, DRAINED_OUTPUT);
+    } catch (appendErr) {
+      console.error("desk: could not record the calls a restart skipped", appendErr);
+    }
+    running.delete(thread);
   }
 
   // True when the conversation ends with a user message stored after this
@@ -448,6 +481,19 @@ export function createReplies(deps: ReplyDeps) {
     for (const { thread } of open) start(thread);
   }
 
+  // Lets running tool calls and a streaming model turn end, up to the grace
+  // period, before desk exits for a restart. Whatever still runs then is cut,
+  // and the next desk's resume repairs it from the log.
+  async function drain(graceMs = DRAIN_GRACE_MS): Promise<void> {
+    draining = true;
+    drainStarted.abort();
+    const finishing = Promise.all([...running.values()].map((reply) => reply.finished));
+    let timer: Timer | undefined;
+    const deadline = new Promise<void>((resolve) => (timer = setTimeout(resolve, graceMs)));
+    await Promise.race([finishing, deadline]);
+    clearTimeout(timer);
+  }
+
   return {
     start,
     stop,
@@ -456,6 +502,7 @@ export function createReplies(deps: ReplyDeps) {
     hold,
     release,
     untilReleased,
+    drain,
     isRunning(thread: string): boolean {
       return running.has(thread);
     },

@@ -33,6 +33,7 @@ export function retryAfterMs(err: unknown): number | undefined {
 }
 
 // Rejects with an AbortError when Stop fires, so a stop during a wait is a stop.
+// An abort event never fires again, so a signal aborted already rejects at once.
 export function waitToRetry(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(resolve, ms);
@@ -40,6 +41,7 @@ export function waitToRetry(ms: number, signal: AbortSignal): Promise<void> {
       clearTimeout(timer);
       reject(new DOMException("Stopped while waiting to retry", "AbortError"));
     }
+    if (signal.aborted) return onAbort();
     signal.addEventListener("abort", onAbort, { once: true });
   });
 }

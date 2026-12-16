@@ -60,10 +60,21 @@ Bun.serve({
     "/": index,
   },
   websocket: live.websocket,
-  // Bun's dev server answers its own /_bun/ paths before the guard sees them.
-  // `bun run dev` restarts on change, so its hot reload isn't needed.
-  development: false,
+  // In dev mode Bun's hot reload swaps edits under src/web/ into the open page.
+  // Its dev server answers its own /_bun/ paths (the page's code and the reload
+  // socket) before desk's guard sees them, but refuses a foreign Host or Origin
+  // itself. They carry only the page's code, never data.
+  development: config.dev ? { hmr: true } : false,
   fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
+});
+
+// dev.ts asks for a restart with SIGUSR2 after a code change. Outside dev mode
+// the signal is ignored, since its default action would kill desk mid-reply.
+process.on("SIGUSR2", async () => {
+  if (!config.dev) return;
+  bus.publish({ type: "dev.restarting" });
+  await replies.drain();
+  process.exit(0);
 });
 
 // Written only once serving works, so a second desk that fails to bind the

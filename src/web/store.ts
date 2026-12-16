@@ -11,6 +11,8 @@ export type ClientState = {
   threads: Map<string, ThreadSummary>;
   events: Map<string, StoredEvent[]>; // by thread, in cursor order
   live: Map<string, LiveReply>; // by thread
+  // Dev mode only: why the server is away. Cleared when a connection syncs again.
+  restart: "restarting" | "failed" | null;
 };
 
 export type Store = ReturnType<typeof createStore>;
@@ -18,7 +20,7 @@ export type Store = ReturnType<typeof createStore>;
 const NO_EVENTS: StoredEvent[] = [];
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, threads: new Map(), events: new Map(), live: new Map() };
+  let state: ClientState = { cursor: 0, threads: new Map(), events: new Map(), live: new Map(), restart: null };
   const listeners = new Map<string, Set<() => void>>();
 
   function notify(keys: string[]) {
@@ -78,7 +80,7 @@ export function createStore() {
     return changed;
   }
 
-  function applyLive(frame: Exclude<ServerFrame, { type: "event" } | { type: "synced" }>): string[] {
+  function applyLive(frame: Extract<ServerFrame, { thread: string }>): string[] {
     const current = state.live.get(frame.thread);
     const sameReply = current?.executionId === frame.executionId;
     const base = sameReply ? current : { executionId: frame.executionId, text: "" };
@@ -92,8 +94,12 @@ export function createStore() {
   function apply(frame: ServerFrame) {
     if (frame.type === "event") return notify(applyEvent(frame.event));
     if (frame.type === "synced") {
-      state = { ...state, cursor: Math.max(state.cursor, frame.cursor) };
-      return;
+      state = { ...state, cursor: Math.max(state.cursor, frame.cursor), restart: null };
+      return notify(["restart"]);
+    }
+    if (frame.type === "dev.restarting" || frame.type === "dev.failed") {
+      state = { ...state, restart: frame.type === "dev.restarting" ? "restarting" : "failed" };
+      return notify(["restart"]);
     }
     notify(applyLive(frame));
   }
@@ -121,6 +127,11 @@ export function useThreads(store: Store): ThreadSummary[] {
 export function useThread(store: Store, id: string): StoredEvent[] {
   const snapshot = () => store.get().events.get(id) ?? NO_EVENTS;
   return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
+}
+
+export function useRestart(store: Store): ClientState["restart"] {
+  const snapshot = () => store.get().restart;
+  return useSyncExternalStore((fn) => store.subscribe("restart", fn), snapshot, snapshot);
 }
 
 export function useLive(store: Store, id: string): LiveReply | undefined {

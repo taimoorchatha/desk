@@ -39,6 +39,8 @@ export const config = {
   forceFakeLlm: env.DESK_LLM === "fake",
   openBrowser: process.platform === "darwin" && env.DESK_NO_OPEN !== "1",
   maxTokens,
+  // Set by dev.ts (`bun run dev`): SIGUSR2 then drains and exits for a restart.
+  dev: env.DESK_DEV === "1",
   defaults: {
     title: "New thread",
     model: "claude-opus-5-5",

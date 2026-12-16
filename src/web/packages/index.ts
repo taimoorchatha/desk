@@ -1,7 +1,16 @@
 // The UI packages desk ships. They register through the same API as any other
 // package; turning one off is removing it from this list.
-import type { DeskPackage } from "../slots.tsx";
+import { register, unregister, type DeskPackage } from "../slots.tsx";
 import { chat } from "./chat.tsx";
 import { toolTimeline } from "./tools.tsx";
 
 export const builtinPackages: DeskPackage[] = [chat, toolTimeline];
+
+for (const pkg of builtinPackages) register(pkg);
+// In dev mode an edit to a package runs this module again: the old versions
+// leave first, so the edited ones can register under the same ids.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    for (const pkg of builtinPackages) unregister(pkg);
+  });
+}
