@@ -1,0 +1,4 @@
+/* The code is read off this page and typed into desk's window, so it is big and unambiguous. */
+.signin-code { font-family: var(--mono); font-size: 40px; letter-spacing: 0.3em; margin: 16px 0; }
+.signed-out button { padding: 6px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.signed-out details { margin-top: 16px; color: var(--muted); }

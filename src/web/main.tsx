@@ -9,6 +9,8 @@ if (isFramed(window)) {
   root.textContent = "desk can't be shown inside another page.";
 } else {
   const store = createStore();
-  connectLive(`ws://${location.host}/api/live`, store);
+  // At localhost the page only links to 127.0.0.1 (app.tsx): whoever answers
+  // there may not be desk, so it is asked nothing.
+  if (location.hostname !== "localhost") connectLive(`ws://${location.host}/api/live`, store);
   createRoot(root).render(<App store={store} />);
 }

@@ -3,10 +3,12 @@
 // panels that packages fill; what they show comes from the store, which the
 // live socket fills. This file exports only components (and types), so in dev
 // mode an edit hot-swaps in place and keeps drafts.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./packages/index.ts";
 import { deskFetch } from "./api.ts";
+import { AtLocalhost, SignedOut } from "./signed-out.tsx";
 import { Slot } from "./slots.tsx";
+import { useSignedOut } from "./socket.ts";
 import { StoreContext, useRestart, type Store } from "./store.ts";
 
 export type Status =
@@ -15,6 +17,8 @@ export type Status =
   | null;
 
 export function App({ store }: { store: Store }) {
+  // desk refuses every request made at localhost, so there is nothing to load.
+  if (location.hostname === "localhost") return <AtLocalhost />;
   return (
     <StoreContext.Provider value={store}>
       <Desk store={store} />
@@ -25,9 +29,18 @@ export function App({ store }: { store: Store }) {
 function Desk({ store }: { store: Store }) {
   const page = pageFromHash(useHash());
   // Read again on leaving a page, which may have connected a model.
-  const status = useStatus(page);
+  const { status, expired } = useStatus(page);
   const restart = useRestart(store);
-  if (status === "signed-out") return <SignedOut />;
+  const lostSession = useSignedOut(store);
+  // A browser that was never signed in has its socket refused too, which
+  // reads as "revoked"; only a page seen signed in before that lost its
+  // session. Remembered, because a later status check hears 401 or, once a
+  // link signs this browser in elsewhere, 200.
+  const sawSignedIn = useRef(false);
+  const isSignedInNow = typeof status === "object" && status !== null;
+  if (isSignedInNow && !lostSession) sawSignedIn.current = true;
+  if (lostSession && sawSignedIn.current) return <SignedOut reason={lostSession} />;
+  if (status === "signed-out") return <SignedOut reason={expired ? "expired" : null} />;
   const sandbox = status?.sandbox;
   const isUnsandboxed = sandbox !== undefined && "unsandboxed" in sandbox;
   const banner = (
@@ -78,15 +91,18 @@ function SingleChat({ store, status, banner }: ShellProps) {
   );
 }
 
-function useStatus(page: string | null): Status {
+function useStatus(page: string | null): { status: Status; expired: boolean } {
   const [status, setStatus] = useState<Status>(null);
+  const [expired, setExpired] = useState(false);
   useEffect(() => {
     void deskFetch("/api/status").then(async (res) => {
-      if (res.status === 401) return setStatus("signed-out");
-      if (res.ok) setStatus(await res.json());
+      if (res.ok) return setStatus(await res.json());
+      if (res.status !== 401) return;
+      setExpired((await res.text()) === "Session expired");
+      setStatus("signed-out");
     });
   }, [page]);
-  return status;
+  return { status, expired };
 }
 
 function threadFromHash(hash: string): string | null {
@@ -109,15 +125,4 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   return hash;
-}
-
-function SignedOut() {
-  return (
-    <div className="signed-out">
-      <h1>desk</h1>
-      <p>This browser is not signed in. To sign it in, run this in a terminal and open the link it prints:</p>
-      <pre>desk link</pre>
-      <p>Each link works once, within 10 minutes. If you run desk from its source, run <code>bun run dev link</code> instead.</p>
-    </div>
-  );
 }

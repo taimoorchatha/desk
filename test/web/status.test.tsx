@@ -44,7 +44,7 @@ test("the sidebar's footer shows desk's version", async () => {
 
 test("a signed-out browser is told to run desk link", async () => {
   const text = await renderWithStatus(new Response("Unauthorized", { status: 401 }));
-  expect(text).toContain("not signed in");
+  expect(text).toContain("isn't signed in");
   expect(text).toContain("desk link");
 });
 
