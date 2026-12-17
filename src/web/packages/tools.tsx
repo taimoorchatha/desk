@@ -97,8 +97,18 @@ function ToolStep({ started, ended }: ToolRendererProps) {
 
 function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
   const display = ended.display;
-  if (display?.type === "diff") return <DiffView path={display.path} before={display.before} after={display.after} />;
+  if (display?.type === "diff") return <DiffView path={display.path} before={display.before} after={display.after} line={display.line} />;
   if (display?.type !== "command") return <pre>{ended.output}</pre>;
+  const isOlderEvent = display.stdout !== undefined || display.stderr !== undefined;
+  if (!isOlderEvent) {
+    return (
+      <>
+        <pre className="command">$ {display.command}</pre>
+        <pre>{ended.output}</pre>
+        <CopyButton text={ended.output} />
+      </>
+    );
+  }
   const output = [display.stdout, display.stderr].filter((part) => part).join("\n");
   return (
     <>
@@ -112,7 +122,8 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
 }
 
 // Shows the lines between the first and the last line the edit changed.
-function DiffView({ path, before, after }: { path: string; before: string; after: string }) {
+// `line` is where before and after start; older events hold the whole file.
+function DiffView({ path, before, after, line = 1 }: { path: string; before: string; after: string; line?: number }) {
   const old = before.split("\n");
   const now = after.split("\n");
   const shorter = Math.min(old.length, now.length);
@@ -124,7 +135,7 @@ function DiffView({ path, before, after }: { path: string; before: string; after
   const added = now.slice(same, now.length - sameAtEnd);
   return (
     <pre className="diff">
-      <div className="step-status">{`${path}, line ${same + 1}`}</div>
+      <div className="step-status">{`${path}, line ${line + same}`}</div>
       {removed.map((line, i) => <div key={`-${i}`} className="del">-{line}</div>)}
       {added.map((line, i) => <div key={`+${i}`} className="add">+{line}</div>)}
     </pre>

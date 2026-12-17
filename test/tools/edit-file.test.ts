@@ -42,7 +42,7 @@ test("replaces a unique match, updates seen and shows a diff", async () => {
   expect(result.isError).toBeUndefined();
   expect(readFileSync(abs, "utf8")).toBe(after);
   expect(c.seen.get(abs)?.hash).toBe(fileHash(after));
-  expect(result.display).toEqual({ type: "diff", path: "a.ts", before: "const a = 1;\nconst b = 2;\n", after });
+  expect(result.display).toEqual({ type: "diff", path: "a.ts", before: "const a = 1;\nconst b = 2;\n", after, line: 1 });
 });
 
 test("an ambiguous edit is refused with isError", async () => {
@@ -124,8 +124,8 @@ test("parse refuses an empty old_text", () => {
 
 test("a large edit skips the diff display", async () => {
   const c = ctx();
-  seenFile(c, "big.txt", `${"x".repeat(150 * 1024)}\nend`);
-  const result = await edit(c, { path: "big.txt", old_text: "end", new_text: "fin" });
+  seenFile(c, "big.txt", "start\nend");
+  const result = await edit(c, { path: "big.txt", old_text: "end", new_text: "x".repeat(250 * 1024) });
   expect(result.isError).toBeUndefined();
   expect(result.display).toBeUndefined();
 });
@@ -325,7 +325,7 @@ test("three edits given out of order apply in one write and one diff", async () 
     const after = "a = 10\nz = 0\nc = 3\nd = 40\n";
     expect(result.output).toBe("Edited multi.ts (3 edits): replaced 3 occurrence(s)\n1\ta = 10\n2\tz = 0\n3\tc = 3\n4\td = 40");
     expect(readFileSync(abs, "utf8")).toBe(after);
-    expect(result.display).toEqual({ type: "diff", path: "multi.ts", before, after });
+    expect(result.display).toEqual({ type: "diff", path: "multi.ts", before, after, line: 1 });
     expect(writes).toHaveBeenCalledTimes(1);
   } finally {
     writes.mockRestore();

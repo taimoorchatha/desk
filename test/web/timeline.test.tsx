@@ -102,6 +102,40 @@ test("each command says whether it ran sandboxed and with network", () => {
   expect(render(command({}))).not.toContain('class="badge');
 });
 
+// One failed step with this result, so it shows while folded in a static render.
+function failedStep(name: string, output: string, display: unknown): StoredEvent[] {
+  const created = event("thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" });
+  const question = event("msg.user", { text: "Do it", clientId: "c1" });
+  const started = event("execution.started", { executionId: "x1" });
+  const call = { type: "tool_use", id: "k", name, input: {} };
+  const reply = event("msg.assistant", { executionId: "x1", model: "m", content: [call], stopReason: "tool_use", usage }, question.id);
+  const step = event("tool.started", { executionId: "x1", callId: "k", name, input: {}, title: name, kind: "other" });
+  const ended = event("tool.ended", { executionId: "x1", callId: "k", status: "error", output, ms: 1, display });
+  return [created, question, started, reply, step, ended, event("execution.ended", { executionId: "x1", outcome: "done" })];
+}
+
+test("a diff stored trimmed shows the line it starts at in the file", () => {
+  const display = { type: "diff", path: "big.ts", before: "a\nb\nc\nold\nd", after: "a\nb\nc\nnew\nd", line: 997 };
+  const html = render(failedStep("edit_file", "Edited", display));
+  expect(html).toContain("big.ts, line 1000");
+  expect(html).toContain('<div class="del">-old</div><div class="add">+new</div>');
+});
+
+test("older events render as before: a whole-file diff, and a command with its stdout", () => {
+  const diff = { type: "diff", path: "a.ts", before: "a\nold\nb", after: "a\nnew\nb" };
+  expect(render(failedStep("edit_file", "Edited", diff))).toContain("a.ts, line 2");
+  const old = { type: "command", command: "ls", exitCode: 1, stdout: "a.md", stderr: "no b" };
+  const html = render(failedStep("run_command", "Exit code 1.\n\nstdout:\na.md", old));
+  expect(html).toContain('<pre>a.md</pre><pre class="stderr">no b</pre><div class="step-status">exit code 1</div>');
+});
+
+test("a command stored without stdout shows its output once", () => {
+  const display = { type: "command", command: "ls", exitCode: 1 };
+  const html = render(failedStep("run_command", "Exit code 1.\n\nstdout:\na.md", display));
+  expect(html).toContain('<pre class="command">$ ls</pre><pre>Exit code 1.\n\nstdout:\na.md</pre>');
+  expect(html.split("a.md").length).toBe(2);
+});
+
 // Each row of a thread, rendered alone, with or without the lookups Chat builds.
 function rows(events: StoredEvent[], index?: TimelineIndex): string[] {
   const store = createStore();

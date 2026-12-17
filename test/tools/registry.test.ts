@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OUTPUT_CAP, builtinTools, runTool, toApiTools } from "../../src/tools/registry.ts";
+import { writeFileTool } from "../../src/tools/write-file.ts";
 import type { ToolCtx, ToolDef, ToolResult } from "../../src/types.ts";
 
 const ctx: ToolCtx = { workspace: "/", thread: "t1", signal: new AbortController().signal, seen: new Map() };
@@ -68,15 +72,65 @@ test("a thrown error or a returned isError is an error", async () => {
 
 test("output and every display string are capped, keeping head and tail", async () => {
   const long = "H" + "x".repeat(100_000) + "T";
-  const tool = fakeTool("t", async () => ({ output: long, display: { type: "diff", path: "p", before: long, after: "short" } }));
+  const tool = fakeTool("t", async () => ({ output: long, display: { type: "command", command: long, exitCode: 0 } }));
   const result = await runTool([tool], { name: "t", input: { n: 1 } }, ctx);
   expect(result.output.length).toBeLessThanOrEqual(OUTPUT_CAP);
   expect(result.output.startsWith("Hxxx")).toBe(true);
   expect(result.output.endsWith("xxxT")).toBe(true);
   expect(result.output).toContain("characters cut from the middle");
-  expect(result.display).toEqual({ type: "diff", path: "p", before: result.output, after: "short" });
+  expect(result.display).toEqual({ type: "command", command: result.output, exitCode: 0 });
 
   const files = fakeTool("f", async () => ({ output: "", display: { type: "files", paths: [long, "a.ts"] } }));
   const listed = await runTool([files], { name: "f", input: { n: 1 } }, ctx);
   expect(listed.display).toEqual({ type: "files", paths: [result.output, "a.ts"] });
+});
+
+function firstChangedLine(before: string, after: string): number {
+  const was = before.split("\n");
+  const now = after.split("\n");
+  let same = 0;
+  while (was[same] === now[same]) same++;
+  return same;
+}
+
+// Cutting the whole file before and after in the middle, each on its own,
+// made the diff show lines that were never changed. A trimmed diff starts 3
+// lines before its first change, so the cut keeps that change.
+test("a trimmed diff too long to keep whole is cut, still at its first change", async () => {
+  const context = "c1\nc2\nc3\n";
+  const before = context + "old line\n".repeat(5000);
+  const after = context + "new line\n".repeat(5000);
+  const diff = fakeTool("d", async () => ({ output: "Wrote p", display: { type: "diff", path: "p", before, after, line: 500 } }));
+  const { display } = await runTool([diff], { name: "d", input: { n: 1 } }, ctx);
+  if (display?.type !== "diff") throw new Error("expected a diff display");
+  expect(display.line).toBe(500);
+  expect(display.before).toContain("characters cut from the middle");
+  expect(display.after).toContain("characters cut from the middle");
+  expect(display.after.length).toBeLessThanOrEqual(OUTPUT_CAP);
+  expect(firstChangedLine(display.before, display.after)).toBe(3);
+});
+
+test("a diff whose cut would fall before its first change is left out", async () => {
+  const context = `${"c".repeat(20_000)}\n`;
+  const before = context + "old line\n".repeat(5000);
+  const after = context + "new line\n".repeat(5000);
+  const diff = fakeTool("d", async () => ({ output: "Wrote p", display: { type: "diff", path: "p", before, after, line: 5 } }));
+  expect(await runTool([diff], { name: "d", input: { n: 1 } }, ctx)).toEqual({ status: "completed", output: "Wrote p" });
+  const small = fakeTool("d", async () => ({ output: "Wrote p", display: { type: "diff", path: "p", before: "a", after: "b", line: 5 } }));
+  const kept = await runTool([small], { name: "d", input: { n: 1 } }, ctx);
+  expect(kept.display).toEqual({ type: "diff", path: "p", before: "a", after: "b", line: 5 });
+});
+
+test("write_file creating a file over the cap still shows its start and end", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "desk-registry-")));
+  const content = Array.from({ length: 800 }, (_, i) => `line ${i + 1} ${"x".repeat(45)}`).join("\n");
+  expect(content.length).toBeGreaterThan(OUTPUT_CAP);
+  const result = await runTool([writeFileTool], { name: "write_file", input: { path: "new.ts", content } }, { ...ctx, workspace });
+  rmSync(workspace, { recursive: true, force: true });
+  if (result.display?.type !== "diff") throw new Error("expected a diff display");
+  expect(result.display.line).toBe(1);
+  expect(result.display.before).toBe("");
+  expect(result.display.after.startsWith("line 1 x")).toBe(true);
+  expect(result.display.after.endsWith(`line 800 ${"x".repeat(45)}`)).toBe(true);
+  expect(result.display.after).toContain("characters cut from the middle");
 });

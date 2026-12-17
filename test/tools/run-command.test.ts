@@ -40,8 +40,8 @@ test("a nonzero exit code is shown, not an error", async () => {
   const result = await run({ command: "echo hi; echo oops >&2; exit 3" });
   expect(result.isError).toBe(false);
   expect(result.output).toBe("Exit code 3.\n\nstdout:\nhi\n\n\nstderr:\noops\n");
-  const display = { type: "command", command: "echo hi; echo oops >&2; exit 3", exitCode: 3, stdout: "hi\n", stderr: "oops\n" };
-  expect(result.display).toEqual({ ...display, sandboxed: true, network: false } as typeof result.display);
+  // The output holds stdout and stderr, so the display doesn't repeat them.
+  expect(result.display).toEqual({ type: "command", command: "echo hi; echo oops >&2; exit 3", exitCode: 3, sandboxed: true, network: false });
 });
 
 // Unsandboxed, nothing cuts the network, so the badge must not say it is off.
@@ -103,8 +103,7 @@ test("head -c 50000000 /dev/zero stays within the memory cap", async () => {
   const result = await run({ command: "head -c 50000000 /dev/zero" });
   const kept = 2 * 32 * 1024;
   expect(result.output).toContain(`[... ${50_000_000 - kept} bytes cut ...]`);
-  if (result.display?.type !== "command") throw new Error("expected a command display");
-  expect(result.display.stdout.length).toBeLessThan(kept + 100);
+  expect(result.output.length).toBeLessThan(kept + 200);
 });
 
 test("a background process holding the pipes doesn't block the result", async () => {

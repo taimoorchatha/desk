@@ -215,9 +215,12 @@ export type Delivery = "steer" | "queue";
 export type ToolKind = "read" | "edit" | "search" | "execute" | "other";
 
 export type ToolDisplay =
-  | { type: "diff"; path: string; before: string; after: string }
+  // line: where before and after start in the file. Without it (older events)
+  // they hold the whole file.
+  | { type: "diff"; path: string; before: string; after: string; line?: number }
   // sandboxed and network (M3) say how the command ran; older events lack them.
-  | { type: "command"; command: string; exitCode: number | null; stdout: string; stderr: string; sandboxed?: boolean; network?: boolean }
+  // stdout and stderr only in older events: the result's output holds both.
+  | { type: "command"; command: string; exitCode: number | null; stdout?: string; stderr?: string; sandboxed?: boolean; network?: boolean }
   | { type: "files"; paths: string[] };
 
 // The hash of the file's raw bytes, and for small files the text, so a stale

@@ -7,6 +7,7 @@ import type { Seen, ToolDef, ToolDisplay } from "../types.ts";
 import { OutsideWorkspaceError, fileHash, insideWorkspace, readChecked, shown, writeChecked } from "./paths.ts";
 
 const DIFF_LIMIT_BYTES = 200 * 1024;
+const DIFF_CONTEXT_LINES = 3;
 // Text kept per file and per thread, in characters. Past the total, the
 // oldest texts go first, and those files fall back to "read it first".
 const KEEP_TEXT_CHARS = 256 * 1024;
@@ -85,11 +86,24 @@ export function readForChange(abs: string, shownPath: string, seen: Map<string, 
   return { bytes, refusal: staleReason(abs, shownPath, seen, bytes) };
 }
 
-// Large diffs are left out: the UI can't show them usefully and they bloat the log.
+// Only the changed lines and a little context are stored, with the number of
+// the first line kept, so an edit to a large file costs the log little.
+// Changes still too big are left out: the UI can't show them usefully.
 export function diffDisplay(path: string, before: string, after: string): ToolDisplay | undefined {
-  const tooBig = Buffer.byteLength(before) + Buffer.byteLength(after) > DIFF_LIMIT_BYTES;
+  const was = before.split("\n");
+  const now = after.split("\n");
+  const shorter = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < shorter && was[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  const start = Math.max(head - DIFF_CONTEXT_LINES, 0);
+  const cutAtEnd = Math.max(tail - DIFF_CONTEXT_LINES, 0);
+  const keptBefore = was.slice(start, was.length - cutAtEnd).join("\n");
+  const keptAfter = now.slice(start, now.length - cutAtEnd).join("\n");
+  const tooBig = Buffer.byteLength(keptBefore) + Buffer.byteLength(keptAfter) > DIFF_LIMIT_BYTES;
   if (tooBig) return undefined;
-  return { type: "diff", path, before, after };
+  return { type: "diff", path, before: keptBefore, after: keptAfter, line: start + 1 };
 }
 
 function lineCount(text: string): number {

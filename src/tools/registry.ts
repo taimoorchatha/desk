@@ -15,6 +15,7 @@ import { writeFileTool } from "./write-file.ts";
 export const OUTPUT_CAP = 30_000;
 // Room kept for the marker, so a capped string is never longer than the cap.
 const MARKER_ROOM = 100;
+const KEPT_HEAD = Math.ceil((OUTPUT_CAP - MARKER_ROOM) / 2);
 
 export const builtinTools: ToolDef[] = [
   readFileTool,
@@ -43,14 +44,28 @@ export function toApiTools(defs: ToolDef[]): Anthropic.Tool[] {
 export function capText(text: string): string {
   if (text.length <= OUTPUT_CAP) return text;
   const keep = OUTPUT_CAP - MARKER_ROOM;
-  const head = Math.ceil(keep / 2);
-  const tail = keep - head;
+  const tail = keep - KEPT_HEAD;
   const cut = text.length - keep;
   const marker = `\n\n[... ${cut} characters cut from the middle ...]\n\n`;
-  return text.slice(0, head) + marker + text.slice(text.length - tail);
+  return text.slice(0, KEPT_HEAD) + marker + text.slice(text.length - tail);
 }
 
-function capDisplay(display: ToolDisplay): ToolDisplay {
+// The view counts lines up to the first change, so a cut must keep that
+// change. diffDisplay trims a diff to 3 lines of context before it, so this
+// is true unless those lines alone are longer than the head capText keeps.
+function cutsBeforeFirstChange(before: string, after: string): boolean {
+  const isCut = before.length > OUTPUT_CAP || after.length > OUTPUT_CAP;
+  if (!isCut) return false;
+  for (let i = 0; i < KEPT_HEAD; i++) {
+    if (before[i] !== after[i]) return false;
+  }
+  return true;
+}
+
+// A long diff is cut like any display, with the cut marked, so the owner
+// still sees how a big change starts and ends.
+function capDisplay(display: ToolDisplay): ToolDisplay | undefined {
+  if (display.type === "diff" && cutsBeforeFirstChange(display.before, display.after)) return undefined;
   const capped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(display)) {
     if (typeof value === "string") capped[key] = capText(value);
@@ -83,8 +98,9 @@ export async function runTool(
     const result = await def.run(input, ctx);
     const status = result.isError ? "error" : "completed";
     const output = capText(result.output);
-    if (!result.display) return { status, output };
-    return { status, output, display: capDisplay(result.display) };
+    const display = result.display && capDisplay(result.display);
+    if (!display) return { status, output };
+    return { status, output, display };
   } catch (error) {
     return { status: "error", output: capText(errorMessage(error)) };
   }

@@ -174,10 +174,11 @@ export const runCommandTool: ToolDef<RunInput> = {
     if (failedByItself && envHidden && hasHiddenEnv(ctx.workspace)) sections.push(ENV_HINT);
     // Unsandboxed, the command ran with the network whatever it asked for.
     const network = config.unsandboxed || policy.network;
+    // stdout and stderr are in the output already; the UI shows them from there.
     return {
       output: sections.join("\n\n"),
       isError: stoppedBy !== undefined,
-      display: { type: "command", command: input.command, exitCode: code, stdout: out, stderr: err, sandboxed: !config.unsandboxed, network },
+      display: { type: "command", command: input.command, exitCode: code, sandboxed: !config.unsandboxed, network },
     };
   },
 };

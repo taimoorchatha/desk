@@ -31,7 +31,7 @@ test("creates a new file and its parent folders, and records it as seen", async 
   expect(result.output).toBe("Created a/b/new.txt (2 lines)");
   expect(readFileSync(abs, "utf8")).toBe("one\ntwo\n");
   expect(c.seen.get(abs)?.hash).toBe(fileHash("one\ntwo\n"));
-  expect(result.display).toEqual({ type: "diff", path: "a/b/new.txt", before: "", after: "one\ntwo\n" });
+  expect(result.display).toEqual({ type: "diff", path: "a/b/new.txt", before: "", after: "one\ntwo\n", line: 1 });
 });
 
 test("refuses to overwrite a file the model has not seen", async () => {
@@ -60,7 +60,7 @@ test("overwrites a seen file with a diff, and can write it again", async () => {
   c.seen.set(abs, { hash: fileHash("old") });
   const first = await write(c, "seen.txt", "new");
   expect(first.output).toBe("Wrote seen.txt (1 lines)");
-  expect(first.display).toEqual({ type: "diff", path: "seen.txt", before: "old", after: "new" });
+  expect(first.display).toEqual({ type: "diff", path: "seen.txt", before: "old", after: "new", line: 1 });
   const second = await write(c, "seen.txt", "newer");
   expect(second.isError).toBeUndefined();
   expect(readFileSync(abs, "utf8")).toBe("newer");
@@ -91,6 +91,24 @@ test("a large rewrite skips the diff display", async () => {
   const big = "x".repeat(250 * 1024);
   const result = await write(ctx(), "big.txt", big);
   expect(result.display).toBeUndefined();
+});
+
+// Only the change and 3 lines each side are stored, so the diff stays small
+// and still says where in the file it is.
+test("a change in the middle of a 100 KB file stores under 2 KB, at the right line", async () => {
+  const c = ctx();
+  const abs = join(ws, "large.txt");
+  const lines = Array.from({ length: 2000 }, (_, i) => `line ${i + 1} ${"x".repeat(40)}`);
+  const before = lines.join("\n");
+  writeFileSync(abs, before);
+  c.seen.set(abs, { hash: fileHash(before) });
+  lines[999] = "changed";
+  const result = await write(c, "large.txt", lines.join("\n"));
+  if (result.display?.type !== "diff") throw new Error("expected a diff display");
+  expect(Buffer.byteLength(JSON.stringify(result.display))).toBeLessThan(2048);
+  expect(result.display.line).toBe(997);
+  expect(result.display.before.split("\n")).toEqual(before.split("\n").slice(996, 1003));
+  expect(result.display.after.split("\n")[3]).toBe("changed");
 });
 
 test("a stale write shows lines that are gone, and the next turn's write needs no read", async () => {
