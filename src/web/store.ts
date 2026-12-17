@@ -328,7 +328,7 @@ export function useThreadLabel(store: Store, id: string): string | undefined {
   return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
 }
 
-function threadLabel(state: ClientState, id: string): string | undefined {
+export function threadLabel(state: ClientState, id: string): string | undefined {
   const title = state.threads.get(id)?.title;
   if (title !== DEFAULT_TITLE) return title;
   const isOwners = (event: StoredEvent) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;

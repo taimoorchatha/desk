@@ -24,7 +24,7 @@ const rewindRadio = (node: any) => node.tagName === "input" && node.parentNode.t
 const submit = (page: any) => act(async () => propsOf(page, (node) => node.tagName === "form").onSubmit({ preventDefault() {} }));
 
 test("with later changed files it asks first, and rewinding sends the list it showed", async () => {
-  answerWith((url) => (url.endsWith("/changes") ? Response.json({ files: ["a.txt", "b.txt"] }) : Response.json({ thread: "b2" })));
+  answerWith((url) => (url.endsWith("/changes") ? Response.json({ files: ["a.txt", "b.txt"] }) : Response.json({ thread: "t3" })));
   const { page, done } = await mount(forked("dog names", laterStep));
   await click(page, "Branch from here");
   expect(branchPosts()).toHaveLength(0);
@@ -40,7 +40,7 @@ test("keeping the files sends no rewind, and the server's new list replaces a st
   answerWith((url) => {
     if (url.endsWith("/changes")) return Response.json({ files: ["a.txt"] });
     if (!url.endsWith("/branch")) return undefined;
-    return ++rewinds === 1 ? Response.json({ files: ["a.txt", "c.txt"] }, { status: 412 }) : Response.json({ thread: "b2" });
+    return ++rewinds === 1 ? Response.json({ files: ["a.txt", "c.txt"] }, { status: 412 }) : Response.json({ thread: "t3" });
   });
   const { page, done } = await mount(forked("dog names", laterStep));
   await click(page, "Branch from here");
@@ -55,7 +55,7 @@ test("keeping the files sends no rewind, and the server's new list replaces a st
 });
 
 test("with no later steps, or no file differing, it branches at once", async () => {
-  answerWith((url) => (url.endsWith("/changes") ? Response.json({ files: [] }) : Response.json({ thread: "b2" })));
+  answerWith((url) => (url.endsWith("/changes") ? Response.json({ files: [] }) : Response.json({ thread: "t3" })));
   const { page, done } = await mount(forked("dog names", laterStep));
   await click(page, "Branch from here");
   expect(branchPosts()).toHaveLength(1);

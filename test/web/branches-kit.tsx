@@ -22,7 +22,7 @@ export function feed(store: Store, events: StoredEvent[]) {
   for (const each of events) store.apply({ type: "event", event: each });
 }
 
-// main answered "Pick a pet name" (q1, a1); b1 forked after that answer and
+// main answered "Pick a pet name" (q1, a1); t2 forked after that answer and
 // has its own question (q2). `more` is stored in main afterwards.
 export function forked(title = "dog names", more: () => StoredEvent[] = () => []) {
   cursor = 0;
@@ -34,8 +34,8 @@ export function forked(title = "dog names", more: () => StoredEvent[] = () => []
     event("t1", "execution.started", { executionId: "x1" }),
     event("t1", "msg.assistant", reply("x1", "Rex is a fine name"), "a1"),
     event("t1", "execution.ended", { executionId: "x1", outcome: "done" }),
-    event("b1", "thread.created", { ...created, title, branch }),
-    event("b1", "msg.user", { text: "Shorter ones", clientId: "c2" }, "q2"),
+    event("t2", "thread.created", { ...created, title, branch }),
+    event("t2", "msg.user", { text: "Shorter ones", clientId: "c2" }, "q2"),
     ...more(),
   ]);
   return store;

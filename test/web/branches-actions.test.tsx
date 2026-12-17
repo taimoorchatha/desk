@@ -18,7 +18,7 @@ const branchRequest = () => requests.find((each) => each.url === "/api/threads/t
 
 async function opened(label: string, response: unknown, mod = false) {
   const store = forked();
-  feed(store, [event("b2", "thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" })]);
+  feed(store, [event("t3", "thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" })]);
   (globalThis as any).localStorage = { getItem: () => null, setItem: (_: string, value: string) => (saved = value) };
   answerWith(() => Response.json(response));
   const { page, done } = await mount(store);
@@ -29,17 +29,17 @@ async function opened(label: string, response: unknown, mod = false) {
 test("Edit in new branch posts the message, leaves its text as the new branch's draft, and replaces this tab", async () => {
   const stored = new Map<string, string>();
   (globalThis as any).sessionStorage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) };
-  await opened("Edit in new branch", { thread: "b2", draft: "Pick a pet name" });
+  await opened("Edit in new branch", { thread: "t3", draft: "Pick a pet name" });
   delete (globalThis as any).sessionStorage;
     expect(branchRequest().body).toMatchObject({ at: "q1", how: "edit" });
-  expect(stored.get("desk.draft.b2")).toBe("Pick a pet name");
-  expect(tabs()).toEqual([["b2"]]);
+  expect(stored.get("desk.draft.t3")).toBe("Pick a pet name");
+  expect(tabs()).toEqual([["t3"]]);
 });
 
 test("Branch from here continues after the reply, and Mod+click opens it beside", async () => {
-  await opened("Branch from here", { thread: "b2" }, true);
+  await opened("Branch from here", { thread: "t3" }, true);
   expect(branchRequest().body).toMatchObject({ at: "a1", how: "after" });
-  expect(tabs()).toEqual([["t1"], ["b2"]]);
+  expect(tabs()).toEqual([["t1"], ["t3"]]);
 });
 
 test("a refusal shows under the button and opens nothing", async () => {

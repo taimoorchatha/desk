@@ -1,0 +1,19 @@
+/* Right-aligned and muted, under the message where the branches part. */
+.branch-switcher { display: flex; justify-content: flex-end; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.branch-switcher button { border: 0; background: none; padding: 0 4px; color: inherit; font: inherit; cursor: pointer; }
+.branch-switcher button:disabled { opacity: 0.4; cursor: default; }
+.branch-bar { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 12px; color: var(--muted); font-size: 13px; }
+.branch-bar > button { border: 0; background: none; padding: 4px 0; color: var(--text); font: inherit; cursor: pointer; }
+.branch-tree { position: absolute; top: 100%; left: 12px; z-index: 5; width: min(440px, calc(100% - 24px)); max-height: 60vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 4px 0; outline: none; }
+.branch-tree [role="treeitem"] { display: flex; gap: 8px; padding: 4px 8px; cursor: pointer; }
+.branch-tree [role="treeitem"][aria-selected="true"] { background: var(--border); }
+.branch-tree .current .branch-title { font-weight: 600; }
+.branch-title { flex: none; }
+.branch-origin { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.branch-status, .branch-side, .branch-hint { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.branch-side, .branch-hint { padding: 4px 8px; }
+.branch-filter, .branch-confirm { padding: 4px 8px; font-size: 12px; }
+.branch-tree input { flex: none; font: inherit; }
+.branch-mark { border: 0; background: none; padding: 0 4px; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.branch-list { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.branch-status-link { display: block; border: 0; background: none; padding: 0 4px; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }

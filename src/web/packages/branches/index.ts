@@ -1,5 +1,16 @@
 // Branches in the chat: start one from any message or reply.
 import { definePackage } from "../../slots.tsx";
 import { BranchActions } from "./actions.tsx";
+import { BranchBar, treeCommand } from "./bar.tsx";
+import { branchCommands, branchKeys } from "./keys.ts";
+import { BranchMark } from "./mark.tsx";
+import { BranchSwitcher } from "./switcher.tsx";
+import "./branches.css";
 
-export const branches = definePackage({ id: "branches", slots: { "event.action": { render: BranchActions } } });
+export const branches = definePackage({ id: "branches", slots: {
+    "event.action": [{ render: BranchActions }, { render: BranchSwitcher }],
+    "chat.header": { render: BranchBar },
+    "thread.mark": { render: BranchMark },
+    command: [treeCommand, ...branchCommands],
+    keybinding: [{ keys: "Alt+B", command: treeCommand.id, inInputs: true }, ...branchKeys],
+  }, });

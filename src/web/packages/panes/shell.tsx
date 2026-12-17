@@ -18,7 +18,8 @@ import {
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
 import { showingChats } from "../../socket.ts";
-import { OPEN_THREAD, useRunning, useSynced, useThreadLabel, type OpenThread, type Store } from "../../store.ts";
+import { useTabLabel } from "../../branch-labels.ts";
+import { OPEN_THREAD, useRunning, useSynced, type OpenThread, type Store } from "../../store.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
   activeThread,
@@ -333,17 +334,17 @@ type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect
 // Its own component, so a tab re-renders for its own thread's label and
 // running state, and the pane under it for no thread's events.
 function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps) {
-  const label = useThreadLabel(store, thread);
+  const label = useTabLabel(store, thread);
   const running = useRunning(store, thread);
   return (
     <>
-      <button role="tab" aria-selected={selected} onClick={onSelect}>
-        {label ?? "Loading…"}
+      <button role="tab" aria-selected={selected} title={label?.full} onClick={onSelect}>
+        {label?.shown ?? "Loading…"}
       </button>
       {running && <span className="running" title="Replying" />}
       <button
         className="tab-close"
-        aria-label={`Close ${label ?? "chat"}`}
+        aria-label={`Close ${label?.full ?? "chat"}`}
         title="Close this tab. The chat stays in the sidebar and keeps running."
         onClick={onClose}
       >

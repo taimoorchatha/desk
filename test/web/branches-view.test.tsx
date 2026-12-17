@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { browserOn, event, feed, forked } from "./branches-kit.tsx";
 
-browserOn("#t-b1");
+browserOn("#t-t2");
 
 const count = (html: string, text: string) => html.split(text).length - 1;
 
@@ -35,13 +35,13 @@ test("the parent replying after the fork shows nothing in the branch", () => {
 
 test("the view keeps its identity until something it reads changes, then follows a redaction in the parent", () => {
   const store = forked();
-  const first = store.viewOf("b1");
-  expect(store.viewOf("b1")).toBe(first);
-  feed(store, [event("b1", "msg.user", { text: "More", clientId: "c4" })]);
-  const second = store.viewOf("b1");
+  const first = store.viewOf("t2");
+  expect(store.viewOf("t2")).toBe(first);
+  feed(store, [event("t2", "msg.user", { text: "More", clientId: "c4" })]);
+  const second = store.viewOf("t2");
   expect(second).not.toBe(first);
   feed(store, [event("t1", "event.redacted", { target: "q1", reason: "" })]);
-  expect(store.viewOf("b1")).not.toBe(second);
-  const redacted = store.viewOf("b1").find((each) => each.id === "q1")!;
+  expect(store.viewOf("t2")).not.toBe(second);
+  const redacted = store.viewOf("t2").find((each) => each.id === "q1")!;
   expect((redacted.data as { text: string }).text).toBe("[redacted]");
 });
