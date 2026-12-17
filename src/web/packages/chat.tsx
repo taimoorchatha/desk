@@ -1,7 +1,9 @@
 // How the conversation's own events show in a chat: user messages, replies,
 // and how each reply ended and what it cost.
+import { useState } from "react";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { CopyButton, Markdown } from "../markdown.tsx";
+import "./chat.css";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex } from "../slots.tsx";
 
 function UserMessage({ event, events, index }: MessageRendererProps) {
@@ -11,7 +13,7 @@ function UserMessage({ event, events, index }: MessageRendererProps) {
   if (data.from) return null;
   return (
     <>
-      <div className="msg user">
+      <div className="msg user" title={timeOf(event.at)}>
         {data.text}
         {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
       </div>
@@ -33,14 +35,26 @@ function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineI
 
 function Reply({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
-  // Thinking blocks are kept in the log for the API but never shown.
+  const [showThinking, setShowThinking] = useState(false);
   const textBlocks = data.content.filter((block) => block.type === "text");
   const text = textBlocks.map((block) => block.text).join("\n\n");
+  // Thinking stays hidden unless the owner opens it, and then shows as plain
+  // text: it is the model's working, not a formatted answer.
+  const thinkingBlocks = data.content.filter((block) => block.type === "thinking");
+  const thinking = thinkingBlocks.map((block) => block.thinking).join("\n\n");
   const isRefusal = data.stopReason === "refusal";
+  // A tool step with only thinking draws no row: the timeline folds a run into
+  // one line, and a row here would land below that line, apart from its step.
   if (!text && !isRefusal) return null;
   return (
     <>
-      <div className="msg">
+      <div className="msg" title={timeOf(event.at)}>
+        {thinking && (
+          <button className="show-thinking" onClick={() => setShowThinking(!showThinking)}>
+            {showThinking ? "Hide thinking" : "Show thinking"}
+          </button>
+        )}
+        {showThinking && <div className="thinking">{thinking}</div>}
         {text && <Markdown text={text} />}
         {text && <CopyButton text={text} />}
         {isRefusal && <div className="notice">The model declined to answer this.</div>}
@@ -72,6 +86,11 @@ function ExecutionEnded({ event, events, index }: MessageRendererProps) {
       {replies.length > 0 && <div className="msg usage">{formatUsage(usage)}</div>}
     </>
   );
+}
+
+// An event's time is a clock string that starts with its milliseconds.
+export function timeOf(at: string): string {
+  return new Date(parseInt(at, 10)).toLocaleString();
 }
 
 function tokens(count: number): string {

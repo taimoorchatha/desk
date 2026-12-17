@@ -1,0 +1,6 @@
+/* Sticky, so it floats at the bottom of the scrolled list without a positioned wrapper. */
+.jump-latest { position: sticky; bottom: 8px; display: block; margin: 0 auto; padding: 4px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.empty-thread { color: var(--muted); margin-top: 12vh; }
+.empty-thread code { font-family: var(--mono); color: var(--text); }
+/* Heard by screen readers, unseen on screen. */
+.chat-announcer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

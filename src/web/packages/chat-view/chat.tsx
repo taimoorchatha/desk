@@ -5,7 +5,8 @@ import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
-import { useLive, useRunning, useThread, type Store } from "../../store.ts";
+import { useLive, useRunning, useThread, useWorkspace, type Store } from "../../store.ts";
+import "./chat.css";
 import { Composer } from "./composer.tsx";
 
 // A long thread renders only its newest events, so each new event costs the
@@ -16,25 +17,63 @@ const WINDOW = 200;
 export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   const events = useThread(store, thread);
   const running = useRunning(store, thread);
+  const workspace = useWorkspace(store, thread);
   const { shown, index } = useMemo(() => {
     const shown = displayOrder(events);
     return { shown, index: timelineIndex(shown) };
   }, [events]);
+  const list = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   // Measured on scroll, before new content arrives, so reading it after a render
   // tells whether the reader was at the bottom rather than whether they still are.
   const atBottom = useRef(true);
+  // The list's height when last measured. Events that draw nothing below the
+  // reader (a rename, a redaction) leave it unchanged, so they aren't news.
+  const seenHeight = useRef(0);
+  // Content arrived below while the reader was scrolled up.
+  const [hasNew, setHasNew] = useState(false);
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;
+    seenHeight.current = view.scrollHeight;
     atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    if (atBottom.current) setHasNew(false);
   }
   // Braces matter: newer browsers return a Promise from scrollIntoView, and an
   // effect that returns anything but a function crashes React on cleanup.
   const onGrow = useCallback(() => {
-    if (!atBottom.current) return;
+    const height = list.current?.scrollHeight ?? 0;
+    const grew = height > seenHeight.current;
+    seenHeight.current = height;
+    if (!atBottom.current) {
+      if (grew) setHasNew(true);
+      return;
+    }
     bottom.current?.scrollIntoView({ block: "end" });
   }, []);
-  useEffect(onGrow, [events.length, onGrow]);
+  function jumpToLatest() {
+    atBottom.current = true;
+    setHasNew(false);
+    bottom.current?.scrollIntoView({ block: "end" });
+  }
+  // The newest finished reply that arrived while this chat was open: the only
+  // thing a screen reader announces. Making the whole list a live region read
+  // out the history as it loaded, earlier messages, and every button label.
+  const [announcedId, setAnnouncedId] = useState<string | null>(null);
+  // The owner's own message always comes into view, even sent while scrolled up.
+  const seenCount = useRef(events.length);
+  useEffect(() => {
+    // A chat opened before the first sync gets the whole history in one go; that isn't news.
+    const wasLoaded = seenCount.current > 0;
+    const arrived = events.slice(seenCount.current);
+    seenCount.current = events.length;
+    if (arrived.some(isOwnersMessage)) {
+      atBottom.current = true;
+      setHasNew(false);
+    }
+    const newestReply = arrived.findLast((event) => replyText(event) !== "");
+    if (wasLoaded && newestReply) setAnnouncedId(newestReply.id);
+    onGrow();
+  }, [events.length, onGrow]);
 
   const [size, setSize] = useState(WINDOW);
   // While the reader is scrolled up the window keeps its first row, so rows
@@ -46,21 +85,59 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   if (isFrozen) start = Math.min(start, frozenAt);
   firstShown.current = shown[start]?.id ?? null;
   const thinkingSince = running ? openThinking(shown, index) : null;
+  // `some` stops at the first message, which in a used thread is near the start.
+  const hasMessages = events.some((event) => event.type === "msg.user" || event.type === "msg.assistant");
+  // No events yet means the thread is still loading, not empty.
+  const isEmpty = events.length > 0 && !running && !hasMessages;
+  // Read from the current events, so a redacted reply leaves the hidden copy too.
+  const announcedAt = announcedId === null ? undefined : index.position.get(announcedId);
+  const announced = announcedAt === undefined ? "" : replyText(shown[announcedAt]!);
 
   return (
     <>
       <Slot name="chat.header" props={{ thread }} />
-      <div className="messages" onScroll={onScroll}>
+      {/* Keyed, so a reply that repeats the last one's words is still a new node and still announced. */}
+      <div className="chat-announcer" aria-live="polite">
+        <span key={announcedId}>{announced}</span>
+      </div>
+      <div className="messages" ref={list} onScroll={onScroll}>
+        {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start).map((event) => (
           <Row key={event.id} event={event} events={shown} store={store} index={index} />
         ))}
         <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />
+        {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
         <div ref={bottom} />
       </div>
       <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </>
   );
+}
+
+const EXAMPLES = ["What does this project do, and how is it laid out?", "Find the TODO comments here and list them by file."];
+
+function EmptyThread({ workspace }: { workspace: string | undefined }) {
+  return (
+    <div className="msg empty-thread">
+      {workspace && <p>This chat works in <code>{workspace}</code>.</p>}
+      <p>Try asking:</p>
+      <ul>
+        {EXAMPLES.map((example) => <li key={example}>{example}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+function isOwnersMessage(event: StoredEvent): boolean {
+  return event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+}
+
+// A tool step without words has no text, so it isn't a finished reply.
+function replyText(event: StoredEvent): string {
+  if (event.type !== "msg.assistant") return "";
+  const content = (event.data as EventData["msg.assistant"]).content;
+  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
 }
 
 // A row renders again only when its own props change, so the chat around it

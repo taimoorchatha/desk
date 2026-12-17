@@ -1,0 +1,2 @@
+.show-thinking { padding: 0; border: none; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.thinking { margin: 4px 0 8px; padding-left: 10px; border-left: 2px solid var(--border); color: var(--muted); font-size: 13px; white-space: pre-wrap; }
