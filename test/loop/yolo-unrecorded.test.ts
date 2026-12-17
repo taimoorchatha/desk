@@ -115,6 +115,24 @@ test.skipIf(skipWithoutSandbox(hasSandbox))("the list is made only in YOLO, once
   await idle();
 });
 
+// The owner asks before every command, then turns YOLO on while the step's
+// first card waits: the step's next call is checked under YOLO.
+test.skipIf(skipWithoutSandbox(hasSandbox))("YOLO turned on mid-step lists then, so the step's later calls are still checked", async () => {
+  let listed = 0;
+  const unrecorded = async () => (listed++, [".git", "data"]);
+  const twoCalls: FakeTurn = { text: "", toolCalls: [{ name: "run_command", input: { command: "make" } }, { name: "run_command", input: { command: "rm -rf data" } }] };
+  start([twoCalls, { text: "done" }], { checkpoint: async () => "commit-1", unrecorded, ownerRules: () => [{ tool: "run_command", effect: "ask" }] }, "default");
+  const first = await asked(1);
+  append("perm.mode_changed", { mode: "yolo", by: "owner", capTokens: 1_000_000 });
+  replies.answer("t1", first.askId, "allow_once");
+  // Until the second card, or the end of a reply that ran it unasked.
+  while (dataOf("perm.asked").length < 2 && replies.isRunning("t1")) await Bun.sleep(1);
+  const second = dataOf("perm.asked")[1];
+  expect([second?.summary, second?.reason, listed, log]).toEqual(["rm -rf data", NOT_KEPT, 1, ["make"]]);
+  replies.answer("t1", second.askId, "deny");
+  await idle();
+});
+
 test.skipIf(skipWithoutSandbox(hasSandbox))("a list that can't be made asks before every change the risk check would look at", async () => {
   const unrecorded = () => Promise.reject(new Error("git broke"));
   start([command("mv a b"), { text: "done" }], { checkpoint: async () => "commit-1", unrecorded });

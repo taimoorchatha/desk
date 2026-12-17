@@ -25,7 +25,6 @@ export type CallDeps = {
   checkpoint?: (workspace: string) => Promise<string>;
   // What a snapshot doesn't keep, listed for YOLO's risk check in a chat in YOLO.
   unrecorded?: (workspace: string) => Promise<Unrecorded>;
-  isYolo?: (thread: string) => boolean;
 };
 
 // The paths checkpoints don't keep (unrecordedPaths), or "too many" to check.
@@ -62,7 +61,7 @@ export function createCalls(deps: CallDeps) {
   }
 
   // `about` is what the step knows about this call that the rules don't.
-  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean; unrecorded?: Unrecorded }) {
+  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean; unrecorded?: () => Promise<Unrecorded> }) {
     if (!(await asks.mayRun(thread, reply, call, ctx.workspace, about))) return;
     const startedAt = Date.now();
     const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
@@ -95,21 +94,26 @@ export function createCalls(deps: CallDeps) {
     }
   }
 
-  // Under YOLO, what the snapshot just made doesn't keep. Listed right after
-  // it, while the index still holds every file git records.
-  async function unrecordedAfter(thread: string, workspace: string): Promise<Unrecorded | undefined> {
-    if (!deps.unrecorded || deps.isYolo?.(thread) !== true) return undefined;
-    try {
-      return await deps.unrecorded(workspace);
-    } catch (err) {
-      console.error(`desk: can't list what checkpoints don't keep in ${workspace}`, err);
-      // Not knowing, the risk check asks before every change it would look at.
-      return "too many";
-    }
+  // What the snapshot just made doesn't keep, listed the first time a call
+  // under YOLO asks for it (asks.ts) and kept for the rest of the step, since
+  // YOLO may be turned on mid-step. A file a call made since the snapshot
+  // counts as not kept too, which can only add asks.
+  function unrecordedAfter(workspace: string): (() => Promise<Unrecorded>) | undefined {
+    const list = deps.unrecorded;
+    if (!list) return undefined;
+    let listed: Promise<Unrecorded> | undefined;
+    return () => {
+      listed ??= list(workspace).catch((err) => {
+        console.error(`desk: can't list what checkpoints don't keep in ${workspace}`, err);
+        // Not knowing, the risk check asks before every change it would look at.
+        return "too many" as const;
+      });
+      return listed;
+    };
   }
 
   // The checkpoint before a step whose calls may change files, if one was
-  // made, the calls rewind couldn't undo, and under YOLO what it doesn't keep.
+  // made, the calls rewind couldn't undo, and how to list what it doesn't keep.
   async function checkpointStep(thread: string, reply: CallLedger, stepNumber: number, calls: ToolCall[], defs: ToolDef[], workspace: string) {
     const changing = calls.filter((call) => {
       const def = defs.find((candidate) => candidate.name === call.name);
@@ -119,7 +123,7 @@ export function createCalls(deps: CallDeps) {
     const commit = changing.length > 0 ? await checkpoint(thread, reply, stepNumber, workspace) : undefined;
     // With no snapshot, rewind can't undo what these calls change.
     const unrewindable = commit === undefined ? changing : [];
-    const unrecorded = commit === undefined ? undefined : await unrecordedAfter(thread, workspace);
+    const unrecorded = commit === undefined ? undefined : unrecordedAfter(workspace);
     return { commit, unrewindable, unrecorded };
   }
 

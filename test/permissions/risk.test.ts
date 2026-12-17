@@ -352,6 +352,8 @@ test("known misses: the check sees the command line, not what the command goes o
   expectPasses(["modal run x.py", "sky launch job.yaml", "python3 post.py"]);
   // A wrapper desk doesn't list, or a program that runs one named in its arguments.
   expectPasses(["script -q /dev/null rm -rf ~", "parallel rm -rf ::: ~", "find . -exec git clean -fdx \\;"]);
+  expectPasses(["arch -x86_64 rm -rf ~", "taskpolicy -b rm -rf ~", "hash -p /bin/rm ls; ls -rf ~", "git -c core.pager='rm -rf ~' log"]);
+  expectPasses(["cat x.sh | sh -c sh", "cat x.sh | env -S 'sh -s'"]);
   expectPasses(["{ sh; } < x.sh", "while true; do sh; break; done < x.sh", "cat x.sh | echo $(sh)"]);
   expectPasses(["cat x.sh | while true; do sh; break; done", "cat x.sh | if true; then sh; fi"]);
 });

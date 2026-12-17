@@ -102,7 +102,7 @@ export function createAsks(deps: AskDeps) {
   // watching; under YOLO rewind is the undo, so there it asks. A call that
   // asks anyway, for the network or by the owner's own rule, says so too:
   // otherwise its card would get a change nothing can undo approved unseen.
-  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean; unrecorded?: Yolo["unrecorded"] }): Promise<boolean> {
+  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean; unrecorded?: () => Promise<Yolo["unrecorded"]> }): Promise<boolean> {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
@@ -111,6 +111,11 @@ export function createAsks(deps: AskDeps) {
       refuse(OWNER_ONLY_OUTPUT);
       return false;
     }
+    // What the step's snapshot doesn't keep, listed only under YOLO, which may
+    // have been turned on mid-step. Listed before the rules and the mode are
+    // read, so a change made while it lists still holds.
+    const isYolo = yoloFor(thread, reply, workspace, undefined) !== undefined;
+    const unrecorded = isYolo ? await about.unrecorded?.() : undefined;
     const events = deps.eventsOf(thread);
     const caused = reply.peer ? causedBy(events, reply.peer) : undefined;
     // The owner's "use the chat's own rules": a message from this workspace
@@ -123,7 +128,7 @@ export function createAsks(deps: AskDeps) {
     const peer = isOwnRules ? undefined : caused;
     // The thread's "always" answers apply only in the folder they were given in.
     const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(sinceWorkspaceChange(events)) };
-    const yolo = yoloFor(thread, reply, workspace, about.unrecorded);
+    const yolo = yoloFor(thread, reply, workspace, unrecorded);
     const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace, yolo);
     const { summary, asks } = verdict;
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);
