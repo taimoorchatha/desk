@@ -4,7 +4,9 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { type Defaults, effectiveDefaults, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
+import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
+import { builtinTools } from "../tools/registry.ts";
+import type { ToolDef } from "../types.ts";
 import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
@@ -22,12 +24,18 @@ export function newThreadDefaults(deps: HttpDeps): Defaults {
   return effectiveDefaults(readSettings(settingsFile(deps)).settings, deps.defaults);
 }
 
+export function newThreadTools(deps: HttpDeps): ToolDef[] {
+  return enabledTools(readSettings(settingsFile(deps)).settings, builtinTools);
+}
+
 export function createSettingsRoutes(deps: HttpDeps) {
   function getSettings(): Response {
     const file = settingsFile(deps);
     const { settings, problem } = readSettings(file);
     const effective = { defaults: effectiveDefaults(settings, deps.defaults) };
-    return Response.json({ effective, file: settings, problem: problem ?? null, versions: listVersions(file) });
+    // Every built-in tool's name, so the page can offer a switch for each.
+    const tools = builtinTools.map((tool) => tool.name);
+    return Response.json({ effective, file: settings, problem: problem ?? null, versions: listVersions(file), tools });
   }
 
   // Top-level keys the body leaves out are kept as the file has them, so

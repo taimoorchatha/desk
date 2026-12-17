@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
+import { unregisterDisabledPackages } from "../../src/web/disabled-packages.ts";
 import { refreshModels } from "../../src/web/models.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
 import { PackagesSection } from "../../src/web/packages/settings/packages.tsx";
-import { definePackage, failedPackages, register, registerPackages, unregister } from "../../src/web/slots.tsx";
+import { definePackage, failedPackages, register, registeredIds, registerPackages, unregister } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 // A fake server for /api/settings: it records each request and answers with
-// whatever the test set last.
+// whatever the test set last, naming two built-in tools unless it says otherwise.
 function fakeServer(first: object) {
   const requests: { method: string; url: string; body?: any }[] = [];
   let answer: object = first;
@@ -31,7 +32,7 @@ function fakeServer(first: object) {
     if (url === "/api/models") return Response.json(MODELS);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ method: init?.method ?? "GET", url, body });
-    return Response.json(answer);
+    return Response.json({ tools: ["read_file", "run_command"], ...answer });
   }) as typeof fetch;
   return { requests, answerWith: (next: object) => (answer = next) };
 }
@@ -65,7 +66,7 @@ test("the Settings page shows the New threads section", () => {
   expect(html).toContain("<h2>New threads</h2>");
 });
 
-test("Save sends the whole file back, keeps unknown keys, and drops an emptied field", async () => {
+test("Save sends the defaults, drops an emptied field, and leaves unswitched lists to the file", async () => {
   const file = { defaults: { model: "opus", title: "Scratch" }, disabledTools: ["x"] };
   const server = fakeServer({ effective: { defaults: EFFECTIVE }, file, problem: null, versions: [] });
   const ui = await renderSection();
@@ -89,7 +90,7 @@ test("Save sends the whole file back, keeps unknown keys, and drops an emptied f
   await act(async () => ui.props(workspace).onChange({ target: { value: "/code2" } }));
   expect(ui.text()).not.toContain("Saved.");
   await ui.done();
-  const sent = { settings: { defaults: { model: "opus", effort: "low", workspace: "/code" }, disabledTools: ["x"] } };
+  const sent = { settings: { defaults: { model: "opus", effort: "low", workspace: "/code" } } };
   expect(server.requests).toEqual([
     { method: "GET", url: "/api/settings", body: undefined },
     { method: "PUT", url: "/api/settings", body: sent },
@@ -111,6 +112,84 @@ test("an effort per model offers only that model's levels, and a model without l
   await act(async () => ui.props(save).onClick());
   await ui.done();
   expect(server.requests[1]?.body).toEqual({ settings: { defaults: { efforts: { opus: "max" } } } });
+});
+
+test("tool and package switches save what is off, and never offer Settings, threads or guard rails", async () => {
+  register(definePackage({ id: "test-on" }));
+  const file = { disabledTools: ["run_command"], disabledPackages: ["test-off"] };
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file, problem: null, versions: [] });
+  const ui = await renderSection();
+  const switches = ui.find("input").filter((input) => ui.props(input).type === "checkbox");
+  const named = (name: string) => switches.find((input) => input.parentNode.textContent.trim() === name);
+  expect(ui.props(named("read_file")).checked).toBe(true);
+  expect(ui.props(named("run_command")).checked).toBe(false);
+  expect(ui.props(named("test-on")).checked).toBe(true);
+  // Off in the file, so not registered, yet still offered to turn back on.
+  expect(ui.props(named("test-off")).checked).toBe(false);
+  // Without these the owner couldn't get back here, or see a loosened guard rail.
+  for (const id of ["settings", "threads", "guard-rails", "env-files"]) expect(named(id)).toBeUndefined();
+  expect(ui.text()).toContain("Settings is always at /#settings.");
+  await act(async () => ui.props(named("read_file")).onChange({ target: { checked: false } }));
+  await act(async () => ui.props(named("run_command")).onChange({ target: { checked: true } }));
+  await act(async () => ui.props(named("test-on")).onChange({ target: { checked: false } }));
+  await act(async () => ui.props(named("test-off")).onChange({ target: { checked: true } }));
+  const save = ui.find("button").find((button) => ui.props(button).children === "Save");
+  await act(async () => ui.props(save).onClick());
+  await ui.done();
+  unregister("test-on");
+  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledTools: ["read_file"], disabledPackages: ["test-on"] } });
+});
+
+// Another tab saved, or the owner edited the file, after this page loaded: the
+// server keeps each list the body leaves out, so the tools stay off.
+test("a page loaded before the file changed sends only the list the owner switched", async () => {
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: { disabledTools: [], disabledPackages: [] }, problem: null, versions: [] });
+  const ui = await renderSection();
+  const switches = ui.find("input").filter((input) => ui.props(input).type === "checkbox");
+  const machines = switches.find((input) => input.parentNode.textContent.trim() === "machines");
+  await act(async () => ui.props(machines).onChange({ target: { checked: false } }));
+  const save = ui.find("button").find((button) => ui.props(button).children === "Save");
+  await act(async () => ui.props(save).onClick());
+  await ui.done();
+  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledPackages: ["machines"] } });
+});
+
+test("a package the file turns off is unregistered, and a desk that can't answer leaves every one on", async () => {
+  const answers: Response[] = [new Response("signed out", { status: 401 }), Response.json({ file: { disabledPackages: ["test-off", "no-such"] } })];
+  globalThis.fetch = (async () => answers.shift()!) as unknown as typeof fetch;
+  register(definePackage({ id: "test-off" }));
+  await unregisterDisabledPackages();
+  expect(registeredIds()).toContain("test-off");
+  await unregisterDisabledPackages();
+  expect(registeredIds()).not.toContain("test-off");
+  for (const pkg of builtinPackages) expect(registeredIds()).toContain(pkg.id);
+});
+
+// principles.md 6: a loosened guard rail is always in view, so a hand-edited
+// file can't take away the badge or the .env banner.
+test("the file can't turn off the packages that show a loosened guard rail", async () => {
+  globalThis.fetch = (async () => Response.json({ file: { disabledPackages: ["guard-rails", "env-files"] } })) as unknown as typeof fetch;
+  await unregisterDisabledPackages();
+  expect(registeredIds()).toContain("guard-rails");
+  expect(registeredIds()).toContain("env-files");
+});
+
+// In dev mode an edit to the package list runs packages/index.ts again: its
+// dispose unregisters every built-in, and the new run registers them all.
+test("a package the file turns off stays off when the package list runs again", async () => {
+  globalThis.fetch = (async () => Response.json({ file: { disabledPackages: ["machines"] } })) as unknown as typeof fetch;
+  await unregisterDisabledPackages();
+  for (const pkg of builtinPackages) unregister(pkg.id);
+  const again = "../../src/web/packages/index.ts?again";
+  try {
+    await import(again);
+    expect(registeredIds()).not.toContain("machines");
+    expect(registeredIds()).toContain("chat");
+    expect(failedPackages).toEqual([]);
+  } finally {
+    unregister("machines");
+    register(builtinPackages.find((pkg) => pkg.id === "machines")!);
+  }
 });
 
 test("a broken file shows its problem, and Restore posts the chosen version", async () => {

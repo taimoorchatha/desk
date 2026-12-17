@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Effort } from "../types.ts";
+import type { Effort, ToolDef } from "../types.ts";
 
 const KEPT_VERSIONS = 50;
 const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
@@ -21,7 +21,15 @@ const defaultsSchema = z.looseObject({
   system: z.string().optional(),
 });
 
-export const settingsSchema = z.looseObject({ defaults: defaultsSchema.optional() });
+const names = z.array(z.string().min(1).max(200)).max(500);
+
+// disabledTools names built-in tools and disabledPackages UI package ids; a
+// name desk doesn't have is ignored, so a file outlives a removed tool.
+export const settingsSchema = z.looseObject({
+  defaults: defaultsSchema.optional(),
+  disabledTools: names.optional(),
+  disabledPackages: names.optional(),
+});
 
 export type Settings = z.infer<typeof settingsSchema>;
 export type BuiltinDefaults = { title: string; model: string; effort: Effort; system: string; workspace: string };
@@ -51,6 +59,13 @@ export function effectiveDefaults(settings: Settings, builtin: BuiltinDefaults):
     workspace: file.workspace ?? builtin.workspace,
     system: file.system ?? builtin.system,
   };
+}
+
+// What a new thread pins: every tool the file doesn't turn off. A thread
+// already made keeps the tools it pinned, so its requests stay a prefix.
+export function enabledTools(settings: Settings, tools: ToolDef[]): ToolDef[] {
+  const disabled = new Set(settings.disabledTools ?? []);
+  return tools.filter((tool) => !disabled.has(tool.name));
 }
 
 // levels: the efforts the model takes, or undefined when the model list

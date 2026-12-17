@@ -1,20 +1,35 @@
-// "New threads" in Settings: what a new thread starts with, kept by the server
-// in ~/.desk/settings.json (docs/spec/new-thread.md). A field left empty is
-// not written, so desk's own default still applies to it.
+// "New threads" in Settings: what a new thread starts with, and which tools
+// and packages are on, kept by the server in ~/.desk/settings.json
+// (docs/spec/new-thread.md). A field left empty is not written, so desk's own
+// default still applies to it.
 import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
+import { SHOWS_GUARD_RAILS } from "../../disabled-packages.ts";
 import { EFFORTS, useModels } from "../../models.ts";
+import { registeredIds } from "../../slots.tsx";
 import "./defaults.css";
 
 type Defaults = { model?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string };
-type SettingsFile = { defaults?: Defaults } & Record<string, unknown>;
-type Answer = { effective: { defaults: Required<Defaults> }; file: SettingsFile | null; problem: string | null; versions: string[] };
+type SettingsFile = { defaults?: Defaults; disabledTools?: string[]; disabledPackages?: string[] } & Record<string, unknown>;
+type Answer = { effective: { defaults: Required<Defaults> }; file: SettingsFile | null; problem: string | null; versions: string[]; tools: string[] };
+
+// Turning `settings` off would take away the switch that turns it back on, and
+// `threads` holds the only standing link here, so the page never offers them;
+// settings.json still can. The guard-rail packages can't be turned off at all.
+const NOT_OFFERED = ["settings", "threads", ...SHOWS_GUARD_RAILS];
+
+function switched(off: string[], name: string, on: boolean): string[] {
+  return on ? off.filter((each) => each !== name) : [...off, name];
+}
 
 export function NewThreadDefaults() {
   const models = useModels();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [draft, setDraft] = useState<Defaults>({});
+  // undefined until the owner flips a switch in that list on this page.
+  const [offTools, setOffTools] = useState<string[] | undefined>();
+  const [offPackages, setOffPackages] = useState<string[] | undefined>();
   const [error, setError] = useState<string | null>(null);
   // What the last Save or Restore did, cleared by the next change.
   const [done, setDone] = useState<string | null>(null);
@@ -31,6 +46,8 @@ export function NewThreadDefaults() {
       const next: Answer = await res.json();
       setAnswer(next);
       setDraft(next.file?.defaults ?? {});
+      setOffTools(undefined);
+      setOffPackages(undefined);
       setError(null);
       setDone(doneText ?? null);
     } catch (err) {
@@ -68,8 +85,25 @@ export function NewThreadDefaults() {
   const saved = answer.file?.defaults ?? {};
   // What an empty field falls back to, known only while the saved file leaves it unset.
   const fallback = (field: "workspace" | "title" | "system") => (saved[field] === undefined ? answer.effective.defaults[field] : "");
-  // Unknown keys, such as ones a later desk adds, go back to the server untouched.
-  const settings = { ...answer.file, defaults: draft };
+  const toolsOff = offTools ?? answer.file?.disabledTools ?? [];
+  const packagesOff = offPackages ?? answer.file?.disabledPackages ?? [];
+  // The server keeps every key the body leaves out. A list goes only when the
+  // owner switched something in it here, so a page loaded before another tab's
+  // save or a hand edit doesn't quietly turn those tools back on.
+  const settings: SettingsFile = { defaults: draft, disabledTools: offTools, disabledPackages: offPackages };
+
+  function switchTool(name: string, on: boolean) {
+    setOffTools(switched(toolsOff, name, on));
+    setDone(null);
+  }
+
+  function switchPackage(id: string, on: boolean) {
+    setOffPackages(switched(packagesOff, id, on));
+    setDone(null);
+  }
+
+  // A package the file turns off isn't registered, so the file names it.
+  const packageIds = [...new Set([...registeredIds(), ...(answer.file?.disabledPackages ?? [])])].filter((id) => !NOT_OFFERED.includes(id));
   const modelListed = models.some((model) => model.id === draft.model);
   const withEfforts = models.filter((model) => model.efforts.length > 0);
 
@@ -118,6 +152,20 @@ export function NewThreadDefaults() {
       <label>
         System prompt <textarea value={draft.system ?? ""} placeholder={fallback("system")} onChange={(e) => change("system", e.target.value)} />
       </label>
+      <h3>Tools</h3>
+      <p className="notice">New threads get the tools that are on. A thread keeps the tools it started with.</p>
+      {answer.tools.map((name) => (
+        <label key={name} className="switch">
+          <input type="checkbox" checked={!toolsOff.includes(name)} onChange={(e) => switchTool(name, e.target.checked)} /> {name}
+        </label>
+      ))}
+      <h3>Packages</h3>
+      <p className="notice">A change applies when desk's page next loads. Settings, threads and the guard-rail packages aren't offered: without them you couldn't get back here or see a loosened guard rail. Settings is always at /#settings.</p>
+      {packageIds.map((id) => (
+        <label key={id} className="switch">
+          <input type="checkbox" checked={!packagesOff.includes(id)} onChange={(e) => switchPackage(id, e.target.checked)} /> {id}
+        </label>
+      ))}
       <button onClick={() => save(settings)}>Save</button>
       {done && <span className="notice" role="status"> {done}</span>}
       {answer.versions.length > 0 && <h3>Earlier versions</h3>}

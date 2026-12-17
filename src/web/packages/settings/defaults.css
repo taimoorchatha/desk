@@ -1,3 +1,5 @@
 /* The "New threads" section (defaults.tsx): text fields take the full width. */
 .settings-section input, .settings-section textarea { display: block; width: 100%; margin-top: 4px; font: 13px var(--mono); }
 .settings-section textarea { min-height: 6em; }
+.settings-section .switch { display: block; }
+.settings-section .switch input { display: inline; width: auto; }

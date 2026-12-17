@@ -3,11 +3,11 @@
 import { z } from "zod";
 import { effortFor } from "../settings/file.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
-import { builtinTools, toApiTools } from "../tools/registry.ts";
+import { toApiTools } from "../tools/registry.ts";
 import type { EventData, ModelInfo } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
-import { newThreadDefaults } from "./settings.ts";
+import { newThreadDefaults, newThreadTools } from "./settings.ts";
 
 type Server = { upgrade?: unknown };
 
@@ -107,7 +107,7 @@ export function createThreadRoutes(deps: HttpDeps) {
       system: defaults.system,
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
-      tools: toApiTools(builtinTools),
+      tools: toApiTools(newThreadTools(deps)),
     };
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });
     deps.bus.publish({ type: "event", event });

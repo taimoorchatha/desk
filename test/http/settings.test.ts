@@ -82,6 +82,22 @@ test("an effort per model wins, a level the model doesn't take becomes high, and
   expect(await created()).toMatchObject({ model: "claude-a", effort: "medium" });
 });
 
+test("a disabled tool isn't pinned on new threads, and a thread made before keeps its tools", async () => {
+  const { id: earlier } = (await (await desk.api("/api/threads", {})).json()) as { id: string };
+  writeFileSync(file, JSON.stringify({ disabledTools: ["run_command", "no_such_tool"] }));
+  const later = await created();
+  const all = toApiTools(builtinTools);
+  expect(later.tools).toEqual(all.filter((tool) => tool.name !== "run_command"));
+  expect(threadEvents(desk.db, earlier)[0]!.data).toMatchObject({ tools: all });
+});
+
+test("the settings answer names every built-in tool, so the page can offer a switch for each", async () => {
+  writeFileSync(file, JSON.stringify({ disabledTools: ["run_command"] }));
+  const body = (await (await desk.api("/api/settings")).json()) as any;
+  expect(body.tools).toEqual(builtinTools.map((tool) => tool.name));
+  expect(body.file.disabledTools).toEqual(["run_command"]);
+});
+
 test("a broken file reports its problem and desk still serves the built-in defaults", async () => {
   writeFileSync(file, "{ broken");
   const body = (await (await desk.api("/api/settings")).json()) as any;

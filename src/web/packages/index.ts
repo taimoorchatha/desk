@@ -1,5 +1,6 @@
 // The UI packages desk ships. They register through the same API as any other
 // package; turning one off is removing it from this list.
+import { unregisterTurnedOff } from "../disabled-packages.ts";
 import { registerPackages, unregister, type DeskPackage } from "../slots.tsx";
 import { chat } from "./chat.tsx";
 import { chatView } from "./chat-view/index.ts";
@@ -21,6 +22,8 @@ import { workspace } from "./workspace/index.ts";
 export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails];
 
 registerPackages(builtinPackages);
+// None on the first run: main.tsx turns packages off after this module loads.
+unregisterTurnedOff();
 // In dev mode an edit to a package runs this module again: the old versions
 // leave first, so the edited ones can register under the same ids.
 if (import.meta.hot) {

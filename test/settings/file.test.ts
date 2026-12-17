@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { effectiveDefaults, effortFor, listVersions, readSettings, restoreVersion, writeSettings } from "../../src/settings/file.ts";
+import { effectiveDefaults, effortFor, enabledTools, listVersions, readSettings, restoreVersion, writeSettings } from "../../src/settings/file.ts";
+import type { ToolDef } from "../../src/types.ts";
 
 const builtin = { title: "New thread", model: "claude-opus-5-5", effort: "medium" as const, system: "Be brief.", workspace: "/work" };
 let home: string;
@@ -84,4 +85,21 @@ test("two writes in one millisecond keep a version each, and only the last 50 ar
   expect(versions.length).toBe(50);
   expect(versions[0]).toBe("2026-12-16T10:00:00.051Z");
   expect(versions.at(-1)).toBe("2026-12-16T10:00:00.002Z");
+});
+
+test("a disabled tool is left out, and a name desk doesn't have is ignored", () => {
+  const tools = [{ name: "read_file" }, { name: "run_command" }] as ToolDef[];
+  writeFileSync(file, JSON.stringify({ disabledTools: ["run_command", "gone_tool"], disabledPackages: ["peers"] }));
+  const { settings, problem } = readSettings(file);
+  expect(problem).toBeUndefined();
+  expect(enabledTools(settings, tools).map((tool) => tool.name)).toEqual(["read_file"]);
+  expect(settings.disabledPackages).toEqual(["peers"]);
+  expect(enabledTools({}, tools)).toEqual(tools);
+});
+
+test("a disabledTools that isn't a list of names is a problem, and every tool stays on", () => {
+  writeFileSync(file, JSON.stringify({ disabledTools: "run_command" }));
+  const { settings, problem } = readSettings(file);
+  expect(problem).toContain("disabledTools");
+  expect(enabledTools(settings, [{ name: "run_command" }] as ToolDef[])).toHaveLength(1);
 });
