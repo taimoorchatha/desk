@@ -18,9 +18,12 @@ import { makeTree } from "./tree.ts";
 export type Scenario = { kind: HeavyKind | "mix" | "none"; n: number; tabs: number; secs: number; small: boolean; sync?: "full" | "normal"; src?: string };
 const MIX: HeavyKind[] = ["stream", "cmd", "walk", "spawns"];
 
-async function startDesk(scenario: Scenario) {
+function spawnDesk(scenario: Scenario) {
   const args = [...(scenario.sync ? ["--sync", scenario.sync] : []), ...(scenario.src ? ["--src", scenario.src] : [])];
-  const child = Bun.spawn(["bun", join(import.meta.dir, "desk.ts"), ...args], { stdout: "pipe", stderr: "inherit" });
+  return Bun.spawn(["bun", join(import.meta.dir, "desk.ts"), ...args], { stdout: "pipe", stderr: "inherit" });
+}
+
+async function deskReady(child: ReturnType<typeof spawnDesk>) {
   const reader = child.stdout.getReader();
   let text = "";
   while (!text.includes("\n")) {
@@ -34,27 +37,28 @@ async function startDesk(scenario: Scenario) {
 }
 
 export async function runScenario(scenario: Scenario) {
-  const desk = await startDesk(scenario);
+  const child = spawnDesk(scenario);
   const workspaces: string[] = [];
   const sockets: WebSocket[] = [];
   // A throw, Ctrl-C or a kill mid-run must not leave the desk serving and
   // running commands, or its workspaces on disk. The CLI exits on a signal.
+  // Set before the desk is ready: a signal while it loads would orphan it.
   const cleanUp = () => {
     for (const ws of sockets) ws.close();
-    desk.child.kill();
+    child.kill();
     for (const workspace of workspaces) rmSync(workspace, { recursive: true, force: true });
   };
   process.once("exit", cleanUp);
   try {
-    return await measure(scenario, desk, workspaces, sockets);
+    return await measure(scenario, await deskReady(child), workspaces, sockets);
   } finally {
     process.off("exit", cleanUp);
     cleanUp();
-    await desk.child.exited;
+    await child.exited;
   }
 }
 
-type Desk = Awaited<ReturnType<typeof startDesk>>;
+type Desk = Awaited<ReturnType<typeof deskReady>>;
 
 async function measure(scenario: Scenario, desk: Desk, workspaces: string[], sockets: WebSocket[]) {
   const api = async (path: string, body?: unknown) => {

@@ -95,10 +95,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: Install bubblewrap
+      # The heavy walk chats search with ripgrep, as on the owner's Mac.
+      # Without it search scans in JavaScript, and a walk chat finished no
+      # turn in the test's 4 s even alone on a 16-core Mac.
+      - name: Install bubblewrap and ripgrep
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
       # The same as the Linux job's step; test/workflows.test.ts keeps them equal.
       - name: Let bwrap make user namespaces
         run: |
@@ -109,6 +112,9 @@ jobs:
           bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net --die-with-parent --new-session -- /bin/true
           echo "bwrap ran a command"
       - run: bun install --frozen-lockfile
+      # The budget was set on a 16-core Mac; the log keeps what this runner had.
+      - name: Show the runner's cores and memory
+        run: nproc && free -m
       - name: Timing tests, with the sandbox required
         env:
           DESK_REQUIRE_SANDBOX: "1"

@@ -1,7 +1,7 @@
 // Linux only: the bwrap rules that have no macOS twin. The shared escape
 // tests in spawn.test.ts run under bwrap on Linux as well.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bwrapArgs } from "../../src/sandbox/bwrap.ts";
@@ -30,9 +30,9 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function run(command: string, network = false): Promise<string> {
+async function run(command: string, workspace = ws): Promise<string> {
   const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
-  const child = sandboxedSpawn(["/bin/sh", "-c", command], defaultPolicy(ws, tmp, network), { cwd: ws, env });
+  const child = sandboxedSpawn(["/bin/sh", "-c", command], defaultPolicy(workspace, tmp, false), { cwd: workspace, env });
   let output = "";
   child.stdout!.on("data", (chunk) => (output += chunk));
   child.stderr!.on("data", (chunk) => (output += chunk));
@@ -52,6 +52,18 @@ describe.skipIf(noBwrap)("bwrap", () => {
   test("an existing .env file in the workspace can't be written", async () => {
     await run("echo KEY=changed > .env");
     expect(readFileSync(join(ws, ".env"), "utf8")).toBe("KEY=original");
+  });
+
+  // spawn.test.ts's repos sit inside the workspace, which only seatbelt covers
+  // (SECURITY.md), so bwrap's cover of the workspace's own .git is tested here.
+  test("the workspace's own .git config and hooks can't be changed, nor the folders moved", async () => {
+    const repo = join(base, "repo-ws");
+    Bun.spawnSync(["git", "init", "-q", repo]);
+    const config = readFileSync(join(repo, ".git/config"), "utf8");
+    const attacks = ["git config core.hooksPath x", "echo 'exit 0' > .git/hooks/pre-commit", "mv .git moved", "mv .git/hooks .git/old-hooks"];
+    for (const attack of attacks) await run(attack, repo);
+    expect(readFileSync(join(repo, ".git/config"), "utf8")).toBe(config);
+    for (const path of [".git/hooks/pre-commit", "moved", ".git/old-hooks"]) expect(existsSync(join(repo, path))).toBe(false);
   });
 
   test("commands run in their own pid namespace", async () => {
@@ -104,4 +116,45 @@ test("every submodule's and linked worktree's git folder is pinned, with its con
   expect(args).toContain(`--bind ${submodule} ${submodule} --ro-bind ${submodule}/config ${submodule}/config --ro-bind ${submodule}/hooks ${submodule}/hooks`);
   expect(args).toContain(`--bind ${worktree} ${worktree} --ro-bind ${worktree}/commondir ${worktree}/commondir --ro-bind ${worktree}/hooks ${worktree}/hooks`);
   expect(args).not.toContain(join(dotGit, "modules", "libs") + " ");
+});
+
+// A write outside the workspace must fail, as on macOS, not land in a tmpfs
+// that is thrown away. home is inside $TMPDIR here, so its cover would be no
+// mount point once $TMPDIR's tmpfs is over it.
+test("the covers are read-only once everything under them is bound back, and a nested one is left out", () => {
+  const policy = { workspace: ws, writable: [tmp], readable: [], hidden: [], protected: [], network: false };
+  const args = bwrapArgs(["true"], policy, [home], ws);
+  const targets = (flag: string) => args.flatMap((arg, i) => (arg === flag ? [args[i + 1]] : []));
+  expect(targets("--tmpfs")).toContain(realpathSync(tmpdir()));
+  expect(targets("--tmpfs")).not.toContain(home);
+  expect(targets("--remount-ro")).toEqual(targets("--tmpfs"));
+  expect(args.indexOf("--remount-ro")).toBeGreaterThan(args.lastIndexOf("--bind"));
+});
+
+// Renaming guarded/ would carry rules.json away, and a new guarded/ could hold anything.
+test("each folder between the workspace and a protected path is pinned before the path is bound", () => {
+  const rules = join(ws, "guarded", "deeper", "rules.json");
+  mkdirSync(join(ws, "guarded", "deeper"), { recursive: true });
+  writeFileSync(rules, "{}");
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [], protected: [rules], network: false };
+  const args = bwrapArgs(["true"], policy, [], ws).join(" ");
+  const guarded = join(ws, "guarded");
+  const pins = `--bind ${guarded} ${guarded} --bind ${guarded}/deeper ${guarded}/deeper --ro-bind ${rules} ${rules}`;
+  expect(args).toContain(pins);
+  expect(args).not.toContain(`--bind ${ws} ${ws} --bind ${ws} `);
+});
+
+// Remounting /tmp read-only would make a workspace at /tmp read-only too.
+// Here the cover is a home outside $TMPDIR, so nothing else leaves it out.
+test("a cover a workspace holds is left out, so the workspace stays writable", () => {
+  const folder = realpathSync(mkdtempSync("/var/tmp/desk-bwrap-"));
+  try {
+    const policy = { workspace: folder, writable: [], readable: [], hidden: [], protected: [], network: false };
+    const args = bwrapArgs(["true"], policy, [folder], folder).join(" ");
+    expect(args).not.toContain(`--tmpfs ${folder} `);
+    expect(args).not.toContain(`--remount-ro ${folder} `);
+    expect(args).toContain(`--bind ${folder} ${folder}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

@@ -72,6 +72,13 @@ test("the timing tests run in their own Linux job, with bubblewrap required", ()
   expect(userns(timing)).toBe(userns(ci.jobs.linux!));
 });
 
+// Without rg, search scans in JavaScript, and the heavy walk chats can't
+// finish a turn in the timing test's window on any machine.
+test("the timing job installs ripgrep, as the owner's Mac has it", () => {
+  const installs = ci.jobs.timing!.steps.map((step) => step.run ?? "").filter((run) => run.includes("apt-get install"));
+  expect(installs.some((run) => run.includes("ripgrep"))).toBe(true);
+});
+
 test("no CI job or step hides a failure or retries tests", () => {
   for (const job of Object.values(ci.jobs)) {
     expect(job["continue-on-error"]).toBeUndefined();

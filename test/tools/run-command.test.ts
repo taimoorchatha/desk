@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
 import type { ToolCtx } from "../../src/types.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
+import { isRunning } from "../sandbox/required.ts";
 
 const ws = realpathSync(mkdtempSync(join(tmpdir(), "desk-run-")));
 const thread = `t-${process.pid}`;
@@ -20,15 +21,6 @@ function ctx(signal = new AbortController().signal): ToolCtx {
 
 function run(input: Record<string, unknown>, c = ctx()) {
   return runCommandTool.run(runCommandTool.parse(input), c);
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function waitFor(check: () => boolean, ms = 3000) {
@@ -84,19 +76,18 @@ test("the timeout kills sleep 30", async () => {
 });
 
 test("an abort kills a child in the group", async () => {
-  const pidFile = join(ws, "child.pid");
+  const sleeper = `sleep 30.${process.pid}`;
   const controller = new AbortController();
-  const running = run({ command: `sleep 30 & echo $! > ${pidFile}; wait` }, ctx(controller.signal));
-  await waitFor(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
-  const childPid = Number(readFileSync(pidFile, "utf8"));
-  expect(isAlive(childPid)).toBe(true);
+  const running = run({ command: `${sleeper} & wait` }, ctx(controller.signal));
+  await waitFor(() => isRunning(sleeper));
+  expect(isRunning(sleeper)).toBe(true);
 
   controller.abort();
   const result = await running;
   expect(result.isError).toBe(true);
   expect(result.output).toBe("Stopped by the user and killed.");
-  await waitFor(() => !isAlive(childPid));
-  expect(isAlive(childPid)).toBe(false);
+  await waitFor(() => !isRunning(sleeper));
+  expect(isRunning(sleeper)).toBe(false);
 });
 
 test("head -c 50000000 /dev/zero stays within the memory cap", async () => {

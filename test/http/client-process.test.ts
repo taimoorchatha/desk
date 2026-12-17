@@ -176,9 +176,12 @@ mkdirSync(join(proc, "self"));
 const linuxDesk = { pid: 100, uid: me };
 const judged = (clientPort: number) => judge(linuxHolders(clientPort, 4242, proc), (pid) => linuxParent(pid, proc), linuxDesk);
 
+// The holders come in /proc's listing order, which ext4 doesn't sort.
+const byPid = <T extends { pid: number }>(holders: T[]) => holders.toSorted((a, b) => a.pid - b.pid);
+
 test("Linux: the holders of the client's socket come from the TCP table and the fd folders", () => {
   // desk (pid 100) holds its own end of this connection, inode 900, and isn't taken for the client.
-  expect(linuxHolders(50000, 4242, proc)).toEqual([
+  expect(byPid(linuxHolders(50000, 4242, proc))).toEqual([
     { pid: 300, uid: me, program: "/opt/google/chrome/chrome" },
     { pid: 301, uid: me, program: "/opt/google/chrome/chrome" },
   ]);
@@ -206,6 +209,6 @@ test("Linux: only an established connection to desk's port counts", () => {
 });
 
 test("Linux: a socket held by two programs is refused as not found", () => {
-  expect(linuxHolders(50006, 4242, proc).map((holder) => holder.pid)).toEqual([300, 500]);
+  expect(byPid(linuxHolders(50006, 4242, proc)).map((holder) => holder.pid)).toEqual([300, 500]);
   expect(judged(50006)).toEqual({ ok: false, reason: "not-found" });
 });

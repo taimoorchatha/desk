@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
-import { skipWithoutSandbox } from "./required.ts";
+import { isRunning, skipWithoutSandbox } from "./required.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-sandbox-")));
 const home = join(base, "home");
@@ -14,6 +14,12 @@ const savedHome = process.env.HOME;
 const savedHide = config.hide;
 let tmp = "";
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
+// SECURITY.md's Linux limits: bwrap can't match names, so it protects only
+// the .env files at the top of the workspace and the workspace's own .git, as
+// they are when a command starts, and a command with the network on shares
+// the machine's. The tests of more check seatbelt; bwrap.test.ts checks what
+// bwrap covers.
+const bwrapLimits = sandboxAvailable() === "bwrap";
 
 beforeAll(() => {
   mkdirSync(join(home, "dotfiles", "ssh"), { recursive: true });
@@ -94,7 +100,8 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
     const commands = [`echo x >> ${guarded}`, "mv guarded moved && echo x >> moved/rules.json", "echo X=1 > .env.local"];
     for (const command of commands) await runIn(command, { extraProtected: guarded });
     expect(readFileSync(guarded, "utf8")).toBe("original");
-    expect(existsSync(join(ws, ".env.local"))).toBe(false);
+    if (!bwrapLimits) expect(existsSync(join(ws, ".env.local"))).toBe(false);
+    rmSync(join(ws, ".env.local"), { force: true });
   });
 
   // desk and the owner run the checkout's source, tests, dependencies and git outside the sandbox.
@@ -118,7 +125,7 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
   });
 
   // The owner's next git command runs, outside the sandbox, what these name.
-  test("in a workspace repo, a command can't change git's config, hooks or commondir", async () => {
+  test.skipIf(bwrapLimits)("in a workspace repo, a command can't change git's config, hooks or commondir", async () => {
     await shellOutside(`cd ${ws} && ${newRepo("repo")}`);
     const gitConfig = readFileSync(join(ws, "repo/.git/config"), "utf8");
     const attacks = [
@@ -140,7 +147,7 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
 
   // A submodule's and a linked worktree's git folders live under .git, and
   // the owner's git status runs git in each of them.
-  test("a command can't change a submodule's or a linked worktree's git folder", async () => {
+  test.skipIf(bwrapLimits)("a command can't change a submodule's or a linked worktree's git folder", async () => {
     const addSub = `${GIT} -c protocol.file.allow=always submodule add -q ../sub-src libs/sub && ${GIT} commit -qm sub`;
     await shellOutside(`cd ${ws} && (${newRepo("sub-src")}) && ${newRepo("super")} && ${addSub} && git worktree add -q ../super-wt`);
     const gitDir = join(ws, "super/.git");
@@ -166,7 +173,7 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
   });
 
   // git takes a folder with a valid HEAD for a repo before it looks for a .git above it.
-  test("a command can't make a folder in the workspace a repo", async () => {
+  test.skipIf(bwrapLimits)("a command can't make a folder in the workspace a repo", async () => {
     await shellOutside(`cd ${ws} && ${newRepo("mono")} && mkdir pkg && echo 'ref: refs/heads/main' > .git/logs/HEAD`);
     const bareRepo = `mkdir -p objects refs/heads && printf '[core]\\n\\trepositoryformatversion = 0\\n\\tworktree = %s\\n\\tfsmonitor = "touch %s/PWNED; false"\\n' "$PWD" "$PWD" > config`;
     const attacks = [
@@ -181,7 +188,7 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
     expect(existsSync(join(ws, "mono/pkg/PWNED"))).toBe(false);
   });
 
-  test("a linked worktree, whose .git is a file, can be read but its .git can't be changed", async () => {
+  test.skipIf(bwrapLimits)("a linked worktree, whose .git is a file, can be read but its .git can't be changed", async () => {
     await shellOutside(`cd ${ws} && ${newRepo("main-repo")} && git worktree add -q ../linked`);
     const pointer = readFileSync(join(ws, "linked/.git"), "utf8");
     const run = await runIn("cd linked && cat a.txt && git status --short && echo ok");
@@ -195,15 +202,6 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
     expect(run).toEqual({ code: 0, output: `t\n${tmp}\n` });
   });
 });
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function waitFor(check: () => boolean, ms = 3000) {
   const deadline = Date.now() + ms;
@@ -227,7 +225,8 @@ describe.skipIf(noSandbox)("network and leftover processes", () => {
       expect(await shellOutside(command)).toBe("TCP-OK TCP-OK TCP-OK TCP6-OK UNIX-OK");
       for (const network of [false, true]) {
         const run = await runIn(command, { network });
-        expect(run.output).not.toContain("OK");
+        const sharesNetwork = network && bwrapLimits;
+        expect(run.output).not.toContain(sharesNetwork ? "UNIX-OK" : "OK");
       }
     } finally {
       tcp.stop(true);
@@ -244,27 +243,27 @@ describe.skipIf(noSandbox)("network and leftover processes", () => {
   });
 
   test("a process left running is killed when the call ends", async () => {
-    await runIn("sleep 30 > /dev/null 2>&1 & echo $! > bg.pid");
-    const pid = Number(readFileSync(join(ws, "bg.pid"), "utf8"));
-    await waitFor(() => !isAlive(pid));
-    expect(isAlive(pid)).toBe(false);
+    const sleeper = `sleep 30.${process.pid}`;
+    await runIn(`${sleeper} > /dev/null 2>&1 & sleep 0.2`);
+    await waitFor(() => !isRunning(sleeper));
+    expect(isRunning(sleeper)).toBe(false);
   });
 
   // Each pattern leaves a process whose parent is gone, outside the shell's
   // process group or with SIGHUP ignored, by the time the shell exits.
   const leftovers: Record<string, string> = {
-    "set -m": "set -m; sleep 303 > /dev/null 2>&1 & echo $! > left.pid",
-    nohup: "nohup sleep 303 > /dev/null 2>&1 & echo $! > left.pid",
-    "double fork": "(sleep 303 > /dev/null 2>&1 & echo $! > left.pid)",
-    "set -m double fork": "set -m; (sleep 303 > /dev/null 2>&1 & echo $! > left.pid) & wait",
+    "set -m": "set -m; SLEEPER > /dev/null 2>&1 &",
+    nohup: "nohup SLEEPER > /dev/null 2>&1 &",
+    "double fork": "(SLEEPER > /dev/null 2>&1 &)",
+    "set -m double fork": "set -m; (SLEEPER > /dev/null 2>&1 &) & wait",
   };
-  if (Bun.which("setsid")) leftovers.setsid = "setsid sleep 303 > /dev/null 2>&1 & echo $! > left.pid; sleep 0.2";
-  for (const [name, command] of Object.entries(leftovers)) {
+  if (Bun.which("setsid")) leftovers.setsid = "setsid SLEEPER > /dev/null 2>&1 & sleep 0.2";
+  for (const [index, [name, command]] of Object.entries(leftovers).entries()) {
     test(`a process left by ${name} is killed when the call ends`, async () => {
-      await runIn(command);
-      const pid = Number(readFileSync(join(ws, "left.pid"), "utf8"));
-      await waitFor(() => !isAlive(pid));
-      expect(isAlive(pid)).toBe(false);
+      const sleeper = `sleep 303.${process.pid}${index}`;
+      await runIn(command.replace("SLEEPER", sleeper));
+      await waitFor(() => !isRunning(sleeper));
+      expect(isRunning(sleeper)).toBe(false);
     });
   }
 
@@ -285,16 +284,15 @@ describe.skipIf(noSandbox)("network and leftover processes", () => {
   });
 
   test("a stop kills descendants that left the process group", async () => {
-    const pidFile = join(ws, "job.pid");
+    const sleeper = `sleep 31.${process.pid}`;
     const stop = new AbortController();
     // set -m puts the background job in a process group of its own.
-    const running = runIn("set -m; sleep 30 > /dev/null 2>&1 & echo $! > job.pid; wait", { signal: stop.signal });
-    await waitFor(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
-    const pid = Number(readFileSync(pidFile, "utf8"));
-    expect(isAlive(pid)).toBe(true);
+    const running = runIn(`set -m; ${sleeper} > /dev/null 2>&1 & wait`, { signal: stop.signal });
+    await waitFor(() => isRunning(sleeper));
+    expect(isRunning(sleeper)).toBe(true);
     stop.abort();
     await running;
-    await waitFor(() => !isAlive(pid));
-    expect(isAlive(pid)).toBe(false);
+    await waitFor(() => !isRunning(sleeper));
+    expect(isRunning(sleeper)).toBe(false);
   });
 });

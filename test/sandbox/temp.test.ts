@@ -87,12 +87,17 @@ describe.skipIf(!sandboxAvailable())("temp folders and mounted disks", () => {
 
 // macOS keeps each user's temp folder at a fixed place, whatever desk's own
 // TMPDIR says: desk started over ssh or from cron has none, so tmpdir() is /tmp.
+// A skipped describe's body still runs, so getconf, which Linux lacks, waits for beforeAll.
 describe.skipIf(sandboxAvailable() !== "seatbelt")("the per-user temp folder, whatever TMPDIR says", () => {
-  const userTemp = realpathSync(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]).toString().trim());
-  const secret = join(userTemp, `desk-temp-user-${process.pid}`);
+  let userTemp = "";
+  let secret = "";
   const savedTmpdir = process.env.TMPDIR;
 
-  beforeAll(() => writeFileSync(secret, "USER-TEMP-SECRET"));
+  beforeAll(() => {
+    userTemp = realpathSync(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]).toString().trim());
+    secret = join(userTemp, `desk-temp-user-${process.pid}`);
+    writeFileSync(secret, "USER-TEMP-SECRET");
+  });
   afterAll(() => {
     process.env.TMPDIR = savedTmpdir;
     rmSync(secret, { force: true });

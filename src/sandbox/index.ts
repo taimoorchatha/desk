@@ -254,10 +254,14 @@ export function sandboxedSpawn(
   const onAbort = () => killTree(pid);
   opts.signal?.addEventListener("abort", onAbort);
   if (opts.signal?.aborted) onAbort();
+  // bwrap's pid namespace ends everything the command started before bwrap
+  // exits, so there is nothing left to find, and its group id, which another
+  // process may hold by now, is never signalled.
+  const inPidNamespace = command === "bwrap";
   child.once("exit", () => {
     live.delete(pid);
     opts.signal?.removeEventListener("abort", onAbort);
-    killLeftovers(pid);
+    if (!inPidNamespace) killLeftovers(pid);
   });
   return child;
 }

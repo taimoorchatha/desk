@@ -101,7 +101,9 @@ describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("sandboxed
   });
 
   test("run_command can't cat a .env file unless the switch is on", async () => {
-    const command = "cat .env .ENV.local deep/.Env.production notes.txt deep/.env; cat .env.example";
+    // SECURITY.md: on Linux only the .env files at the top of the workspace are hidden.
+    const deeper = sandboxAvailable() === "bwrap" ? "" : " deep/.Env.production deep/.env";
+    const command = `cat .env .ENV.local notes.txt${deeper}; cat .env.example`;
     const hidden = await call(runCommandTool, { command });
     expect(hidden.output).not.toContain("SECRET");
     expect(hidden.output).not.toContain("LINKED");

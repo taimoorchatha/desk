@@ -1,10 +1,9 @@
-// Linux: the bubblewrap command line for a policy. Written from bwrap's
-// documentation; it has not run on Linux yet (release W adds that CI job).
-// Later mounts cover earlier ones, so the hidden and protected paths come last.
+// Linux: the bubblewrap command line for a policy. Its escape tests run in
+// CI's Linux job. Later mounts cover earlier ones, so the hidden and protected paths come last.
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { realish } from "../tools/paths.ts";
+import { basename, dirname, join } from "node:path";
+import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { isSecretEnvName } from "./index.ts";
 
@@ -83,16 +82,35 @@ function gitBinds(workspace: string): string[] {
   return binds;
 }
 
+// Renaming a folder above a protected path would carry the path away from its
+// bind, so each folder between it and its workspace or writable folder is bound
+// onto itself, outermost first: a mount point can't be renamed or removed.
+function foldersAbove(paths: string[], roots: string[]): string[] {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    const root = roots.find((root) => root !== path && isInside(root, path));
+    if (root === undefined) continue;
+    for (let folder = dirname(path); folder !== root; folder = dirname(folder)) folders.add(folder);
+  }
+  return [...folders].sort((a, b) => a.length - b.length);
+}
+
 export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[], cwd: string): string[] {
   const args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   // With /tmp, these hold every program's temp files and every thread's temp
   // folder. The thread's own folder, and a workspace in one, are bound back below.
   const sharedTemp = ["/var/tmp", realish(tmpdir())];
-  for (const folder of new Set([...homes, ...SOCKET_FOLDERS, ...sharedTemp])) {
-    if (isRealEntry(folder)) args.push("--tmpfs", folder);
-  }
+  const folders = [...new Set([...homes, ...SOCKET_FOLDERS, ...sharedTemp])].filter(isRealEntry);
+  const roots = [policy.workspace, ...policy.writable];
+  // A folder inside another is covered by it already, and one in a workspace
+  // (such as a workspace at /tmp) is bound back whole. Neither would be a
+  // mount point to remount below.
+  const isCovered = (folder: string) => folders.some((other) => other !== folder && isInside(other, folder));
+  const isBoundBack = (folder: string) => roots.some((root) => isInside(root, folder));
+  const covers = folders.filter((folder) => !isCovered(folder) && !isBoundBack(folder));
+  for (const folder of covers) args.push("--tmpfs", folder);
   for (const path of policy.readable) args.push("--ro-bind-try", path, path);
-  for (const path of [policy.workspace, ...policy.writable]) args.push("--bind", path, path);
+  for (const path of roots) args.push("--bind", path, path);
   for (const path of policy.hidden.filter(isRealEntry)) {
     if (lstatSync(path).isDirectory()) args.push("--tmpfs", path);
     else args.push("--ro-bind", "/dev/null", path);
@@ -100,6 +118,7 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   // A bind mount moves with its folder, so renaming a parent can't free the file.
   const hiddenEnv = hiddenEnvFiles(policy);
   const bound = [...policy.protected, ...envFiles(policy.workspace)].filter(isRealEntry);
+  for (const folder of foldersAbove(bound, roots)) args.push("--bind", folder, folder);
   for (const path of bound.filter((path) => !hiddenEnv.includes(path))) args.push("--ro-bind", path, path);
   for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);
   args.push(...gitBinds(policy.workspace));
@@ -107,6 +126,10 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   // link, so each socket is covered once at its real path.
   const dockerSockets = new Set(DOCKER_SOCKETS.filter(existsSync).map((socket) => realpathSync(socket)));
   for (const socket of dockerSockets) args.push("--ro-bind", "/dev/null", socket);
+  // Last, once the folders bound back under them exist: the covers are
+  // read-only, as on macOS, so a write outside the workspace fails instead of
+  // landing in a tmpfs that is thrown away. Mounts under them stay writable.
+  for (const folder of covers) args.push("--remount-ro", folder);
   args.push("--unshare-pid", "--die-with-parent", "--new-session");
   if (!policy.network) args.push("--unshare-net");
   return [...args, "--chdir", cwd, "--", ...argv];

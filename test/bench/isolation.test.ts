@@ -220,34 +220,58 @@ test("a scenario that throws leaves no desk running and no workspace", async () 
   });
 }, 20_000);
 
+// Starts the bench CLI and sends it SIGTERM as soon as its desk exists, while
+// that desk is still loading. Returns the desk's pid.
+async function termBenchOnceDeskStarts(args: string[], whileRunning = () => {}): Promise<number> {
+  const options = { env: { ...process.env }, stdout: "ignore", stderr: "ignore" } as const;
+  const bench = Bun.spawn(["bun", join(import.meta.dir, "../../bench/isolation/run.ts"), ...args], options);
+  let desks: number[] = [];
+  try {
+    while (desks.length === 0) {
+      await Bun.sleep(20);
+      desks = benchDesks(bench.pid);
+    }
+    whileRunning();
+  } finally {
+    bench.kill("SIGTERM");
+    await bench.exited;
+  }
+  return desks[0]!;
+}
+
+// Whether the desk stopped by itself. A loaded machine can take seconds to
+// reap it, so this waits; one still running is killed, so a failure leaks nothing.
+async function stoppedByItself(pid: number): Promise<boolean> {
+  const isAlive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let waited = 0; waited < 10_000 && isAlive(); waited += 100) await Bun.sleep(100);
+  if (!isAlive()) return true;
+  process.kill(pid, "SIGKILL");
+  return false;
+}
+
 test("a SIGTERM mid-run stops the desk and removes the --ref worktree", async () => {
   await inPrivateTemp(async (temp) => {
     const refs = () => Bun.spawnSync(["git", "worktree", "list"]).stdout.toString().split("\n").filter((line) => line.includes(temp));
     const args = ["--ref", "HEAD", "--kind", "cmd", "--n", "1", "--small", "--secs", "30", "--out", join(temp, "out.json")];
-    const options = { env: { ...process.env }, stdout: "ignore", stderr: "ignore" } as const;
-    const bench = Bun.spawn(["bun", join(import.meta.dir, "../../bench/isolation/run.ts"), ...args], options);
-    let desks: number[] = [];
-    try {
-      while (desks.length === 0) {
-        await Bun.sleep(100);
-        desks = benchDesks(bench.pid);
-      }
-      expect(refs()).toHaveLength(1);
-    } finally {
-      bench.kill("SIGTERM");
-      await bench.exited;
-    }
-    // A loaded machine can take seconds to reap the desk, so wait for it.
-    const deskIsAlive = () => {
-      try {
-        process.kill(desks[0]!, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    for (let waited = 0; waited < 10_000 && deskIsAlive(); waited += 100) await Bun.sleep(100);
-    expect(deskIsAlive()).toBe(false);
+    const desk = await termBenchOnceDeskStarts(args, () => expect(refs()).toHaveLength(1));
+    expect(await stoppedByItself(desk)).toBe(true);
     expect(refs()).toEqual([]);
+  });
+}, 60_000);
+
+// Without --ref, nothing removes the desk's source from under it, so only the
+// bench's exit handler can stop a desk that hasn't printed its port yet.
+test("a SIGTERM while the desk is still loading stops it too", async () => {
+  await inPrivateTemp(async (temp) => {
+    const args = ["--kind", "cmd", "--n", "1", "--small", "--secs", "30", "--out", join(temp, "out.json")];
+    const desk = await termBenchOnceDeskStarts(args);
+    expect(await stoppedByItself(desk)).toBe(true);
   });
 }, 60_000);

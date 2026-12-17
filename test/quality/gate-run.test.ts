@@ -1,7 +1,7 @@
 // One gate run's checks: scoped to the change, allowed by the owner's rules,
 // side by side. The fake checks are scripts in the workspace's node_modules.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { snapshot } from "../../src/checkpoints/git.ts";
@@ -105,7 +105,13 @@ describe.skipIf(noSandbox)("a gate run", () => {
     const before = await snapshot(ws, checkpoints);
     write("src/lib.ts", "export const lib = 5;\n");
     const savedPath = process.env.PATH;
-    process.env.PATH = join(base, "no-programs-here");
+    // Only rg leaves PATH. On Linux the sandbox, bwrap, sits beside it in
+    // /usr/bin, so bwrap gets a folder of its own.
+    const noRg = join(base, "no-rg");
+    mkdirSync(noRg, { recursive: true });
+    const bwrap = Bun.which("bwrap");
+    if (bwrap) symlinkSync(bwrap, join(noRg, "bwrap"));
+    process.env.PATH = noRg;
     try {
       const results = await gateRun(before, { tags: ["@tests"] });
       expect(results).toMatchObject([{ check: "tests", status: "failed", said: ["suite"] }]);
