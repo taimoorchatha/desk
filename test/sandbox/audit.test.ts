@@ -62,6 +62,18 @@ test("only src/sandbox/ spawns processes for the model", () => {
   expect(sites.filter((site) => !isAllowed(site))).toEqual([]);
 });
 
+// Quality checks (quality.md, DB 3, owner-approved in v0.1-plan.md) run code
+// the model may have written. src/quality/ starts no process itself, and its
+// spawner, though it sits in an allowed folder, may start one only through
+// sandboxedSpawn, so no check ever runs outside the sandbox.
+test("quality checks start processes only through sandboxedSpawn", () => {
+  const isCheckCode = (site: string) => site.startsWith("src/quality/") || site.startsWith("src/sandbox/check-policy.ts");
+  expect(spawnSites().filter(isCheckCode)).toEqual([]);
+  const spawner = readFileSync(join(root, "src/sandbox/check-policy.ts"), "utf8");
+  expect(spawner).toContain("const child = sandboxedSpawn(argv, policy, {");
+  expect(isAllowed("src/quality/run.ts:9: const child = spawn(argv);")).toBe(false);
+});
+
 test("the remote machines increment may spawn only from its own files, and open one link", () => {
   expect(isAllowed("src/service/systemd.ts:5: Bun.spawnSync(argv)")).toBe(true);
   expect(isAllowed("src/machines/ssh.ts:5: Bun.spawn(argv)")).toBe(true);
