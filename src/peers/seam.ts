@@ -29,7 +29,8 @@ export type PeerSeamDeps = {
 };
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
-type Chat = ChatInfo & { takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean };
+// sideQuestion: a /btw thread, which is no chat to other chats (branches.md).
+type Chat = ChatInfo & { takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean };
 
 // Titles are the owner's or a sender's words, shown beside ids: one plain
 // line, so a title can't pose as desk's text or a quote's end.
@@ -57,7 +58,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     }
     const takesMessages = (data.tools ?? []).some((tool) => tool.name === "read_message");
     const moved = events.some((event) => event.type === "thread.workspace_changed");
-    return { id, title: cleanTitle(title), workspace, takesMessages, muted, createdIn, moved };
+    const sideQuestion = data.kind === "btw";
+    return { id, title: cleanTitle(title), workspace, takesMessages, muted, createdIn, moved, sideQuestion };
   }
 
   // v0.1 has one provider and no workspace trust.
@@ -67,7 +69,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
   }
 
   function refusal(chain: PeerChain, target: Chat | undefined, id: string, limits: Limits["peers"]): string | undefined {
-    if (!target) return `There is no chat ${id}.`;
+    // A side question takes no messages, and no chat learns it exists.
+    if (!target || target.sideQuestion) return `There is no chat ${id}.`;
     if (target.id === chain.thread) return "A chat can't send a message to itself.";
     if (!target.takesMessages) return `Chat ${id} was made before chats could talk to each other, so it can't take messages.`;
     if (target.muted) return `Chat "${target.title}" (${id}) isn't taking messages.`;
@@ -126,16 +129,19 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     return {
       // all: every chat, which the owner allowed, since titles summarise private work.
       listChats(all = false) {
-        const chats = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!);
+        // Side questions never show, even when the owner allowed every chat.
+        const chats = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!).filter((target) => !target.sideQuestion);
         const here = chat(chain.thread)!.workspace;
         const limits = deps.limits();
         const reachable = (target: Chat) => refusal(chain, target, target.id, limits) === undefined && mayReach(chain.thread, here, target);
         const shown = chats.filter((target) => target.id !== chain.thread && (all || reachable(target)));
         return shown.map(({ id, title, workspace }) => ({ id, title, workspace }));
       },
+      // Nothing to approve for a side question either: no card for a message that can't go.
       pairsToApprove(id: string) {
         const target = chat(id);
-        return target ? pairsToApprove(chain, target) : [];
+        const isChat = target !== undefined && !target.sideQuestion;
+        return isChat ? pairsToApprove(chain, target) : [];
       },
       deliverPeer(send: PeerSend) {
         const target = chat(send.target);

@@ -11,7 +11,7 @@ import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
-import { createBranchRoutes, sharedBy } from "./branches.ts";
+import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
@@ -155,6 +155,9 @@ export function createRoutes(deps: HttpDeps) {
     // A client retrying after a dropped response must not post the message twice.
     const earlier = findByClientId.get(thread, body.clientId);
     if (earlier) return Response.json({ eventId: earlier.eventId });
+    // A follow-up to a side question counts toward its chat's limit at once.
+    const busy = followUpRefusal(deps, thread);
+    if (busy) return new Response(busy, { status: 409 });
 
     const data: EventData["msg.user"] = { text: body.text, clientId: body.clientId };
     if (body.delivery) data.delivery = body.delivery;

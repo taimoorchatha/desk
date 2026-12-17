@@ -1,17 +1,20 @@
 // Forking a conversation (docs/spec/branches.md, "The routes"). A branch is a
 // thread whose history is a view of its parent's, cut at a fork point, so
 // the route writes only the branch's thread.created and, when later steps
-// may have changed files, a note; the view does the rest.
+// may have changed files, a note; the view does the rest. A side topic, such
+// as a /btw side question, is a branch too, that starts with your text.
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { branchOf, branchView, forkPoint, forkPrefix, joinView } from "../branches/view.ts";
+import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem } from "../branches/view.ts";
+import { createPeerSeam } from "../peers/seam.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
-import type { BranchPoint, EventData, StoredEvent } from "../types.ts";
+import type { AppendInput, BranchPoint, EventData, PeerPending, StoredEvent } from "../types.ts";
 import { currentWorkspace } from "../workspace/current.ts";
 import { holdFolder, restoreFiles, sameFiles, unsafeCheckpointFolder } from "./rewind.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults } from "./settings.ts";
+import { autoTitle } from "./threads.ts";
 
 type Server = { upgrade?: unknown };
 
@@ -23,11 +26,42 @@ const branchBody = z.object({
   checkpointFiles: z.array(z.string()).max(1000).optional(),
   clientId: id,
 });
+const text = z.string().min(1).max(20000);
+const topicBody = z.object({ text, clientId: id });
+const promoteBody = z.object({ text: text.optional(), subtask: z.boolean().optional(), clientId: id });
+const sendResultBody = z.object({});
 
 const sharedQuery = z.object({ event: id });
 
 const FILES_NOTE =
   "This conversation was branched from an earlier point. Files in the workspace may have changed since then; re-read files before editing them.";
+// A topic's notes are stored before your text, so they go out right after it.
+const SIDE_QUESTION_NOTE =
+  'The owner is asking this on the side, as a "by the way" question. Answer it briefly from the conversation so far. Don\'t call tools: they won\'t run here. Nothing said here reaches the main conversation.';
+const SUBTASK_NOTE =
+  "The owner started this branch as a side task while the main conversation goes on. Do the task above, then end with a short report. The main conversation may be changing files in the same folder at the same time.";
+const PROMOTE_NOTE =
+  "The owner turned the side question above into a branch of its own. Your tools work again from here, and this branch continues separately from the main conversation.";
+const NOT_FROM_A_SIDE_QUESTION = "A side question can't be branched. Continue it as a branch instead.";
+
+// How many side questions answer at once in one chat is the owner's
+// btw.maxAtOnce: why one more may not start now, or undefined.
+function answeringAtOnce(deps: HttpDeps, chat: string): string | undefined {
+  const sideQuestions = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ? AND kind = 'btw'").all(chat);
+  const answering = sideQuestions.filter((row) => deps.replies.isRunning(row.id)).length;
+  const { maxAtOnce } = loadLimits().limits.btw;
+  if (answering < maxAtOnce) return undefined;
+  return `${maxAtOnce} side questions are already being answered. Wait for one to finish.`;
+}
+
+// For the messages route: a follow-up starts a side question that isn't
+// answering, so it counts toward its chat's limit, as a new one does.
+export function followUpRefusal(deps: HttpDeps, thread: string): string | undefined {
+  const row = deps.db.query<{ chat: string; kind: string | null }, [string]>("SELECT chat, kind FROM threads WHERE id = ?").get(thread);
+  const startsAnswering = row?.kind === "btw" && !deps.replies.isRunning(thread);
+  if (!startsAnswering) return undefined;
+  return answeringAtOnce(deps, row.chat);
+}
 
 // Every thread of `thread`'s chat whose view holds the event, archived ones
 // and side questions included: redacting it blanks it in each of them.
@@ -62,16 +96,45 @@ export function sharedBy(db: Database, thread: string, eventId: string): { id: s
 
 export function createBranchRoutes(deps: HttpDeps) {
   const { db } = deps;
-  type Row = { chat: string; branchFrom: string | null; kind: string | null };
-  const findThread = db.query<Row, [string]>("SELECT chat, branch_from AS branchFrom, kind FROM threads WHERE id = ?");
+  type Row = { chat: string; branchFrom: string | null; kind: string | null; archived: number };
+  const findThread = db.query<Row, [string]>("SELECT chat, branch_from AS branchFrom, kind, archived FROM threads WHERE id = ?");
   const chatThreads = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ?");
   const findByClientId = db.query<{ thread: string; how: string }, [string, string]>(
     "SELECT thread, json_extract(raw, '$.data.branch.how') AS how FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.branch.chat') = ? AND json_extract(raw, '$.data.branch.clientId') = ?",
   );
+  const rememberClientId = db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)");
+  const appendAll = db.transaction((inputs: AppendInput[]) => inputs.map((input) => appendEvent(db, deps.node, deps.clock, input)));
+  // The peers seam, as the reply loop's tools use it, for a result the owner sends.
+  const peers = createPeerSeam({
+    db,
+    append: (...inputs) => {
+      for (const event of appendAll.immediate(inputs)) deps.bus.publish({ type: "event", event });
+    },
+    pending: (target) => deps.replies.wake(target),
+    limits: () => loadLimits().limits.peers,
+  });
 
   const storeBranch = db.transaction((thread: string, created: EventData["thread.created"], note: boolean) => {
     const events = [appendEvent(db, deps.node, deps.clock, { thread, type: "thread.created", data: created })];
     if (note) events.push(appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: FILES_NOTE } }));
+    return events;
+  });
+
+  // A side topic's first events: its thread.created, desk's notes, then your
+  // text as its first message, which names the topic as a first message
+  // names any thread, and whose clientId a retried message finds. `archive`
+  // is a side question a promoted branch carries on, archived in one write.
+  type Topic = { how: BranchPoint["how"]; notes: string[]; text: string; clientId: string; archive?: string };
+  const storeTopic = db.transaction((thread: string, created: EventData["thread.created"], topic: Topic) => {
+    const add = (input: AppendInput) => appendEvent(db, deps.node, deps.clock, input);
+    const events = [add({ thread, type: "thread.created", data: created })];
+    for (const text of topic.notes) events.push(add({ thread, type: "msg.system", data: { text } }));
+    const rename = autoTitle(deps, thread, topic.text);
+    if (rename) events.push(add({ thread, type: "thread.renamed", data: rename }));
+    const first = add({ thread, type: "msg.user", data: { text: topic.text, clientId: topic.clientId } });
+    rememberClientId.run(thread, topic.clientId, first.id);
+    events.push(first);
+    if (topic.archive) events.push(add({ thread: topic.archive, type: "thread.archived", data: { archived: true } }));
     return events;
   });
 
@@ -118,6 +181,21 @@ export function createBranchRoutes(deps: HttpDeps) {
     return depth;
   }
 
+  // The owner's branches.maxDepth, which bounds the recursion in branchView:
+  // why a fork of `from` would go too deep, or undefined.
+  function depthRefusal(from: string): string | undefined {
+    const { maxDepth } = loadLimits().limits.branches;
+    if (depthOf(from) < maxDepth) return undefined;
+    return `This branch is ${maxDepth} forks deep. Branch from an earlier branch instead.`;
+  }
+
+  // A rewind holds the chat's threads in the folder it restores until its
+  // note is stored. A new branch may work in that folder, so a fork waits,
+  // as a message does: nothing it stores or starts lands mid-restore.
+  async function untilChatReleased(chat: string) {
+    for (const other of chatThreads.all(chat)) await deps.replies.untilReleased(other.id);
+  }
+
   // The branch starts with the root's model, effort, system and tools, so its
   // requests start with the same bytes, in the folder its parent was in at
   // the fork point: the root's, then every move the view holds up to there.
@@ -140,10 +218,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     if (!row) return new Response("No such thread", { status: 404 });
     const body = await readBody(req, branchBody);
     if (typeof body === "string") return badRequest(body);
-    // A rewind holds the chat's threads in the folder it restores until its
-    // note is stored. The branch may work in that folder, so the fork waits,
-    // as a message does: nothing it stores or starts lands mid-restore.
-    for (const other of chatThreads.all(row.chat)) await deps.replies.untilReleased(other.id);
+    await untilChatReleased(row.chat);
     const view = branchView((thread) => threadEvents(db, thread), from);
     const at = view.find((event) => event.id === body.at);
     if (!at) return new Response("No such event in this thread", { status: 404 });
@@ -155,9 +230,9 @@ export function createBranchRoutes(deps: HttpDeps) {
     if (earlier && earlier.how !== body.how) return new Response("That request id already made a different kind of branch.", { status: 409 });
     if (earlier) return Response.json({ thread: earlier.thread, draft });
 
-    if (row.kind === "btw") return new Response("A side question can't be branched. Continue it as a branch instead.", { status: 409 });
-    const { maxDepth } = loadLimits().limits.branches;
-    if (depthOf(from) >= maxDepth) return new Response(`This branch is ${maxDepth} forks deep. Branch from an earlier branch instead.`, { status: 409 });
+    if (row.kind === "btw") return new Response(NOT_FROM_A_SIDE_QUESTION, { status: 409 });
+    const tooDeep = depthRefusal(from);
+    if (tooDeep) return new Response(tooDeep, { status: 409 });
     const point = forkPoint(view, body.at, body.how);
     if ("refused" in point) return badRequest(point.refused);
 
@@ -188,6 +263,103 @@ export function createBranchRoutes(deps: HttpDeps) {
     return Response.json({ thread, draft });
   }
 
+  // A side topic forks `from` after its last complete item, so it never
+  // holds a step still running there, and starts answering at once.
+  function startTopic(from: string, chat: string, topic: Topic): Response {
+    const tooDeep = depthRefusal(from);
+    if (tooDeep) return new Response(tooDeep, { status: 409 });
+    const view = branchView((thread) => threadEvents(db, thread), from);
+    const after = lastCompleteItem(view);
+    if (after === null) return badRequest("Nothing to ask about yet. Send a message first.");
+    const point = forkPoint(view, after, "after");
+    if ("refused" in point) return badRequest(point.refused);
+    const branch: BranchPoint = { chat, from, ...point, how: topic.how, clientId: topic.clientId };
+    const throughIndex = view.findIndex((event) => event.id === point.through);
+    const created = createdFor(view.slice(0, throughIndex + 1), branch);
+    if (topic.how === "btw") created.kind = "btw";
+    const thread = Bun.randomUUIDv7();
+    for (const event of storeTopic.immediate(thread, created, topic)) deps.bus.publish({ type: "event", event });
+    deps.replies.start(thread);
+    return Response.json({ thread });
+  }
+
+  // /btw asks a question about this thread so far, answered beside it, and
+  // /subtask gives a task to a branch that works beside it, with its tools.
+  // Both work while the thread replies, and add nothing to its history.
+  async function postSideTopic(req: Request & { params: { id: string } }, how: "btw" | "subtask"): Promise<Response> {
+    const from = req.params.id;
+    const row = findThread.get(from);
+    if (!row) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, topicBody);
+    if (typeof body === "string") return badRequest(body);
+    await untilChatReleased(row.chat);
+    // A client retrying after a dropped response must not get a second topic.
+    const earlier = findByClientId.get(row.chat, body.clientId);
+    if (earlier) return Response.json({ thread: earlier.thread });
+    if (row.kind === "btw") return new Response(NOT_FROM_A_SIDE_QUESTION, { status: 409 });
+    const topic = { how, text: body.text, clientId: body.clientId };
+    if (how === "subtask") return startTopic(from, row.chat, { ...topic, notes: [SUBTASK_NOTE] });
+    // No await from here to the write, so no other side question starts between.
+    const busy = answeringAtOnce(deps, row.chat);
+    if (busy) return new Response(busy, { status: 409 });
+    return startTopic(from, row.chat, { ...topic, notes: [SIDE_QUESTION_NOTE] });
+  }
+
+  // "Continue as a branch": an answered side question goes on as a branch
+  // with its tools, forked after its last item, and is archived, since the
+  // branch carries it on. With subtask, the branch is a subtask of main.
+  async function postPromote(req: Request & { params: { id: string } }): Promise<Response> {
+    const btw = req.params.id;
+    const row = findThread.get(btw);
+    if (!row) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, promoteBody);
+    if (typeof body === "string") return badRequest(body);
+    await untilChatReleased(row.chat);
+    const earlier = findByClientId.get(row.chat, body.clientId);
+    if (earlier) return Response.json({ thread: earlier.thread });
+    if (row.kind !== "btw") return new Response("Only a side question can be continued as a branch.", { status: 409 });
+    if (deps.replies.isRunning(btw)) return new Response("Wait for the answer, or stop it, before continuing it.", { status: 409 });
+    // A subtask's how is what lets its result be sent back to main.
+    const how = body.subtask ? "subtask" : "promote";
+    const notes = body.subtask ? [PROMOTE_NOTE, SUBTASK_NOTE] : [PROMOTE_NOTE];
+    // Read after the waits: the owner may have discarded or restored it meanwhile.
+    const archive = findThread.get(btw)!.archived === 1 ? undefined : btw;
+    return startTopic(btw, row.chat, { how, notes, text: body.text ?? "Go ahead.", clientId: body.clientId, archive });
+  }
+
+  // "Send result to main": the subtask's last reply goes to the thread it
+  // works for as a message from another chat, which that thread takes in
+  // when free and reads with read_message, as text no owner wrote: the
+  // subtask may have read a hostile file. The click is the owner's approval.
+  async function postSendResult(req: Request & { params: { id: string } }): Promise<Response> {
+    const subtask = req.params.id;
+    const row = findThread.get(subtask);
+    if (!row) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, sendResultBody);
+    if (typeof body === "string") return badRequest(body);
+    await untilChatReleased(row.chat);
+    // No await from here to the write, so a second click finds the first's message.
+    const branch = branchOf(eventsOfTypes(db, ["thread.created"], subtask));
+    if (branch?.how !== "subtask") return new Response("Only a subtask's result can be sent back.", { status: 409 });
+    if (deps.replies.isRunning(subtask)) return new Response("Wait for the subtask to finish before sending its result.", { status: 409 });
+    const textOf = (reply: EventData["msg.assistant"]) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+    const replies = eventsOfTypes(db, ["msg.assistant"], subtask).map((event) => event.data as EventData["msg.assistant"]);
+    const last = replies.findLast((reply) => textOf(reply) !== "");
+    if (!last) return new Response("The subtask hasn't replied with any text yet.", { status: 409 });
+    // A subtask continued from a side question works for the thread it was asked in.
+    const parent = findThread.get(branch.from)!;
+    const main = parent.kind === "btw" ? parent.branchFrom! : branch.from;
+    // One result per execution, so a later execution's can still go.
+    const call = `result-${last.executionId}`;
+    const senders = eventsOfTypes(db, ["peer.pending"], main).map((event) => (event.data as PeerPending).from);
+    const alreadySent = senders.some((from) => from.thread === subtask && from.call === call);
+    if (alreadySent) return new Response("Already sent", { status: 409 });
+    const chain = { thread: subtask, origin: last.executionId, originThread: subtask, hops: 0 };
+    const sent = peers.forExecution(chain).deliverPeer({ target: main, kind: "send", text: textOf(last), call, approved: true });
+    if (typeof sent === "string") return new Response(sent, { status: 409 });
+    return Response.json({ message: sent.message });
+  }
+
   // For the redaction dialog: who else blanking this event would reach.
   function getShared(req: Request & { params: { id: string } }): Response {
     if (!findThread.get(req.params.id)) return new Response("No such thread", { status: 404 });
@@ -202,6 +374,10 @@ export function createBranchRoutes(deps: HttpDeps) {
 
   return {
     "/api/threads/:id/branch": { POST: guarded(postBranch) },
+    "/api/threads/:id/btw": { POST: guarded((req: Request & { params: { id: string } }) => postSideTopic(req, "btw")) },
+    "/api/threads/:id/subtask": { POST: guarded((req: Request & { params: { id: string } }) => postSideTopic(req, "subtask")) },
+    "/api/threads/:id/promote": { POST: guarded(postPromote) },
+    "/api/threads/:id/send-result": { POST: guarded(postSendResult) },
     "/api/threads/:id/shared": { GET: guarded(getShared) },
   };
 }

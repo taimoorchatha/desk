@@ -6,7 +6,7 @@ import type { StoredEvent } from "../../src/types.ts";
 import { onKeyDown } from "../../src/web/keys.ts";
 import { threads } from "../../src/web/packages/threads/index.ts";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
-import { register, unregister } from "../../src/web/slots.tsx";
+import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -99,16 +99,41 @@ test("Escape in the box clears it", async () => {
   expect(reactProps(box()).value).toBe("");
 });
 
-test("Mod+Shift+F focuses the box, even from the message box", async () => {
-  register(threads);
+// Mod is Cmd on a Mac and Ctrl everywhere else, and the other key must not count.
+const PLATFORMS = [
+  { name: "a Mac", isMac: true, held: { metaKey: true, ctrlKey: false }, wrong: { metaKey: false, ctrlKey: true } },
+  { name: "Linux and Windows", isMac: false, held: { metaKey: false, ctrlKey: true }, wrong: { metaKey: true, ctrlKey: false } },
+];
+
+// Another test file's import of packages/index.ts registers every built-in for
+// the rest of the process, so the package is taken as found, whatever the file order.
+async function pressSearchKeys(isMac: boolean, mods: { metaKey: boolean; ctrlKey: boolean }) {
+  const wasRegistered = registeredIds().includes(threads.id);
+  if (!wasRegistered) register(threads);
   (globalThis as any).location = { hash: "" };
   const focused: string[] = [];
   (document as any).querySelector = (selector: string) => ({ focus: () => void focused.push(selector) });
-  const press = { code: "KeyF", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, isComposing: false, defaultPrevented: false, target: { nodeName: "TEXTAREA" } };
-  await act(async () => onKeyDown(Object.assign(press, { preventDefault: () => void (press.defaultPrevented = true) }) as any, createStore(), true));
-  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
-  unregister("threads");
-  delete (globalThis as any).location;
-  expect(press.defaultPrevented).toBe(true);
-  expect(focused).toEqual(['input[aria-label="Search threads"]']);
-});
+  const press = { code: "KeyF", ...mods, altKey: false, shiftKey: true, isComposing: false, defaultPrevented: false, target: { nodeName: "TEXTAREA" } };
+  try {
+    await act(async () => onKeyDown(Object.assign(press, { preventDefault: () => void (press.defaultPrevented = true) }) as any, createStore(), isMac));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+  } finally {
+    if (!wasRegistered) unregister(threads.id);
+    delete (globalThis as any).location;
+  }
+  return { took: press.defaultPrevented, focused };
+}
+
+for (const platform of PLATFORMS) {
+  test(`Mod+Shift+F focuses the box on ${platform.name}, even from the message box`, async () => {
+    const { took, focused } = await pressSearchKeys(platform.isMac, platform.held);
+    expect(took).toBe(true);
+    expect(focused).toEqual(['input[aria-label="Search threads"]']);
+  });
+
+  test(`on ${platform.name} the other platform's Mod does not focus the box`, async () => {
+    const { took, focused } = await pressSearchKeys(platform.isMac, platform.wrong);
+    expect(took).toBe(false);
+    expect(focused).toEqual([]);
+  });
+}

@@ -5,6 +5,7 @@
 // streamed text lives here only while it runs.
 import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
+import { refuseCalls } from "../branches/btw.ts";
 import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
@@ -23,11 +24,11 @@ import { createWorkspaceContexts } from "../workspace/context.ts";
 import { type YoloEnd, yoloEndAfterStep } from "../yolo/cap.ts";
 import { createAsks } from "./asks.ts";
 import { batches, createCalls, describe } from "./calls.ts";
-import { isBefore } from "./order.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
 import { resumeAfterRestart } from "./resume.ts";
 import { DrainedError, type StreamDeps, streamWithRetries } from "./stream.ts";
 import { createThreadCache } from "./thread-cache.ts";
+import { endsWithMessageSince, needsReply } from "./unanswered.ts";
 
 // tools defaults to builtinTools; stopGraceMs to 3 s and retryDelaysMs to
 // 1, 4 and 15 s (tests shorten them). ownerRules are the owner's permission
@@ -90,13 +91,6 @@ type Ended = EventData["execution.ended"];
 // A reply cut short by a drain has no end yet: resume ends it after the restart.
 const DRAINED = "drained";
 
-// True when the conversation ends with something the model hasn't answered. A
-// queued message still waiting for its execution isn't in the order yet.
-export function needsReply(events: StoredEvent[]): boolean {
-  const last = conversationOrder(events).at(-1);
-  return last?.type === "msg.user" || last?.type === "tool.ended";
-}
-
 // Stop aborts the model call: the fake model rejects with a DOMException
 // AbortError, the SDK with its own APIUserAbortError (#7).
 export function isAbortError(err: unknown): boolean {
@@ -140,7 +134,7 @@ export function createReplies(deps: ReplyDeps) {
 
   // Asks the model once, stores its answer and runs the tools it called.
   // Returns how the execution ends, or undefined when the model needs another step.
-  async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number): Promise<Ended | undefined> {
+  async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number, sideQuestion: boolean): Promise<Ended | undefined> {
     const { executionId } = reply;
     const events = cache.viewOf(thread);
     const request = buildRequest(events, { maxTokens: deps.maxTokens });
@@ -167,6 +161,13 @@ export function createReplies(deps: ReplyDeps) {
       endCalls(thread, reply, aborted, stepEvents);
       reply.text = "";
       return { executionId, outcome: "done", error: `the reply stopped (${result.stopReason}) before its tools ran` };
+    }
+    // A side question's calls end refused with the reply that made them: none
+    // runs, asks or takes a checkpoint (src/branches/btw.ts).
+    if (sideQuestion && calls.length > 0) {
+      endCalls(thread, reply, refuseCalls(executionId, calls), stepEvents);
+      reply.text = "";
+      return undefined;
     }
     append(...stepEvents);
     reply.text = "";
@@ -219,7 +220,10 @@ export function createReplies(deps: ReplyDeps) {
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
     const base = { thread, signal: reply.controller.signal, threads, peer };
     const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
-    const maxSteps = limits().replySteps;
+    // A side question runs no tools, and the owner caps its steps on their own.
+    const sideQuestion = data.kind === "btw";
+    const maxSteps = sideQuestion ? limits().btw.maxSteps : limits().replySteps;
+    const stepLimit = sideQuestion ? `the side question used its ${maxSteps} steps` : `step limit reached (${maxSteps} steps)`;
 
     for (let steps = 1; ; steps++) {
       if (draining) return DRAINED;
@@ -234,7 +238,7 @@ export function createReplies(deps: ReplyDeps) {
         reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
         if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       }
-      const ended = await step(thread, reply, defs, ctx, steps);
+      const ended = await step(thread, reply, defs, ctx, steps, sideQuestion);
       // YOLO's cap and the disk, after every step, the reply's last included,
       // so YOLO never idles past its cap. Only this file ends the execution.
       reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
@@ -243,7 +247,7 @@ export function createReplies(deps: ReplyDeps) {
       if (draining) return DRAINED;
       if (reply.stopped) return { executionId, outcome: "stopped" };
       if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
-      if (steps >= maxSteps) return { executionId, outcome: "done", error: `step limit reached (${maxSteps} steps)` };
+      if (steps >= maxSteps) return { executionId, outcome: "done", error: stepLimit };
     }
   }
 
@@ -279,7 +283,7 @@ export function createReplies(deps: ReplyDeps) {
     // a cut-off reply or the step limit, only a message the model never saw
     // starts another execution, so a broken model can't loop on its own.
     const isClean = ended.outcome === "done" && ended.error === undefined;
-    const goesOn = !isStopped && (isClean || endsWithMessageSince(thread, reply.executionId));
+    const goesOn = !isStopped && (isClean || endsWithMessageSince(cache.viewOf(thread), reply.executionId));
     settle(thread, reply.peer, goesOn, !isStopped);
   }
 
@@ -317,16 +321,6 @@ export function createReplies(deps: ReplyDeps) {
       console.error("desk: could not record the calls a restart skipped", appendErr);
     }
     running.delete(thread);
-  }
-
-  // True when the conversation ends with a user message stored after this
-  // execution started, which none of its requests could have held.
-  function endsWithMessageSince(thread: string, executionId: string): boolean {
-    const events = cache.viewOf(thread);
-    const started = events.find((event) => event.type === "execution.started" && (event.data as { executionId: string }).executionId === executionId);
-    const last = conversationOrder(events).at(-1);
-    if (!started || last?.type !== "msg.user") return false;
-    return isBefore(started, last);
   }
 
   // Called by POST /messages right after it stores a message, so it reads
