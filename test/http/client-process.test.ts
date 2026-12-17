@@ -117,13 +117,20 @@ test("the asker's name comes from the program's path", () => {
   expect(askerName(`/opt/${"long-name".repeat(10)}`)).toHaveLength(40);
 });
 
+// The spy sees every Bun.spawn in the process, so a child some earlier test
+// file left starting another (CI's Linux run caught one mid-request) would
+// fail this test. The check runs here with only microtask waits, after the one
+// await that connects, so nothing but the check can start a process inside the spy.
 test.skipIf(!onLinux)("on Linux the check reads /proc and starts no process", async () => {
+  const socket = await Bun.connect({ hostname: "127.0.0.1", port: server.port!, socket: { data() {} } });
+  const asking = { requestIP: () => ({ address: "127.0.0.1", family: "IPv4", port: socket.localPort }), port: server.port } as unknown as Parameters<typeof checkPeer>[1];
   const spawn = spyOn(Bun, "spawn");
   try {
-    expect(await (await fetch(url)).json()).toEqual({ ok: false, reason: "desk-child" });
+    expect(await checkPeer(new Request(url), asking)).toEqual({ ok: false, reason: "desk-child" });
     expect(spawn).not.toHaveBeenCalled();
   } finally {
     spawn.mockRestore();
+    socket.end();
   }
 });
 

@@ -100,8 +100,8 @@ const O_NOFOLLOW_ANY = 0x20000000;
 
 // Opens a real path that insideWorkspace returned. A process a command left
 // running can swap a folder on that path for a symlink after the check, so the
-// open follows none. Linux has no such flag; there the open is checked by
-// where it landed, after it may have created an empty file.
+// open follows none. Linux has no such flag, so a read is checked by where it
+// landed, and a write goes through a folder held open (openInHeldFolder).
 function openChecked(abs: string, flags: number): number {
   const moved = () => new OutsideWorkspaceError(`${abs} changed while desk was opening it; try again`);
   if (process.platform === "darwin") {
@@ -112,10 +112,35 @@ function openChecked(abs: string, flags: number): number {
       throw error;
     }
   }
+  const isWrite = (flags & (constants.O_CREAT | constants.O_TRUNC)) !== 0;
+  if (isWrite) return openInHeldFolder(abs, flags, moved);
   const fd = openSync(abs, flags | constants.O_NOFOLLOW, 0o666);
   if (readlinkSync(`/proc/self/fd/${fd}`) === abs) return fd;
   closeSync(fd);
   throw moved();
+}
+
+// Linux, for a write. Checking where an open landed comes too late: by then
+// O_TRUNC has emptied a file outside the workspace and O_CREAT has made one.
+// So the folder is opened first and checked to be the one at that path; the
+// file is then opened inside that folder, which no later swap can change.
+function openInHeldFolder(abs: string, flags: number, moved: () => Error): number {
+  const folder = dirname(abs);
+  let folderFd: number;
+  try {
+    folderFd = openSync(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP" || code === "ENOTDIR") throw moved();
+    throw error;
+  }
+  try {
+    const isStillThere = readlinkSync(`/proc/self/fd/${folderFd}`) === folder;
+    if (!isStillThere) throw moved();
+    return openSync(`/proc/self/fd/${folderFd}/${basename(abs)}`, flags | constants.O_NOFOLLOW, 0o666);
+  } finally {
+    closeSync(folderFd);
+  }
 }
 
 // O_NONBLOCK: a FIFO swapped in after a check would otherwise block the open.

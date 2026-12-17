@@ -69,6 +69,9 @@ test("a throwing contribution is contained and its neighbours still render", asy
       root.unmount();
     });
   } finally {
+    // Left registered, the packages test registering the same ids fails when it runs after this file.
+    unregister("test-broken");
+    unregister("test-fine");
     dom.uninstall();
   }
 });

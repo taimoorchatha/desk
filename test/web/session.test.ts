@@ -1,7 +1,7 @@
 // The page's half of its session: kept from the sign-in link's fragment or
 // the sign-in answer, and sent with every request to desk, as a header or in
 // the live socket's URL.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
 import { deskFetch } from "../../src/web/api.ts";
 import { takeSessionTokenFromUrl } from "../../src/web/session.ts";
@@ -139,11 +139,23 @@ test("a tab sent to desk with a stranger's fragment opens its socket with the to
   // Its own copy of the module: other test files import the entry too, and a
   // module runs once per process.
   const entry = "../../src/web/main.tsx?fragment";
+  // The entry never unmounts its App. Left mounted, it stays subscribed to the
+  // models store, and the next file to refresh models updates it with no DOM
+  // left, which fails that file and every one after it (Linux ran them in an
+  // order that showed it).
+  const client = await import("react-dom/client");
+  const createRoot = client.createRoot;
+  const roots: ReturnType<typeof createRoot>[] = [];
+  spyOn(client, "createRoot").mockImplementation(((container: any) => roots[roots.push(createRoot(container)) - 1]) as any);
   await act(async () => {
     await import(entry);
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(sockets).toEqual([`ws://127.0.0.1:4330/api/live?s=${KEPT}`]);
+  expect(roots.length).toBe(1);
+  await act(async () => roots[0]!.unmount());
+  expect(dom.container.childNodes).toEqual([]);
+  (client.createRoot as any).mockRestore();
   dom.uninstall();
   delete (globalThis as any).top;
   delete (globalThis as any).matchMedia;

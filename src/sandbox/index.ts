@@ -40,6 +40,8 @@ const GUARD_RAILS = [
   "src/service",
   "src/machines/ssh.ts",
   "src/machines/known-hosts.ts",
+  // The one browser opener: it runs osascript outside the sandbox with a sign-in link.
+  "src/cli/open.ts",
   // Sign-in decides who is the owner, and runs lsof and osascript outside the sandbox.
   "src/http/setup.ts",
   "src/http/sessions.ts",
