@@ -83,6 +83,20 @@ export const coreMigrations: Migration[] = [
     id: "core-007-thread-archived",
     sql: "ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    // Each thread's chat and, for a branch, where it forked
+    // (docs/spec/branches.md), so the routes find a chat's threads by row.
+    // No thread was a branch before this, so each is its own chat.
+    id: "core-008-branches",
+    sql: `
+      ALTER TABLE threads ADD COLUMN chat TEXT;
+      ALTER TABLE threads ADD COLUMN branch_from TEXT;
+      ALTER TABLE threads ADD COLUMN branch_after TEXT;
+      ALTER TABLE threads ADD COLUMN kind TEXT;
+      UPDATE threads SET chat = id;
+      CREATE INDEX threads_chat ON threads (chat);
+    `,
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -132,12 +146,18 @@ function project(db: Database, event: DeskEvent): void {
   projectMode(db, event);
   if (event.type === "thread.created") {
     const data = event.data as EventData["thread.created"];
-    db.query("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES (?, ?, ?, ?, ?)").run(
+    const { branch } = data;
+    const sql = "INSERT INTO threads (id, title, model, updated_at, workspace, chat, branch_from, branch_after, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    db.query(sql).run(
       event.thread,
       data.title,
       data.model,
       event.at,
       data.workspace ?? null,
+      branch?.chat ?? event.thread,
+      branch?.from ?? null,
+      branch?.after ?? null,
+      data.kind ?? null,
     );
     return;
   }
@@ -260,13 +280,18 @@ export function newestAt(db: Database): string | null {
 
 export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
   type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null; archived: number };
-  const sql = "SELECT id, title, model, updated_at AS updatedAt, workspace, archived FROM threads ORDER BY updated_at DESC";
+  type Branch = { chat: string; branchFrom: string | null; branchAfter: string | null; kind: "chat" | "btw" | null };
+  const columns = "id, title, model, updated_at AS updatedAt, workspace, archived, chat, branch_from AS branchFrom, branch_after AS branchAfter, kind";
+  const sql = `SELECT ${columns} FROM threads ORDER BY updated_at DESC`;
   // A thread from before M2 has no folder, and its summary no workspace key;
-  // only an archived thread's summary has the archived key.
-  return db.query<Row, []>(sql).all().map(({ workspace, archived, ...row }) => {
+  // only an archived thread's summary has the archived key, and only a
+  // branch's the keys of where it forked.
+  return db.query<Row & Branch, []>(sql).all().map(({ workspace, archived, chat, branchFrom, branchAfter, kind, ...row }) => {
     const summary: Omit<ThreadSummary, "running"> = row;
     if (workspace !== null) summary.workspace = workspace;
     if (archived === 1) summary.archived = true;
+    if (branchFrom !== null) Object.assign(summary, { chat, branchFrom, branchAfter });
+    if (kind !== null) summary.kind = kind;
     return summary;
   });
 }

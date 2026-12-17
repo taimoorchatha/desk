@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
+import { branchView } from "../branches/view.ts";
 import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
 import { threadSettings } from "../loop/request.ts";
@@ -10,6 +11,7 @@ import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
+import { createBranchRoutes, sharedBy } from "./branches.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
@@ -181,6 +183,10 @@ export function createRoutes(deps: HttpDeps) {
     const target = threadEvents(db, thread).find((event) => event.id === body.eventId);
     if (!target) return new Response("No such event in this thread", { status: 404 });
     if (!redactableTypes.includes(target.type)) return badRequest(`a ${target.type} event can't be redacted`);
+    // A reply streaming in any branch that holds the target was asked with the
+    // old text too. No await from here to the write, so none starts between.
+    const isRunningElsewhere = sharedBy(db, thread, target.id).some((holder) => deps.replies.isRunning(holder.id));
+    if (isRunningElsewhere) return new Response("Stop the replies in this chat's branches before redacting.", { status: 409 });
     const event = redact(db, deps.node, deps.clock, target, body.reason);
     deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
@@ -196,7 +202,8 @@ export function createRoutes(deps: HttpDeps) {
     if (typeof body === "string") return badRequest(body);
     if (deps.replies.isRunning(thread)) return new Response("Wait for the reply to end before changing its model or effort", { status: 409 });
 
-    const now = threadSettings(threadEvents(db, thread));
+    // A branch's model and effort include the changes it inherited.
+    const now = threadSettings(branchView((id) => threadEvents(db, id), thread));
     const changesModel = body.model !== undefined && body.model !== now.model;
     const changesEffort = body.effort !== undefined && body.effort !== now.effort;
     if (changesModel) append(thread, "thread.model_changed", { model: body.model });
@@ -244,6 +251,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/settings": { POST: guarded(postSettings) },
     "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
     ...createRewindRoutes(deps),
+    ...createBranchRoutes(deps),
     // Last of the workspace-change work on purpose: served only now that the
     // loop, checkpoints, permissions and peers all read where a chat works.
     ...createWorkspaceRoutes(deps),

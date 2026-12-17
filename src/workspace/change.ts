@@ -5,6 +5,7 @@
 // no claim or message can land between what was read and what is written.
 // See docs/spec/workspace-change.md, "What one change writes".
 import type { Database } from "bun:sqlite";
+import { branchView } from "../branches/view.ts";
 import { latestClaims } from "../peers/claim-state.ts";
 import { waitingMessages } from "../peers/release.ts";
 import { cleanTitle } from "../peers/seam.ts";
@@ -34,9 +35,11 @@ export function moveWrites(db: Database, thread: string, to: string, move: Move)
   const writes: AppendInput[] = [{ thread, type: "thread.workspace_changed", data: changed }];
 
   // "Always" answers were given for the old folder. Kept ones are copied
-  // after the move, so the log says exactly which rules apply.
+  // after the move, so the log says exactly which rules apply. A branch's
+  // asks apply the ones it inherited too, so they are read from its view.
   const keepsRules = move.by === "owner" && move.keepRules === true;
-  const kept = keepsRules ? threadRules(sinceWorkspaceChange(events)) : [];
+  const view = keepsRules ? branchView((id) => threadEvents(db, id), thread) : [];
+  const kept = threadRules(sinceWorkspaceChange(view));
   for (const rule of kept) writes.push({ thread, type: "perm.rule", data: { rule } });
   // The owner turned YOLO on for the old folder (docs/spec/yolo.md).
   const isYolo = threadMode(db, thread).mode !== "default";

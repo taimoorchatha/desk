@@ -64,6 +64,20 @@ test("kept rules are exactly those given since the last move, copied in order af
   ]);
 });
 
+test("a branch keeps the rules it inherited as well as its own, as its asks apply both", () => {
+  append("a", "perm.rule", { rule: rule("network") });
+  const message = append("a", "msg.user", { text: "hi", clientId: "u1" });
+  // "c" forked "a" after that message, so the rule is in its view.
+  const branch = { chat: "a", from: "a", after: message.id, through: message.id, how: "after" };
+  append("c", "thread.created", { title: "C", model: "m", effort: "medium", system: "s", workspace: "/w1", branch });
+  append("c", "perm.rule", { rule: rule("git status") });
+  const { writes } = moveWrites(db, "c", "/w2", { by: "owner", keepRules: true });
+  expect(writes.filter((write) => write.type === "perm.rule")).toEqual([
+    { thread: "c", type: "perm.rule", data: { rule: rule("network") } },
+    { thread: "c", type: "perm.rule", data: { rule: rule("git status") } },
+  ]);
+});
+
 test("a move turns YOLO off, and says nothing about a chat that wasn't in it", () => {
   append("a", "perm.mode_changed", { mode: "yolo_network", by: "owner", capTokens: 1000 });
   const { writes } = moveWrites(db, "a", "/w2", { by: "model", callId: "c" });

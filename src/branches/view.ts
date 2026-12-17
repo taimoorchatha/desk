@@ -1,0 +1,188 @@
+// A branch's history is a view, built from events and never copied: what it
+// inherits from the thread it forked, then its own events. The reply loop
+// gives the request builder the view in place of a thread's raw events, and
+// the builder doesn't change (docs/spec/branches.md). Pure, with no Bun
+// APIs, so the browser can use it too.
+import { isBefore } from "../loop/order.ts";
+import { conversationOrder } from "../loop/request.ts";
+import type { BranchPoint, EventData, StoredEvent } from "../types.ts";
+
+// The event types a branch inherits: the conversation and what shapes its
+// next request. A chat's own business (its title, archive, peers, claims)
+// starts fresh in a branch, and so does an unknown type, whose data stays in
+// its own thread. A package whose events a branch should inherit adds its
+// types to this one list, as packages add their text fields to redactFields.
+export const INHERITED = [
+  "thread.model_changed", "thread.effort_changed", "thread.workspace_changed",
+  "msg.user", "msg.assistant", "tool.started", "tool.ended", "msg.system",
+  "execution.started", "execution.ended",
+  "perm.asked", "perm.answered", "perm.rule",
+  "checkpoint.created", "checkpoint.restored", "event.redacted",
+  "tools.changed", // M5a's, once it is built
+];
+
+// The fields forkPrefix reads, across the types it looks into.
+type Fields = { callId?: string; askId?: string; executionId?: string; target?: string };
+
+function toolCalls(reply: StoredEvent): string[] {
+  const { content } = reply.data as EventData["msg.assistant"];
+  return content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []));
+}
+
+// The conversation items up to `after`, with its own results, which follow
+// it in the order. None when `after` is null.
+function itemsThrough(order: StoredEvent[], after: string | null): Set<string> {
+  if (after === null) return new Set();
+  let last = order.findIndex((item) => item.id === after);
+  while (order[last + 1]?.type === "tool.ended") last++;
+  return new Set(order.slice(0, last + 1).map((item) => item.id));
+}
+
+// What a branch inherits from the view it forked, `fromView`:
+// 1. that view up to and including `through`, in its order;
+// 2. of the inherited types only;
+// 3. its conversation cut after `after`. A dropped reply takes its step with
+//    it (its calls, their asks, its checkpoint), and a queued message still
+//    waiting is dropped too. The owner's "always" rules stay;
+// 4. nothing still open: an execution whose end wasn't read, or an ask with
+//    no answer, belongs to the thread that runs it;
+// 5. then every later redaction of an event it kept, since a redaction
+//    reaches every branch that holds its target.
+export function forkPrefix(fromView: StoredEvent[], after: string | null, through: string): StoredEvent[] {
+  const inherits = new Set(INHERITED);
+  const end = fromView.findIndex((event) => event.id === through);
+  const read = fromView.slice(0, end + 1).filter((event) => inherits.has(event.type));
+  const items = itemsThrough(conversationOrder(read), after);
+  const keptReplies = read.filter((event) => event.type === "msg.assistant" && items.has(event.id));
+  const calls = new Set(keptReplies.flatMap(toolCalls));
+  const answered = new Set(read.filter((event) => event.type === "perm.answered").map((event) => (event.data as Fields).askId));
+  const ended = new Set(read.filter((event) => event.type === "execution.ended").map((event) => (event.data as Fields).executionId));
+
+  const kept: StoredEvent[] = [];
+  const keptIds = new Set<string>();
+  const keptAsks = new Set<string>();
+  // Each execution's latest reply: a step's checkpoint is taken right after it.
+  const stepReply = new Map<string, string>();
+  for (const event of read) {
+    const data = event.data as Fields;
+    let keep = true;
+    if (event.type === "msg.user" || event.type === "msg.assistant") keep = items.has(event.id);
+    if (event.type === "tool.started" || event.type === "tool.ended") keep = calls.has(data.callId!);
+    if (event.type === "perm.asked") keep = calls.has(data.callId!) && answered.has(data.askId);
+    if (event.type === "perm.answered") keep = keptAsks.has(data.askId!);
+    if (event.type === "checkpoint.created") keep = items.has(stepReply.get(data.executionId!) ?? "");
+    if (event.type === "execution.started") keep = ended.has(data.executionId);
+    if (event.type === "event.redacted") keep = keptIds.has(data.target!);
+    if (event.type === "msg.assistant") stepReply.set(data.executionId!, event.id);
+    if (!keep) continue;
+    kept.push(event);
+    keptIds.add(event.id);
+    if (event.type === "perm.asked") keptAsks.add(data.askId!);
+  }
+  const later = fromView.slice(end + 1);
+  const laterRedactions = later.filter((event) => event.type === "event.redacted" && keptIds.has((event.data as Fields).target!));
+  return [...kept, ...laterRedactions];
+}
+
+// Where the thread forked, from its own thread.created; undefined for a
+// thread that isn't a branch.
+export function branchOf(own: StoredEvent[]): BranchPoint | undefined {
+  const created = own.find((event) => event.type === "thread.created");
+  return (created?.data as EventData["thread.created"] | undefined)?.branch;
+}
+
+// The inherited part and the branch's own events, each in thread order, as
+// one list in thread order. The part through the fork point was all stored
+// before the branch existed, so it comes first, whole; only a later
+// redaction falls among the branch's own events.
+export function joinView(inherited: StoredEvent[], own: StoredEvent[]): StoredEvent[] {
+  const view: StoredEvent[] = [];
+  let next = 0;
+  for (const event of own) {
+    while (next < inherited.length && isBefore(inherited[next]!, event)) {
+      view.push(inherited[next]!);
+      next++;
+    }
+    view.push(event);
+  }
+  return view.concat(inherited.slice(next));
+}
+
+// A thread's view: for a branch, what it inherits from its parent's view,
+// then its own events; any other thread is its own view. eventsOf gives a
+// thread's own events in log order. The recursion ends at the chat's root,
+// which the fork route keeps at most branches.maxDepth forks away.
+export function branchView(eventsOf: (thread: string) => StoredEvent[], thread: string): StoredEvent[] {
+  const own = eventsOf(thread);
+  const branch = branchOf(own);
+  if (!branch) return own;
+  const inherited = forkPrefix(branchView(eventsOf, branch.from), branch.after, branch.through);
+  return joinView(inherited, own);
+}
+
+// A reply whose step is still running: one of its calls has no result yet.
+function isOpenStep(item: StoredEvent, results: Set<string>): boolean {
+  return item.type === "msg.assistant" && toolCalls(item).some((callId) => !results.has(callId));
+}
+
+function resultsOf(view: StoredEvent[]): Set<string> {
+  return new Set(view.filter((event) => event.type === "tool.ended").map((event) => (event.data as Fields).callId!));
+}
+
+// Where each event of the view is, except that a queued message sits at the
+// execution.ended it waited for, as conversationOrder places it.
+function placements(view: StoredEvent[]): Map<string, number> {
+  const placed = new Map<string, number>();
+  const waiting = new Map<string, string[]>();
+  let open: string | undefined;
+  view.forEach((event, index) => {
+    placed.set(event.id, index);
+    const { executionId } = event.data as Fields;
+    if (event.type === "execution.started") open = executionId;
+    if (event.type === "execution.ended") {
+      for (const queued of waiting.get(executionId!) ?? []) placed.set(queued, index);
+      if (open === executionId) open = undefined;
+    }
+    const isQueued = event.type === "msg.user" && (event.data as EventData["msg.user"]).delivery === "queue";
+    if (isQueued && open !== undefined) waiting.set(open, [...(waiting.get(open) ?? []), event.id]);
+  });
+  return placed;
+}
+
+// Where a branch may fork at `at` (branches.md, "forkPoint"). "after" keeps
+// `at`, a message or a reply with its results; "edit" keeps what comes before
+// your message, which the branch then sends again. `through` reads at least to
+// `at` and on to the newest place of every kept item: a steer is placed after
+// results stored after it, and a queued message at its execution's end.
+export function forkPoint(view: StoredEvent[], at: string, how: "after" | "edit"): { after: string | null; through: string } | { refused: string } {
+  const event = view.find((candidate) => candidate.id === at);
+  const isMessage = event?.type === "msg.user";
+  const isReply = event?.type === "msg.assistant";
+  if (!isMessage && !isReply) return { refused: "Branch from a message or a reply." };
+  const isOwners = isMessage && (event.data as EventData["msg.user"]).from === undefined;
+  if (how === "edit" && !isOwners) return { refused: "Only your own messages can be edited in a new branch." };
+
+  const order = conversationOrder(view);
+  const index = order.indexOf(event);
+  if (index === -1) return { refused: "This message is waiting for the reply before it. Branch from it when that reply ends." };
+  const after = how === "after" ? at : (order[index - 1]?.id ?? null);
+  const keptIds = itemsThrough(order, after);
+  const kept = order.filter((item) => keptIds.has(item.id));
+  const results = resultsOf(view);
+  if (kept.some((item) => isOpenStep(item, results))) return { refused: "This step is still running. Branch from it when it ends." };
+
+  const placed = placements(view);
+  const through = Math.max(placed.get(at)!, ...kept.map((item) => placed.get(item.id)!));
+  return { after, through: view[through]!.id };
+}
+
+// The newest item a side question (/btw, /subtask) forks after: everything
+// but the step still running. A reply stands for its results. null when the
+// conversation has no item yet.
+export function lastCompleteItem(view: StoredEvent[]): string | null {
+  const order = conversationOrder(view);
+  const results = resultsOf(view);
+  const open = order.findIndex((item) => isOpenStep(item, results));
+  const complete = open === -1 ? order : order.slice(0, open);
+  return complete.findLast((item) => item.type !== "tool.ended")?.id ?? null;
+}

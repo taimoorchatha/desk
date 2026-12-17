@@ -80,14 +80,25 @@ async function mixedWorkload() {
   const first = desk.deps.defaults.workspace;
   appendEvent(desk.db, "node-test", desk.deps.clock, { thread: b, type: "thread.workspace_changed", data: { workspace: "/w2", previous: first, by: "owner" } });
   appendEvent(desk.db, "node-test", desk.deps.clock, { thread: b, type: "thread.workspace_changed", data: { workspace: "/w3", previous: "/w2", by: "owner" } });
-  return { a, b, released };
+  // A branch of A, and a branch of that branch, as the fork route writes them.
+  const root = threadEvents(desk.db, a)[0]!.data as object;
+  const reply = threadEvents(desk.db, a).find((event) => event.type === "msg.assistant")!.id;
+  const fork = (thread: string, from: string, after: string | null) => {
+    const branch = { chat: a, from, after, through: reply, how: "after" };
+    appendEvent(desk.db, "node-test", desk.deps.clock, { thread, type: "thread.created", data: { ...root, branch } });
+  };
+  fork("branch", a, reply);
+  fork("branch-of-branch", "branch", null);
+  return { a, b, released, reply };
 }
 
 test("the projection tables rebuilt from the log equal the live ones", async () => {
-  const { a, b, released } = await mixedWorkload();
+  const { a, b, released, reply } = await mixedWorkload();
   const live = projections(desk.db);
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace, archived: 1 }));
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, title: "[redacted]", workspace: "/w3" }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace, archived: 1, chat: a }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, title: "[redacted]", workspace: "/w3", chat: b, branch_from: null }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: "branch", chat: a, branch_from: a, branch_after: reply }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: "branch-of-branch", chat: a, branch_from: "branch", branch_after: null }));
   expect(live.clientIds.map((row: any) => [row.thread, row.client_id])).toEqual([
     [a, "c1"],
     [b, "c2"],
@@ -97,6 +108,7 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   expect((live.permModes[0] as { spent: number }).spent).toBeGreaterThan(0);
 
   desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale', archived = 0");
+  desk.db.run("UPDATE threads SET chat = 'stale', branch_from = 'stale', branch_after = 'stale', kind = 'stale'");
   desk.db.run("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES ('ghost', 'x', 'y', 'z', '/ghost')");
   desk.db.run("DELETE FROM client_ids");
   desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default'");

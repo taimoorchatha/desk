@@ -1,7 +1,9 @@
 // Rewinding a thread's workspace files to a checkpoint, and the list of
 // files a rewind would change. Review changes as enforcement code: a rewind
 // writes into the workspace, outside any tool call and its permission check.
+import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { branchView } from "../branches/view.ts";
 import { workspaceProblem } from "../sandbox/index.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
@@ -18,13 +20,13 @@ const rewindBody = z.object({
   files: z.array(z.string()),
 });
 
-function sameFiles(a: string[], b: string[]): boolean {
+export function sameFiles(a: string[], b: string[]): boolean {
   return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 }
 
 // A checkpoint's folder may have been moved, removed or swapped for a link
 // since; git run through a link would diff or restore wherever it points.
-function unsafeCheckpointFolder(folder: string): Response | undefined {
+export function unsafeCheckpointFolder(folder: string): Response | undefined {
   if (swappedFolder(folder)) {
     const reason = `${folder} was moved, removed or replaced by a link since this checkpoint, so desk won't restore into it.`;
     return new Response(reason, { status: 409 });
@@ -32,6 +34,44 @@ function unsafeCheckpointFolder(folder: string): Response | undefined {
   const problem = workspaceProblem(folder);
   if (problem) return new Response(problem, { status: 409 });
   return undefined;
+}
+
+// The threads of `thread`'s chat that work in `folder`, a side question
+// apart, since it changes no files: a rewind there restores files under each.
+function folderThreads(db: Database, thread: string, folder: string): { id: string; title: string }[] {
+  const sql = "SELECT id, title FROM threads WHERE chat = (SELECT chat FROM threads WHERE id = ?) AND workspace = ? AND (kind IS NULL OR kind != 'btw')";
+  return db.query<{ id: string; title: string }, [string, string]>(sql).all(thread, folder);
+}
+
+// Holds `thread` and every thread of its chat that works in `folder`, so
+// none may start a step until the rewind's note is stored. Holds none of
+// them when one runs. The caller releases what it held.
+export function holdFolder(deps: HttpDeps, thread: string, folder: string): string[] | Response {
+  const threads = [...new Set([thread, ...folderThreads(deps.db, thread, folder).map((row) => row.id)])];
+  const held: string[] = [];
+  for (const each of threads) {
+    if (!deps.replies.hold(each)) break;
+    held.push(each);
+  }
+  if (held.length === threads.length) return held;
+  for (const each of held) deps.replies.release(each);
+  if (held.length === 0) return new Response("Stop the reply before rewinding", { status: 409 });
+  return new Response(`Stop the replies in this chat's branches that work in ${folder} first.`, { status: 409 });
+}
+
+// The files as they are now are recorded first, so the rewind loses nothing:
+// not the last step's writes, which no checkpoint holds, nor the owner's
+// own edits. Either way no file has changed on a 409: snapshot only records,
+// and restore refuses as a whole, before changing anything, when files are
+// in its way.
+export async function restoreFiles(deps: HttpDeps, folder: string, commit: string): Promise<{ files: string[]; commitBefore: string } | Response> {
+  try {
+    const commitBefore = await deps.checkpoints.snapshot(folder);
+    const files = await deps.checkpoints.restore(folder, commit);
+    return { files, commitBefore };
+  } catch (err) {
+    return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
+  }
 }
 
 export function createRewindRoutes(deps: HttpDeps) {
@@ -50,7 +90,8 @@ export function createRewindRoutes(deps: HttpDeps) {
   // never moves the chat back. One stored before chats could move names no
   // folder, and is of the folder the thread was created in.
   function findCheckpoint(thread: string, eventId: string): Checkpoint | undefined {
-    const events = threadEvents(db, thread);
+    // A branch may rewind to a checkpoint it inherited.
+    const events = branchView((id) => threadEvents(db, id), thread);
     const point = events.find((event) => event.id === eventId);
     const created = events.find((event) => event.type === "thread.created");
     const createdIn = (created?.data as EventData["thread.created"] | undefined)?.workspace;
@@ -74,12 +115,16 @@ export function createRewindRoutes(deps: HttpDeps) {
     const unsafe = unsafeCheckpointFolder(checkpoint.workspace);
     if (unsafe) return unsafe;
     const files = await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit);
-    // The confirm names the folder when the chat no longer works in it.
-    return Response.json({ files, workspace: checkpoint.workspace, current: checkpoint.current });
+    // The confirm names the folder when the chat no longer works in it, and
+    // the chat's other threads there, whose files change too.
+    const changes = { files, workspace: checkpoint.workspace, current: checkpoint.current };
+    const sharedWith = folderThreads(db, req.params.id, checkpoint.workspace).filter((row) => row.id !== req.params.id);
+    return Response.json(sharedWith.length > 0 ? { ...changes, sharedWith } : changes);
   }
 
-  // Only while idle, and the thread is held until the note is stored, so no
-  // tool changes files as they are restored and no reply misses the note.
+  // Only while idle, and the thread and the chat's others in that folder are
+  // held until the note is stored, so no tool changes files as they are
+  // restored and no reply misses the note.
   async function postRewind(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
@@ -89,7 +134,8 @@ export function createRewindRoutes(deps: HttpDeps) {
     if (!checkpoint) return new Response("No such checkpoint in this thread", { status: 404 });
     const unsafe = unsafeCheckpointFolder(checkpoint.workspace);
     if (unsafe) return unsafe;
-    if (!deps.replies.hold(thread)) return new Response("Stop the reply before rewinding", { status: 409 });
+    const held = holdFolder(deps, thread, checkpoint.workspace);
+    if (held instanceof Response) return held;
     try {
       // A file that changed after the owner's confirm would be restored unseen,
       // so they are shown the list as it is now instead.
@@ -97,25 +143,16 @@ export function createRewindRoutes(deps: HttpDeps) {
       if (!sameFiles(changed, body.files)) return Response.json({ files: changed }, { status: 412 });
       return await rewind(thread, body.checkpointEventId, checkpoint);
     } finally {
-      deps.replies.release(thread);
+      for (const each of held) deps.replies.release(each);
     }
   }
 
-  // The files as they are now are recorded first, so the rewind loses nothing:
-  // not the last step's writes, which no checkpoint holds, nor the owner's
-  // own edits. The note and the file list are stored together; the request
-  // builder places them after the next user message.
+  // The note and the file list are stored together; the request builder
+  // places them after the next user message.
   async function rewind(thread: string, checkpointEventId: string, checkpoint: Checkpoint) {
-    let files: string[];
-    let commitBefore: string;
-    try {
-      commitBefore = await deps.checkpoints.snapshot(checkpoint.workspace);
-      files = await deps.checkpoints.restore(checkpoint.workspace, checkpoint.commit);
-    } catch (err) {
-      // Either way no file has changed: snapshot only records, and restore
-      // refuses as a whole, before changing anything, when files are in its way.
-      return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
-    }
+    const result = await restoreFiles(deps, checkpoint.workspace, checkpoint.commit);
+    if (result instanceof Response) return result;
+    const { files, commitBefore } = result;
     const restored = files.length === 1 ? "1 file was restored" : `${files.length} files were restored`;
     // Fixed desk text with no path, as every operator note is.
     const where = checkpoint.current ? "workspace files" : "files in this chat's earlier workspace folder";

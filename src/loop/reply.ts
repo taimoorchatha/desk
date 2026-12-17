@@ -117,13 +117,14 @@ export function createReplies(deps: ReplyDeps) {
   // Aborted by the drain, to cut a retry wait short.
   const drainStarted = new AbortController();
   const stream: StreamDeps = { llm: deps.llm, bus: deps.bus, retryDelaysMs: deps.retryDelaysMs, isDraining: () => draining, drainStarted: drainStarted.signal };
+  // Everything here reads a thread's view: a branch's inherited history, then its own events.
   const cache = createThreadCache(deps.db, deps.bus);
   // Only desk's own snapshot keeps a shadow repo that can say what it doesn't record.
   const unrecorded = deps.unrecorded ?? (deps.checkpoint === snapshot ? unrecordedPaths : undefined);
   // Runs tool calls and is the only writer of their results.
-  const { endCalls, endOpenCalls, runCall, checkpointStep } = createCalls({ append, eventsOf: cache.eventsOf, readEnvFiles, checkpoint: deps.checkpoint, unrecorded });
+  const { endCalls, endOpenCalls, runCall, checkpointStep } = createCalls({ append, eventsOf: cache.viewOf, readEnvFiles, checkpoint: deps.checkpoint, unrecorded });
   // Asks the owner about calls no rule allows; writes through append and endCalls.
-  const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
+  const asks = createAsks({ db: deps.db, eventsOf: cache.viewOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
   const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target), limits: () => limits().peers });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
@@ -141,7 +142,7 @@ export function createReplies(deps: ReplyDeps) {
   // Returns how the execution ends, or undefined when the model needs another step.
   async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number): Promise<Ended | undefined> {
     const { executionId } = reply;
-    const events = cache.eventsOf(thread);
+    const events = cache.viewOf(thread);
     const request = buildRequest(events, { maxTokens: deps.maxTokens });
     // The reply answers what the model saw, not messages that arrive while it streams.
     const parent = conversationOrder(events).at(-1)?.id;
@@ -201,7 +202,7 @@ export function createReplies(deps: ReplyDeps) {
     // such as POST /messages, answers first.
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (reply.stopped) return { executionId, outcome: "stopped" };
-    const events = cache.eventsOf(thread);
+    const events = cache.viewOf(thread);
     // start() launches without reading the thread, so this is where a reply
     // with nothing to answer, such as a queued message behind an execution a
     // drain left open, ends without asking the model.
@@ -286,7 +287,7 @@ export function createReplies(deps: ReplyDeps) {
   // for the same message; else answer that message if it asked a question,
   // and take in the next message another chat left.
   function settle(thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) {
-    const events = cache.eventsOf(thread);
+    const events = cache.viewOf(thread);
     if (goesOn && needsReply(events)) return launch(thread, peer);
     if (peer?.kind === "ask") peers.answer(thread, peer, events);
     if (takesNext) takeMessage(thread, events);
@@ -321,7 +322,7 @@ export function createReplies(deps: ReplyDeps) {
   // True when the conversation ends with a user message stored after this
   // execution started, which none of its requests could have held.
   function endsWithMessageSince(thread: string, executionId: string): boolean {
-    const events = cache.eventsOf(thread);
+    const events = cache.viewOf(thread);
     const started = events.find((event) => event.type === "execution.started" && (event.data as { executionId: string }).executionId === executionId);
     const last = conversationOrder(events).at(-1);
     if (!started || last?.type !== "msg.user") return false;
@@ -340,7 +341,7 @@ export function createReplies(deps: ReplyDeps) {
   // starts a reply of its own: a chat waiting for its owner, say after a
   // failed reply, waits for the owner.
   function wake(thread: string): void {
-    takeMessage(thread, cache.eventsOf(thread));
+    takeMessage(thread, cache.viewOf(thread));
   }
 
   function launch(thread: string, peer?: PeerStart): void {
@@ -403,7 +404,7 @@ export function createReplies(deps: ReplyDeps) {
   }
 
   function resume(): void {
-    resumeAfterRestart({ db: deps.db, eventsOf: cache.eventsOf, append, endOpenCalls, settle, answerUnanswered: peers.answerUnanswered, wake });
+    resumeAfterRestart({ db: deps.db, eventsOf: cache.viewOf, append, endOpenCalls, settle, answerUnanswered: peers.answerUnanswered, wake });
   }
 
   // Lets running tool calls, a streaming model turn and a rewind restoring

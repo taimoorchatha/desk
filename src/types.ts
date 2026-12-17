@@ -35,7 +35,20 @@ export type EventData = {
   // workspace and tools are new in M2; threads created in M1 have neither (no tools).
   // tools holds the full definitions as sent to the model: a later desk version that
   // rewords a tool must not change an existing thread's history.
-  "thread.created": { title: string; model: string; effort: Effort; system: string; workspace?: string; tools?: Anthropic.Tool[] };
+  // branch: present on a branch (docs/spec/branches.md), whose model, effort,
+  // system and tools are its root's, unchanged, so its requests start with
+  // the same bytes; its workspace is its parent's folder at the fork point.
+  // kind: absent means "chat"; a "btw" is a side question's thread.
+  "thread.created": {
+    title: string;
+    model: string;
+    effort: Effort;
+    system: string;
+    workspace?: string;
+    tools?: Anthropic.Tool[];
+    branch?: BranchPoint;
+    kind?: "chat" | "btw";
+  };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };
   // The owner moved the thread out of the list, or back. Only while it is idle.
@@ -104,7 +117,8 @@ export type EventData = {
   // is the folder it is of; absent (older events), thread.created's.
   "checkpoint.created": { executionId: string; step: number; commit: string; workspace?: string };
   // commitBefore records the files just before the rewind, so it can be undone.
-  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string; workspace?: string };
+  // forBranch: the branch this rewind was for (docs/spec/branches.md).
+  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string; workspace?: string; forBranch?: string };
   // M3: blanks another event's data everywhere it is shown or sent (secrets leak).
   "event.redacted": { target: string; reason: string };
   // Exactly one per tool.started. `output` is what the model sees, already capped.
@@ -149,6 +163,19 @@ export type Usage = {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+};
+
+// Where a branch forked. Ids, not cursors, so it means the same on every
+// machine. A branch reads `from`'s view up to and including `through`, and of
+// its conversation keeps the items up to `after` (none when null): "Edit"
+// keeps what was stored before the edited message but not the message.
+export type BranchPoint = {
+  chat: string; // the chat's root thread
+  from: string; // the thread whose view this branch forked
+  after: string | null;
+  through: string;
+  how: "after" | "edit" | "btw" | "subtask" | "promote";
+  clientId?: string; // the creating request's, so a retried POST finds it
 };
 
 // ---------- Chats talking to chats ----------
@@ -211,6 +238,12 @@ export type ThreadSummary = {
   running: boolean;
   workspace?: string; // the folder it works in now; absent for a thread from before M2
   archived?: boolean; // absent means not archived
+  // On a branch only (docs/spec/branches.md): its chat's root thread, the
+  // thread it forked and the item it forked after. A root is its own chat.
+  chat?: string;
+  branchFrom?: string;
+  branchAfter?: string | null;
+  kind?: "chat" | "btw"; // absent means "chat"
 };
 
 // ---------- Tools (M2) ----------
