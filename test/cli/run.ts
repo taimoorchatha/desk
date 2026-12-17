@@ -46,9 +46,12 @@ export async function startDesk(args: string[], env: Record<string, string>) {
   throw new Error(`desk exited without a setup link: ${printed}`);
 }
 
-// Redeems a setup link the way a browser would, and returns the session cookie.
-export async function signIn(setupUrl: string): Promise<string> {
+// Redeems a setup link the way a browser would, and returns what desk's page
+// then sends with every request: the session cookie, and the page's token,
+// which arrives in the redirect's fragment.
+export async function signIn(setupUrl: string): Promise<Record<string, string>> {
   const res = await fetch(setupUrl, { redirect: "manual" });
   if (res.status !== 302) throw new Error(`setup link refused: ${res.status}`);
-  return res.headers.get("set-cookie")!.split(";")[0]!;
+  const page = res.headers.get("location")!.split("#s=")[1]!;
+  return { cookie: res.headers.get("set-cookie")!.split(";")[0]!, "x-desk-session": page };
 }

@@ -1,7 +1,7 @@
 // A desk built in process from a given src folder, wired as serve.ts wires it,
 // with a temp DESK_HOME, a scripted model, an event-delay probe and a publish
 // time stamped on every frame. Run as a script, it serves on 127.0.0.1 and
-// prints {port, token} as one JSON line, so a bench in another process can
+// prints {port, headers} as one JSON line, so a bench in another process can
 // measure it without sharing its event loop:
 //   bun bench/isolation/desk.ts [--src <folder>] [--sync full|normal]
 import { dlopen, FFIType, ptr } from "bun:ffi";
@@ -157,9 +157,12 @@ export async function buildDesk(opts: DeskOptions = {}) {
     websocket: live.websocket,
     fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
   });
-  const token = guard.redeem(guard.setupCode);
+  const signedIn = guard.redeem(guard.setupCode)!;
+  // A --src from before the page's token (package SH) returns the cookie's
+  // token alone, and its guard ignores the header.
+  const tokens = typeof signedIn === "string" ? { cookie: signedIn, page: "" } : signedIn;
   const host = `127.0.0.1:${port}`;
-  const headers = { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` };
+  const headers = { host, origin: `http://${host}`, cookie: `desk_session_${port}=${tokens.cookie}`, "x-desk-session": tokens.page };
 
   // The drain lets running replies reach a safe point before the database closes.
   async function stop() {
@@ -169,7 +172,7 @@ export async function buildDesk(opts: DeskOptions = {}) {
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
-  return { port, host, token, headers, db, bus, replies, guard, probe, stop };
+  return { port, host, headers, db, bus, replies, guard, probe, stop };
 }
 
 if (import.meta.main) {
@@ -182,5 +185,5 @@ if (import.meta.main) {
   // The sandbox's own SIGTERM handler exits, and with it this desk.
   process.on("exit", () => rmSync(root, { recursive: true, force: true }));
   const desk = await buildDesk({ src: values.src, root, sync: values.sync as DeskOptions["sync"] });
-  console.log(JSON.stringify({ port: desk.port, token: desk.token }));
+  console.log(JSON.stringify({ port: desk.port, headers: desk.headers }));
 }

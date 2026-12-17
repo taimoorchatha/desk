@@ -2,12 +2,14 @@
 // (re)connect says which cursor the store already holds, so the server only
 // replays what we missed. A close with 4401, or one before the socket opened,
 // may mean the session ended: the socket asks /api/status, and if this
-// browser is signed out it stops and keeps why, for the signed-out page to say.
+// browser is signed out it stops and keeps why, for the signed-out page to
+// say, until another tab of this browser stores a token desk accepts.
 // The store's `connection` is "lost" only while the socket waits to try
 // again, so a sign-out never reads as a lost connection.
 import { useSyncExternalStore } from "react";
 import type { ClientFrame, ServerFrame } from "../types.ts";
 import { deskFetch } from "./api.ts";
+import { SESSION_KEY, sessionToken } from "./session.ts";
 import type { Store } from "./store.ts";
 
 const DEFAULT_BACKOFF_MS = [500, 1000, 2000, 5000];
@@ -48,15 +50,26 @@ export function useSignedOut(store: Store): SignedOutReason | null {
   return useSyncExternalStore(subscribe, () => signOut.reason, () => signOut.reason);
 }
 
+// A browser can't put a header on a WebSocket, so the page's token goes in
+// the URL's s parameter, which desk reads only on this upgrade.
+function withSessionToken(url: string): string {
+  const token = sessionToken();
+  if (token === null) return url;
+  const withToken = new URL(url);
+  withToken.searchParams.set("s", token);
+  return withToken.href;
+}
+
 export function connectLive(url: string, store: Store, opts?: { backoffMs?: number[] }): { close(): void } {
   const backoffMs = opts?.backoffMs ?? DEFAULT_BACKOFF_MS;
   let failures = 0;
   let closed = false;
+  let checking = false;
   let socket: WebSocket | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   function open() {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(withSessionToken(url));
     socket = ws;
     let opened = false;
 
@@ -97,9 +110,15 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
   // session and /api/status then hears no cookie; a refused upgrade has no
   // close reason, so /api/status saying so counts too.
   async function checkSignedIn(closeReason: string) {
+    checking = true;
+    const asked = sessionToken();
     const res = await deskFetch("/api/status").catch(() => null);
+    checking = false;
     if (closed) return;
-    if (res?.status !== 401) return retry();
+    if (res?.status !== 401) return carryOn();
+    // That tab stores its token only once its page has loaded, which can be
+    // after this check went out with the old one.
+    if (sessionToken() !== asked) return checkSignedIn(closeReason);
     const said = await res.text();
     const expired = closeReason === "Session expired" || said === "Session expired";
     const signOut = signOutOf(store);
@@ -109,11 +128,33 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
     for (const fn of signOut.listeners) fn();
   }
 
+  // Signed in after all, or again: whatever ended the old session is over.
+  function carryOn() {
+    const signOut = signOutOf(store);
+    if (signOut.reason !== null) {
+      signOut.reason = null;
+      signOut.byThisPage = false;
+      for (const fn of signOut.listeners) fn();
+    }
+    retry();
+  }
+
+  // A token another tab stores once this page is signed out, from a link
+  // opened there or a sign-in, may sign this page in again. A check already
+  // out sees the new token itself; a second check would reconnect twice.
+  function onStorage(event: StorageEvent) {
+    const isNewToken = event.key === SESSION_KEY;
+    const isSignedOut = signOutOf(store).reason !== null;
+    if (isNewToken && isSignedOut && !checking) void checkSignedIn("");
+  }
+
+  globalThis.addEventListener("storage", onStorage);
   open();
 
   return {
     close() {
       closed = true;
+      globalThis.removeEventListener("storage", onStorage);
       store.attach(null);
       clearTimeout(retryTimer);
       socket?.close();

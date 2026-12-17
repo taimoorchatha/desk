@@ -43,7 +43,7 @@ beforeEach(() => {
       windows.push(window);
       return { answer: promise, close: () => void (window.closed = true) };
     },
-    newSession: (asker) => `token-${sessions.push(asker)}`,
+    newSession: (asker) => ({ cookie: `token-${sessions.push(asker)}`, page: "page-token" }),
   });
 });
 
@@ -75,7 +75,7 @@ test("the right code signs in exactly once, however it is typed", async () => {
 
   await windows[0]!.answer({ code: ` ${code.slice(0, 2).toLowerCase()}-${code.slice(2)} ` });
   expect(sessions).toEqual([]);
-  expect(signIn.state(id)).toEqual({ state: "signed-in", token: "token-1" });
+  expect(signIn.state(id)).toEqual({ state: "signed-in", tokens: { cookie: "token-1", page: "page-token" } });
   expect(signIn.state(id)).toEqual({ state: "gone" });
   expect(sessions).toEqual(["Google Chrome"]);
 });

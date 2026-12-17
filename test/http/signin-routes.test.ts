@@ -5,7 +5,7 @@ import type { Guard } from "../../src/http/guard.ts";
 import { createMachineRoutes } from "../../src/http/machines.ts";
 import { createSignIn, createSignInRoutes, onlyFromLoopback, type NoWindowReason, type Peer, type WindowAnswer } from "../../src/http/signin.ts";
 import type { Machines } from "../../src/machines/index.ts";
-import { sendRequestLine, startDesk } from "./server.ts";
+import { sendRequestLine, signedInHeaders, startDesk } from "./server.ts";
 
 type FakeWindow = { closed: boolean; answer(given: WindowAnswer): Promise<void> };
 const ROUTES = ["/api/signin", "/api/signin/state", "/api/signin/cancel"];
@@ -77,9 +77,9 @@ async function stateOf(id: string) {
   return { body: await answer.json(), cookie: answer.headers.get("set-cookie") };
 }
 
-const threadsWith = (cookie: string) => fetch(`http://${desk.host}/api/threads`, { headers: { host: desk.host, cookie } });
+const threadsWith = (headers: Record<string, string>) => fetch(`http://${desk.host}/api/threads`, { headers: { host: desk.host, ...headers } });
 
-test("a signed-out browser signs in: the cookie comes once, with the poll after the right code", async () => {
+test("a signed-out browser signs in: the cookie and the page's token come once, with the poll after the right code", async () => {
   const start = await post("/api/signin", {});
   expect(start.status).toBe(202);
   expect(start.headers.get("x-frame-options")).toBe("DENY");
@@ -89,12 +89,13 @@ test("a signed-out browser signs in: the cookie comes once, with the poll after 
   expect(await stateOf(id)).toEqual({ body: { state: "waiting" }, cookie: null });
   await windows[0]!.answer({ code });
   const signedIn = await stateOf(id);
-  // The token is in the HttpOnly cookie only, never in what the page's script reads.
-  expect(signedIn.body).toEqual({ state: "signed-in" });
+  // The cookie's token is HttpOnly, where no script reads it; the page keeps the other.
+  expect(signedIn.body).toEqual({ state: "signed-in", session: expect.stringMatching(/^[0-9a-f]{64}$/) });
   expect(signedIn.cookie).toMatch(new RegExp(`^desk_session_${desk.server.port}=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000$`));
-  const cookie = signedIn.cookie!.split(";")[0]!;
-  expect((await threadsWith(cookie)).status).toBe(200);
-  const request = new Request(`http://${desk.host}/`, { headers: { cookie } });
+  expect(signedIn.cookie).not.toContain(signedIn.body.session);
+  const browser = { cookie: signedIn.cookie!.split(";")[0]!, "x-desk-session": signedIn.body.session };
+  expect((await threadsWith(browser)).status).toBe(200);
+  const request = new Request(`http://${desk.host}/`, { headers: browser });
   expect(guard.listSessions(request)).toMatchObject([{ browser: "Google Chrome", method: "window", current: true }]);
   expect(await stateOf(id)).toEqual({ body: { state: "gone" }, cookie: null });
 });
@@ -110,7 +111,7 @@ test("each sign-in route refuses a foreign Origin, a body that isn't JSON, a for
   }
   expect(windows).toEqual([]);
   // And nothing else stopped needing a session.
-  expect((await threadsWith("")).status).toBe(401);
+  expect((await threadsWith({})).status).toBe(401);
   expect((await post("/api/threads", {})).status).toBe(401);
   expect((await fetch(`http://${desk.host}/api/log`, { headers: { host: desk.host } })).status).toBe(401);
 });
@@ -192,10 +193,10 @@ test("sign out everywhere ends a sign-in whose code was typed but not yet collec
 test("signing one browser out leaves a waiting sign-in alone", async () => {
   const other = guard.redeem(guard.setupCode)!;
   const { id, code } = await started();
-  guard.signOut(new Request(`http://${desk.host}/`, { headers: { cookie: `desk_session_${desk.server.port}=${other}` } }));
+  guard.signOut(new Request(`http://${desk.host}/`, { headers: signedInHeaders(desk.server.port!, other) }));
   expect(windows[0]!.closed).toBe(false);
   await windows[0]!.answer({ code });
-  expect((await stateOf(id)).body).toEqual({ state: "signed-in" });
+  expect((await stateOf(id)).body.state).toBe("signed-in");
 });
 
 test("the start's answer says when there's no window, and who was refused", async () => {

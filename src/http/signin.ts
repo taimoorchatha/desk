@@ -7,7 +7,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { Peer } from "./client-process.ts";
-import type { Guard } from "./guard.ts";
+import type { Guard, SessionTokens } from "./guard.ts";
 import { badRequest, readBody, withSecurityHeaders } from "./routes.ts";
 import type { SignInWindow, WindowAnswer } from "./signin-dialog.ts";
 
@@ -23,12 +23,12 @@ export type SignInDeps = {
   windowProblem: () => NoWindowReason | null; // null when a window can be shown
   checkPeer: (req: Request) => Promise<Peer>;
   showWindow: (asker: string) => SignInWindow;
-  newSession: (asker: string) => string; // makes the session, returns its token
+  newSession: (asker: string) => SessionTokens; // makes the session, returns its two tokens
 };
 
 type Ended = "declined" | "wrong-code" | "timed-out" | "cancelled" | "two-requests" | "no-window";
 export type SignInState = "waiting" | "signed-in" | Ended | "gone";
-export type StateAnswer = { state: Exclude<SignInState, "signed-in"> } | { state: "signed-in"; token: string };
+export type StateAnswer = { state: Exclude<SignInState, "signed-in"> } | { state: "signed-in"; tokens: SessionTokens };
 export type StartAnswer =
   | { status: 202; body: { id: string; code: string; expiresInSec: number; machine: string; asker: string } }
   | { status: 200; body: { window: false; machine: string; reason: NoWindowReason } }
@@ -188,7 +188,7 @@ export function createSignIn(deps: SignInDeps) {
     if (pairing.state !== "right-code") return { state: pairing.state };
     // The session is made here, once, for the page that holds the id.
     pairings = pairings.filter((other) => other !== pairing);
-    return { state: "signed-in", token: deps.newSession(pairing.asker) };
+    return { state: "signed-in", tokens: deps.newSession(pairing.asker) };
   }
 
   function cancelPairing(pairing: Pairing): void {
@@ -232,8 +232,10 @@ export function createSignInRoutes(guard: Guard, signIn: SignIn) {
     if (typeof body === "string") return badRequest(body);
     const answer = signIn.state(body.id);
     if (answer.state !== "signed-in") return Response.json(answer);
-    // The token goes out as the HttpOnly cookie only, where no script can read it.
-    return Response.json({ state: "signed-in" }, { headers: { "set-cookie": guard.sessionCookie(answer.token) } });
+    // The cookie goes out HttpOnly, where no script can read it. The page's
+    // token comes in this body, once, for the page to keep in its own storage.
+    const { cookie, page } = answer.tokens;
+    return Response.json({ state: "signed-in", session: page }, { headers: { "set-cookie": guard.sessionCookie(cookie) } });
   }
 
   async function postCancel(req: Request): Promise<Response> {

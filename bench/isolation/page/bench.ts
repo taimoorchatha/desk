@@ -3,6 +3,8 @@
 // waits until each heavy chat has the plan's steps of history, then records,
 // for the plan's seconds: frame intervals, long tasks, and how long a
 // keystroke in the light pane takes to reach the screen.
+// As desk's own page does, so the page's session token goes with each request.
+import { deskFetch } from "../../../src/web/api.ts";
 import type { Layout, Pane } from "../../../src/web/packages/panes/layout.ts";
 import { percentile, summarize } from "../probe.ts";
 
@@ -29,12 +31,12 @@ export function inputLatency(keys: number[]) {
 async function sendAndWarm(plan: Plan) {
   const post = { method: "POST", headers: { "content-type": "application/json" } };
   for (const thread of plan.heavy) {
-    void fetch(`/api/threads/${thread}/messages`, { ...post, body: JSON.stringify({ text: plan.message, clientId: crypto.randomUUID() }) });
+    void deskFetch(`/api/threads/${thread}/messages`, { ...post, body: JSON.stringify({ text: plan.message, clientId: crypto.randomUUID() }) });
   }
   let steps = 0;
   while (steps < plan.warmSteps) {
     await sleep(500);
-    steps = (await (await fetch("/bench/page/steps")).json()).steps;
+    steps = (await (await deskFetch("/bench/page/steps")).json()).steps;
   }
 }
 
@@ -84,7 +86,14 @@ async function measure(plan: Plan) {
 
 // The first load lays the panes out and reloads; the second measures.
 async function main() {
-  const plan: Plan = await (await fetch("/bench/page/plan")).json();
+  // The page keeps a sign-in link's token only once desk has accepted it
+  // (src/web/session.ts), which can be after this first asks.
+  let answer = await deskFetch("/bench/page/plan");
+  while (!answer.ok) {
+    await sleep(100);
+    answer = await deskFetch("/bench/page/plan");
+  }
+  const plan: Plan = await answer.json();
   if (sessionStorage.getItem("bench.laidOut") !== "1") {
     sessionStorage.setItem("bench.laidOut", "1");
     localStorage.setItem("desk.panes", JSON.stringify(sideBySide([plan.light, ...plan.heavy])));
@@ -94,7 +103,7 @@ async function main() {
   await sleep(2000); // the replay settles
   await sendAndWarm(plan);
   const numbers = await measure(plan);
-  await fetch("/bench/page/results", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(numbers) });
+  await deskFetch("/bench/page/results", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(numbers) });
   document.title = "bench done";
 }
 

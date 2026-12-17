@@ -44,11 +44,14 @@ export function createSetupRoutes(guard: Guard, deps: SetupDeps) {
     if (peer && !peer.ok) return new Response(REFUSALS[peer.reason], { status: 403 });
 
     // Two requests can get this far with one code; only the first redeems it.
-    const token = guard.redeem(code, { browser: peer?.asker, cookie: req.headers.get("cookie") });
-    if (!token) return new Response(BAD_CODE, { status: 403 });
+    const tokens = guard.redeem(code, { browser: peer?.asker, cookie: req.headers.get("cookie") });
+    if (!tokens) return new Response(BAD_CODE, { status: 403 });
+    // The page's token goes in the fragment, which the browser sends nowhere:
+    // not to a server, a log or a Referer. The page moves it to its own
+    // storage as it loads (src/web/session.ts).
     return new Response(null, {
       status: 302,
-      headers: { location: "/", "set-cookie": guard.sessionCookie(token) },
+      headers: { location: `/#s=${tokens.page}`, "set-cookie": guard.sessionCookie(tokens.cookie) },
     });
   }
 

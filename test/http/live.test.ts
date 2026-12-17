@@ -10,7 +10,7 @@ import { createTyping, type Typing } from "../../src/peers/typing.ts";
 import { migrate } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
-import { startDesk } from "./server.ts";
+import { signedInHeaders, startDesk } from "./server.ts";
 
 let desk: ReturnType<typeof startDesk>;
 
@@ -354,7 +354,7 @@ function sessionLive() {
   const replies = { snapshots: () => [] } as unknown as Replies;
   const live = createLive({ db, bus: createBus(), replies, guard, now: () => now, after });
   const origin = "http://127.0.0.1:4141";
-  const headers = { host: "127.0.0.1:4141", origin, upgrade: "websocket", cookie: `desk_session_4141=${guard.redeem(guard.setupCode)}` };
+  const headers = { host: "127.0.0.1:4141", origin, upgrade: "websocket", ...signedInHeaders(4141, guard.redeem(guard.setupCode)!) };
 
   function upgraded() {
     const fake = {

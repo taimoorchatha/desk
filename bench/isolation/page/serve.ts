@@ -72,6 +72,10 @@ export async function startPageBench(opts: PageOptions) {
   }
   const routes = {
     "/": page,
+    // desk's page keeps a sign-in link's token only once /api/status answers
+    // 200 to it (src/web/session.ts). src/serve.ts, which holds desk's own
+    // route, isn't run here; null leaves the page as with no status, as it was.
+    "/api/status": guarded(() => Response.json(null)),
     "/bench/page/plan": guarded(() => Response.json(plan)),
     "/bench/page/steps": guarded(fewestSteps),
     "/bench/page/results": { POST: guarded(saveResults) },

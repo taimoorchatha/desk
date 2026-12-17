@@ -43,6 +43,10 @@ test("the bench routes exist only in the bench server, behind the guard", async 
     expect(plan.light).toBeTruthy();
     expect(plan.warmSteps).toBe(2);
     expect((await fetch(`${url}/bench/page/plan`, { headers: { host: bench.desk.host } })).ok).toBe(false);
+    // The page's check of a sign-in link's token, with the answer that leaves the page as it was.
+    const status = await fetch(`${url}/api/status`, { headers: bench.desk.headers });
+    expect([status.status, await status.json()]).toEqual([200, null]);
+    expect((await fetch(`${url}/api/status`, { headers: { host: bench.desk.host } })).status).toBe(401);
     expect((await fetch(`${url}/bench/page/steps`, { headers: { host: bench.desk.host } })).ok).toBe(false);
     expect(await (await fetch(`${url}/`)).text()).toContain("<script");
 
@@ -77,4 +81,29 @@ test("the page script lays out side by side a layout desk's own panes accept, li
 test("input latency reports p95, the percentile isolation.md budgets", () => {
   const keys = Array.from({ length: 100 }, (_, i) => i + 1);
   expect(inputLatency(keys)).toEqual({ n: 100, p50: 51, p95: 96, p99: 100, max: 100 });
+});
+
+// The page keeps a sign-in link's token only once desk has accepted it
+// (src/web/session.ts), which can be after the bench's own script first asks.
+test("the page script asks for its plan again until desk accepts the page's token", async () => {
+  const realFetch = globalThis.fetch;
+  let asked = 0;
+  const plan = { light: "t1", heavy: ["t2"] };
+  globalThis.fetch = (async () => (++asked < 3 ? new Response("Unauthorized", { status: 401 }) : Response.json(plan))) as unknown as typeof fetch;
+  const saved = new Map<string, string>();
+  const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
+  let reloads = 0;
+  const page = { document: { body: { dataset: { bench: "page" } } }, sessionStorage: storage, localStorage: storage, location: { reload: () => reloads++ } };
+  Object.assign(globalThis, page);
+  try {
+    // Its own copy of the module, which runs main() as it loads on the bench page.
+    const script = "../../bench/isolation/page/bench.ts?plan-again";
+    await import(script);
+    for (let i = 0; i < 100 && reloads === 0; i++) await Bun.sleep(20);
+  } finally {
+    for (const name of Object.keys(page)) delete (globalThis as any)[name];
+    globalThis.fetch = realFetch;
+  }
+  expect([asked, reloads]).toEqual([3, 1]);
+  expect(parseLayout(saved.get("desk.panes") ?? "")).toEqual(sideBySide(["t1", "t2"]));
 });

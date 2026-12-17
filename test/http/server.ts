@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { changedSince, restore, snapshot } from "../../src/checkpoints/git.ts";
-import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
+import { createGuard, guardMigrations, type Guard, type SessionTokens } from "../../src/http/guard.ts";
 import { createLive } from "../../src/http/live.ts";
 import { type Checkpoints, createRoutes, type HttpDeps, type Replies } from "../../src/http/routes.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
@@ -21,6 +21,12 @@ export type Core = { db: Database; bus: ReturnType<typeof createBus>; clock: { t
 
 // extraRoutes adds a package's routes, which get the same guard as the core's.
 type StartOptions = { signedIn?: boolean; replies?: (core: Core) => Replies; extraRoutes?: (guard: Guard, deps: HttpDeps) => Record<string, any> };
+
+// What a signed-in browser sends with every request to the desk on this port:
+// its session cookie, and the page's token as a header, as desk's page does.
+export function signedInHeaders(port: number, tokens: SessionTokens): Record<string, string> {
+  return { cookie: `desk_session_${port}=${tokens.cookie}`, "x-desk-session": tokens.page };
+}
 
 export function startDesk(opts: StartOptions = {}) {
   const db = new Database(":memory:", { strict: true });
@@ -95,8 +101,8 @@ export function startDesk(opts: StartOptions = {}) {
     websocket: live.websocket,
     fetch: () => new Response("Not found", { status: 404 }),
   });
-  const token = opts.signedIn === false ? "none" : guard.redeem(guard.setupCode);
-  const headers = { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` };
+  const signedIn = opts.signedIn === false ? {} : signedInHeaders(port, guard.redeem(guard.setupCode)!);
+  const headers: Record<string, string> = { host, origin: `http://${host}`, ...signedIn };
 
   function api(path: string, body?: unknown): Promise<Response> {
     if (body === undefined) return fetch(`http://${host}${path}`, { headers });

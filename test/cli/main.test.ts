@@ -47,15 +47,15 @@ test("desk link --revoke-all signs out every browser and voids the unused link",
   const revokeEnv = { ...env, DESK_HOME: home };
   const { proc, setupUrl } = await startDesk(["--port", String(port)], revokeEnv);
   try {
-    const cookies = [await signIn(setupUrl), await signIn(runDesk(["link"], revokeEnv).stdout.trim())];
+    const browsers = [await signIn(setupUrl), await signIn(runDesk(["link"], revokeEnv).stdout.trim())];
     const unused = runDesk(["link"], revokeEnv).stdout.trim();
-    const statusOf = async (cookie: string) => (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: { cookie } })).status;
-    expect(await statusOf(cookies[0]!)).toBe(200);
+    const statusOf = async (headers: Record<string, string>) => (await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers })).status;
+    expect(await statusOf(browsers[0]!)).toBe(200);
 
     const revoked = runDesk(["link", "--revoke-all"], revokeEnv);
     expect(revoked.stdout).toBe(`Signed out 2 browsers. That was the desk on port ${port}. Run \`desk link\` to sign one in again.\n`);
     expect(revoked.code).toBe(0);
-    expect(await Promise.all(cookies.map(statusOf))).toEqual([401, 401]);
+    expect(await Promise.all(browsers.map(statusOf))).toEqual([401, 401]);
     expect((await fetch(unused, { redirect: "manual" })).status).toBe(403);
     expect(existsSync(join(home, "setup-code"))).toBe(false);
 
@@ -136,8 +136,7 @@ test("--port and --workspace win over DESK_PORT and DESK_WORKSPACE, and /api/sta
   const { proc, setupUrl } = await startDesk(["--port", String(port), "--workspace", flagWorkspace], fromEnv);
   try {
     expect(setupUrl).toStartWith(`http://127.0.0.1:${port}/setup?code=`);
-    const cookie = await signIn(setupUrl);
-    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`, { headers: { cookie } })).json();
+    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`, { headers: await signIn(setupUrl) })).json();
     expect(status.version).toBe(packageJson.version);
     expect(status.defaultWorkspace).toBe(flagWorkspace);
   } finally {
@@ -157,7 +156,7 @@ test("desk link prints a fresh sign-in link, and the older link stops working", 
     expect(fresh).not.toBe(setupUrl);
     expect(readFileSync(join(env.DESK_HOME!, "setup-code"), "utf8")).toBe(new URL(fresh).searchParams.get("code")!);
     expect((await fetch(setupUrl, { redirect: "manual" })).status).toBe(403);
-    expect(await signIn(fresh)).toStartWith(`desk_session_${port}=`);
+    expect((await signIn(fresh)).cookie).toStartWith(`desk_session_${port}=`);
   } finally {
     proc.kill();
     await proc.exited;
@@ -169,7 +168,7 @@ test("a browser signed in with a link is listed, and can sign out", async () => 
   // Its own data, so the browsers the other tests signed in aren't listed.
   const { proc, setupUrl } = await startDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "sessions") });
   try {
-    const headers = { cookie: await signIn(setupUrl), origin: `http://127.0.0.1:${port}`, "content-type": "application/json" };
+    const headers = { ...(await signIn(setupUrl)), origin: `http://127.0.0.1:${port}`, "content-type": "application/json" };
     const list = () => fetch(`http://127.0.0.1:${port}/api/sessions`, { headers });
     expect(await (await list()).json()).toMatchObject([{ method: "link", current: true }]);
     const signOut = await fetch(`http://127.0.0.1:${port}/api/sign-out`, { method: "POST", headers, body: "{}" });

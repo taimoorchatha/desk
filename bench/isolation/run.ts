@@ -31,9 +31,8 @@ async function deskReady(child: ReturnType<typeof spawnDesk>) {
     if (done) throw new Error("the bench desk exited before it was ready");
     text += new TextDecoder().decode(value);
   }
-  const { port, token } = JSON.parse(text.split("\n")[0]!) as { port: number; token: string };
-  const host = `127.0.0.1:${port}`;
-  return { child, host, headers: { host, origin: `http://${host}`, cookie: `desk_session_${port}=${token}` } };
+  const { port, headers } = JSON.parse(text.split("\n")[0]!) as { port: number; headers: Record<string, string> };
+  return { child, host: `127.0.0.1:${port}`, headers };
 }
 
 export async function runScenario(scenario: Scenario) {

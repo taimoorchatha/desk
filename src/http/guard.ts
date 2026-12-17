@@ -28,12 +28,27 @@ export const guardMigrations: Migration[] = [
     sql: `ALTER TABLE sessions ADD COLUMN expires_at TEXT NOT NULL DEFAULT '';
 UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+30 days')`,
   },
+  // The page's token, the second half of every session (package SH). Sessions
+  // made before it have none, so no request could pass with them; they end
+  // here, rather than being listed as browsers that can't get in, and each
+  // browser signs in once more. The index isn't UNIQUE: an older desk run on
+  // this data writes '' for every session it makes.
+  {
+    id: "guard-004-session-page-token",
+    sql: `DELETE FROM sessions;
+ALTER TABLE sessions ADD COLUMN page_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX sessions_page_hash ON sessions (page_hash)`,
+  },
 ];
 
 // What /setup knows about whoever opened a link: the program's name, which
 // the peer check read from the kernel, and the request's Cookie header.
 export type LinkOpener = { browser?: string; cookie?: string | null };
 
+// A session's two tokens. A browser sends the cookie to every port on
+// 127.0.0.1, so it can't be enough alone. The page keeps the other in its own
+// origin's storage and sends it as X-Desk-Session (src/web/session.ts).
+export type SessionTokens = { cookie: string; page: string };
 export type SessionMethod = "window" | "link";
 // What Settings lists. The id is the first 16 hex characters of the token's
 // hash: enough to name a session, useless for signing in.
@@ -51,7 +66,7 @@ export type Guard = {
   check(req: Request, server: { upgrade?: unknown }): Response | null;
   checkSignedOut(req: Request): Response | null; // only for the routes that make a session
   codeWorks(code: string): boolean; // would redeem accept it now? Uses nothing up.
-  redeem(code: string, opener?: LinkOpener): string | null;
+  redeem(code: string, opener?: LinkOpener): SessionTokens | null;
   sessionCookie(token: string): string;
   clearedCookie(): string;
   sessionOf(req: Request): LiveSession | null;
@@ -60,14 +75,13 @@ export type Guard = {
   signOut(req: Request): void;
   revoke(id: string | "all"): number;
   onSessionsEnded(listener: SessionsEnded): void;
-  newWindowSession(browser: string): string; // for signin.ts, once the owner typed the code
+  newWindowSession(browser: string): SessionTokens; // for signin.ts, once the owner typed the code
 };
 
 const SETUP_CODE_LIFETIME_MS = 10 * 60 * 1000;
 // Fixed from sign-in, not from last use: one date to reason about, and no
 // write on the request path.
 const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_COOKIES_TRIED = 4;
 
 function randomHex(bytes: number): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("hex");
@@ -98,6 +112,20 @@ function readCookies(header: string | null, name: string): string[] {
 function isJson(contentType: string | null): boolean {
   const mediaType = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
   return mediaType === "application/json";
+}
+
+function isWebSocketUpgrade(req: Request): boolean {
+  return req.headers.get("upgrade")?.toLowerCase() === "websocket";
+}
+
+// The page's token comes as X-Desk-Session. A browser can't put a header on
+// a WebSocket, so an upgrade may bring it in the URL's s parameter instead;
+// no other request may, as a URL ends up in history and logs.
+function pageToken(req: Request): string {
+  const header = req.headers.get("x-desk-session");
+  if (header) return header;
+  if (!isWebSocketUpgrade(req)) return "";
+  return new URL(req.url).searchParams.get("s") ?? "";
 }
 
 // A setup code left lying around is a standing key, so it works once, only for
@@ -134,8 +162,9 @@ export function createGuard(opts: {
   }
 
   const findSession = opts.db.query<SessionRow, [string]>("SELECT * FROM sessions WHERE token_hash = ?");
+  const findByPage = opts.db.query<SessionRow, [string]>("SELECT * FROM sessions WHERE page_hash = ?");
   const liveSessions = opts.db.query<SessionRow, [string]>("SELECT * FROM sessions WHERE expires_at > ? ORDER BY created_at");
-  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, created_at, expires_at, browser, method) VALUES (?, ?, ?, ?, ?)");
+  const insertSession = opts.db.query("INSERT INTO sessions (token_hash, page_hash, created_at, expires_at, browser, method) VALUES (?, ?, ?, ?, ?, ?)");
   const deleteSession = opts.db.query("DELETE FROM sessions WHERE token_hash = ?");
   const deleteExpired = opts.db.query("DELETE FROM sessions WHERE expires_at <= ?");
   const sessionsEnded: SessionsEnded[] = [];
@@ -143,22 +172,21 @@ export function createGuard(opts: {
   // At start-up and at each sign-in, so ended sessions never pile up.
   deleteExpired.run(isoNow());
 
-  // Capped, so a request stuffed with cookies costs at most four lookups.
-  function cookieTokens(header: string | null): string[] {
-    return readCookies(header, cookieName).slice(0, MAX_COOKIES_TRIED);
-  }
-
-  // The first live session among the request's cookies, or why there is none.
-  // Looking up by hash leaks timing only about the hash, which reveals nothing usable about the token.
+  // The session whose two tokens this request carries, or why there is none.
+  // The page's token names the row, in one lookup, so every cookie of desk's
+  // name can be compared with it: a page on another port can plant any number
+  // of them, and none pushes the real one out. "expired" goes only to a
+  // request with both halves. Looking up by hash leaks timing only about the
+  // hash, which reveals nothing usable about the token.
   function lookUp(req: Request): SessionRow | "expired" | "none" {
-    const tokens = cookieTokens(req.headers.get("cookie"));
-    let reason: "expired" | "none" = "none";
-    for (const token of tokens) {
-      const row = findSession.get(sha256(token));
-      if (row && row.expires_at > isoNow()) return row;
-      if (row) reason = "expired";
-    }
-    return reason;
+    const page = pageToken(req);
+    if (page === "") return "none";
+    const row = findByPage.get(sha256(page));
+    if (!row) return "none";
+    const cookieHashes = readCookies(req.headers.get("cookie"), cookieName).map(sha256);
+    if (!cookieHashes.includes(row.token_hash)) return "none";
+    if (row.expires_at <= isoNow()) return "expired";
+    return row;
   }
 
   // Host, Origin and JSON, with no session: for /setup and the three sign-in
@@ -173,7 +201,7 @@ export function createGuard(opts: {
     if (host !== ownHost) return new Response("Misdirected request", { status: 421 });
 
     // WebSockets skip CORS entirely, so an upgrade must prove its origin like a POST.
-    const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+    const isUpgrade = isWebSocketUpgrade(req);
     const isSafeMethod = req.method === "GET" || req.method === "HEAD";
     const origin = req.headers.get("origin") ?? "";
     const needsOrigin = isUpgrade || !isSafeMethod;
@@ -198,13 +226,13 @@ export function createGuard(opts: {
   }
 
   // The one place a session row is written.
-  function newSession(browser: string | null, method: SessionMethod): string {
+  function newSession(browser: string | null, method: SessionMethod): SessionTokens {
     deleteExpired.run(isoNow());
-    const token = randomHex(32);
+    const tokens = { cookie: randomHex(32), page: randomHex(32) };
     const madeAt = now();
     const endsAt = new Date(madeAt + SESSION_LIFETIME_MS).toISOString();
-    insertSession.run(sha256(token), new Date(madeAt).toISOString(), endsAt, browser, method);
-    return token;
+    insertSession.run(sha256(tokens.cookie), sha256(tokens.page), new Date(madeAt).toISOString(), endsAt, browser, method);
+    return tokens;
   }
 
   function codeWorks(code: string): boolean {
@@ -213,7 +241,7 @@ export function createGuard(opts: {
     return sameSecret(code, setupCode);
   }
 
-  function redeem(code: string, opener: LinkOpener = {}): string | null {
+  function redeem(code: string, opener: LinkOpener = {}): SessionTokens | null {
     if (!codeWorks(code)) return null;
     setupCodeUsed = true;
     if (opts.setupCodeFile) rmSync(opts.setupCodeFile, { force: true });
@@ -222,7 +250,7 @@ export function createGuard(opts: {
     // so opening link after link (dev mode does) never piles up sessions. Only
     // once the code proved good: a bad link must not sign anyone out. Every
     // live session its cookies name goes, as a planted cookie can sit first.
-    const replaced = cookieTokens(opener.cookie ?? null).map(sha256).filter((hash) => hasSession(hash));
+    const replaced = readCookies(opener.cookie ?? null, cookieName).map(sha256).filter((hash) => hasSession(hash));
     if (replaced.length > 0) end(replaced, false);
 
     return newSession(opener.browser ?? null, "link");

@@ -14,7 +14,7 @@ Fable 5.2 at max effort per surface, a Fable skeptic per surface. Three surfaces
 
 | ID | Finding | Where | Fix | Status |
 |---|---|---|---|---|
-| A1-1 | The session cookie is sent to every port on 127.0.0.1 and is enough on its own to act as the owner. A server on another local port the owner's browser visits gets it; on Linux that includes a sandboxed command given the network. Reproduced. | `src/http/guard.ts` check | Package SH: a second, origin-scoped token sent as a header. | planned (SH, wave 6) |
+| A1-1 | The session cookie is sent to every port on 127.0.0.1 and is enough on its own to act as the owner. A server on another local port the owner's browser visits gets it; on Linux that includes a sandboxed command given the network. Reproduced. | `src/http/guard.ts` check | Package SH: a second, origin-scoped token sent as a header. The page keeps it in localStorage and sends it as `X-Desk-Session` (`?s=` on the live socket); the guard refuses the cookie without it. | **fixed in SH** (wave 6) |
 
 ### Medium
 
@@ -38,7 +38,7 @@ Fable 5.2 at max effort per surface, a Fable skeptic per surface. Three surfaces
 |---|---|---|---|
 | A1-13 | The self-test for the sign-in peer check can turn the check off, while Settings still lists it as fixed. | Show the state in /api/status and Settings; don't open the start-up link in that state. | open |
 | A1-14 | Settings says a content policy protects the page, but desk sends no CSP, and a few answers lack the security headers. | Add a real CSP and frame header, or reword; headers on every route. | open |
-| A1-15 | Four planted cookies with desk's name lock the owner out of deeper routes. | Look up all same-named cookies, or tell the page. SH removes the incentive. | open |
+| A1-15 | Four planted cookies with desk's name lock the owner out of deeper routes. | Look up all same-named cookies, or tell the page. SH removes the incentive. Done in SH: the page's token picks the session, so every same-named cookie is compared, with no cap. SH's review found the same lockout by another path: any page could send the browser to `/#s=<any token>`, whose token then replaced the page's own; the page now keeps a link's token only once desk accepts it. | **fixed in SH** (wave 6) |
 | A1-16 | Signed-out sign-in routes read bodies of any size (40 MB accepted). | Cap Content-Length on signed-out routes; set maxRequestBodySize. | open |
 | A1-17 | In the terminal, a box's output is printed like desk's own steps. | Prefix box lines; label the page's output box. | open |
 | A1-18 | `dist/` and SHASUMS256.txt are writable from the sandbox in a self-editing workspace, and `desk remote add/update` ships what is there. | Add `dist` to GUARD_RAILS. | open |

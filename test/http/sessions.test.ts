@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { SessionInfo } from "../../src/http/guard.ts";
 import { createSessionRoutes } from "../../src/http/sessions.ts";
-import { startDesk } from "./server.ts";
+import { signedInHeaders, startDesk } from "./server.ts";
 
 type Headers = Record<string, string>;
 let desk: ReturnType<typeof startDesk>;
@@ -12,7 +12,7 @@ beforeEach(() => {
   desk = startDesk({ extraRoutes: (guard) => createSessionRoutes(guard) });
   const guard = desk.deps.guard;
   const cookieName = `desk_session_${desk.server.port}`;
-  other = { ...desk.headers, cookie: `${cookieName}=${guard.redeem(guard.newSetupCode())}` };
+  other = { ...desk.headers, ...signedInHeaders(desk.server.port!, guard.redeem(guard.newSetupCode())!) };
   cleared = `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 });
 

@@ -32,12 +32,15 @@ function sessions() {
   return db.query<{ browser: string | null; method: string }, []>("SELECT browser, method FROM sessions").all();
 }
 
-function cookieOf(answer: Response): string {
-  return answer.headers.get("set-cookie")!.split(";")[0]!;
+// What the browser holds after a link's redirect: the cookie, and the page's
+// token from the redirect's fragment.
+function browserOf(answer: Response): { cookie: string; "x-desk-session": string } {
+  const page = answer.headers.get("location")!.split("#s=")[1]!;
+  return { cookie: answer.headers.get("set-cookie")!.split(";")[0]!, "x-desk-session": page };
 }
 
-function isSignedIn(cookie: string): boolean {
-  return guard.check(new Request(`http://${HOST}/api/threads`, { headers: { host: HOST, cookie } }), {}) === null;
+function isSignedIn(browser: Record<string, string>): boolean {
+  return guard.check(new Request(`http://${HOST}/api/threads`, { headers: { host: HOST, ...browser } }), {}) === null;
 }
 
 test("a link opened by a refused program still works for the owner", async () => {
@@ -52,7 +55,7 @@ test("a link opened by a refused program still works for the owner", async () =>
 
   const owner = await open(deps, guard.setupCode);
   expect(owner.status).toBe(302);
-  expect(isSignedIn(cookieOf(owner))).toBe(true);
+  expect(isSignedIn(browserOf(owner))).toBe(true);
   expect(sessions()).toEqual([{ browser: "Google Chrome", method: "link" }]);
 });
 
@@ -87,7 +90,7 @@ test("a request closed during the check signs nothing in, and the link survives"
 test("where the self-test didn't pass, a link signs in as before, with no browser name", async () => {
   const answer = await open(NO_CHECK, guard.setupCode);
   expect(answer.status).toBe(302);
-  expect(answer.headers.get("location")).toBe("/");
+  expect(answer.headers.get("location")).toMatch(/^\/#s=[0-9a-f]{64}$/);
   expect(sessions()).toEqual([{ browser: null, method: "link" }]);
 });
 
@@ -106,19 +109,20 @@ test("a caller that names no peer check, and no reason to skip it, gets an error
 
 test("a signed-in browser that opens a link trades its session for a new one", async () => {
   const deps = { checkPeer: async () => CHROME };
-  const first = cookieOf(await open(deps, guard.setupCode));
-  const second = cookieOf(await open(deps, guard.newSetupCode(), { cookie: `other=1; ${first}` }));
+  const first = browserOf(await open(deps, guard.setupCode));
+  const second = browserOf(await open(deps, guard.newSetupCode(), { cookie: `other=1; ${first.cookie}` }));
 
-  expect(second).toStartWith(`${COOKIE}=`);
-  expect(second).not.toBe(first);
+  expect(second.cookie).toStartWith(`${COOKIE}=`);
+  expect(second.cookie).not.toBe(first.cookie);
+  expect(second["x-desk-session"]).not.toBe(first["x-desk-session"]);
   expect(isSignedIn(first)).toBe(false);
   expect(isSignedIn(second)).toBe(true);
   expect(sessions()).toHaveLength(1);
 });
 
 test("a link whose code is wrong leaves the browser's session alone", async () => {
-  const first = cookieOf(await open(NO_CHECK, guard.setupCode));
-  expect((await open(NO_CHECK, "wrong", { cookie: first })).status).toBe(403);
+  const first = browserOf(await open(NO_CHECK, guard.setupCode));
+  expect((await open(NO_CHECK, "wrong", { cookie: first.cookie })).status).toBe(403);
   expect(isSignedIn(first)).toBe(true);
 });
 

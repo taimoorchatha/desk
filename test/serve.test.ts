@@ -187,9 +187,9 @@ test("/api/status is never cached, sniffed or framed, refusals included", async 
   const port = freePort();
   const { proc, setupUrl } = await startDesk(["--port", String(port)], { ...env, DESK_HOME: join(base, "headers") });
   try {
-    const cookie = await signIn(setupUrl);
+    const browser = await signIn(setupUrl);
     const status = `http://127.0.0.1:${port}/api/status`;
-    const answers = [await fetch(status, { headers: { cookie } }), await fetch(status)];
+    const answers = [await fetch(status, { headers: browser }), await fetch(status)];
     expect(answers.map((answer) => answer.status)).toEqual([200, 401]);
     for (const answer of answers) {
       expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
@@ -247,8 +247,7 @@ test.skipIf(!canLookUp)("a link opened by a program desk itself started is refus
     expect(warned()).toBe("");
     expect(childStatus).toBe("403");
     // This test started desk, so it isn't desk's child: it plays the owner's browser.
-    const cookie = await signIn(setupUrl);
-    const sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: { cookie } });
+    const sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: await signIn(setupUrl) });
     // The name comes from the kernel, which proves the check ran and passed.
     expect(await sessions.json()).toMatchObject([{ browser: askerName(realpathSync(process.execPath)), method: "link", current: true }]);
   } finally {

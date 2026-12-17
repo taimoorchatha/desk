@@ -32,14 +32,14 @@ test("an API call without the session cookie is refused", async () => {
   expect(res.status).toBe(401);
 });
 
-test("/setup redeems the code once, sets the cookie and redirects home", async () => {
+test("/setup redeems the code once, sets the cookie and redirects home with the page's token in the fragment", async () => {
   const fresh = startDesk({ signedIn: false });
   const setup = (code: string) =>
     fetch(`http://${fresh.host}/setup?code=${code}`, { headers: { host: fresh.host }, redirect: "manual" });
 
   const first = await setup(fresh.deps.guard.setupCode);
   expect(first.status).toBe(302);
-  expect(first.headers.get("location")).toBe("/");
+  expect(first.headers.get("location")).toMatch(/^\/#s=[0-9a-f]{64}$/);
   expect(first.headers.get("set-cookie")).toStartWith(`desk_session_${fresh.host.split(":")[1]}=`);
   expect((await setup(fresh.deps.guard.setupCode)).status).toBe(403);
   expect((await setup("wrong")).status).toBe(403);

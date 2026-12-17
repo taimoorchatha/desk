@@ -119,7 +119,7 @@ test("desk itself serves the machines routes behind the guard, and with no machi
   try {
     const url = `http://127.0.0.1:${port}/api/machines`;
     expect((await fetch(url)).status).toBe(401);
-    const signedIn = await fetch(url, { headers: { cookie: await signIn(setupUrl) } });
+    const signedIn = await fetch(url, { headers: await signIn(setupUrl) });
     expect(await signedIn.json()).toEqual({ machines: [] });
     expect(signedIn.headers.get("cache-control")).toBe("no-store");
     expect(await askMachines(linkSocketPath(env.DESK_HOME!), "")).toEqual({ machines: [] });

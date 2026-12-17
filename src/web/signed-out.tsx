@@ -4,6 +4,7 @@
 // page's code there, and the page polls until desk says how that ended.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { deskFetch } from "./api.ts";
+import { keepSessionToken } from "./session.ts";
 import type { SignedOutReason } from "./socket.ts";
 import "./signed-out.css";
 
@@ -75,8 +76,12 @@ export function SignedOut({ reason, pollMs = 1000 }: { reason: SignedOutReason |
       const answer = await post("/api/signin/state", { id: waitingId });
       const state = answer?.body?.state;
       // Even after Cancel: this answer came with the session's cookie, so the
-      // browser is signed in whatever the page went on to show.
-      if (state === "signed-in") return location.reload();
+      // browser is signed in whatever the page went on to show. The session's
+      // other half comes only in this answer, so the page keeps it first.
+      if (state === "signed-in") {
+        keepSessionToken(answer?.body?.session);
+        return location.reload();
+      }
       if (stopped) return;
       const isGone = state === "cancelled" || state === "gone";
       if (isGone) return setScreen(START);

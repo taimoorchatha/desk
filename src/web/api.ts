@@ -1,8 +1,20 @@
+import { sessionToken } from "./session.ts";
+
 // Every browser request to desk goes through deskFetch (a scan test refuses
 // fetch anywhere else under src/web/), so a header the server comes to require
 // is added here once and reaches every page.
 export function deskFetch(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(path, init);
+  const token = sessionToken();
+  // The token goes only to desk, as a path on this page's own origin: the scan
+  // sends every fetch through here, one to another site included, and a
+  // browser reads "//" or "/\" as the start of another host. A page with no
+  // token sends none, and desk's 401 brings up the signed-out page.
+  const isDeskPath = path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\");
+  if (token === null || !isDeskPath) return fetch(path, init);
+  const headers = new Headers(init?.headers);
+  // A caller that names a token keeps it: the check of a sign-in link's does.
+  if (!headers.has("x-desk-session")) headers.set("x-desk-session", token);
+  return fetch(path, { ...init, headers });
 }
 
 // Packages show a failure with String(err), which for a plain Error would put
