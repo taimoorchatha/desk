@@ -328,7 +328,9 @@ export interface Llm {
 // ---------- Live wire protocol (WebSocket /api/live) ----------
 
 // typing: the owner is typing in that chat, which holds other chats' messages back.
-export type ClientFrame = { type: "hello"; after: number } | { type: "typing"; thread: string };
+// open: every chat this tab's panes show, sent after hello and on each change;
+// YOLO turns off in a chat no tab shows (docs/spec/yolo.md).
+export type ClientFrame = { type: "hello"; after: number } | { type: "typing"; thread: string } | { type: "open"; threads: string[] };
 
 export type ServerFrame =
   | { type: "event"; event: StoredEvent } // durable, replayed then live

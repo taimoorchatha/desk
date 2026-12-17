@@ -8,7 +8,7 @@ import type { Replies } from "../../src/http/routes.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { createTyping, type Typing } from "../../src/peers/typing.ts";
 import { migrate } from "../../src/store/db.ts";
-import { appendEvent, coreMigrations } from "../../src/store/events.ts";
+import { appendEvent, coreMigrations, threadMode } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 import { signedInHeaders, startDesk } from "./server.ts";
 
@@ -130,10 +130,18 @@ test("closing the socket unsubscribes it from the bus", async () => {
 
 // The live handler on its own, with sockets whose queue empties only when the
 // test calls drain, as a slow reader's would.
-function bareLive(highWaterMark = 64 * 1024, typing?: Typing) {
+function bareLive(highWaterMark = 64 * 1024, typing?: Typing, after?: (ms: number, run: () => void) => () => void) {
   const db = new Database(":memory:", { strict: true });
   migrate(db, coreMigrations);
   const bus = createBus();
+  const clock = createClock();
+  const snapshots: ServerFrame[] = [];
+  const replies = { snapshots: () => snapshots } as unknown as Replies;
+  const session = { hash: "h", expiresAt: Infinity };
+  const guard = { check: () => null, sessionOf: () => session, hasSession: () => true, onSessionsEnded: () => {} } as unknown as Guard;
+  const live = createLive({ db, node: "node-test", clock, bus, replies, guard, highWaterMark, typing, after });
+  // Counted from here, so only the sockets' subscriptions count, not the
+  // open-chats tracker's, which lasts as long as desk.
   let subscribers = 0;
   const subscribe = bus.subscribe;
   bus.subscribe = (fn) => {
@@ -144,12 +152,6 @@ function bareLive(highWaterMark = 64 * 1024, typing?: Typing) {
       off();
     };
   };
-  const clock = createClock();
-  const snapshots: ServerFrame[] = [];
-  const replies = { snapshots: () => snapshots } as unknown as Replies;
-  const session = { hash: "h", expiresAt: Infinity };
-  const guard = { check: () => null, sessionOf: () => session, hasSession: () => true, onSessionsEnded: () => {} } as unknown as Guard;
-  const live = createLive({ db, bus, replies, guard, highWaterMark, typing });
 
   function add(n: number, data: unknown = "x") {
     const added = [];
@@ -188,10 +190,11 @@ function bareLive(highWaterMark = 64 * 1024, typing?: Typing) {
     };
     const drop = () => (dropping = true);
     const backUp = () => (buffered = highWaterMark + 1);
-    return { fake, sent, texts, hello, drain, drop, backUp, buffered: () => buffered };
+    const say = (frame: unknown) => live.websocket.message?.(ws, JSON.stringify(frame));
+    return { fake, sent, texts, hello, drain, drop, backUp, say, buffered: () => buffered };
   }
 
-  return { db, bus, live, add, socket, snapshots, subscribers: () => subscribers };
+  return { db, bus, clock, live, add, socket, snapshots, subscribers: () => subscribers };
 }
 
 const cursorsOf = (frames: ServerFrame[]) => frames.flatMap((f) => (f.type === "event" ? [f.event.cursor] : []));
@@ -352,7 +355,7 @@ function sessionLive() {
     return () => void (timer.done = true);
   };
   const replies = { snapshots: () => [] } as unknown as Replies;
-  const live = createLive({ db, bus: createBus(), replies, guard, now: () => now, after });
+  const live = createLive({ db, node: "node-test", clock: createClock(), bus: createBus(), replies, guard, now: () => now, after });
   const origin = "http://127.0.0.1:4141";
   const headers = { host: "127.0.0.1:4141", origin, upgrade: "websocket", ...signedInHeaders(4141, guard.redeem(guard.setupCode)!) };
 
@@ -421,4 +424,30 @@ test("a socket that closes takes its expiry timer with it", () => {
   s.open();
   s.fake.close(1000);
   expect(desk.timers.map((timer) => timer.done)).toEqual([true]);
+});
+
+// YOLO turns off in a chat no tab shows. Each tab's frame replaces only its
+// own list. A pane holds any number of chat tabs, so a frame of hundreds is
+// kept, and only one over 1,000 chats is ignored, as any malformed frame is.
+test("the open frame is kept per connection, and an oversized one is ignored", () => {
+  const timers: (() => void)[] = [];
+  const after = (_ms: number, run: () => void) => (timers.push(run), () => {});
+  const desk = bareLive(undefined, undefined, after);
+  const [a, b] = [desk.socket(), desk.socket()];
+  a.say({ type: "open", threads: ["t1"] });
+  b.say({ type: "open", threads: ["t2"] });
+  const on = appendEvent(desk.db, "node-test", desk.clock, { thread: "t1", type: "perm.mode_changed", data: { mode: "yolo", by: "owner", capTokens: 1000 } });
+  desk.bus.publish({ type: "event", event: on });
+  expect(timers).toHaveLength(0);
+
+  const others = (count: number) => Array.from({ length: count }, (_, i) => `x${i}`);
+  b.say({ type: "open", threads: ["t1", ...others(300)] });
+  a.fake.close(1000);
+  expect(timers).toHaveLength(0);
+
+  b.say({ type: "open", threads: ["t2", ...others(999)] });
+  b.say({ type: "open", threads: ["t1", ...others(1000)] });
+  expect(timers).toHaveLength(1);
+  timers[0]!();
+  expect(threadMode(desk.db, "t1").mode).toBe("default");
 });

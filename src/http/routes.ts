@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
 import { threadSettings } from "../loop/request.ts";
+import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
@@ -17,6 +18,7 @@ import { createSettingsRoutes } from "./settings.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
 import { createWorkspaceRoutes } from "./workspace.ts";
+import { createYoloRoutes } from "./yolo.ts";
 
 // The reply loop's interface, as src/loop/reply.ts implements it.
 export type Replies = {
@@ -54,6 +56,8 @@ export type HttpDeps = {
   defaults: { title: string; model: string; effort: Effort; system: string; workspace: string };
   // Where that file is; unset means $DESK_HOME/settings.json.
   settingsFile?: string;
+  // The owner's yolo section; unset means read from $DESK_HOME/permissions.json.
+  yoloSetting?: () => YoloSetting;
 };
 
 const LOG_LIMIT = 500;
@@ -246,5 +250,6 @@ export function createRoutes(deps: HttpDeps) {
     "/api/models": { GET: guarded(getModels) },
     ...createSettingsRoutes(deps),
     ...createGuardRailRoutes(deps),
+    ...createYoloRoutes(deps),
   };
 }

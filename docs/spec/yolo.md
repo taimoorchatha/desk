@@ -307,16 +307,17 @@ New `src/http/yolo.ts`, spread into `createRoutes` with one line, like workspace
 |---|---|---|
 | `GET /api/yolo` | | `{available, reason?, network, capTokens, offAfterClosedMinutes, riskCheck}`. `reason` says why it's unavailable: "YOLO needs the sandbox" (no sandbox, or `DESK_UNSANDBOXED=1`), or "turned off in permissions.json". |
 | `GET /api/threads/:id/yolo` | | `{reason?}`: `devCheckoutProblem` for this thread's folder, so the picker can disable both options there. |
-| `POST /api/threads/:id/yolo` | `{mode: "default" \| "yolo" \| "yolo_network", pinned?: boolean}` | `{mode, pinned, changed}` |
+| `POST /api/threads/:id/yolo` | `{mode: "default" \| "yolo" \| "yolo_network", pinned?: boolean, from?: same values}`. `from` is the mode the page showed, required unless `mode` is `default`. | `{mode, pinned, changed}` |
 
 | Status | When |
 |---|---|
 | 404 | No such thread. |
-| 400 | A bad body. |
-| 409 | Turning on while unavailable (the `reason` above); `yolo_network` while `yolo.network` is `false`; a thread with no workspace ("made before desk had workspaces"); a folder that overlaps desk's checkout in dev mode (`devCheckoutProblem`); later, a child thread ("a child follows its root chat"). Turning **off** never fails. |
+| 400 | A bad body, `from` missing included. |
+| 409 | Turning on while unavailable (the `reason` above); `yolo_network` while `yolo.network` is `false`; a thread with no workspace ("made before desk had workspaces"); a folder that overlaps desk's checkout in dev mode (`devCheckoutProblem`); later, a child thread ("a child follows its root chat"); `from` isn't the chat's mode now ("YOLO changed in this chat meanwhile; check it and try again."). Turning **off** never fails. |
 | 200, `changed: false` | Mode and pin are already as asked. Nothing is appended, as with the pickers. |
 
 - **It works while a reply runs,** in both directions. YOLO never enters the request, so there is no reason to wait, and turning it off must work mid-reply. A change applies from the next call.
+- **`from` stops a stale page.** Desk turns YOLO off on its own (cap, disk, closed, moved), and so can another tab. Without `from`, a page that missed that would send Unpin or a step down from YOLO + network as a fresh turn-on, with a new cap, in a folder the owner may never have chosen. It is never checked for `default`, as the workspace route's `from` guards a move.
 - **Turning on from `default`** stores `capTokens` from the setting. The route appends with `appendEvent` and publishes, as peers' route does.
 - **It passes `guarded()`:** Host, Origin and session, like every route.
 
@@ -517,7 +518,7 @@ Each commit holds at most 150 lines of code and 150 of tests, with `bun test --t
 ### YD: the UI (3 commits)
 
 - **YD1: the picker and the first-time dialog.** The `yolo` package, the select, its disabled options and reasons, and the dialog. About 120 lines.
-  - **Tests:** the dialog shows once per mode; Cancel changes nothing; a disabled option shows its reason; the picker stays enabled while a reply runs.
+  - **Tests:** the dialog shows once per mode; Cancel changes nothing; every post but `default` sends `from`, the mode the page shows (Pin and Unpin too); a disabled option shows its reason; the picker stays enabled while a reply runs.
 - **YD2: the badge, the sidebar mark and the open frame.**
   - **Code:** the badge (Off, Pin, spent, paused); the mark; the socket sends the panes' open threads after `hello` and on change. About 130 lines.
   - **Tests:** the badge shows amber and red as fits, and red for plain YOLO with a thread network rule; Off posts `default`; the mark appears and goes; the frame lists exactly the shown threads.

@@ -5,16 +5,24 @@ import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import type { Typing } from "../peers/typing.ts";
+import type { YoloSetting } from "../permissions/rules.ts";
 import { eventsAfter } from "../store/events.ts";
 import type { ServerFrame, StoredEvent } from "../types.ts";
+import { createOpenChats } from "../yolo/open.ts";
 import type { Guard } from "./guard.ts";
 import type { Replies } from "./routes.ts";
 
 // highWaterMark: bytes queued on a socket before the replay waits for Bun's drain.
-// now and after are the clock and timer behind a socket's expiry; tests pass fakes.
+// now and after are the clock and timer behind a socket's expiry (after also
+// behind YOLO's grace period); tests pass fakes.
+// node, clock and yoloSetting are for the open-chats tracker, which turns
+// YOLO off in a chat no tab shows.
 export type LiveDeps = {
   db: Database;
+  node: string;
+  clock: { tick(): string };
   bus: Bus;
+  yoloSetting?: () => YoloSetting;
   replies: Replies;
   guard: Guard;
   typing?: Typing;
@@ -50,6 +58,10 @@ function realTimer(ms: number, run: () => void): () => void {
 
 const helloFrame = z.object({ type: z.literal("hello"), after: z.number().int().min(0) });
 const typingFrame = z.object({ type: z.literal("typing"), thread: z.string().min(1).max(200) });
+// A pane holds any number of chat tabs, and every one counts as shown, so the
+// cap sits far above what a tab holds. A frame at the cap is about 36 KB of
+// ids, each checked by one primary-key read.
+const openFrame = z.object({ type: z.literal("open"), threads: z.array(z.string().min(1).max(200)).max(1000) });
 
 // Bun returns 0 when it drops a frame. A gap in the stream would hide history
 // until the next page load, so the socket closes and the client replays instead.
@@ -76,6 +88,7 @@ export function createLive(deps: LiveDeps) {
   const highWaterMark = deps.highWaterMark ?? HIGH_WATER_MARK;
   const now = deps.now ?? Date.now;
   const after = deps.after ?? realTimer;
+  const openChats = createOpenChats({ db: deps.db, node: deps.node, clock: deps.clock, bus: deps.bus, setting: deps.yoloSetting, after });
   // Every open socket, replaying or live, so a sign-out or a revoke reaches it.
   const openSockets = new Set<ServerWebSocket<LiveSocket>>();
   deps.guard.onSessionsEnded((hashes) => {
@@ -199,6 +212,8 @@ export function createLive(deps: LiveDeps) {
         deps.typing?.typed(ws.data, typing.thread);
         return;
       }
+      const open = parseFrame(message, openFrame);
+      if (open) return openChats.shown(ws.data, open.threads);
       const hello = parseFrame(message, helloFrame);
       const alreadyStarted = ws.data.replay !== null || liveSockets.has(ws);
       if (!hello || alreadyStarted) return;
@@ -215,6 +230,7 @@ export function createLive(deps: LiveDeps) {
       ws.data.stopExpiryTimer?.();
       leave(ws);
       deps.typing?.closed(ws.data);
+      openChats.closed(ws.data);
     },
   };
 
