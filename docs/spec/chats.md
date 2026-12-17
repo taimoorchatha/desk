@@ -8,6 +8,7 @@ The design below was drafted inside M5a and reviewed adversarially twice, for se
 
 - **v0.1 builds packages AB and AC** below, on a minimal thread-to-thread seam (`ctx.threads` with `listChats` and `deliverPeer`). M5a's child threads (BC) extend that seam later.
 - **The boundary in v0.1 is the workspace.** v0.1 has one provider and no workspace trust, so "workspace + provider + pinned trust" reduces to the workspace. Provider and trust join the boundary when they exist, with no change to stored events.
+- **Later: a chat's workspace can change** (`docs/spec/workspace-change.md`), so its boundary can too. A move releases the chat's file claims and withdraws messages waiting for it; a pair counts only in the folders its card showed; and a chain's "began here" is the origin chat's folder pinned when it sent (`originWorkspace`), not where that chat works now.
 - **There is no root token budget in v0.1.** The limits are the hop limit (3), 20 messages per originating chat, 10 pending per target, and each execution's step cap of 100. M5a's origin-keyed token pool takes over when the root budget lands.
 - **Children and workflows don't exist in v0.1.** The checks that keep peer tools away from children go in with M5a's child tool rule.
 - **These follow-ups stay with M5a's packages:**

@@ -200,7 +200,12 @@ async function inPrivateTemp(body: (temp: string) => Promise<void>) {
   try {
     await body(temp);
   } finally {
-    Object.assign(process.env, saved);
+    // Assigning undefined stores the string "undefined", and Linux runners
+    // have no TMPDIR, so an unset variable is deleted, never assigned.
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     rmSync(temp, { recursive: true, force: true });
   }
 }

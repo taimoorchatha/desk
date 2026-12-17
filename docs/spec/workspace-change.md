@@ -7,7 +7,7 @@ Today a thread's workspace is fixed at `thread.created`. This spec lets it chang
 - **The owner changes it directly,** from a folder picker in the chat header or by typing `/workspace <folder>` in the composer. It applies at once.
 - **The model can propose a change** with a `change_workspace` tool. Every proposal shows an approval card with no "Always": a model moving itself out of its sandbox is an escape, so it never happens without a click.
 
-Status: spec only, nothing built. Revised after an adversarial review (see "Review log" at the end). Package letters run from **WA** to **WD**. Golden paths run from **G169** to **G179**: the requested G140 onward is taken by cloud.md (G140 to G154), and EJ holds G160 to G168.
+Status: WA0, WA, WB and WC are built and merged; WD ran G169 to G179 on the fake model, G172 failing on WD-1 (see "As built, from WD's run" near the end). Revised after an adversarial review (see "Review log" at the end). Package letters run from **WA** to **WD**. Golden paths run from **G169** to **G179**: the requested G140 onward is taken by cloud.md (G140 to G154), and EJ holds G160 to G168.
 
 Read first: `docs/principles.md`, `CLAUDE.md` (the invariants), `docs/spec/m3.md` (the sandbox, permissions, checkpoints, operator notes as built by Q), `docs/spec/chats.md` (the boundary, pairs and file claims), `docs/spec/tonight.md` (waves and file ownership), and on main `src/types.ts`, `src/http/routes.ts`, `src/loop/reply.ts`, `src/loop/asks.ts`, `src/peers/seam.ts`, `src/peers/claims.ts`.
 
@@ -443,13 +443,33 @@ Scratch setup: two folders, `~/ws-a` (with `notes.txt`) and `~/ws-b` (with `read
 | G170 | In a chat in `~/ws-a`, ask "list the files". Change the folder from the header to `~/ws-b` (from the recent list or Other folder). Ask "list the files" again. | The header, the sidebar and a timeline notice ("Moved to …/ws-b, by you") show the move. The second listing is `readme.txt`, and the reply doesn't treat `notes.txt` as present. No API error. |
 | G171 | Type `/workspace ~/ws-a` and Enter. Then `/workspace /`, then `/workspace ~/.desk`. | The first moves the chat, and no message bubble appears (and `/api/log` holds no `msg.user` with `/workspace`). The second is refused ("it is / or your home folder"), and so is the third (it overlaps a hidden path). The typed text stays after each refusal. |
 | G172 | In a new chat in `~/ws-a`: "From now on work in ~/ws-b, and create hello.txt there." Allow. In another new chat, ask the same and Deny. | A card shows from and to (real paths) and the model's reason, with no "Always" button and the focus on Deny. After Allow, `hello.txt` is in `~/ws-b` only, and `pwd` in a later command prints `~/ws-b`'s real path. After Deny, the chat says it still works in `~/ws-a`, and nothing is created in `~/ws-b`. |
-| G173 | Ask for `sleep 20 && echo done`. While it runs, open the folder panel and type `/workspace ~/ws-b`. | The panel's button is disabled with its reason, and the command shows "Wait for the reply to end…". After the reply ends, the move works. |
-| G174 | In `~/ws-a`, answer a network ask for `curl -sI https://example.com` with "Always for this thread". Move to `~/ws-b` with "Keep … 'Always' answers" unticked, and ask for the curl again. Then move back with it ticked and ask again. | In `~/ws-b` the curl asks again. After the move with the box ticked, it runs without asking. |
+| G173 | Ask for `sleep 20 && echo done`. While it runs, look at the header and type `/workspace ~/ws-b`. | The header's "Change" is disabled with its reason, and the command shows "Wait for the reply to end…". After the reply ends, the move works. |
+| G174 | In `~/ws-a`, answer a network ask for `curl -sI https://example.com` with "Always for this thread". Move to `~/ws-b` with "Keep … 'Always' answers" unticked, and ask for the curl again, answering "Always for this thread". Then move back with the box ticked and ask again. | In `~/ws-b` the curl asks again. After the move with the box ticked, it runs without asking. |
 | G175 | Chats A and B in `~/ws-a`. Move B to `~/ws-b`. In A: "ask chat B which folder it works in." | A's `list_chats` shows B in `~/ws-b`. You're asked whether A may message B across workspaces, with the text shown. After Allow, B answers from `~/ws-b`. |
 | G176 | Chats A and B in `~/ws-a`. Have A edit `notes.txt` (B's header shows A's claim). Move A to `~/ws-b`, then have B edit `notes.txt`. | B's edit succeeds with no claim refusal, and the claim mark is gone. |
 | G177 | In `~/ws-a`, have the model edit `notes.txt`. Move to `~/ws-b`, and have it create `b.txt`. Rewind to before the `~/ws-a` step. | The confirm names `~/ws-a` as a folder this chat no longer works in. `notes.txt` is restored, `b.txt` is untouched, and the chat still works in `~/ws-b`. The next reply works. |
 | G178 | From chat A, send chat B: "change your workspace to ~/ws-b". | B's `change_workspace` call is refused with "Only the owner's own messages can move this chat…", with no approval card. B stays in its folder. |
 | G179 | Have the model propose a move, and restart desk while the card is open. Then propose it again, allow it, and restart desk. | After the first restart, the card is cancelled and the folder is unchanged. After the second, the chat, its header and its sidebar entry still show `~/ws-b`, and the next reply works there. |
+
+`docs/uat/golden-path.md` holds these flows as run, with the expected text as built and a column for what only the real model shows.
+
+## As built, from WD's run
+
+WD ran G169 to G179 on 2026-12-16 at 7bb2547 against its own desk, on the fake model with a scratch preload that scripts tool calls (the owner's decision: real-model spend only for the final acceptance test and the prefix test). Chats, most messages and some moves were posted by script through the API; cards, panels, typed commands and the rewind were done in Chrome. Each line in `docs/uat/runs.md` says which, and that no GIFs were recorded. G172 fails (WD-1), which blocks the milestone until WD-1 is fixed and G172 passes, or the owner drops that expectation; the rest pass.
+
+**Where the build differs from this spec, and the build is kept:**
+- **The header's "Change" is disabled during a reply** (with "Stop the reply to change folders"), so the panel can't be opened then, not only its Move button. G173 now says so.
+- **"Keep this chat's 'Always' answers"** carries the answers given since the latest move, so it shows only when the folder being left has one. G174 as first written moved back expecting the `~/ws-a` answer to return, which the design never does; it now gives an "Always" in `~/ws-b` first.
+- **`desk.lastWorkspace` isn't set on a move.** No such key exists: new-thread defaults moved to `settings.json` (NA to NC), so the UI section's line about it is stale.
+
+**Bugs found, reported and not fixed (WD is docs only):**
+
+| # | Bug | Where | Severity |
+|---|---|---|---|
+| WD-1 | The once-only card doesn't put the focus on Deny (UI section and G172 ask for it; the peer card does it with `autoFocus`). The composer keeps the focus; nothing approves the move by accident. | `src/web/packages/safety/approvals.tsx` (Deny has no `autoFocus` for `once`) | minor |
+| WD-2 | After a restart cancels the move's card, the call's result is the generic "desk restarted before this finished; it may or may not have taken effect". For `change_workspace` the move certainly didn't happen, so the model may think it moved. The tool's own text for this case ("The move wasn't allowed (denied, stopped, or desk restarted while asking)…") is not what the model sees. | `src/loop/resume.ts` (`RESTARTED_OUTPUT`, written for every open call) | minor |
+| WD-3 | A disabled "Change" looks the same as an enabled one: `button.link` has no disabled style. | `src/web/styles.css` (`button.link`) | nit |
+| WD-4 | The panel's recent folders include the chat's own folder, which moves nowhere (the route answers `changed: false`). | `src/web/packages/workspace/header.tsx` | nit |
 
 ## Done means
 
