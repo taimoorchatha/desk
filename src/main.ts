@@ -56,6 +56,26 @@ if (command.action === "link") {
   }
 }
 
+// `desk open` (hosted.md VA1, approved by the owner in v0.1-plan.md): asks the
+// running desk for a fresh link and opens it. DESK_NO_OPEN=1 prints it instead.
+if (command.action === "open") {
+  const { runOpen } = await import("./cli/open.ts");
+  try {
+    await runOpen(config.home, config.openBrowser);
+    process.exit(0);
+  } catch (err) {
+    console.error(`desk: ${(err as Error).message}`);
+    process.exit(1);
+  }
+}
+
+// `desk uninstall` (hosted.md VA2, approved by the owner in v0.1-plan.md):
+// undoes install.sh, and deletes the data only after --data and a typed `delete`.
+if (command.action === "uninstall") {
+  const { runUninstall } = await import("./cli/uninstall.ts");
+  process.exit(await runUninstall({ home: config.home, data: command.data === true, port: config.port }));
+}
+
 // `desk service` (cloud.md, Increment 2, approved by the owner): keeps desk
 // running on a box the owner reaches through an SSH tunnel.
 if (command.action === "service") {

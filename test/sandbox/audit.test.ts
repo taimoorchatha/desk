@@ -26,6 +26,10 @@ const SIGN_IN_SPAWNS: Record<string, string[]> = {
     'const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore" });',
   ],
 };
+// The one browser opener (hosted.md VA1, owner-approved in v0.1-plan.md):
+// `desk open` and `desk remote open` hand a sign-in link to osascript on
+// stdin, never in its arguments, where `ps` would show the code.
+const BROWSER_OPENER = 'const opener = Bun.spawn([osascript, "-"], { stdin: new Blob([script]), stdout: "ignore", stderr: "ignore", env: smallEnv(), timeout: OPEN_MS });';
 
 function spawnSites(): string[] {
   const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" });
@@ -42,18 +46,18 @@ function spawnSites(): string[] {
 
 function isAllowed(site: string): boolean {
   const path = site.split(":")[0]!;
-  // The browser `open` for the setup link runs no model input.
+  // The browser `open` for the setup link runs no model input. It moves to
+  // openInBrowser with package SF (v0.1-plan.md, wave 5).
   const isBrowserOpen = path === "src/serve.ts" && site.includes('Bun.spawn(["open", setupUrl])');
-  // `desk remote open` opens the box's sign-in link the same way, with `open` or
-  // `xdg-open`. The whole line must be that call, so no second spawn rides on it.
+  // The whole line must be the opener's call, so no second spawn rides on it.
   const code = site.slice(site.indexOf(": ") + 2);
-  const isRemoteOpen = path === "src/cli/remote.ts" && code === "Bun.spawn([opener, signInUrl]);";
+  const isBrowserOpener = path === "src/cli/open.ts" && code === BROWSER_OPENER;
   // doctor runs ps on desk's own pid to read its starting environment; a
   // sandboxed ps can't, because Seatbelt refuses to exec a setuid program.
   const isDoctorPs = path === "src/cli/doctor.ts" && site.includes('import { execFileSync } from "node:child_process"');
   const isSignIn = SIGN_IN_SPAWNS[path]?.includes(code) === true;
   const isInAllowedFolder = ALLOWED_FOLDERS.some((folder) => path.startsWith(folder));
-  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpen || isRemoteOpen || isDoctorPs || isSignIn;
+  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpen || isBrowserOpener || isDoctorPs || isSignIn;
 }
 
 test("only src/sandbox/ spawns processes for the model", () => {
@@ -74,16 +78,21 @@ test("quality checks start processes only through sandboxedSpawn", () => {
   expect(isAllowed("src/quality/run.ts:9: const child = spawn(argv);")).toBe(false);
 });
 
-test("the remote machines increment may spawn only from its own files, and open one link", () => {
+test("the remote machines increment may spawn only from its own files, and opens links through the one opener", () => {
   expect(isAllowed("src/service/systemd.ts:5: Bun.spawnSync(argv)")).toBe(true);
   expect(isAllowed("src/machines/ssh.ts:5: Bun.spawn(argv)")).toBe(true);
   expect(isAllowed("src/machines/known-hosts.ts:5: Bun.spawn(argv)")).toBe(false);
-  expect(isAllowed("src/cli/remote.ts:9: Bun.spawn([opener, signInUrl]);")).toBe(true);
-  expect(isAllowed('src/cli/remote.ts:9: Bun.spawn(["sh", "-c", line]);')).toBe(false);
-  expect(isAllowed('src/cli/remote.ts:9: Bun.spawn([opener, signInUrl]); Bun.spawn(["sh", "-c", line]);')).toBe(false);
-  expect(isAllowed("src/cli/remote.ts:9: if (x) Bun.spawn([opener, signInUrl]);")).toBe(false);
-  const remoteOpens = spawnSites().filter((site) => site.startsWith("src/cli/remote.ts"));
-  expect(remoteOpens.length).toBeLessThanOrEqual(1);
+  expect(isAllowed("src/cli/remote.ts:9: Bun.spawn([opener, signInUrl]);")).toBe(false);
+  expect(spawnSites().filter((site) => site.startsWith("src/cli/remote.ts"))).toEqual([]);
+});
+
+test("a sign-in link is opened from one line, with osascript by absolute path", () => {
+  expect(isAllowed(`src/cli/open.ts:9: ${BROWSER_OPENER}`)).toBe(true);
+  expect(isAllowed(`src/cli/open.ts:9: ${BROWSER_OPENER} Bun.spawn(["sh", "-c", line]);`)).toBe(false);
+  expect(isAllowed('src/cli/open.ts:9: Bun.spawn(["open", url]);')).toBe(false);
+  expect(isAllowed(`src/cli/remote.ts:9: ${BROWSER_OPENER}`)).toBe(false);
+  expect(spawnSites().filter((site) => site.startsWith("src/cli/open.ts"))).toHaveLength(1);
+  expect(readFileSync(join(root, "src/cli/open.ts"), "utf8")).toContain('const OSASCRIPT = "/usr/bin/osascript";');
 });
 
 test("sign-in may run only its fixed programs, each by absolute path", () => {

@@ -7,9 +7,10 @@
 import { createInterface, type Interface } from "node:readline";
 import { askMachines } from "../http/machines.ts";
 import { parseDest } from "../machines/dest.ts";
+import { openInBrowser } from "./open.ts";
 
 export type RemoteCommand = { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
-export type Terminal = { print: (line: string) => void; ask: (question: string) => Promise<string>; openBrowser: (signInUrl: string) => void };
+export type Terminal = { print: (line: string) => void; ask: (question: string) => Promise<string>; openBrowser: (signInUrl: string) => unknown };
 type Ask = (path: string, body?: unknown) => Promise<any>;
 type Listed = { id: string; name: string; dest: string; port: number; state: string; why?: string; version?: string };
 type Key = { type: string; sha256: string; yours: string };
@@ -26,15 +27,6 @@ const YOURS: Record<string, string> = {
 // desk builds the sign-in URL itself from the box's code. The terminal checks
 // its shape again, so nothing else is ever handed to the browser opener.
 const SIGN_IN = /^http:\/\/127\.0\.0\.1:\d+\/setup\?code=[0-9a-f]{64}$/;
-
-function openInBrowser(signInUrl: string) {
-  const opener = process.platform === "darwin" ? "open" : "xdg-open";
-  try {
-    Bun.spawn([opener, signInUrl]);
-  } catch {
-    // No opener on this machine: the link is printed, and the owner opens it.
-  }
-}
 
 // One reader for the whole command, so answers piped in ahead aren't lost.
 // A closed stdin answers "", and only an explicit yes ever runs a step.
@@ -69,10 +61,11 @@ async function findMachine(ask: Ask, name: string): Promise<Listed> {
   return machine;
 }
 
-function showSignIn(url: unknown, terminal: Terminal) {
+async function showSignIn(url: unknown, terminal: Terminal) {
   if (typeof url !== "string" || !SIGN_IN.test(url)) throw new Error("desk gave no sign-in link for the box");
   terminal.print(`Open this in your browser. It works once, within 10 minutes:\n  ${url}`);
-  terminal.openBrowser(url);
+  // Awaited, so the command can't exit before the opener has read the link.
+  await terminal.openBrowser(url);
 }
 
 // Shows the step and returns the owner's answer to it. Nothing but an

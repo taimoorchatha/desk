@@ -3,10 +3,11 @@
 // It imports nothing of desk's, so it runs before config.ts reads the environment.
 
 export type Command = {
-  action: "serve" | "doctor" | "link" | "service" | "remote" | "help" | "version";
+  action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "help" | "version";
   service?: "install" | "uninstall" | "status";
   remote?: { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
   json?: boolean;
+  data?: boolean;
   tunnel?: boolean;
   revokeAll?: boolean;
   port?: number;
@@ -21,6 +22,9 @@ Commands:
   link               print a fresh one-time link that signs a browser in to the running desk
                      (--tunnel: and how to open it from your laptop through ssh)
                      (--revoke-all: instead, sign out every browser signed in to this desk)
+  open               open the running desk in your browser, signed in
+  uninstall          remove desk's service and this binary, and keep its data
+                     (--data: delete its data folder too, once you type delete)
   service install    keep desk running as your user service, through logouts and reboots
   service uninstall  stop the service and remove it
   service status     say whether the service is installed and running (--json for a machine)
@@ -45,7 +49,8 @@ export function parseArgs(args: string[]): Command | string {
     if (arg === "--help" || arg === "-h") return { action: "help" };
     if (arg === "--version" || arg === "-v") return { action: "version" };
 
-    if (arg === "doctor" || arg === "link") {
+    const isPlainCommand = arg === "doctor" || arg === "link" || arg === "open" || arg === "uninstall";
+    if (isPlainCommand) {
       if (command.action !== "serve") return `give one command at a time, not both ${command.action} and ${arg}`;
       command.action = arg;
       continue;
@@ -103,6 +108,11 @@ export function parseArgs(args: string[]): Command | string {
       continue;
     }
 
+    if (arg === "--data") {
+      command.data = true;
+      continue;
+    }
+
     if (arg === "--port") {
       i += 1;
       const port = Number(args[i]);
@@ -129,5 +139,6 @@ export function parseArgs(args: string[]): Command | string {
   if (command.tunnel && command.action !== "link") return "--tunnel goes only with link";
   if (command.revokeAll && command.action !== "link") return "--revoke-all goes only with link";
   if (command.revokeAll && command.tunnel) return "give --revoke-all or --tunnel, not both";
+  if (command.data && command.action !== "uninstall") return "--data goes only with uninstall";
   return command;
 }
