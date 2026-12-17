@@ -112,6 +112,13 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // rule, so those folders can't be renamed or removed (their contents still can).
   const aboveProtected = [...new Set(policy.protected.flatMap(ancestors))];
   rules.push(`(deny file-write* ${literals(aboveProtected)})`);
+  // A command may change what is in its workspace and temp folder, but not
+  // the two folders' own entries: removing one, renaming it away, renaming
+  // something onto it and swapping it all unlink or create that entry. One
+  // put a link where its temp folder was, and the next command was granted the
+  // link's target (audit B-1). Only these two operations are denied, because
+  // tar and cp -p set the times of "." and fail when that is refused.
+  rules.push(`(deny file-write-create file-write-unlink ${literals(inWorkspace)})`);
   rules.push('(deny file-write* (regex #"/\\.env[^/]*$"))');
   // .env files usually hold secrets (isSecretEnvName in index.ts says which).
   // Only their bytes are denied: stat stays allowed, so ls and git status
@@ -119,11 +126,13 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // symlink to a .env is refused; a symlink named .env is refused by denying
   // its lookup, or it would open a target with any name. A folder is left
   // alone: Python virtualenvs are often named .env.
-  if (!policy.readEnvFiles) {
-    const secretEnv = `(require-all ${regexes([ENV_FILE])} (require-not ${regexes([ENV_TEMPLATE])}) (require-not (vnode-type DIRECTORY)))`;
-    rules.push(`(deny file-read-data ${secretEnv})`);
-    rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secretEnv}))`);
-  }
+  // The owner's switch is for one workspace, so it lifts the rule for that
+  // workspace only: a .env anywhere else a command can read stays hidden, a
+  // link in the workspace to one included (audit B-13).
+  const switchedOn = policy.readEnvFiles ? ` (require-not (subpath ${param(policy.workspace)}))` : "";
+  const secretEnv = `(require-all ${regexes([ENV_FILE])} (require-not ${regexes([ENV_TEMPLATE])}) (require-not (vnode-type DIRECTORY))${switchedOn})`;
+  rules.push(`(deny file-read-data ${secretEnv})`);
+  rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secretEnv}))`);
   rules.push(...gitRules(`(subpath ${param(policy.workspace)})`));
 
   if (policy.network) {

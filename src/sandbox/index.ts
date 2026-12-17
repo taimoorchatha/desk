@@ -3,7 +3,7 @@
 // readable or writable; protected paths are readable but never writable.
 // See docs/spec/m3.md, "The sandbox model".
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { config, userHome } from "../config.ts";
@@ -50,7 +50,11 @@ const GUARD_RAILS = [
 
 // Toolchain folders in home that commands may read.
 const READABLE_IN_HOME = [".bun", ".cargo", ".rustup", ".nvm", ".npm", ".cache", ".local/bin", ".local/share/pnpm", ".gitconfig"];
-if (process.platform === "darwin") READABLE_IN_HOME.push("Library/Caches");
+// On macOS only the caches build tools keep in ~/Library/Caches, never the
+// whole folder: browsers keep the pages the owner visited there, and other
+// apps their data (audit B-14).
+const MAC_TOOL_CACHES = ["Homebrew", "pip", "go-build", "pnpm", "Yarn", "node-gyp", "ms-playwright", "typescript", "deno", "org.swift.swiftpm"];
+if (process.platform === "darwin") READABLE_IN_HOME.push(...MAC_TOOL_CACHES.map((name) => `Library/Caches/${name}`));
 
 // Each path as given and as its real path, so a ~/.ssh that is a symlink into
 // a dotfiles repo is matched at both ends.
@@ -136,11 +140,19 @@ export function readablePaths(): string[] {
   return bothEnds([...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable]);
 }
 
-// The per-thread temp folder, passed to commands as TMPDIR.
+// The per-thread temp folder, passed to commands as TMPDIR. Always the real
+// folder at this one path, never whatever the path leads to: a command once
+// swapped its temp folder for a link to ~/.config, and the next command was
+// given the link's target as writable (docs/security/audit.md B-1). Anything
+// else found at the path is removed, never followed.
 export function threadTempDir(thread: string): string {
-  const folder = join(tmpdir(), `desk-${thread}`);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  return realpathSync(folder);
+  mkdirSync(tmpdir(), { recursive: true, mode: 0o700 });
+  const folder = join(realpathSync(tmpdir()), `desk-${thread}`);
+  const entry = lstatSync(folder, { throwIfNoEntry: false });
+  if (entry?.isDirectory()) return folder;
+  if (entry) unlinkSync(folder);
+  mkdirSync(folder, { mode: 0o700 });
+  return folder;
 }
 
 // readEnvFiles comes from the owner's switch for this workspace, never from the model.
@@ -148,7 +160,10 @@ export function defaultPolicy(workspace: string, threadTmp: string, network: boo
   const readable = readablePaths();
   const policy: SandboxPolicy = {
     workspace: realish(workspace),
-    writable: [realish(threadTmp)],
+    // As given, never resolved: if the temp folder has become a link, the
+    // policy must name the link, which sandboxedSpawn refuses, and not the
+    // link's target, which it would grant (audit B-1).
+    writable: [threadTmp],
     readable,
     hidden: hiddenPaths(),
     protected: protectedPaths(),
@@ -212,6 +227,11 @@ export function sandboxedSpawn(
   for (const folder of [policy.workspace, ...policy.writable]) {
     const problem = workspaceProblem(folder, policy.hidden);
     if (problem) throw new Error(problem);
+    // Checked here, as late as it can be: a folder swapped for a link since
+    // the policy was built would otherwise grant whatever the link points at
+    // (audit B-1). bwrap follows a link it is told to bind.
+    const isItsOwnRealPath = realish(folder) === folder;
+    if (!isItsOwnRealPath) throw new Error(`${folder} is a link, or is reached through one; desk won't let a command write there`);
   }
   const [command, ...args] = wrap(argv, policy, opts.cwd);
   const child = spawn(command!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });

@@ -66,7 +66,7 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 
 | ID | Finding | Where | Fix | Status |
 |---|---|---|---|---|
-| B-1 | A command can replace its own thread temp folder with a link; the next command is then given the link's target as writable (for example `~/.config` or `~/Library/LaunchAgents`), which runs code outside the sandbox later. Two ordinary commands, no card. Reproduced under a fake HOME. | `src/sandbox/index.ts` threadTempDir, `seatbelt.ts` | Check the temp folder is a real folder at its own path; refuse any policy folder that isn't its own real path at spawn; deny writes to the roots themselves. | planned (SX1) |
+| B-1 | A command can replace its own thread temp folder with a link; the next command is then given the link's target as writable (for example `~/.config` or `~/Library/LaunchAgents`), which runs code outside the sandbox later. Two ordinary commands, no card. Reproduced under a fake HOME. | `src/sandbox/index.ts` threadTempDir, `seatbelt.ts` | Check the temp folder is a real folder at its own path; refuse any policy folder that isn't its own real path at spawn; deny removing, renaming and replacing the roots themselves. | fixed in `e6376f3`, `5ddb6e7`, `6c03457`, `0ea1288`. Tested on macOS; on Linux the first, second and fourth apply and bwrap's mount points stand in for the third, not yet run there. |
 
 ### High
 
@@ -93,8 +93,8 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 | B-10 | GUARD_RAILS misses files that spawn processes or decide sandbox paths (`checkpoints/git.ts`, `cli/remote.ts`, `cli/doctor.ts`, `tools/paths.ts`, `test/sandbox/`) and release files (`.github/`, `scripts/`, `install.sh`, `.npmrc`, `.gitattributes`, `.gitignore`, `dist/`). | Add them; test that every file the spawn audit allows is protected. | planned (SX2) |
 | B-11 | Rule matching builds a backtracking regex from each glob, so a long command can stall desk. | A linear matcher for star-only globs. | planned (SX8) |
 | B-12 | A `permissions.json` link whose target is gone reads as "no rules" (fails open). | lstat first; a dangling link fails closed. | planned (SX8) |
-| B-13 | Turning on `.env` reading for one workspace drops the deny in the whole profile. | Keep the deny for `.env` outside that workspace. | planned (SX1) |
-| B-14 | `~/Library/Caches` is readable, including browsers' HTTP caches. | Allow only toolchain caches. | planned (SX1) |
+| B-13 | Turning on `.env` reading for one workspace drops the deny in the whole profile. | Keep the deny for `.env` outside that workspace. | fixed in `06b8d21` (macOS; Linux never hid a `.env` outside the workspace) |
+| B-14 | `~/Library/Caches` is readable, including browsers' HTTP caches. | Allow only toolchain caches. | fixed in `3c5a326` |
 | B-15 | Linux: writeChecked empties a file before checking where the open landed. | Open without O_TRUNC, check, then truncate. | open (needs Linux CI) |
 | B-16 | Only `.env*` files are hidden; key files and credentials files reach the model. | One readable list of secret file names used everywhere. | open |
 | B-17 | Dev mode: page code a chat writes under `src/web/` runs inside desk's unsandboxed process on hot reload. | Protect the page's import graph from normal threads before self-editing ships. | open (M7) |
