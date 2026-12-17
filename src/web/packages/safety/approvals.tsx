@@ -4,7 +4,10 @@
 import { useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
-import { definePackage, type MessageRendererProps } from "../../slots.tsx";
+import { HiddenNote, Shown } from "../../hidden.tsx";
+import { type ChatHeaderProps, definePackage, type MessageRendererProps } from "../../slots.tsx";
+import { useStore, useThread } from "../../store.ts";
+import { sinceWorkspaceChange } from "../../../workspace/current.ts";
 
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
@@ -53,17 +56,25 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
 
   // A daemon a command leaves behind can outlive the call, so "once" is worded as this command only.
   const allowOnce = asked.tool === "run_command" ? "Allow for this command" : "Allow once";
+  // "Always" on a network ask allows network for every later command in the
+  // chat, not only the one on the card, so the button says so. Only a command
+  // asks for network; another tool's ask can name a file "network". The card
+  // reads the log, so an ask written without `asks` still draws.
+  const asksNetwork = asked.tool === "run_command" && asked.asks?.includes("network") === true;
+  const always = asksNetwork ? "Always allow network in this chat" : "Always for this thread";
   let outcome: string | null = null;
   if (decision) outcome = OUTCOMES[decision];
   else if (callEnded) outcome = "Its call ended before an answer";
   return (
     <div className={isOpen ? "msg approval" : "msg approval closed"}>
-      <div className="approval-why">{asked.tool} needs your approval. {asked.reason}</div>
-      <pre>{asked.summary}</pre>
+      <div className="approval-why"><Shown text={asked.tool} /> needs your approval. <Shown text={asked.reason} /></div>
+      <pre><Shown text={asked.summary} /></pre>
+      <HiddenNote texts={[asked.tool, asked.reason, asked.summary]} />
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowOnce}</button>
-        {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>Always for this thread</button>}
-        <button disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
+        {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>{always}</button>}
+        {/* A once-only card, such as a move to another folder, starts on Deny, so Enter refuses it. */}
+        <button disabled={disabled} autoFocus={asked.once === true && isOpen} onClick={() => void answer("deny")}>Deny</button>
       </div>
       {outcome && <div className="notice">{outcome}</div>}
       {error && <p className="error">{error}</p>}
@@ -71,7 +82,24 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   );
 }
 
+// The rule an "always" answer on a network ask adds. A move to another
+// folder ends the chat's rules, unless the owner kept them, which copies them.
+function allowsNetwork(event: StoredEvent): boolean {
+  if (event.type !== "perm.rule") return false;
+  const { rule } = event.data as EventData["perm.rule"];
+  return rule.tool === "run_command" && rule.match === "network" && rule.effect === "allow";
+}
+
+export function NetworkBadge({ thread }: ChatHeaderProps) {
+  const events = useThread(useStore(), thread);
+  if (!sinceWorkspaceChange(events).some(allowsNetwork)) return null;
+  return <div className="banner">Network is allowed for every command in this chat: you chose "Always allow network in this chat".</div>;
+}
+
 export const approvals = definePackage({
   id: "approvals",
-  slots: { "message.renderer": { type: "perm.asked", render: ApprovalCard } },
+  slots: {
+    "message.renderer": { type: "perm.asked", render: ApprovalCard },
+    "chat.header": { render: NetworkBadge },
+  },
 });

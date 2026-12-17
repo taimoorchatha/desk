@@ -79,3 +79,20 @@ test("the Settings notice says what the switch can't cover", () => {
   expect(text).toContain("On Linux, commands are kept only from .env files at the top of the workspace");
   expect(text).toContain("desk runs Bun with BUN_OPTIONS=--no-env-file");
 });
+
+// Audit B-21: the mark follows the folder the chat works in now.
+test("a chat moved into or out of a switched-on workspace gains or loses its mark", async () => {
+  saved = { "/w2": true };
+  await reloadEnvSwitches();
+  const moved = (thread: string, workspace: string, previous: string): StoredEvent => {
+    cursor += 1;
+    const data = { workspace, previous, by: "owner" };
+    return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread, type: "thread.workspace_changed", v: 1, at: `${cursor}`, epoch: 0, data, cursor };
+  };
+  store.apply({ type: "event", event: moved("a", "/w2", "/w1") });
+  store.apply({ type: "event", event: moved("b", "/w3", "/w2") });
+  expect(renderToStaticMarkup(inStore(<EnvFilesMark thread="a" />))).toContain("reads .env");
+  expect(renderToStaticMarkup(inStore(<EnvFilesBanner thread="a" />))).toContain("This chat can read its workspace");
+  expect(renderToStaticMarkup(inStore(<EnvFilesMark thread="b" />))).toBe("");
+  expect(renderToStaticMarkup(inStore(<EnvFilesBanner thread="b" />))).toBe("");
+});

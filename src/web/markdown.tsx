@@ -114,6 +114,14 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
+// The model writes a fence's info string, so only a first word that looks
+// like a language name reaches the code element's class and the code bar.
+const LANGUAGE = /^[\w+#.-]{1,32}$/;
+function languageOf(info: string | undefined): string {
+  const first = (info ?? "").trim().split(/\s+/)[0] ?? "";
+  return LANGUAGE.test(first) ? first : "";
+}
+
 function safeHref(href: string): string | null {
   try {
     const url = new URL(href);
@@ -141,7 +149,7 @@ function renderBlock(token: Tokens.Generic, key: number): ReactNode {
       return <p key={key}>{renderInline(token.tokens)}</p>;
     case "code":
       // An unclosed fence while streaming still lexes as code to the end.
-      return <CodeBlock key={key} lang={token.lang ?? ""} code={token.text} />;
+      return <CodeBlock key={key} lang={languageOf(token.lang)} code={token.text} />;
     case "blockquote":
       return <blockquote key={key}>{renderBlocks(token.tokens ?? [])}</blockquote>;
     case "list": {

@@ -66,7 +66,7 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 
 | ID | Finding | Where | Fix | Status |
 |---|---|---|---|---|
-| B-1 | A command can replace its own thread temp folder with a link; the next command is then given the link's target as writable (for example `~/.config` or `~/Library/LaunchAgents`), which runs code outside the sandbox later. Two ordinary commands, no card. Reproduced under a fake HOME. | `src/sandbox/index.ts` threadTempDir, `seatbelt.ts` | Check the temp folder is a real folder at its own path; refuse any policy folder that isn't its own real path at spawn; deny removing, renaming and replacing the roots themselves. | fixed in `e6376f3`, `5ddb6e7`, `6c03457`, `0ea1288`. Tested on macOS; on Linux the first, second and fourth apply and bwrap's mount points stand in for the third, not yet run there. |
+| B-1 | A command can replace its own thread temp folder with a link; the next command is then given the link's target as writable (for example `~/.config` or `~/Library/LaunchAgents`), which runs code outside the sandbox later. Two ordinary commands, no card. Reproduced under a fake HOME. | `src/sandbox/index.ts` threadTempDir, `seatbelt.ts` | Check the temp folder is a real folder at its own path; refuse any policy folder that isn't its own real path at spawn; deny removing, renaming and replacing the roots themselves. | fixed in `42522ff`, `7a43e60`, `30b0f8a`, `3e2412f`. Tested on macOS; on Linux the first, second and fourth apply and bwrap's mount points stand in for the third, not yet run there. |
 
 ### High
 
@@ -81,7 +81,7 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 | B-3 | Linux: bwrap starts from `--ro-bind / /`, so sockets outside `/tmp` and `/run/user` stay reachable (system D-Bus, screen sessions, LXD), and with network on, abstract sockets too. Unproven until CI runs. | Build the root from an allow-list, or at least `--tmpfs /run` and the LXD folders. | open (needs Linux CI) |
 | B-4 | The model can ask to move a chat into shared temp and socket folders (`/tmp`, `/private/var/folders`, other chats' temp folders) that the sandbox deliberately hides. | Refuse the sandbox's shared-folder list and `tmpdir()` in isOwnerOnly and workspaceProblem. | fixed (SX4): the model can't move into a shared folder, one holding it or one inside it, or a chat's desk-* temp folder; nobody can pick `tmpdir()` or a folder holding it. Left open: a plain folder inside `tmpdir()` stays allowed, so on Linux, where that is `/tmp`, the model can still ask for an ssh-agent folder there |
 | B-5 | Programs desk starts outside the sandbox (lsof, open, launchctl, the sign-in window) inherit what Bun loaded from `~/.env`, including the API key. | A fixed small environment for every unsandboxed spawn, as ssh.ts and git.ts do. | planned (SX5) |
-| B-6 | Approval cards show model-written text raw: direction overrides, zero-width and tag characters can make a command look different from what runs. | One helper that shows hidden characters as visible escapes on every card. | planned (SX7) |
+| B-6 | Approval cards show model-written text raw: direction overrides, zero-width and tag characters can make a command look different from what runs. | One helper that shows hidden characters as visible escapes on every card. | fixed (SX7) |
 | B-7 | Owner run_command and path rules match one whole string, so another spelling or a wider command gets past a deny. | Match per segment with YOLO's planned segment reader. | planned (YB2) |
 
 ### Low
@@ -93,22 +93,33 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 | B-10 | GUARD_RAILS misses files that spawn processes or decide sandbox paths (`checkpoints/git.ts`, `cli/remote.ts`, `cli/doctor.ts`, `tools/paths.ts`, `test/sandbox/`) and release files (`.github/`, `scripts/`, `install.sh`, `.npmrc`, `.gitattributes`, `.gitignore`, `dist/`). | Add them; test that every file the spawn audit allows is protected. | planned (SX2) |
 | B-11 | Rule matching builds a backtracking regex from each glob, so a long command can stall desk. | A linear matcher for star-only globs. | planned (SX8) |
 | B-12 | A `permissions.json` link whose target is gone reads as "no rules" (fails open). | lstat first; a dangling link fails closed. | planned (SX8) |
-| B-13 | Turning on `.env` reading for one workspace drops the deny in the whole profile. | Keep the deny for `.env` outside that workspace. | fixed in `06b8d21` (macOS; Linux never hid a `.env` outside the workspace) |
-| B-14 | `~/Library/Caches` is readable, including browsers' HTTP caches. | Allow only toolchain caches. | fixed in `3c5a326` |
+| B-13 | Turning on `.env` reading for one workspace drops the deny in the whole profile. | Keep the deny for `.env` outside that workspace. | fixed in `6f3a29c` (macOS; Linux never hid a `.env` outside the workspace) |
+| B-14 | `~/Library/Caches` is readable, including browsers' HTTP caches. | Allow only toolchain caches. | fixed in `831d036` |
 | B-15 | Linux: writeChecked empties a file before checking where the open landed. | Open without O_TRUNC, check, then truncate. | open (needs Linux CI) |
 | B-16 | Only `.env*` files are hidden; key files and credentials files reach the model. | One readable list of secret file names used everywhere. | open |
 | B-17 | Dev mode: page code a chat writes under `src/web/` runs inside desk's unsandboxed process on hot reload. | Protect the page's import graph from normal threads before self-editing ships. | open (M7) |
 | B-18 | The quality benchmark runs model-written tests outside the sandbox with the key in its environment. | Run scoring through sandboxedSpawn with a small environment. | open |
-| B-19 | A code fence's info string sets the code element's CSS classes. | Accept one word matching a language pattern. | planned (SX7) |
-| B-20 | "Always for this thread" on a network card allows network for every later command, but the card names one. | Label it "Always allow network in this chat" and badge it. | planned (SX7) |
-| B-21 | The `.env readable` mark follows the folder a chat started in, not the one it works in. | Use the current workspace. | planned (SX7) |
+| B-19 | A code fence's info string sets the code element's CSS classes. | Accept one word matching a language pattern. | fixed (SX7) |
+| B-20 | "Always for this thread" on a network card allows network for every later command, but the card names one. | Label it "Always allow network in this chat" and badge it. | fixed (SX7) |
+| B-21 | The `.env readable` mark follows the folder a chat started in, not the one it works in. | Use the current workspace. | fixed (SX7) |
 
 ### Info
 
-- **B-22:** the change_workspace card doesn't focus Deny, though the spec says it does.
+- **B-22:** the change_workspace card doesn't focus Deny, though the spec says it does. Fixed (SX7): every once-only card focuses Deny.
 - **B-23:** Guard rails reports limits and disabled tools as in force before RB and ER land. Being fixed as they merge.
 - **B-24:** nothing stops a `.env`, key or credentials file from being committed to desk's repo; add them to `.gitignore` and the pre-commit hook (names only).
 - **B-25:** install.sh checks the binary only against checksums from the same release, and nothing verifies the attestations.
+
+## Linux gaps found by CI (2026-12-17)
+
+The first real bwrap runs on GitHub showed what the Linux sandbox does not do that seatbelt does. SECURITY.md already discloses these; they are listed here so they are decided, not forgotten. The tests for them skip under bwrap, each skip named for its gap.
+
+| ID | Gap | Possible fix | Status |
+|---|---|---|---|
+| L-1 | A command can read a `.env` below the top of the workspace (bwrap hides only top-level ones that exist when the command starts). | Find every `.env` in the workspace before the spawn, or run reads through a filter. | open, owner's call |
+| L-2 | A command can create a new `.env` file. | Bind a read-only empty file at likely names, or check after the command. | open, owner's call |
+| L-3 | A command can plant a `.git`, `HEAD` or `config` in a nested folder that runs when the owner next uses git there. | Refuse new git control files after each command, as seatbelt does by name. | open, owner's call |
+| L-4 | With network on, a command can reach services on localhost. | A network namespace with a proxy that refuses loopback. | open, owner's call |
 
 ### Not yet audited
 

@@ -86,7 +86,7 @@ test("an ask shows its command, why it asks, and three answers", () => {
   expect(html).toContain("curl -sI https://example.com/t1");
   expect(html).toContain("The command asks for network access.");
   expect(html).toContain("<button>Allow for this command</button>");
-  expect(html).toContain("<button>Always for this thread</button>");
+  expect(html).toContain("<button>Always allow network in this chat</button>");
   expect(html).toContain("<button>Deny</button>");
 });
 
@@ -96,7 +96,7 @@ test("each answer posts its decision for that ask, and each pane's card answers 
   asking(store, "t2");
   await mounted(store, async (container) => {
     await act(async () => click(container, "Deny", 0));
-    await act(async () => click(container, "Always for this thread", 1));
+    await act(async () => click(container, "Always allow network in this chat", 1));
   });
   expect(posted).toEqual([
     { url: "/api/threads/t1/permissions/ask-t1", body: { decision: "deny" } },
@@ -134,4 +134,55 @@ test("a call that ended without an answer closes its card too", () => {
   const html = renderToStaticMarkup(<App store={store} />);
   expect(html).toContain('<button disabled="">Allow for this command</button>');
   expect(html).toContain("Its call ended before an answer");
+});
+
+// Audit B-20: "always" on a network ask allows network for every later command.
+test("an ask without network keeps 'Always for this thread'", () => {
+  const store = createStore();
+  const data = { executionId: "x-t1", callId: "call-t1", askId: "ask-t1", tool: "write_file", reason: "No rule allows write_file here.", summary: "a.txt", asks: ["a.txt"] };
+  store.apply({ type: "event", event: event("t1", "thread.created", { title: "Title t1", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t1", "perm.asked", data) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("<button>Always for this thread</button>");
+  expect(html).not.toContain("Always allow network");
+});
+
+// "Always" here adds {write_file, match: "network"}, which grants no network.
+test("a write to a file named 'network' keeps 'Always for this thread'", () => {
+  const store = createStore();
+  const data = { executionId: "x-t1", callId: "call-t1", askId: "ask-t1", tool: "write_file", reason: "A rule asks.", summary: "network", asks: ["network"] };
+  store.apply({ type: "event", event: event("t1", "thread.created", { title: "Title t1", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t1", "perm.asked", data) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("<button>Always for this thread</button>");
+  expect(html).not.toContain("Always allow network");
+});
+
+test("the chat shows a badge while an 'always' network rule holds, and only that chat", () => {
+  const store = createStore();
+  asking(store, "t1");
+  asking(store, "t2");
+  const badge = "Network is allowed for every command in this chat";
+  expect(renderToStaticMarkup(<App store={store} />)).not.toContain(badge);
+  const command = { tool: "run_command", match: "curl -sI https://example.com/t1", effect: "allow" };
+  store.apply({ type: "event", event: event("t1", "perm.rule", { rule: command }) });
+  expect(renderToStaticMarkup(<App store={store} />)).not.toContain(badge);
+  store.apply({ type: "event", event: event("t1", "perm.rule", { rule: { tool: "run_command", match: "network", effect: "allow" } }) });
+  expect(renderToStaticMarkup(<App store={store} />).split(badge).length).toBe(2);
+  store.apply({ type: "event", event: event("t1", "thread.workspace_changed", { workspace: "/b", previous: "/a", by: "owner" }) });
+  expect(renderToStaticMarkup(<App store={store} />)).not.toContain(badge);
+});
+
+// Audit B-22: a once-only card, such as the change_workspace card, starts on Deny.
+test("a once-only card puts the focus on Deny, and an ordinary card doesn't", () => {
+  const store = createStore();
+  asking(store, "t1");
+  const move = { executionId: "x-t2", callId: "call-t2", askId: "ask-t2", tool: "change_workspace", reason: "r", summary: "from /a\nto /b", asks: [], once: true };
+  store.apply({ type: "event", event: event("t2", "thread.created", { title: "Title t2", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t2", "perm.asked", move) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html.split('<button autofocus="">Deny</button>').length).toBe(2);
+  expect(html).toContain("<button>Deny</button>");
+  store.apply({ type: "event", event: event("t2", "perm.answered", { askId: "ask-t2", decision: "deny" }) });
+  expect(renderToStaticMarkup(<App store={store} />)).not.toContain('autofocus="">Deny');
 });

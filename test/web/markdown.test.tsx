@@ -45,6 +45,24 @@ test("an unclosed code fence renders as code while streaming", () => {
   expect(out).toContain('<pre><code class="language-ts">const a = 1;\n&lt;b&gt;</code></pre>');
 });
 
+// Audit B-19: the info string is the model's, so only one language-like word sets the class.
+test("a code fence's info string gives the class and the code bar only its first word", () => {
+  const out = html("```ts extra words theme-dark\nx\n```");
+  expect(out).toContain('<div class="code-bar"><span>ts</span>');
+  expect(out).toContain('<code class="language-ts">x</code>');
+  expect(out).not.toContain("theme-dark");
+});
+
+test("an info string that isn't a language name sets no class", () => {
+  for (const info of ["a<b", "x\"y", "c/d", "€uro", "y".repeat(33)]) {
+    const out = html("```" + info + "\nx\n```");
+    expect(out).toContain("<pre><code>x</code></pre>");
+    expect(out).toContain('<div class="code-bar"><span></span>');
+  }
+  expect(html("```c++\nx\n```")).toContain('class="language-c++"');
+  expect(html("```c#\nx\n```")).toContain('class="language-c#"');
+});
+
 test("common markdown maps to the right elements", () => {
   const out = html("# Title\n\n**bold** *em* ~~gone~~ `code`\n\n1. one\n2. two\n\n- [x] done\n\n> quote");
   expect(out).toContain("<h1>Title</h1>");

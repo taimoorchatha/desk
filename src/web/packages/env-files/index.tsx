@@ -7,7 +7,7 @@ import { useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { type ChatHeaderProps, definePackage, type ThreadMarkProps } from "../../slots.tsx";
-import { useStore, useThread, useThreads } from "../../store.ts";
+import { useStore, useThreads, useWorkspace } from "../../store.ts";
 import "./env-files.css";
 
 type Switches = Record<string, boolean>;
@@ -42,8 +42,10 @@ function workspaceOf(events: StoredEvent[] | undefined): string | undefined {
   return (created?.data as EventData["thread.created"] | undefined)?.workspace;
 }
 
+// The folder the chat works in now: a move takes it out of a workspace whose
+// .env files it could read, or into one.
 function useIsOn(thread: string): boolean {
-  const workspace = workspaceOf(useThread(useStore(), thread));
+  const workspace = useWorkspace(useStore(), thread);
   return useSwitches()[workspace ?? ""] === true;
 }
 

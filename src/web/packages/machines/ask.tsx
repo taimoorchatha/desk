@@ -4,21 +4,19 @@
 // explain, but it has no machine tools and can't run a step.
 import { useRef, useState } from "react";
 import { postJson } from "../../api.ts";
+import { INVISIBLE } from "../../hidden.tsx";
 import type { Step } from "./setup.tsx";
 
 const OUTPUT_LINES = 50;
 const LINE_CHARS = 500;
-// Every code point that renders as nothing or reorders text: controls,
-// format characters such as zero-width spaces, bidi overrides and Unicode tags,
-// line and paragraph separators, and variation selectors. The owner reading
-// the draft is the only check on it, so they must see all of it. Newline and
-// tab stay. Stripped before the secret rule, so a code split by one still goes.
-const INVISIBLE = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
 // A sign-in code (64 hex, which `desk service install` over SSH prints in its
 // link), a checksum, a host key or a fingerprint is one long run of base64
 // characters. Plain output rarely has 40 in a row, so any such run goes.
 const SECRET_LIKE = /[A-Za-z0-9+/]{40,}={0,2}/g;
 
+// The owner reading the draft is the only check on it, so they must see all
+// of it. Invisible characters go before the secret rule, so a code split by
+// one still goes.
 function clean(text: string): string {
   return text.replace(INVISIBLE, "").replace(SECRET_LIKE, "[removed]");
 }

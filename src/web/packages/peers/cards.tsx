@@ -5,6 +5,7 @@
 import { useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
+import { HiddenNote, Shown } from "../../hidden.tsx";
 import type { MessageRendererProps } from "../../slots.tsx";
 import { useStore } from "../../store.ts";
 
@@ -35,7 +36,7 @@ function ChatName({ id, self, shown }: { id: string; self: string; shown?: strin
   const workspace = shown ?? store.get().threads.get(id)?.workspace ?? "";
   const title = store.get().threads.get(id)?.title ?? id;
   const name = id === self ? "this chat" : `chat ${title}`;
-  return <strong>{`${name} (${id}, workspace ${workspace}, anthropic, untrusted)`}</strong>;
+  return <strong><Shown text={`${name} (${id}, workspace ${workspace}, anthropic, untrusted)`} /></strong>;
 }
 
 // Both chats, the message itself, and for a question where its answer goes.
@@ -50,7 +51,7 @@ function PairDetail({ asked, thread, isAsk }: { asked: Asked; thread: string; is
           <ChatName id={pair.target} self={thread} shown={pair.workspaces?.target} />
         </div>
       ))}
-      <pre>{asked.summary}</pre>
+      <pre><Shown text={asked.summary} /></pre>
       {isAsk && (
         <div className="approval-why">
           The answer, which may include files from that chat's workspace, goes back to <ChatName id={thread} self={thread} />.
@@ -90,17 +91,19 @@ export function PeerApproval({ event, events }: MessageRendererProps) {
     <div className={isOpen ? "msg approval" : "msg approval closed"}>
       {peer && (
         <div className="approval-why">
-          Caused by a message from chat {peer.title} ({peer.sender}, workspace {peer.workspace}, {peer.trusted ? "trusted" : "untrusted"}).
+          Caused by a message from chat <Shown text={peer.title} /> ({peer.sender}, workspace <Shown text={peer.workspace} />,{" "}
+          {peer.trusted ? "trusted" : "untrusted"}).
         </div>
       )}
       {asked.tool === "peer" ? (
         <PairDetail asked={asked} thread={event.thread} isAsk={call?.name === "ask_chat"} />
       ) : (
         <>
-          <div className="approval-why">{asked.tool} needs your approval. {asked.reason}</div>
-          <pre>{asked.summary}</pre>
+          <div className="approval-why"><Shown text={asked.tool} /> needs your approval. <Shown text={asked.reason} /></div>
+          <pre><Shown text={asked.summary} /></pre>
         </>
       )}
+      <HiddenNote texts={[asked.tool, asked.reason, asked.summary, peer?.title ?? "", peer?.workspace ?? ""]} />
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowOnce}</button>
         {!asked.once && (
