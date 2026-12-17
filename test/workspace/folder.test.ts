@@ -1,10 +1,11 @@
 // The folder check for a chat's workspace: what the owner may pick, and the
 // longer list of refusals for a move the model proposes.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
+import * as sandbox from "../../src/sandbox/index.ts";
 import { checkFolder, checkoutOf } from "../../src/workspace/folder.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "wsfolder-")));
@@ -52,6 +53,9 @@ afterAll(() => {
   config.home = saved.deskHome;
   rmSync(base, { recursive: true, force: true });
 });
+
+const sharedRefusal = (folder: string) =>
+  `${folder} is shared with other programs or chats (temp files, sockets, devices, processes, disks), so only the owner can move this chat there, from the chat header.`;
 
 function problem(input: string, from?: string, forModel = false): string | undefined {
   const checked = checkFolder(input, from, { forModel });
@@ -142,7 +146,13 @@ test("the model can't move into folders whose files run outside the sandbox; the
     expect(problem(folder, ws, true)).toBe(refusal);
     expect(checkFolder(folder, ws)).toEqual({ folder });
   }
-  expect(checkFolder("sub", ws, { forModel: true })).toEqual({ folder: join(ws, "sub") });
+  // ws sits in tmpdir(), which the model is refused as a whole (the last test).
+  const noShared = spyOn(sandbox, "sharedFolders").mockReturnValue([]);
+  try {
+    expect(checkFolder("sub", ws, { forModel: true })).toEqual({ folder: join(ws, "sub") });
+  } finally {
+    noShared.mockRestore();
+  }
 });
 
 test("a compiled desk has no checkout to refuse", () => {
@@ -152,7 +162,7 @@ test("a compiled desk has no checkout to refuse", () => {
 
 // docs/security/audit.md B-4. TMPDIR points at a folder of the test's own, so
 // its chat temp folders and the folder holding it are known.
-test("nobody gets tmpdir() or a folder holding it; the model gets no shared folder, but a plain folder in tmpdir()", () => {
+test("nobody gets tmpdir() or a folder holding it; the model gets nothing in a shared folder, tmpdir() included", () => {
   const outer = join(base, "outer");
   const temp = join(outer, "temp");
   for (const name of ["desk-thread1/sub", "project"]) mkdirSync(join(temp, name), { recursive: true });
@@ -162,18 +172,33 @@ test("nobody gets tmpdir() or a folder holding it; the model gets no shared fold
     for (const folder of [temp, outer]) {
       expect(problem(folder)).toBe(`${folder} can't be a workspace: it holds ${temp}, where programs and chats keep their temp files`);
     }
-    // Another chat's temp folder, and the shared folders where this machine has them.
-    const shared = [join(temp, "desk-thread1"), join(temp, "desk-thread1", "sub"), realpathSync("/tmp"), realpathSync("/var/tmp")];
+    // Another chat's temp folder, a plain folder in tmpdir() (on Linux that is
+    // /tmp, where ssh-agent keeps its socket), and the shared folders where
+    // this machine has them. Only the owner may pick one.
+    const inTemp = [join(temp, "desk-thread1"), join(temp, "desk-thread1", "sub"), join(temp, "project")];
+    // A system temp folder holding this TMPDIR (on Linux CI, /tmp) is refused to
+    // everyone, as the loop above checks, so it has no shared-folder message.
+    const holdsTemp = (folder: string) => temp.startsWith(`${folder}/`);
+    const systemTemp = [realpathSync("/tmp"), realpathSync("/var/tmp")].filter((folder) => !holdsTemp(folder));
+    const shared = [...inTemp, ...systemTemp];
     const cachesBesideTemp = join(dirname(realpathSync(savedTmpdir ?? "/tmp")), "C");
     if (onMac && existsSync(cachesBesideTemp)) shared.push(cachesBesideTemp);
     for (const folder of shared) {
-      const refusal = `${folder} is shared with other programs or chats (temp files, sockets, disks), so only the owner can move this chat there, from the chat header.`;
-      expect(problem(folder, ws, true)).toBe(refusal);
+      expect(problem(folder, ws, true)).toBe(sharedRefusal(folder));
       expect(checkFolder(folder, ws)).toEqual({ folder });
     }
-    expect(checkFolder(join(temp, "project"), ws, { forModel: true })).toEqual({ folder: join(temp, "project") });
   } finally {
     if (savedTmpdir === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = savedTmpdir;
+  }
+});
+
+// bwrap gives commands their own /dev and /proc. The real ones, bound in as a
+// workspace, would hold the owner's terminals and every process's environment.
+test("the model can't move into /dev or /proc; the owner can", () => {
+  const special = ["/dev", "/dev/fd", "/proc", "/proc/self"].filter(existsSync).map((folder) => realpathSync(folder));
+  for (const folder of special) {
+    expect(problem(folder, ws, true)).toBe(sharedRefusal(folder));
+    expect(checkFolder(folder, ws)).toEqual({ folder });
   }
 });

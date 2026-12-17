@@ -58,6 +58,35 @@ function gitRules(workspace: string): string[] {
   ];
 }
 
+// The only caches in ~/Library/Caches commands may read, never the whole
+// folder: browsers keep the pages the owner visited there, and other apps
+// their data (audit B-14). /usr/bin/python3 keeps each module's bytecode at
+// com.apple.python/<the module's path>, so only its copies of /Applications
+// and /Library (Xcode's standard library) are listed: the rest hold the
+// owner's code from any folder, hidden ones included. Bun's cache is left out
+// for the same reason; its entries are named by hash, so it can't be narrowed.
+export const MAC_TOOL_CACHES = ["Homebrew", "pip", "go-build", "pnpm", "Yarn", "node-gyp", "ms-playwright", "typescript", "deno", "org.swift.swiftpm", "com.apple.python/Applications", "com.apple.python/Library"];
+
+// The readable toolchain caches as one filter per home, not one subpath each:
+// sandbox-exec's start-up grows by about 0.7 ms per path. The subpath confines
+// the regex to that home's caches folder, and the regex's count of folders
+// pins a name to the path right below it, never one nested deeper. Only the
+// names above reach the profile's text, and only those the policy lists.
+function cacheFilters(readable: string[], homes: string[], param: (value: string) => string) {
+  const covered: string[] = [];
+  const filters: string[] = [];
+  for (const home of homes) {
+    const caches = join(home, "Library", "Caches");
+    const names = MAC_TOOL_CACHES.filter((name) => readable.includes(join(caches, name)));
+    if (names.length === 0) continue;
+    covered.push(...names.map((name) => join(caches, name)));
+    const folders = "/[^/]+".repeat(caches.split("/").length - 1);
+    const pattern = `^${folders}/(${names.map((name) => name.replaceAll(".", "\\.")).join("|")})(/|$)`;
+    filters.push(`(require-all (subpath ${param(caches)}) (regex #"${pattern}"))`);
+  }
+  return { covered, filters };
+}
+
 // macOS gives each user a temp folder of its own, whatever TMPDIR says: desk
 // started over ssh or from cron has no TMPDIR, so tmpdir() is /tmp, yet other
 // programs still keep their files here. Asked once, since it never changes.
@@ -80,6 +109,8 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   const literals = (paths: string[]) => paths.map((path) => `(literal ${param(path)})`).join(" ");
   const inWorkspace = [policy.workspace, ...policy.writable];
   const reachable = [...inWorkspace, ...policy.readable];
+  const caches = cacheFilters(policy.readable, homes, param);
+  const outsideCaches = reachable.filter((path) => !caches.covered.includes(path));
   // Folders every program shares: other programs' temp files, every thread's
   // temp folder, and mounted disks. Real paths, because the rules match real
   // paths; denying the /tmp symlink itself would also block /tmp/<workspace>.
@@ -100,7 +131,7 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
     // xcrun, which runs /usr/bin/git, reads its cache in the per-user temp
     // folder. Without it every git call takes a second and prints errors.
     `(allow file-read* (literal ${param(join(userTempDir(), "xcrun_db"))}))`,
-    `(allow file-read* ${subpaths(reachable)})`,
+    `(allow file-read* ${subpaths(outsideCaches)} ${caches.filters.join(" ")})`,
     // Tools such as git stat each folder above the one they work in.
     `(allow file-read-metadata ${literals([...new Set(reachable.flatMap(ancestors))])})`,
     `(allow file-write* ${subpaths(inWorkspace)} (literal "/dev/null") (literal "/dev/tty")` +

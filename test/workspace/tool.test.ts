@@ -1,9 +1,10 @@
 // change_workspace on the reply loop and the fake model: what the owner's
 // card shows, what each answer does, and what is refused before any card.
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import * as sandbox from "../../src/sandbox/index.ts";
 import { appendEvent, threadWorkspace } from "../../src/store/events.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { PermissionRule } from "../../src/types.ts";
@@ -20,11 +21,16 @@ let a: string;
 let b: string;
 let snapshots: string[];
 
+// The test's folders sit in tmpdir(), which the model may never move into
+// (test/workspace/folder.test.ts), and a test can make folders nowhere else.
+const noShared = spyOn(sandbox, "sharedFolders").mockReturnValue([]);
+
 beforeAll(() => {
   for (const name of [".ssh", "bin"]) mkdirSync(join(home, name), { recursive: true });
   process.env.HOME = home;
 });
 afterAll(() => {
+  noShared.mockRestore();
   process.env.HOME = savedHome;
   rmSync(base, { recursive: true, force: true });
 });

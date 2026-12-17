@@ -1,10 +1,10 @@
 // Linux only: the bwrap rules that have no macOS twin. The shared escape
 // tests in spawn.test.ts run under bwrap on Linux as well.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { bwrapArgs } from "../../src/sandbox/bwrap.ts";
+import { isAbsolute, join } from "node:path";
+import { BWRAP, bwrapArgs } from "../../src/sandbox/bwrap.ts";
 import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "./required.ts";
 
@@ -30,8 +30,8 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-async function run(command: string, workspace = ws): Promise<string> {
-  const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+async function run(command: string, workspace = ws, path = process.env.PATH!): Promise<string> {
+  const env = { PATH: path, HOME: home, TMPDIR: tmp };
   const child = sandboxedSpawn(["/bin/sh", "-c", command], defaultPolicy(workspace, tmp, false), { cwd: workspace, env });
   let output = "";
   child.stdout!.on("data", (chunk) => (output += chunk));
@@ -66,10 +66,60 @@ describe.skipIf(noBwrap)("bwrap", () => {
     for (const path of [".git/hooks/pre-commit", "moved", ".git/old-hooks"]) expect(existsSync(join(repo, path))).toBe(false);
   });
 
+  // A rename within one folder, so it can't fall back to a copy: a folder that
+  // moved would free its path for a planted git folder with a config of its own.
+  test("a submodule's and a linked worktree's git folders, and the folders above them, can't be moved", async () => {
+    const repo = join(base, "repo-sub");
+    const git = "git -c user.name=t -c user.email=t@t -c protocol.file.allow=always";
+    const commitA = `echo a > a.txt && ${git} add a.txt && ${git} commit -qm one`;
+    const addSub = `${git} submodule add -q ../sub-src libs/sub && ${git} commit -qm sub && git worktree add -q wt`;
+    Bun.spawnSync(["/bin/sh", "-c", `(git init -q sub-src && cd sub-src && ${commitA}) && git init -q repo-sub && cd repo-sub && ${commitA} && ${addSub}`], { cwd: base });
+    const subConfig = join(repo, ".git/modules/libs/sub/config");
+    const original = readFileSync(subConfig, "utf8");
+    const plant = "mkdir -p .git/modules/libs/sub && echo '[core] fsmonitor = x' > .git/modules/libs/sub/config";
+    const moved = ["modules/libs/sub", "modules/libs", "modules", "worktrees/wt", "worktrees"];
+    for (const folder of moved) await run(`cd .git && mv ${folder} ${folder}-old && cd .. && ${plant}`, repo);
+    expect(readFileSync(subConfig, "utf8")).toBe(original);
+    for (const folder of moved) expect(existsSync(join(repo, ".git", `${folder}-old`))).toBe(false);
+    const commits = `cd libs/sub && echo b > a.txt && ${git} commit -qam two && cd ../../wt && echo c > a.txt && ${git} commit -qam three`;
+    expect(await run(`${commits} && echo ok`, repo)).toBe("ok\n");
+  });
+
+  // L-5 in docs/security/audit.md: bwrap protects only the git files that exist
+  // when a command starts, and a fresh repo has no commondir. git takes its
+  // config from wherever a planted one points.
+  test.skip("L-5: a command can't add a commondir to the workspace's .git", async () => {
+    const repo = join(base, "repo-commondir");
+    Bun.spawnSync(["git", "init", "-q", repo]);
+    await run("mkdir -p .git/evil && echo evil > .git/commondir", repo);
+    expect(existsSync(join(repo, ".git/commondir"))).toBe(false);
+  });
+
   test("commands run in their own pid namespace", async () => {
     // bwrap's reaper is pid 1, so the shell gets a tiny pid.
     expect(Number(await run("echo $$"))).toBeLessThan(5);
   });
+
+  // An activated venv or a relative entry puts a workspace folder on desk's PATH.
+  test("a bwrap planted on PATH inside the workspace never runs", async () => {
+    const planted = join(base, "planted");
+    const ran = join(base, "planted-bwrap-ran");
+    for (const folder of [".venv/bin", "bin"]) {
+      mkdirSync(join(planted, folder), { recursive: true });
+      writeFileSync(join(planted, folder, "bwrap"), `#!/bin/sh\ntouch ${ran}\n`);
+      chmodSync(join(planted, folder, "bwrap"), 0o755);
+    }
+    const output = await run("echo ok", planted, `${planted}/.venv/bin:bin:${process.env.PATH}`);
+    expect(output).toBe("ok\n");
+    expect(existsSync(ran)).toBe(false);
+  });
+});
+
+test("bwrap is run by an absolute path, never looked up on the command's PATH", () => {
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [], protected: [], network: false };
+  const command = bwrapArgs(["true"], policy, [], ws)[0]!;
+  expect(command).toBe(BWRAP);
+  expect(isAbsolute(command)).toBe(true);
 });
 
 // The command line is built the same way on any platform, so this runs everywhere.
@@ -115,7 +165,23 @@ test("every submodule's and linked worktree's git folder is pinned, with its con
   const args = bwrapArgs(["true"], policy, [], policy.workspace).join(" ");
   expect(args).toContain(`--bind ${submodule} ${submodule} --ro-bind ${submodule}/config ${submodule}/config --ro-bind ${submodule}/hooks ${submodule}/hooks`);
   expect(args).toContain(`--bind ${worktree} ${worktree} --ro-bind ${worktree}/commondir ${worktree}/commondir --ro-bind ${worktree}/hooks ${worktree}/hooks`);
-  expect(args).not.toContain(join(dotGit, "modules", "libs") + " ");
+  expect(args).not.toContain(join(dotGit, "modules", "libs", "config"));
+});
+
+// Renaming .git/modules, .git/modules/libs or .git/worktrees would free a git
+// folder's path for a planted one, as seatbelt's GIT_PINNED says.
+test("the folders between .git and a nested git folder are pinned, outermost first", () => {
+  const dotGit = join(base, "pins", ".git");
+  for (const gitDir of [join(dotGit, "modules", "libs", "sub"), join(dotGit, "worktrees", "wt")]) {
+    mkdirSync(join(gitDir, "hooks"), { recursive: true });
+    writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  }
+  const policy = { workspace: join(base, "pins"), writable: [], readable: [], hidden: [], protected: [], network: false };
+  const args = bwrapArgs(["true"], policy, [], policy.workspace);
+  const pinned = args.flatMap((arg, i) => (arg === "--bind" && args[i + 1] === args[i + 2] ? [args[i + 1]!] : []));
+  const outermostFirst = ["", "/modules", "/modules/libs", "/modules/libs/sub"].map((path) => dotGit + path);
+  expect(pinned.filter((path) => outermostFirst.includes(path))).toEqual(outermostFirst);
+  expect(pinned.filter((path) => path.startsWith(join(dotGit, "worktrees")))).toEqual([join(dotGit, "worktrees"), join(dotGit, "worktrees", "wt")]);
 });
 
 // A write outside the workspace must fail, as on macOS, not land in a tmpfs

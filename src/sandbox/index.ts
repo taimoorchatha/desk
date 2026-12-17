@@ -9,9 +9,9 @@ import { basename, join, resolve } from "node:path";
 import { config, userHome } from "../config.ts";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
-import { BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
+import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
 import { killLeftovers, killTree } from "./processes.ts";
-import { SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
+import { MAC_TOOL_CACHES, SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
 
 export { killTree };
 
@@ -50,11 +50,6 @@ const GUARD_RAILS = [
 
 // Toolchain folders in home that commands may read.
 const READABLE_IN_HOME = [".bun", ".cargo", ".rustup", ".nvm", ".npm", ".cache", ".local/bin", ".local/share/pnpm", ".gitconfig"];
-// On macOS only the caches build tools keep in ~/Library/Caches, never the
-// whole folder: browsers keep the pages the owner visited there, and other
-// apps their data (audit B-14).
-const MAC_TOOL_CACHES = ["Homebrew", "pip", "go-build", "pnpm", "Yarn", "node-gyp", "ms-playwright", "typescript", "deno", "org.swift.swiftpm"];
-if (process.platform === "darwin") READABLE_IN_HOME.push(...MAC_TOOL_CACHES.map((name) => `Library/Caches/${name}`));
 
 // Each path as given and as its real path, so a ~/.ssh that is a symlink into
 // a dotfiles repo is matched at both ends.
@@ -141,15 +136,22 @@ export function workspaceProblem(folder: string, hidden = hiddenPaths()): string
 // refuses the model the very list the sandbox grants, not a copy that drifts.
 export function readablePaths(): string[] {
   const home = userHome();
-  return bothEnds([...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable]);
+  // On macOS also the toolchain caches in ~/Library/Caches. Read here, not
+  // while this file loads: seatbelt.ts may still be loading then, since it
+  // imports tools/paths.ts, which imports this file.
+  const macCaches = process.platform === "darwin" ? MAC_TOOL_CACHES.map((name) => `Library/Caches/${name}`) : [];
+  return bothEnds([...READABLE_IN_HOME, ...macCaches].map((path) => join(home, path)).concat(config.readable));
 }
 
 // Folders every program shares, which the sandbox hides from commands
 // (seatbelt.ts, bwrap.ts): temp files and sockets, every chat's temp folder,
 // macOS's per-user folders and mounted disks. Exported, as readablePaths is,
 // so the workspace folder check refuses the model a move into them.
+// /dev and /proc too: bwrap gives commands their own, and a workspace bound
+// over them would hand over the owner's terminals and every process's
+// environment, memory and view of the disk.
 export function sharedFolders(): string[] {
-  const fixed = ["/tmp", "/var/tmp", "/var/folders", "/Volumes", `/run/user/${process.getuid?.()}`];
+  const fixed = ["/tmp", "/var/tmp", "/var/folders", "/Volumes", `/run/user/${process.getuid?.()}`, "/dev", "/proc"];
   return bothEnds([tmpdir(), ...fixed]);
 }
 
@@ -192,7 +194,7 @@ export function defaultPolicy(workspace: string, threadTmp: string, network: boo
 
 export function sandboxAvailable(): "seatbelt" | "bwrap" | undefined {
   if (process.platform === "darwin" && existsSync(SANDBOX_EXEC)) return "seatbelt";
-  if (process.platform === "linux" && Bun.which("bwrap")) return "bwrap";
+  if (process.platform === "linux" && existsSync(BWRAP)) return "bwrap";
   return undefined;
 }
 
@@ -257,7 +259,7 @@ export function sandboxedSpawn(
   // bwrap's pid namespace ends everything the command started before bwrap
   // exits, so there is nothing left to find, and its group id, which another
   // process may hold by now, is never signalled.
-  const inPidNamespace = command === "bwrap";
+  const inPidNamespace = command === BWRAP;
   child.once("exit", () => {
     live.delete(pid);
     opts.signal?.removeEventListener("abort", onAbort);

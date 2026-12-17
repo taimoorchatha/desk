@@ -12,6 +12,13 @@ export const BWRAP_MISSING =
   "`sudo apt install bubblewrap` (Debian, Ubuntu) or `sudo dnf install bubblewrap` (Fedora), " +
   "or start desk with DESK_UNSANDBOXED=1 to run commands without a sandbox.";
 
+// bwrap is looked up once, in system folders only. Found by bare name, it
+// would come from the command's PATH, resolved against the workspace, where
+// a planted `bwrap` would run the command unsandboxed. When there is none,
+// sandboxAvailable finds nothing at the fallback path.
+const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+export const BWRAP = Bun.which("bwrap", { PATH: SYSTEM_PATH }) ?? "/usr/bin/bwrap";
+
 // Path-based unix sockets ignore network namespaces, so the folders that hold
 // agent and docker sockets are always covered. ssh-agent lives in /tmp, gpg-agent
 // and keyrings in /run/user/$UID.
@@ -67,15 +74,23 @@ function gitDirsUnder(folder: string): string[] {
 // first bound onto itself because a mount point can't be renamed or removed,
 // so it can't be swapped for one with a new config. A .git file, a linked
 // worktree's pointer to its git folder, is read-only.
+// The folders between .git and a nested git folder (.git/modules, a slash-named
+// submodule's .git/modules/libs, .git/worktrees) are pinned too, as seatbelt's
+// GIT_PINNED does: renaming one would free a git folder's path for a planted one.
+// Outermost first, so a parent's bind never covers a child's read-only files.
 function gitBinds(workspace: string): string[] {
   const dotGit = join(workspace, ".git");
   if (!isRealEntry(dotGit)) return [];
   if (!lstatSync(dotGit).isDirectory()) return ["--ro-bind", dotGit, dotGit];
+  const gitDirs = [dotGit, ...nestedGitDirs(dotGit)];
+  const between = foldersAbove(gitDirs, [dotGit]);
+  const pinned = [...new Set([...gitDirs, ...between])].sort((a, b) => a.length - b.length);
   const binds: string[] = [];
-  for (const gitDir of [dotGit, ...nestedGitDirs(dotGit)]) {
-    binds.push("--bind", gitDir, gitDir);
+  for (const folder of pinned) {
+    binds.push("--bind", folder, folder);
+    if (!gitDirs.includes(folder)) continue;
     for (const name of ["config", "config.worktree", "commondir", "hooks"]) {
-      const path = join(gitDir, name);
+      const path = join(folder, name);
       if (existsSync(path)) binds.push("--ro-bind", path, path);
     }
   }
@@ -96,7 +111,7 @@ function foldersAbove(paths: string[], roots: string[]): string[] {
 }
 
 export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[], cwd: string): string[] {
-  const args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
+  const args = [BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   // With /tmp, these hold every program's temp files and every thread's temp
   // folder. The thread's own folder, and a workspace in one, are bound back below.
   const sharedTemp = ["/var/tmp", realish(tmpdir())];

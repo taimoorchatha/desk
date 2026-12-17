@@ -1,10 +1,11 @@
 // The model's own move and the step it happens in: the rest of that step
 // isn't run, the next step works in the new folder, and a card left open by
 // Stop or a restart moves nothing.
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as sandbox from "../../src/sandbox/index.ts";
 import { threadWorkspace } from "../../src/store/events.ts";
 import { expectEachExtendsTheLast, peerDesk } from "../peers/desk.ts";
 
@@ -14,11 +15,16 @@ const NOT_RUN = "Not run: this chat moved to another folder earlier in this step
 let a: string;
 let b: string;
 
+// The test's folders sit in tmpdir(), which the model may never move into
+// (test/workspace/folder.test.ts), and a test can make folders nowhere else.
+const noShared = spyOn(sandbox, "sharedFolders").mockReturnValue([]);
+
 beforeAll(() => {
   mkdirSync(join(base, "home"));
   process.env.HOME = join(base, "home");
 });
 afterAll(() => {
+  noShared.mockRestore();
   process.env.HOME = savedHome;
   rmSync(base, { recursive: true, force: true });
 });
