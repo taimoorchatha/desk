@@ -119,6 +119,19 @@ describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sa
     expect(await answer(await setMode({ mode: "default" }))).toEqual([200, { mode: "default", pinned: false, changed: true }]);
   });
 
+  test("yolo.inDevCheckout lifts the dev-checkout refusal, and the badge's route says the chat is in desk's own source", async () => {
+    const inCheckout = await newThread(join(checkout, "src"));
+    const folder = async () => (await (await desk.api(`/api/threads/${inCheckout}/yolo`)).json()) as object;
+    config.dev = true;
+    expect(await folder()).toEqual({ reason: expect.stringContaining("desk's own source") });
+    owner({ inDevCheckout: true });
+    expect(await folder()).toEqual({ inOwnSource: true });
+    expect(await answer(await setMode({ mode: "yolo", from: "default" }, inCheckout))).toMatchObject([200, { changed: true }]);
+    // A file desk can't read allows nothing.
+    writeFileSync(join(config.home, "permissions.json"), "{");
+    expect(await folder()).toEqual({ reason: expect.stringContaining("desk's own source") });
+  });
+
   test("a page that missed desk turning YOLO off can't turn it back on: 409, and nothing appended", async () => {
     expect((await setMode({ mode: "yolo_network", pinned: true, from: "default" })).status).toBe(200);
     appendEvent(desk.db, "node-test", desk.deps.clock, { thread, type: "perm.mode_changed", data: { mode: "default", by: "cap" } });

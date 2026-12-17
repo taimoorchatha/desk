@@ -54,10 +54,11 @@ export function createAsks(deps: AskDeps) {
   }
 
   // YOLO is the owner's consent for the owner's own work: never for work
-  // another chat asked for, never without a sandbox, and never in desk's own
-  // source while dev mode restarts on edits. The chat's mode is one row, read
-  // per call, so turning YOLO off holds from the next call; a chat that isn't
-  // in YOLO reads nothing more. Undefined means the chat asks as usual.
+  // another chat asked for, never without a sandbox, and not in desk's own
+  // source while dev mode restarts on edits, unless the owner's
+  // yolo.inDevCheckout allows it. The chat's mode is one row, read per call,
+  // so turning YOLO off holds from the next call; a chat that isn't in YOLO
+  // reads nothing more. Undefined means the chat asks as usual.
   function yoloFor(thread: string, reply: AskingReply, workspace: string, unrecorded: Yolo["unrecorded"]): Yolo | undefined {
     // Threads have no parent yet, so each chat is its own root.
     const { mode } = threadMode(deps.db, thread);
@@ -66,7 +67,7 @@ export function createAsks(deps: AskDeps) {
     const setting = deps.yoloSetting?.() ?? YOLO_DEFAULTS;
     const sandbox = sandboxStatus();
     const isSandboxed = "kind" in sandbox && sandbox.kind !== null;
-    const isSafeFolder = devCheckoutProblem(workspace) === undefined;
+    const isSafeFolder = devCheckoutProblem(workspace, setting.inDevCheckout) === undefined;
     const isUsable = setting.available && isSandboxed && isSafeFolder;
     return isUsable ? { mode, alwaysAsk: setting.alwaysAsk, riskCheck: setting.riskCheck, unrecorded } : undefined;
   }

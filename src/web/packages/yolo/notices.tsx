@@ -5,7 +5,7 @@ import { threadOrder } from "../../../loop/order.ts";
 import { yoloState } from "../../../yolo/state.ts";
 import type { MessageRendererProps } from "../../slots.tsx";
 import { ChangedFiles } from "./changed-files.tsx";
-import { formatTokens, useYoloInfo } from "./info.ts";
+import { formatTokens } from "./info.ts";
 import { RewindBeforeYolo } from "./rewind-before.tsx";
 
 type Change = EventData["perm.mode_changed"];
@@ -16,14 +16,14 @@ function firstCheckpoint(events: StoredEvent[], from: string, until: number): St
   return events.slice(start + 1, until).find((event) => event.type === "checkpoint.created");
 }
 
-function ClosedText({ thread }: { thread: string }) {
-  const minutes = useYoloInfo(thread).setting?.offAfterClosedMinutes;
-  if (minutes === undefined) return <>YOLO off: the chat was closed.</>;
-  return <>YOLO off: the chat was closed for {minutes} minutes.</>;
+// Events from before the grace period was recorded say no number.
+function closedText(minutes: number | undefined): string {
+  if (minutes === undefined) return "YOLO off: the chat was closed.";
+  return `YOLO off: the chat was closed for ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
 }
 
-function offText(thread: string, data: Change, spent: number, cap: number) {
-  if (data.by === "closed") return <ClosedText thread={thread} />;
+function offText(data: Change, spent: number, cap: number) {
+  if (data.by === "closed") return closedText(data.minutes);
   if (data.by === "cap") return `YOLO off: the spending cap was reached (${formatTokens(spent)} of ${formatTokens(cap)} tokens).`;
   // /api/yolo doesn't say the owner's minFreeGB, so the number isn't repeated here.
   if (data.by === "disk") return "YOLO off: the disk is running low.";
@@ -42,7 +42,7 @@ export function YoloNotice({ event, events: shown }: MessageRendererProps) {
     const checkpoint = before.since ? firstCheckpoint(events, before.since, at) : undefined;
     return (
       <div className="msg notice">
-        {offText(event.thread, data, before.spent, before.cap)}
+        {offText(data, before.spent, before.cap)}
         {checkpoint && <> <ChangedFiles thread={event.thread} checkpoint={checkpoint.id} /></>}
       </div>
     );

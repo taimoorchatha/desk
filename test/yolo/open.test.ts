@@ -67,7 +67,7 @@ test("closing the last tab showing a YOLO chat turns YOLO off after the grace pe
   advance(1);
   expect(modeOf("t1")).toBe("default");
   const last = threadEvents(db, "t1").at(-1)!;
-  expect(last.data).toEqual({ mode: "default", by: "closed" });
+  expect(last.data).toEqual({ mode: "default", by: "closed", minutes: 10 });
   expect(published.at(-1)).toEqual({ type: "event", event: last });
 });
 
@@ -163,4 +163,14 @@ test("a grace period longer than a timer can hold still waits its whole length",
   advance(DAY);
   expect(modeOf("t1")).toBe("default");
   expect(Math.max(...waits)).toBeLessThanOrEqual(2 ** 31 - 1);
+});
+
+test("the event keeps the grace period the chat waited, though the setting changes meanwhile", () => {
+  let minutes = 1;
+  const open = tracker(() => ({ ...YOLO_DEFAULTS, offAfterClosedMinutes: minutes }));
+  setMode("t1", { mode: "yolo", by: "owner", capTokens: 1000 });
+  open.closed({});
+  minutes = 30;
+  advance(MINUTE);
+  expect(threadEvents(db, "t1").at(-1)!.data).toEqual({ mode: "default", by: "closed", minutes: 1 });
 });

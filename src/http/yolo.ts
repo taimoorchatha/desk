@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { devCheckoutProblem, loadYoloSetting, type YoloSetting } from "../permissions/rules.ts";
+import { devCheckoutProblem, inDevCheckout, loadYoloSetting, type YoloSetting } from "../permissions/rules.ts";
 import { sandboxStatus } from "../sandbox/index.ts";
 import { appendEvent, threadMode, threadWorkspace } from "../store/events.ts";
 import type { EventData, PermMode, PermState } from "../types.ts";
@@ -39,9 +39,9 @@ function unavailable(setting: YoloSetting): string | undefined {
 }
 
 // Why this chat's folder can't have YOLO, if it can't.
-function folderProblem(workspace: string | undefined): string | undefined {
+function folderProblem(workspace: string | undefined, isDevCheckoutAllowed: boolean): string | undefined {
   if (!workspace) return NO_WORKSPACE;
-  return devCheckoutProblem(workspace);
+  return devCheckoutProblem(workspace, isDevCheckoutAllowed);
 }
 
 export function createYoloRoutes(deps: HttpDeps) {
@@ -70,7 +70,13 @@ export function createYoloRoutes(deps: HttpDeps) {
   function getThreadYolo(req: ThreadRequest): Response {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
-    return Response.json({ reason: folderProblem(threadWorkspace(db, thread)) });
+    const workspace = threadWorkspace(db, thread);
+    // A file desk can't read allows nothing, as for every other switch.
+    const setting = readSetting();
+    const isAllowed = typeof setting !== "string" && setting.inDevCheckout;
+    // The badge turns red while YOLO runs in the source desk is running.
+    const isInOwnSource = isAllowed && workspace !== undefined && inDevCheckout(workspace);
+    return Response.json({ reason: folderProblem(workspace, isAllowed), inOwnSource: isInOwnSource || undefined });
   }
 
   // Why the owner can't turn this chat to `mode`, if they can't.
@@ -78,7 +84,7 @@ export function createYoloRoutes(deps: HttpDeps) {
     const reason = unavailable(setting);
     if (reason) return reason;
     if (mode === "yolo_network" && !setting.network) return "YOLO + network is turned off in permissions.json";
-    return folderProblem(threadWorkspace(db, thread));
+    return folderProblem(threadWorkspace(db, thread), setting.inDevCheckout);
   }
 
   // As with the pickers, choosing what's already set appends nothing.

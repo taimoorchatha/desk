@@ -13,7 +13,7 @@ export type YoloSetting = {
   offAfterClosedMinutes?: number;
   riskCheck?: boolean;
 };
-export type YoloInfo = { setting: YoloSetting | null; folderReason?: string };
+export type YoloInfo = { setting: YoloSetting | null; folderReason?: string; inOwnSource?: boolean };
 
 async function getJson(path: string): Promise<any> {
   const res = await deskFetch(path).catch(() => null);
@@ -28,7 +28,7 @@ export function useYoloInfo(thread: string): YoloInfo {
   useEffect(() => {
     let stale = false;
     void Promise.all([getJson("/api/yolo"), getJson(`/api/threads/${thread}/yolo`)]).then(([setting, folder]) => {
-      if (!stale && setting) setInfo({ setting, folderReason: folder?.reason });
+      if (!stale && setting) setInfo({ setting, folderReason: folder?.reason, inOwnSource: folder?.inOwnSource });
     });
     return () => {
       stale = true;

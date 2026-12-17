@@ -1,6 +1,6 @@
 // Above a chat in YOLO: what is on, how much of the cap is spent, and the
 // buttons to turn it off or pin it. Amber for YOLO, red when commands can also
-// reach the network. Off works mid-reply and applies from the next call.
+// reach the network or the chat works in desk's own source. Off works mid-reply and applies from the next call.
 import { useState } from "react";
 import type { EventData, PermMode, StoredEvent } from "../../../types.ts";
 import { sinceWorkspaceChange } from "../../../workspace/current.ts";
@@ -39,7 +39,9 @@ function ActiveBadge({ thread, mode, pinned, spent, cap, events }: ActiveProps) 
   let label = "YOLO";
   if (mode === "yolo_network") label = "YOLO + network";
   else if (networkAlways) label = "YOLO + network (always for this chat)";
-  const isRed = mode === "yolo_network" || networkAlways;
+  // The owner's yolo.inDevCheckout: nobody watches a model edit the code desk runs.
+  if (info.inOwnSource) label = `${label} in desk's own source`;
+  const isRed = mode === "yolo_network" || networkAlways || info.inOwnSource === true;
   const pin = <button className="link" onClick={() => void post({ mode, pinned: !pinned, from: mode })}>{pinned ? "Unpin" : "Pin"}</button>;
   return (
     <div className={isRed ? "banner danger yolo-badge" : "banner yolo-badge"}>

@@ -201,7 +201,7 @@ const YOLO = { id: "yolo", title: "YOLO, per chat", howToChange: "The chat's Per
 const YOLO_RISK = { id: "yolo-risk-check", title: "YOLO's risk check", howToChange: "yolo.riskCheck: false in permissions.json turns it off." };
 const YOLO_CAPS = { id: "yolo-caps", title: "YOLO's spending cap, grace period and low-disk stop", howToChange: "yolo.capTokens, yolo.offAfterClosedMinutes and yolo.minFreeGB in permissions.json." };
 const YOLO_ASKS = { id: "yolo-always-ask", title: "Calls that still ask under YOLO", howToChange: "yolo.alwaysAsk in permissions.json, a list of rules." };
-const YOLO_DEV = { id: "yolo-dev-checkout", title: "YOLO in desk's own source, in dev mode", howToChange: "yolo.inDevCheckout: true in permissions.json." };
+const YOLO_DEV = { id: "yolo-dev-checkout", title: "YOLO in desk's own source, in dev mode", howToChange: "Settings → Guard rails, under YOLO (yolo.inDevCheckout in permissions.json)." };
 
 function yoloRails(file: string, load: (() => YoloSwitches) | undefined): GuardRail[] {
   const notBuilt = { state: "default" as const, detail: "Not built yet: no chat can turn YOLO on.", source: BUILT_IN };

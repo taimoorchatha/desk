@@ -40,11 +40,11 @@ export function createOpenChats(deps: OpenChatsDeps) {
   // The timer only starts here, so a socket frame or a route's publish never
   // throws because the owner's permissions.json is broken: the grace period
   // falls back to desk's default, which still turns YOLO off.
-  function graceMs(): number {
+  function graceMinutes(): number {
     try {
-      return (deps.setting?.() ?? YOLO_DEFAULTS).offAfterClosedMinutes * 60_000;
+      return (deps.setting?.() ?? YOLO_DEFAULTS).offAfterClosedMinutes;
     } catch {
-      return YOLO_DEFAULTS.offAfterClosedMinutes * 60_000;
+      return YOLO_DEFAULTS.offAfterClosedMinutes;
     }
   }
 
@@ -55,25 +55,28 @@ export function createOpenChats(deps: OpenChatsDeps) {
 
   // setTimeout fires at once for any delay over 2^31-1 ms (about 24.8 days),
   // so a long grace period is waited out a day at a time.
-  function wait(thread: string, msLeft: number): void {
+  function wait(thread: string, msLeft: number, minutes: number): void {
     const ms = Math.min(msLeft, DAY_MS);
-    const next = () => (msLeft > ms ? wait(thread, msLeft - ms) : turnOff(thread));
+    const next = () => (msLeft > ms ? wait(thread, msLeft - ms, minutes) : turnOff(thread, minutes));
     timers.set(thread, deps.after(ms, next));
   }
 
   function check(thread: string): void {
     if (!needsTimer(thread)) return cancel(thread);
     if (timers.has(thread)) return;
-    wait(thread, graceMs());
+    const minutes = graceMinutes();
+    wait(thread, minutes * 60_000, minutes);
   }
 
   // Looked at again when the timer ends: the owner may have pinned or turned
   // off YOLO meanwhile, and that event already cancelled this timer, but a
   // second look costs one row.
-  function turnOff(thread: string): void {
+  // The event keeps the grace period it waited, so its notice stays true
+  // after the owner edits the setting.
+  function turnOff(thread: string, minutes: number): void {
     timers.delete(thread);
     if (!needsTimer(thread)) return;
-    const data: EventData["perm.mode_changed"] = { mode: "default", by: "closed" };
+    const data: EventData["perm.mode_changed"] = { mode: "default", by: "closed", minutes };
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "perm.mode_changed", data });
     deps.bus.publish({ type: "event", event });
   }

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import type { GuardRail, GuardRailState } from "../../../permissions/guard-rails.ts";
 import { registeredIds } from "../../slots.tsx";
+import { YoloForm } from "./yolo-form.tsx";
 import { forgetRestoredStamp, reloadGuardRails, restoredStamp, restoreVersion, useGuardRails } from "./state.ts";
 import "./guard-rails.css";
 
@@ -142,6 +143,8 @@ export function GuardRailsSection() {
       <button className="link" onClick={() => void reloadGuardRails()}>Check again</button>
       {error && <p className="error">{error}</p>}
       <ul>{switched.map((rail) => <Rail key={rail.id} rail={rail} />)}</ul>
+      {/* Keyed by the values, so a read of a changed file starts the form again from them. */}
+      {answer?.yolo && <YoloForm key={JSON.stringify(answer.yolo)} yolo={answer.yolo} />}
       {fixed.length > 0 && <h3>Fixed in this version</h3>}
       {fixed.length > 0 && <p className="notice">These have no switch, and each says why.</p>}
       <ul>{fixed.map((rail) => <Rail key={rail.id} rail={rail} />)}</ul>

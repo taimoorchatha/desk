@@ -27,7 +27,8 @@ test("turning on says the network, the scope and the cap", async () => {
 
 test("each way YOLO ends has its own words", async () => {
   const ended = async (by: string, ...between: [string, unknown][]) => {
-    const ui = await noticeOf(thread(on("yolo"), ...between, ["perm.mode_changed", { mode: "default", by }]));
+    const extra = by === "closed" ? { minutes: 10 } : {};
+    const ui = await noticeOf(thread(on("yolo"), ...between, ["perm.mode_changed", { mode: "default", by, ...extra }]));
     const text = ui.text();
     await ui.unmount();
     return text;
@@ -37,6 +38,18 @@ test("each way YOLO ends has its own words", async () => {
   expect(await ended("cap", assistant(2_030_000))).toBe("YOLO off: the spending cap was reached (2.03M of 2.0M tokens).");
   expect(await ended("disk")).toBe("YOLO off: the disk is running low.");
   expect(await ended("moved")).toBe("YOLO off: this chat moved to another folder.");
+});
+
+test("the closed notice keeps the grace period it waited, whatever the setting says now", async () => {
+  desk.yolo.offAfterClosedMinutes = 30;
+  const closedAfter = async (minutes?: number) => {
+    const ui = await noticeOf(thread(on("yolo"), ["perm.mode_changed", { mode: "default", by: "closed", minutes }]));
+    const text = ui.text();
+    await ui.unmount();
+    return text;
+  };
+  expect(await closedAfter(1)).toBe("YOLO off: the chat was closed for 1 minute.");
+  expect(await closedAfter()).toBe("YOLO off: the chat was closed.");
 });
 
 test("a notice that turns YOLO off lists the files changed since the session's first checkpoint, runs-code files first", async () => {

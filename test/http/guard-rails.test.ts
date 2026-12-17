@@ -128,6 +128,54 @@ test("no response holds the model key, or anything else the owner keeps in the f
   expect(await (await send("POST", "/api/guard-rails/restore", { stamp })).text()).not.toContain(KEY);
 });
 
+test("the owner edits YOLO's switches: each write is a version, null resets a field, and the rows follow", async () => {
+  writeFileSync(file, JSON.stringify({ rules: [], yolo: { alwaysAsk: [{ tool: "run_command", match: "git push*" }] } }));
+  start();
+  const shipped = await state();
+  expect(shipped.rails.find((row) => row.id === "yolo-dev-checkout")).toMatchObject({ state: "default", detail: "Refused." });
+  expect((shipped as any).yolo).toMatchObject({ riskCheck: true, capTokens: 2_000_000, inDevCheckout: false });
+  expect((shipped as any).yolo.alwaysAsk).toBeUndefined();
+
+  const res = await send("PUT", "/api/guard-rails/yolo", { inDevCheckout: true, riskCheck: false, capTokens: 500_000 });
+  expect(res.status).toBe(200);
+  const edited = await state(res);
+  expect(JSON.parse(readFileSync(file, "utf8")).yolo).toEqual({ alwaysAsk: [{ tool: "run_command", match: "git push*" }], inDevCheckout: true, riskCheck: false, capTokens: 500_000 });
+  expect(edited.versions).toHaveLength(1);
+  expect(loosened(edited.rails)).toEqual(expect.arrayContaining(["yolo-dev-checkout", "yolo-risk-check"]));
+  expect((edited as any).yolo).toMatchObject({ inDevCheckout: true, riskCheck: false, capTokens: 500_000 });
+
+  const reset = await state(await send("PUT", "/api/guard-rails/yolo", { inDevCheckout: null, riskCheck: null }));
+  expect(JSON.parse(readFileSync(file, "utf8")).yolo).toEqual({ alwaysAsk: [{ tool: "run_command", match: "git push*" }], capTokens: 500_000 });
+  expect(loosened(reset.rails)).not.toContain("yolo-dev-checkout");
+  expect(reset.versions).toHaveLength(2);
+  // The first edit's version is the file before it, so Restore undoes the edit.
+  await send("POST", "/api/guard-rails/restore", { stamp: reset.versions[1] });
+  expect(JSON.parse(readFileSync(file, "utf8")).yolo.capTokens).toBeUndefined();
+});
+
+test("a YOLO edit that isn't valid changes nothing, and a broken file is left alone", async () => {
+  const original = JSON.stringify({ rules: [] });
+  writeFileSync(file, original);
+  start();
+  for (const body of [{ capTokens: "lots" }, { inDevCheckout: "yes" }, { inDevChekout: true }, { inDevChekout: null }, []]) {
+    expect((await send("PUT", "/api/guard-rails/yolo", body)).status).toBe(400);
+  }
+  expect(readFileSync(file, "utf8")).toBe(original);
+  writeFileSync(file, "{ broken");
+  const res = await send("PUT", "/api/guard-rails/yolo", { riskCheck: false });
+  expect(res.status).toBe(409);
+  expect(readFileSync(file, "utf8")).toBe("{ broken");
+  expect(((await state()) as any).yolo).toBeNull();
+});
+
+test("without the owner's session YOLO's switches can't be written", async () => {
+  writeFileSync(file, JSON.stringify({ rules: [] }));
+  start(false);
+  const res = await send("PUT", "/api/guard-rails/yolo", { inDevCheckout: true });
+  expect(res.status).toBe(401);
+  expect(readFileSync(file, "utf8")).toBe(JSON.stringify({ rules: [] }));
+});
+
 // Signed out, so the handler never runs and desk's real home is never read:
 // 401 rather than 404 shows the route is served, and guarded.
 test("desk serves the guard-rail routes behind the guard", async () => {

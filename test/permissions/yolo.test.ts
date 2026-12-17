@@ -103,6 +103,20 @@ test("desk's own checkout is refused in dev mode only: the folder, one inside it
   expect(devCheckoutProblem(ws)).toBeUndefined();
 });
 
+test("yolo.inDevCheckout is off when the file says nothing, and lifts the dev-checkout refusal when the owner sets it", () => {
+  const file = join(config.home, "permissions.json");
+  expect(loadYoloSetting(file).inDevCheckout).toBe(false);
+  expect(YOLO_DEFAULTS.inDevCheckout).toBe(false);
+  writeFileSync(file, JSON.stringify({ rules: [], yolo: { inDevCheckout: true } }));
+  expect(loadYoloSetting(file).inDevCheckout).toBe(true);
+  writeFileSync(file, JSON.stringify({ rules: [], yolo: { inDevCheckout: "yes" } }));
+  expect(() => loadYoloSetting(file)).toThrow("not a valid rules file");
+
+  config.dev = true;
+  expect(devCheckoutProblem(checkout, false)).toContain("own source");
+  expect(devCheckoutProblem(checkout, true)).toBeUndefined();
+});
+
 // Stands in for run_command, so nothing is spawned.
 const command: ToolDef = { ...builtinTools.find((def) => def.name === "run_command")!, run: async (input) => (ran.push(input.command), { output: "ran" }) };
 const tools = builtinTools.map((def) => (def.name === "run_command" ? command : def));
@@ -137,6 +151,9 @@ describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("in the re
     config.dev = true;
     expect(await runsUnasked({}, join(checkout, "src"))).toBe(false);
     expect(await runsUnasked()).toBe(true);
+    // The owner's switch, and only it, lifts the dev-checkout refusal.
+    const allowed = { yoloSetting: () => ({ ...YOLO_DEFAULTS, inDevCheckout: true }) };
+    expect(await runsUnasked(allowed, join(checkout, "src"))).toBe(true);
   });
 
   // Chat B is in YOLO + network. What it runs for the owner needs no card;

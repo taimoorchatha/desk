@@ -315,14 +315,15 @@ export type YoloSetting = {
   minFreeGB: number; // YOLO turns off when a disk it writes to has less free
   riskCheck: boolean;
   alwaysAsk: AlwaysAskRow[];
+  inDevCheckout: boolean; // true: YOLO may run in desk's own source in dev mode
 };
 
 // Frozen, so no code that imports them can loosen one for every chat.
-export const YOLO_DEFAULTS: YoloSetting = Object.freeze({ available: true, network: true, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2, riskCheck: true, alwaysAsk: [] });
+export const YOLO_DEFAULTS: YoloSetting = Object.freeze({ available: true, network: true, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2, riskCheck: true, alwaysAsk: [], inDevCheckout: false });
 
 // Strict, so a misspelt key is reported instead of silently dropping, say,
 // an alwaysAsk row the owner believes is asking.
-const yoloSection = z.strictObject({
+export const yoloSection = z.strictObject({
   available: z.boolean().optional(),
   network: z.boolean().optional(),
   capTokens: z.number().int().min(1).optional(),
@@ -330,6 +331,7 @@ const yoloSection = z.strictObject({
   minFreeGB: z.number().min(0).optional(),
   riskCheck: z.boolean().optional(),
   alwaysAsk: z.array(z.strictObject({ tool: z.string().min(1), match: z.string().optional() })).optional(),
+  inDevCheckout: z.boolean().optional(),
 });
 
 // `rules` is required: zod drops unknown keys, so a misspelt one would
@@ -389,19 +391,26 @@ export function loadYoloSetting(file: string): YoloSetting {
   return { ...YOLO_DEFAULTS, ...readOwnerFile(file).yolo };
 }
 
+// Whether this folder is desk's own checkout, or holds it, while dev mode
+// restarts desk on any edit under its src/.
+export function inDevCheckout(workspace: string): boolean {
+  if (!config.dev) return false;
+  // The folder this code runs from, two levels up from src/permissions/.
+  const checkout = realish(fileURLToPath(new URL("../..", import.meta.url)));
+  const folder = realish(workspace);
+  return isInside(checkout, folder) || isInside(folder, checkout);
+}
+
 // Why YOLO isn't used in this folder, if it isn't. In dev mode desk restarts
 // with any edit under its own src/, unsandboxed, within moments, and an edit
 // under src/web/ reloads into the owner's signed-in page. The owner watches a
 // normal chat; under YOLO nobody does, so there it would be a quiet way out
 // of the sandbox. The installed binary never runs a checkout, and M7's
-// restart approval lifts this.
-export function devCheckoutProblem(workspace: string): string | undefined {
-  if (!config.dev) return undefined;
-  // The folder this code runs from, two levels up from src/permissions/.
-  const checkout = realish(fileURLToPath(new URL("../..", import.meta.url)));
-  const folder = realish(workspace);
-  const overlaps = isInside(checkout, folder) || isInside(folder, checkout);
-  return overlaps ? "YOLO isn't offered in desk's own source while dev mode restarts on edits" : undefined;
+// restart approval lifts this. Only the owner's yolo.inDevCheckout lifts it
+// now, so a caller that doesn't pass it gets the refusal.
+export function devCheckoutProblem(workspace: string, isAllowed = false): string | undefined {
+  if (isAllowed) return undefined;
+  return inDevCheckout(workspace) ? "YOLO isn't offered in desk's own source while dev mode restarts on edits" : undefined;
 }
 
 function readOwnerFile(file: string): z.infer<typeof rulesFile> {

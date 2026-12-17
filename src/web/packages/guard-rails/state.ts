@@ -6,7 +6,17 @@ import { useSyncExternalStore } from "react";
 import type { GuardRail } from "../../../permissions/guard-rails.ts";
 import { deskFetch, postJson } from "../../api.ts";
 
-export type GuardRails = { rails: GuardRail[]; versions: string[] };
+// YOLO's values as the file has them, defaults filled in; null when desk can't read the file.
+export type YoloFields = {
+  available: boolean;
+  network: boolean;
+  riskCheck: boolean;
+  inDevCheckout: boolean;
+  capTokens: number;
+  offAfterClosedMinutes: number;
+  minFreeGB: number;
+};
+export type GuardRails = { rails: GuardRail[]; versions: string[]; yolo?: YoloFields | null };
 // `error` is why the last read failed. The rows from before it stay shown.
 type Shown = { answer: GuardRails | null; error: string | null };
 
@@ -27,6 +37,16 @@ async function read(): Promise<void> {
   const isAnswer = Array.isArray(answer?.rails) && Array.isArray(answer?.versions);
   if (!isAnswer) return show({ ...shown, error: "desk's answer didn't list its guard rails." });
   show({ answer, error: null });
+}
+
+// Throws with the server's words when the write is refused. The answer is the
+// new state of the page, the same as a read's.
+export async function saveYolo(changes: Partial<YoloFields>): Promise<void> {
+  const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) };
+  const res = await deskFetch("/api/guard-rails/yolo", init).catch(() => null);
+  if (res === null) throw new Error("Can't reach desk. Is it running?");
+  if (!res.ok) throw new Error(await res.text());
+  show({ answer: await res.json(), error: null });
 }
 
 // Parts of the page that ask at the same moment share one request.
