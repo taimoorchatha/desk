@@ -17,12 +17,13 @@ import { approvals } from "./safety/approvals.tsx";
 import { redaction } from "./safety/redact.tsx";
 import { rewind } from "./safety/rewind.tsx";
 import { settings } from "./settings/index.tsx";
+import { tangents } from "./tangents/index.ts";
 import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
 import { workspace } from "./workspace/index.ts";
 import { yolo } from "./yolo/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches, tangents];
 
 registerPackages(builtinPackages);
 // None on the first run: main.tsx turns packages off after this module loads.

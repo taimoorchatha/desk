@@ -1,0 +1,16 @@
+/* Docked to the right of the pane, beside the messages and the composer. */
+.tangent-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: 380px; border-left: 1px solid var(--border); background: var(--surface); }
+.tangent-panel > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.tangent-panel > header button, .tangent-discarded button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.tangent-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; overflow-wrap: anywhere; }
+.tangent-turn { margin-bottom: 8px; }
+.tangent-turn > strong { display: block; font-size: 12px; color: var(--muted); }
+.tangent-asked { white-space: pre-wrap; }
+.tangent-body .usage { color: var(--muted); font-size: 12px; }
+.tangent-input { padding: 8px 12px; border-top: 1px solid var(--border); }
+.tangent-input textarea { display: block; box-sizing: border-box; width: 100%; min-height: 48px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+.pane:has(> .tangent-panel:not(.sheet)) > .messages, .pane:has(> .tangent-panel:not(.sheet)) > .composer { margin-right: 380px; }
+/* In a narrow pane: over the messages, above the composer. */
+.tangent-panel.sheet { left: 0; width: auto; max-height: 50%; border-left: 0; border-top: 1px solid var(--border); }
+.tangent-discarded { flex-basis: 100%; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.tangent-chip { display: block; margin: 0 0 8px 24px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }

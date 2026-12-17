@@ -62,6 +62,14 @@ function slashCommand(message: string): { command: Command; args: string } | und
   return command && { command, args: match[2]! };
 }
 
+// While a slash command is being typed, each command that fits says what it does.
+function slashHint(message: string): string {
+  const word = /^\/(\S*)/.exec(message)?.[1];
+  if (word === undefined) return "";
+  const commands = (contributionsOf("command") as Command[]).filter((each) => each.slash?.startsWith(word));
+  return commands.map((each) => `/${each.slash}: ${each.title}`).join(" · ");
+}
+
 function isTouchScreen(): boolean {
   if (typeof matchMedia === "undefined") return false;
   return matchMedia("(pointer: coarse)").matches;
@@ -148,6 +156,8 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
     ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
     : "Enter sends · Shift+Enter for a new line";
   if (touch) hint = running ? "Send steers this reply · Queue waits until it ends" : "";
+  const typingSlash = slashHint(text);
+  if (typingSlash) hint = typingSlash;
   if (held) hint = held;
   const cantSend = held !== undefined || posting !== null || text.trim() === "";
   return (
