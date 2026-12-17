@@ -7,7 +7,7 @@ import { useContext, useState } from "react";
 import type { EventData } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { definePackage, type MessageRendererProps } from "../../slots.tsx";
-import { TabThreadContext } from "../../store.ts";
+import { TabThreadContext, threadLabel, type Store } from "../../store.ts";
 
 // The parsed JSON of a desk route, or an Error carrying the server's text.
 async function call(path: string, init?: RequestInit): Promise<any> {
@@ -16,11 +16,19 @@ async function call(path: string, init?: RequestInit): Promise<any> {
   return res.json();
 }
 
+// The chat's other threads that work in the checkpoint's folder: their files change too.
+function sharedNames(store: Store, sharedWith: { id: string; title: string }[]): string[] {
+  const state = store.get();
+  const isChatRoot = (id: string) => state.threads.has(id) && (state.threads.get(id)!.chat ?? id) === id;
+  return sharedWith.map((each) => (isChatRoot(each.id) ? "main" : (threadLabel(state, each.id) ?? each.title)));
+}
+
 function RewindAction({ event, store }: MessageRendererProps) {
   // The files the rewind would restore, once asked; null while the confirm step is closed.
   const [files, setFiles] = useState<string[] | null>(null);
   // The checkpoint's folder, when this chat has moved away from it since.
   const [elsewhere, setElsewhere] = useState<string | null>(null);
+  const [shared, setShared] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // An inherited checkpoint is stored in the parent, but the tab's thread is
@@ -33,6 +41,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
       const changes = await call(`/api/threads/${thread}/checkpoints/${event.id}/changes`);
       setFiles(changes.files);
       setElsewhere(changes.current === false ? changes.workspace : null);
+      setShared(sharedNames(store, changes.sharedWith ?? []));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -68,6 +77,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
       {files !== null && (
         <div className="confirm">
           {elsewhere && <p>These files are in {elsewhere}, which this chat no longer works in.</p>}
+          {shared.length > 0 && <p>This folder is shared with {shared.join(", ")}; their files change too.</p>}
           {files.length === 0 ? "No files changed since this step." : "Rewinding restores these files as they were before this step:"}
           <ul>
             {files.map((file) => <li key={file}><code>{file}</code></li>)}

@@ -95,6 +95,13 @@ test("Branch from here starts nothing, Retry starts the reply, Edit returns your
   for (const branch of [fromHere, retry, edit]) expect(ofType(branch.json.thread, "msg.system")).toEqual([]);
 });
 
+test("a request id finds the branch it made, but never a branch of another kind", async () => {
+  const edit = await fork(root, { at: second.id, how: "edit", clientId: "same" });
+  expect((await fork(root, { at: second.id, how: "edit", clientId: "same" })).json.thread).toBe(edit.json.thread);
+  expect(await fork(root, { at: second.id, how: "after", clientId: "same" })).toEqual({ status: 409, text: "That request id already made a different kind of branch." });
+  expect(desk.started).toEqual([]);
+});
+
 test("a branch from before a later step's checkpoint is told files may have changed", async () => {
   add(root, "execution.started", { executionId: "e2" });
   add(root, "checkpoint.created", { executionId: "e2", step: 1, commit: "c", workspace: createdOf(root).workspace });

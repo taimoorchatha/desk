@@ -12,5 +12,5 @@ export const branches = definePackage({ id: "branches", slots: {
     "chat.header": { render: BranchBar },
     "thread.mark": { render: BranchMark },
     command: [treeCommand, ...branchCommands],
-    keybinding: [{ keys: "Alt+B", command: treeCommand.id, inInputs: true }, ...branchKeys],
+    keybinding: [{ keys: "Alt+B", command: treeCommand.id, inInputs: true, winsOnMac: true }, ...branchKeys],
   }, });

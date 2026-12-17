@@ -26,7 +26,10 @@ export type Command = { id: string; title: string; slash?: string; ask?: string;
 // elsewhere) run the command with that id. A key typed into a text field is
 // left alone unless `inInputs`, and so is one whose `when` says no. `when` sees
 // where the key was pressed, for a key that means one thing in one place only.
-export type Keybinding = { keys: string; command: string; inInputs?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
+// On a Mac, Option+key types a character, so a text field keeps it unless
+// `winsOnMac`: the key is matched by its place, and the press is taken so the
+// character isn't typed.
+export type Keybinding = { keys: string; command: string; inInputs?: boolean; winsOnMac?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
 
 export type DeskPackage = {
   id: string;

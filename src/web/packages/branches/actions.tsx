@@ -40,9 +40,10 @@ function laterCheckpoint(store: Store, tab: string, at: string, how: How): Store
 export function BranchActions({ event }: EventActionProps) {
   const store = useStore();
   const tab = useContext(TabThreadContext) ?? event.thread;
-  // One id per attempt: a click repeated after a dropped answer finds the
-  // branch it made. A made branch gets a fresh one.
-  const clientId = useRef(crypto.randomUUID());
+  // One id per kind of branch: a click repeated after a dropped answer finds the
+  // branch it made, while another kind of branch on this message never gets that
+  // one back. A made branch gets a fresh id.
+  const clientIds = useRef(new Map<How, string>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -54,7 +55,9 @@ export function BranchActions({ event }: EventActionProps) {
   // shown; otherwise it answers 412 with the list as it is now.
   async function make(how: How, beside: boolean, rewindFiles?: string[]) {
     const files = rewindFiles ? { files: "rewind", checkpointFiles: rewindFiles } : {};
-    const body = JSON.stringify({ at: event.id, how, clientId: clientId.current, ...files });
+    const clientId = clientIds.current.get(how) ?? crypto.randomUUID();
+    clientIds.current.set(how, clientId);
+    const body = JSON.stringify({ at: event.id, how, clientId, ...files });
     const res = await deskFetch(`/api/threads/${tab}/branch`, { method: "POST", headers: { "content-type": "application/json" }, body });
     if (res.status === 412) {
       const changed: string[] = (await res.json()).files;
@@ -62,7 +65,7 @@ export function BranchActions({ event }: EventActionProps) {
     }
     if (!res.ok) throw new Error(await res.text());
     const made = await res.json();
-    clientId.current = crypto.randomUUID();
+    clientIds.current.delete(how);
     if (made.draft !== undefined) leaveDraft(made.thread, made.draft);
     setChoice(null);
     openThreadFrom({ from: tab, thread: made.thread, beside });

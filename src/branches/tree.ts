@@ -42,7 +42,9 @@ export function switchPoints(candidates: Candidate[]): Map<string | null, Group[
     let point: string | null = null;
     for (const next of [...candidate.order, null]) {
       const byNext = followers.get(point) ?? new Map<string | null, Candidate[]>();
-      byNext.set(next, [...(byNext.get(next) ?? []), candidate]);
+      const sameNext = byNext.get(next) ?? [];
+      sameNext.push(candidate);
+      byNext.set(next, sameNext);
       followers.set(point, byNext);
       point = next;
     }

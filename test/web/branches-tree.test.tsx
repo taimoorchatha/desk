@@ -125,3 +125,24 @@ test("F2 renames in place: Enter saves through the rename route", async () => {
   expect(propsOf(page, field)).toBeUndefined();
   await done();
 });
+
+test("F2 then Enter with no edit sends nothing, so a live label is never stored as a name", async () => {
+  const store = bushy();
+  feed(store, [event("t5", "thread.created", { ...created, branch: { chat: "t1", from: "t1", after: "q1", through: "q1", how: "after" } })]);
+  const { page, done } = await opened(store);
+  const field = (node: any) => node.tagName === "input" && node.attributes["aria-label"] === "Branch name";
+  const enter = async () => act(async () => propsOf(page, field).onKeyDown({ key: "Enter", preventDefault() {}, currentTarget: { value: propsOf(page, field).defaultValue } }));
+  const select = (text: string) => act(async () => propsOf(page, (node) => node.attributes?.role === "treeitem" && node.textContent.includes(text)).onClick());
+  await select("Retry");
+  await key(page, "F2");
+  expect(propsOf(page, field).defaultValue).toBe("");
+  expect(propsOf(page, field).placeholder).toBe("Retry: Pick a pet name");
+  await enter();
+  await select("main");
+  await key(page, "F2");
+  expect(propsOf(page, field).defaultValue).toBe("");
+  expect(propsOf(page, field).placeholder).toBe("Pick a pet name");
+  await enter();
+  expect(requests.filter((request) => request.url.endsWith("/rename"))).toEqual([]);
+  await done();
+});

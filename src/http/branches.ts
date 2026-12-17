@@ -65,8 +65,8 @@ export function createBranchRoutes(deps: HttpDeps) {
   type Row = { chat: string; branchFrom: string | null; kind: string | null };
   const findThread = db.query<Row, [string]>("SELECT chat, branch_from AS branchFrom, kind FROM threads WHERE id = ?");
   const chatThreads = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ?");
-  const findByClientId = db.query<{ thread: string }, [string, string]>(
-    "SELECT thread FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.branch.chat') = ? AND json_extract(raw, '$.data.branch.clientId') = ?",
+  const findByClientId = db.query<{ thread: string; how: string }, [string, string]>(
+    "SELECT thread, json_extract(raw, '$.data.branch.how') AS how FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.branch.chat') = ? AND json_extract(raw, '$.data.branch.clientId') = ?",
   );
 
   const storeBranch = db.transaction((thread: string, created: EventData["thread.created"], note: boolean) => {
@@ -150,6 +150,9 @@ export function createBranchRoutes(deps: HttpDeps) {
     const draft = body.how === "edit" ? (at.data as EventData["msg.user"]).text : undefined;
     // A client retrying after a dropped response must not get a second branch.
     const earlier = findByClientId.get(row.chat, body.clientId);
+    // Only the same kind of branch is a retry: another kind under one id is a client bug, and
+    // handing back the first branch would answer a Retry with an edit that starts no reply.
+    if (earlier && earlier.how !== body.how) return new Response("That request id already made a different kind of branch.", { status: 409 });
     if (earlier) return Response.json({ thread: earlier.thread, draft });
 
     if (row.kind === "btw") return new Response("A side question can't be branched. Continue it as a branch instead.", { status: 409 });

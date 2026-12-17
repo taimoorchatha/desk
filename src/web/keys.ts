@@ -54,11 +54,11 @@ export function onKeyDown(e: KeyboardEvent, store: Store, isMac = IS_MAC): void 
   const ctx: CommandContext = { store, thread: threadInUrl() };
   const typing = isTextField(e.target);
   // On a Mac, Option without Cmd or Ctrl types a character (£, “, and [ on a
-  // German Mac), so in a text field it is text whatever the binding says.
+  // German Mac), so in a text field it is text unless the binding says it wins.
   const typesCharacter = isMac && e.altKey && !e.metaKey && !e.ctrlKey;
   for (const binding of contributionsOf("keybinding") as Keybinding[]) {
     if (!matchesKeys(binding.keys, e, isMac)) continue;
-    const isTypedText = typing && (!binding.inInputs || typesCharacter);
+    const isTypedText = typing && (!binding.inInputs || (typesCharacter && !binding.winsOnMac));
     if (isTypedText) continue;
     if (binding.when && !binding.when(ctx, e.target)) continue;
     const command = commandById(binding.command);

@@ -48,3 +48,32 @@ test("the last alternative can only step back, and a chat without branches has n
   feed(alone, [event("t1", "thread.created", created), event("t1", "msg.user", { text: "Hi", clientId: "c1" })]);
   expect(renderToStaticMarkup(<App store={alone} />)).not.toContain("branch-switcher");
 });
+
+// A Retry whose answers start with a step that only calls a tool.
+const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+const toolStep = (x: string, call: string) => ({ executionId: x, model: "m", content: [{ type: "tool_use", id: call, name: "list_files", input: {} }], stopReason: "tool_use", usage });
+const answer = (x: string, text: string) => ({ executionId: x, model: "m", content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage });
+
+function run(thread: string, x: string, call: string, text: string, ids: string[]) {
+  return [
+    event(thread, "execution.started", { executionId: x }),
+    event(thread, "msg.assistant", toolStep(x, call), ids[0]),
+    event(thread, "tool.started", { executionId: x, callId: call, name: "list_files", input: {} }),
+    event(thread, "tool.ended", { executionId: x, callId: call, output: "a.txt", isError: false }, ids[1]),
+    event(thread, "msg.assistant", answer(x, text), ids[2]),
+    event(thread, "execution.ended", { executionId: x, outcome: "done" }),
+  ];
+}
+
+test("a Retry whose answers start with a tool step shows its switcher under the answer", () => {
+  (globalThis as any).location.hash = "#t-t1";
+  const store = createStore();
+  feed(store, [event("t1", "thread.created", created), event("t1", "msg.user", { text: "What files are here?", clientId: "c1" }, "q1"), ...run("t1", "x1", "call1", "Just a.txt", ["r1", "te1", "r2"])]);
+  const retry = { chat: "t1", from: "t1", after: "q1", through: "q1", how: "after" };
+  feed(store, [event("t2", "thread.created", { ...created, branch: retry }), ...run("t2", "x2", "call2", "Only a.txt here", ["s1", "tf1", "s2"])]);
+  expect(renderToStaticMarkup(<App store={store} />)).toContain("1 / 2");
+  (globalThis as any).location.hash = "#t-t2";
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("2 / 2");
+  expect(html.indexOf("Only a.txt here")).toBeLessThan(html.indexOf("2 / 2"));
+});

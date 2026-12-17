@@ -110,8 +110,20 @@ export function createStore() {
   // from its parent's view, then its own events. Each part is rebuilt only
   // when what it reads changed, so the snapshots are stable for React, and a
   // thread that isn't a branch is its own list.
-  type Built = { parent: StoredEvent[]; parentLength: number; inherited: StoredEvent[]; own: StoredEvent[]; ownLength: number; view: StoredEvent[] };
+  type Built = { parent: StoredEvent[]; parentLength: number; sawThrough: boolean; inherited: StoredEvent[]; own: StoredEvent[]; ownLength: number; view: StoredEvent[] };
   const built = new Map<string, Built>();
+
+  // What a branch inherits reads its parent only up to the fork point, then the
+  // later redactions of what it kept. A parent that merely gained events after
+  // that, none of them a redaction, leaves it as it was: rebuilding it per event
+  // would make every event cost the whole history, for every branch.
+  function keepsInherited(earlier: Built, parent: StoredEvent[]): boolean {
+    const hasGrown = parent.length > earlier.parentLength;
+    const startsAsBefore = parent[earlier.parentLength - 1] === earlier.parent[earlier.parentLength - 1];
+    if (!earlier.sawThrough || !hasGrown || !startsAsBefore) return false;
+    return !parent.slice(earlier.parentLength).some((event) => event.type === "event.redacted");
+  }
+
   function viewOf(thread: string): StoredEvent[] {
     const own = state.events.get(thread) ?? NO_EVENTS;
     const branch = branchOf(own);
@@ -120,9 +132,13 @@ export function createStore() {
     const earlier = built.get(thread);
     const parentSame = earlier?.parent === parent && earlier.parentLength === parent.length;
     if (parentSame && earlier.own === own && earlier.ownLength === own.length) return earlier.view;
-    const inherited = parentSame ? earlier.inherited : forkPrefix(parent, branch.after, branch.through);
-    const view = joinView(inherited, own);
-    built.set(thread, { parent, parentLength: parent.length, inherited, own, ownLength: own.length, view });
+    const isInheritedKept = earlier !== undefined && (parentSame || keepsInherited(earlier, parent));
+    const inherited = isInheritedKept ? earlier.inherited : forkPrefix(parent, branch.after, branch.through);
+    // Same inherited part and own events: the view keeps its identity, so what is built from it is reused.
+    const isViewKept = isInheritedKept && earlier.own === own && earlier.ownLength === own.length;
+    const view = isViewKept ? earlier.view : joinView(inherited, own);
+    const sawThrough = isInheritedKept ? earlier.sawThrough : parent.some((event) => event.id === branch.through);
+    built.set(thread, { parent, parentLength: parent.length, sawThrough, inherited, own, ownLength: own.length, view });
     return view;
   }
 
