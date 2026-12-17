@@ -97,13 +97,9 @@ test("--sync sets the pragma on the bench desk's own database only; stats need a
 });
 
 test("a 1 s stream run reports every metric with a nonzero count", async () => {
-  const savedHome = process.env.HOME;
-  process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), "desk-bench-fakehome-")));
-  try {
-    const workspaces = () => readdirSync(tmpdir()).filter((name) => name.startsWith("desk-bench-ws-")).length;
-    const before = workspaces();
+  await inPrivateTemp(async (temp) => {
     const run = await runScenario({ kind: "stream", n: 1, tabs: 2, secs: 1, small: true });
-    expect(workspaces()).toBe(before);
+    expect(readdirSync(temp).filter((name) => name.startsWith("desk-bench-ws-"))).toEqual([]);
     expect(run.turn.n).toBeGreaterThan(0);
     expect(run.delay.n).toBeGreaterThan(0);
     expect(run.frameDelay.n).toBeGreaterThan(0);
@@ -111,10 +107,7 @@ test("a 1 s stream run reports every metric with a nonzero count", async () => {
     expect(run.cpuPct.desk).toBeGreaterThan(0);
     expect(run.mbToTab).toBeGreaterThan(0);
     expect(run.rssMb).toBeGreaterThan(0);
-  } finally {
-    rmSync(process.env.HOME!, { recursive: true, force: true });
-    process.env.HOME = savedHome;
-  }
+  });
 }, 20_000);
 
 // The bench outlives each desk it starts, and its performance clock drifts from
@@ -239,8 +232,17 @@ test("a SIGTERM mid-run stops the desk and removes the --ref worktree", async ()
       bench.kill("SIGTERM");
       await bench.exited;
     }
-    await Bun.sleep(1000);
-    expect(() => process.kill(desks[0]!, 0)).toThrow();
+    // A loaded machine can take seconds to reap the desk, so wait for it.
+    const deskIsAlive = () => {
+      try {
+        process.kill(desks[0]!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let waited = 0; waited < 10_000 && deskIsAlive(); waited += 100) await Bun.sleep(100);
+    expect(deskIsAlive()).toBe(false);
     expect(refs()).toEqual([]);
   });
 }, 60_000);

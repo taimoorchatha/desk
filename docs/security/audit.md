@@ -58,8 +58,60 @@ Fable 5.2 at max effort per surface, a Fable skeptic per surface. Three surfaces
 - **A1-29:** invariant 6 holds because each handler calls the guard itself, and most route files are not guard rails. Fix: wrap every route once in serve.ts and test it with no session.
 - **A1-30:** on a Linux box the peer check will probably refuse links opened through the tunnel. Unproven; test on a real box.
 
+## Audit 1b: defensive review, at `33bf8fd` (2026-12-16)
+
+The four areas Audit 1 could not finish, redone as a defensive code review (Opus 5.5 at max effort, a second Opus reviewer per area): sandbox and tools, permissions and YOLO, web UI, secrets and build. 29 findings, all confirmed by the second reviewer.
+
+### Critical
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| B-1 | A command can replace its own thread temp folder with a link; the next command is then given the link's target as writable (for example `~/.config` or `~/Library/LaunchAgents`), which runs code outside the sandbox later. Two ordinary commands, no card. Reproduced under a fake HOME. | `src/sandbox/index.ts` threadTempDir, `seatbelt.ts` | Check the temp folder is a real folder at its own path; refuse any policy folder that isn't its own real path at spawn; deny writes to the roots themselves. | planned (SX1) |
+
+### High
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| B-2 | search's fallback scan (used when `rg` isn't on desk's PATH, which includes a service on Apple Silicon) reads files in desk's own process and follows a folder swapped for a link, so it can read any file the owner can. | `src/tools/search.ts` scanFiles | Read through readChecked (no-follow), or run the scan in the sandbox; add `/opt/homebrew/bin` to the service PATH. | planned (SX3) |
+
+### Medium
+
+| ID | Finding | Fix | Status |
+|---|---|---|---|
+| B-3 | Linux: bwrap starts from `--ro-bind / /`, so sockets outside `/tmp` and `/run/user` stay reachable (system D-Bus, screen sessions, LXD), and with network on, abstract sockets too. Unproven until CI runs. | Build the root from an allow-list, or at least `--tmpfs /run` and the LXD folders. | open (needs Linux CI) |
+| B-4 | The model can ask to move a chat into shared temp and socket folders (`/tmp`, `/private/var/folders`, other chats' temp folders) that the sandbox deliberately hides. | Refuse the sandbox's shared-folder list and `tmpdir()` in isOwnerOnly and workspaceProblem. | planned (SX4) |
+| B-5 | Programs desk starts outside the sandbox (lsof, open, launchctl, the sign-in window) inherit what Bun loaded from `~/.env`, including the API key. | A fixed small environment for every unsandboxed spawn, as ssh.ts and git.ts do. | planned (SX5) |
+| B-6 | Approval cards show model-written text raw: direction overrides, zero-width and tag characters can make a command look different from what runs. | One helper that shows hidden characters as visible escapes on every card. | planned (SX7) |
+| B-7 | Owner run_command and path rules match one whole string, so another spelling or a wider command gets past a deny. | Match per segment with YOLO's planned segment reader. | planned (YB2) |
+
+### Low
+
+| ID | Finding | Fix | Status |
+|---|---|---|---|
+| B-8 | write_file can create a guard-rail path that doesn't exist yet by changing its letter case (macOS volumes ignore case). | Compare lowercased paths on darwin. | planned (SX2) |
+| B-9 | write_file creates `.git` folders, which commands are never allowed to. | Refuse a new `.git` part below the workspace. | planned (SX2) |
+| B-10 | GUARD_RAILS misses files that spawn processes or decide sandbox paths (`checkpoints/git.ts`, `cli/remote.ts`, `cli/doctor.ts`, `tools/paths.ts`, `test/sandbox/`) and release files (`.github/`, `scripts/`, `install.sh`, `.npmrc`, `.gitattributes`, `.gitignore`, `dist/`). | Add them; test that every file the spawn audit allows is protected. | planned (SX2) |
+| B-11 | Rule matching builds a backtracking regex from each glob, so a long command can stall desk. | A linear matcher for star-only globs. | planned (SX8) |
+| B-12 | A `permissions.json` link whose target is gone reads as "no rules" (fails open). | lstat first; a dangling link fails closed. | planned (SX8) |
+| B-13 | Turning on `.env` reading for one workspace drops the deny in the whole profile. | Keep the deny for `.env` outside that workspace. | planned (SX1) |
+| B-14 | `~/Library/Caches` is readable, including browsers' HTTP caches. | Allow only toolchain caches. | planned (SX1) |
+| B-15 | Linux: writeChecked empties a file before checking where the open landed. | Open without O_TRUNC, check, then truncate. | open (needs Linux CI) |
+| B-16 | Only `.env*` files are hidden; key files and credentials files reach the model. | One readable list of secret file names used everywhere. | open |
+| B-17 | Dev mode: page code a chat writes under `src/web/` runs inside desk's unsandboxed process on hot reload. | Protect the page's import graph from normal threads before self-editing ships. | open (M7) |
+| B-18 | The quality benchmark runs model-written tests outside the sandbox with the key in its environment. | Run scoring through sandboxedSpawn with a small environment. | open |
+| B-19 | A code fence's info string sets the code element's CSS classes. | Accept one word matching a language pattern. | planned (SX7) |
+| B-20 | "Always for this thread" on a network card allows network for every later command, but the card names one. | Label it "Always allow network in this chat" and badge it. | planned (SX7) |
+| B-21 | The `.env readable` mark follows the folder a chat started in, not the one it works in. | Use the current workspace. | planned (SX7) |
+
+### Info
+
+- **B-22:** the change_workspace card doesn't focus Deny, though the spec says it does.
+- **B-23:** Guard rails reports limits and disabled tools as in force before RB and ER land. Being fixed as they merge.
+- **B-24:** nothing stops a `.env`, key or credentials file from being committed to desk's repo; add them to `.gitignore` and the pre-commit hook (names only).
+- **B-25:** install.sh checks the binary only against checksums from the same release, and nothing verifies the attestations.
+
 ### Not yet audited
 
-- **The sandbox and tools, permissions and YOLO, self-editing and the web UI, secrets and supply chain, and the cross-surface review:** stopped by the model provider's safeguards partway through. Being redone as a defensive code review.
+- **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.
 - **Linux:** nothing ran on Linux. CI (package IA) is the first place it will.
 - **A real browser, a second OS account, a real remote box, a real launchd or systemd install:** none were used, by rule.

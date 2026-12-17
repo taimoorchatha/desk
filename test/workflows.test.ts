@@ -99,3 +99,25 @@ test("every CI checkout fetches the parent commit too", () => {
   expect(checkouts.length).toBeGreaterThan(0);
   for (const step of checkouts) expect(step.with?.["fetch-depth"]).toBe(2);
 });
+
+// Bun's YAML parser keeps the last of two equal keys, but GitHub refuses the
+// whole file, so a repeated key under one parent must fail here.
+test("no workflow repeats a key under the same parent", () => {
+  const repeats: string[] = [];
+  for (const name of ["ci.yml", "release.yml"]) {
+    const lines = readFileSync(join(import.meta.dir, "../.github/workflows", name), "utf8").split("\n");
+    // The keys seen so far at each indent; a list item starts a fresh map.
+    const seen: Set<string>[] = [];
+    for (const line of lines) {
+      const key = line.match(/^( *)(- )?([\w-]+):/);
+      if (!key) continue;
+      const startsItem = key[2] !== undefined;
+      const depth = key[1]!.length + (startsItem ? 2 : 0);
+      seen.splice(depth + (startsItem ? 0 : 1));
+      const here = (seen[depth] ??= new Set());
+      if (here.has(key[3]!)) repeats.push(`${name}: ${key[3]}`);
+      here.add(key[3]!);
+    }
+  }
+  expect(repeats).toEqual([]);
+});
