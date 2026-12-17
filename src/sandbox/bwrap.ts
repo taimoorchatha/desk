@@ -1,7 +1,7 @@
 // Linux: the bubblewrap command line for a policy. Written from bwrap's
 // documentation; it has not run on Linux yet (release W adds that CI job).
 // Later mounts cover earlier ones, so the hidden and protected paths come last.
-import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { realish } from "../tools/paths.ts";
@@ -103,7 +103,10 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   for (const path of bound.filter((path) => !hiddenEnv.includes(path))) args.push("--ro-bind", path, path);
   for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);
   args.push(...gitBinds(policy.workspace));
-  for (const socket of DOCKER_SOCKETS.filter(existsSync)) args.push("--ro-bind", "/dev/null", socket);
+  // On most distros /var/run links to /run, and bwrap can't bind through a
+  // link, so each socket is covered once at its real path.
+  const dockerSockets = new Set(DOCKER_SOCKETS.filter(existsSync).map((socket) => realpathSync(socket)));
+  for (const socket of dockerSockets) args.push("--ro-bind", "/dev/null", socket);
   args.push("--unshare-pid", "--die-with-parent", "--new-session");
   if (!policy.network) args.push("--unshare-net");
   return [...args, "--chdir", cwd, "--", ...argv];
