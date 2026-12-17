@@ -9,6 +9,7 @@ import { join } from "node:path";
 import packageJson from "../package.json";
 import { createBus } from "./bus.ts";
 import { changedSince, restore, snapshot } from "./checkpoints/git.ts";
+import { openInBrowser } from "./cli/open.ts";
 import { config } from "./config.ts";
 import { checkPeer, selfTestPeerCheck } from "./http/client-process.ts";
 import { createGuard, guardMigrations } from "./http/guard.ts";
@@ -254,4 +255,4 @@ const setupUrl = newSetupUrl(guard.setupCode);
 // it never holds a live code (the owner's call in cloud.md, reversible here).
 if (config.service) console.log("desk: running as a service; run `desk link` for a sign-in link");
 else console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
-if (config.openBrowser) Bun.spawn(["open", setupUrl]);
+if (config.openBrowser) void openInBrowser(setupUrl);

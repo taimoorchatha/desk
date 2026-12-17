@@ -59,7 +59,7 @@ function startDev(name: string) {
   writeFileSync(log, "");
   const port = freePort();
   // DESK_TEST_LOG, because dev.ts passes desk only DESK_* and a few other names.
-  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), DESK_HOME: join(root, "data"), DESK_PORT: String(port), DESK_TEST_LOG: log };
+  const env = { PATH: process.env.PATH!, HOME: join(root, "home"), DESK_HOME: join(root, "data"), DESK_PORT: String(port), DESK_TEST_LOG: log, DESK_DEV_NO_OPEN: "1" };
   dev = Bun.spawn(["bun", "--no-env-file", harness, src, join(src, "main.ts")], { env, stdout: "ignore", stderr: "ignore" });
   const lines = () => readFileSync(log, "utf8").split("\n").filter((line) => line !== "");
   return { src, port, lines };

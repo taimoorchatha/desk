@@ -27,7 +27,7 @@ const SIGN_IN_SPAWNS: Record<string, string[]> = {
   ],
 };
 // The one browser opener (hosted.md VA1, owner-approved in v0.1-plan.md):
-// `desk open` and `desk remote open` hand a sign-in link to osascript on
+// `desk`, `bun run dev`, `desk open` and `desk remote open` hand a sign-in link to osascript on
 // stdin, never in its arguments, where `ps` would show the code.
 const BROWSER_OPENER = 'const opener = Bun.spawn([osascript, "-"], { stdin: new Blob([script]), stdout: "ignore", stderr: "ignore", env: smallEnv(), timeout: OPEN_MS });';
 
@@ -46,9 +46,6 @@ function spawnSites(): string[] {
 
 function isAllowed(site: string): boolean {
   const path = site.split(":")[0]!;
-  // The browser `open` for the setup link runs no model input. It moves to
-  // openInBrowser with package SF (v0.1-plan.md, wave 5).
-  const isBrowserOpen = path === "src/serve.ts" && site.includes('Bun.spawn(["open", setupUrl])');
   // The whole line must be the opener's call, so no second spawn rides on it.
   const code = site.slice(site.indexOf(": ") + 2);
   const isBrowserOpener = path === "src/cli/open.ts" && code === BROWSER_OPENER;
@@ -57,7 +54,7 @@ function isAllowed(site: string): boolean {
   const isDoctorPs = path === "src/cli/doctor.ts" && site.includes('import { execFileSync } from "node:child_process"');
   const isSignIn = SIGN_IN_SPAWNS[path]?.includes(code) === true;
   const isInAllowedFolder = ALLOWED_FOLDERS.some((folder) => path.startsWith(folder));
-  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpen || isBrowserOpener || isDoctorPs || isSignIn;
+  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpener || isDoctorPs || isSignIn;
 }
 
 test("only src/sandbox/ spawns processes for the model", () => {
@@ -91,6 +88,10 @@ test("a sign-in link is opened from one line, with osascript by absolute path", 
   expect(isAllowed(`src/cli/open.ts:9: ${BROWSER_OPENER} Bun.spawn(["sh", "-c", line]);`)).toBe(false);
   expect(isAllowed('src/cli/open.ts:9: Bun.spawn(["open", url]);')).toBe(false);
   expect(isAllowed(`src/cli/remote.ts:9: ${BROWSER_OPENER}`)).toBe(false);
+  // serve.ts's start-up `open` had the code in its arguments (A1-4); it now calls openInBrowser.
+  expect(isAllowed('src/serve.ts:9: Bun.spawn(["open", setupUrl]);')).toBe(false);
+  expect(spawnSites().filter((site) => site.startsWith("src/serve.ts"))).toEqual([]);
+  expect(spawnSites().filter((site) => site.startsWith("src/dev.ts") && /open|setup/i.test(site))).toEqual([]);
   expect(spawnSites().filter((site) => site.startsWith("src/cli/open.ts"))).toHaveLength(1);
   expect(readFileSync(join(root, "src/cli/open.ts"), "utf8")).toContain('const OSASCRIPT = "/usr/bin/osascript";');
 });

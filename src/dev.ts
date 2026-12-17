@@ -6,6 +6,7 @@ import type { Server, Subprocess } from "bun";
 import { watch } from "node:fs";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
+import type { runOpen } from "./cli/open.ts";
 import type { ServerFrame } from "./types.ts";
 
 const srcDir = import.meta.dir;
@@ -129,7 +130,18 @@ function isUiChange(filename: string | null): boolean {
   return filename?.split(sep)[0] === "web";
 }
 
-export function runDev(watchDir = srcDir, entry = mainPath) {
+// The child desk never opens a tab (package.json sets DESK_NO_OPEN=1 so a
+// restart doesn't), so dev.ts opens one signed in, through the one opener that
+// keeps the sign-in code out of every program's arguments (audit A1-4). The
+// opener loads only here: the model may edit it, and a bad edit must cost this
+// one tab, never the launcher and its failure page.
+export async function openSignedInTab(home: string, env = process.env, open?: typeof runOpen) {
+  if (env.DESK_DEV_NO_OPEN === "1") return;
+  const opener = open ?? (await import("./cli/open.ts")).runOpen;
+  await opener(home, true);
+}
+
+export function runDev(watchDir = srcDir, entry = mainPath, openTab = openSignedInTab) {
   const warning = exportedSecretsWarning(process.env);
   if (warning) console.warn(warning);
   const port = Number(process.env.DESK_PORT ?? 4141); // config.ts's default
@@ -139,6 +151,7 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
   let busy = false;
   let queued = false;
   let stopping = false; // dev.ts asked desk to exit, so its exit is no failure
+  let tabOpened = false; // only the first start opens a tab, never a restart
 
   function reportFailure(message: string) {
     desk = undefined;
@@ -162,6 +175,10 @@ export function runDev(watchDir = srcDir, entry = mainPath) {
       await stopDesk(started, "SIGTERM", KILL_LIMIT_MS);
       reportFailure("desk failed to start after a code change");
       return;
+    }
+    if (!tabOpened) {
+      tabOpened = true;
+      openTab(env.DESK_HOME!).catch((err) => console.error(`desk dev: can't open a signed-in tab: ${err.message}`));
     }
     // A desk can answer and then crash, which would leave nothing on the port.
     void started.exited.then(() => {
