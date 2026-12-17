@@ -36,6 +36,14 @@ function installedMac() {
   return { ...fake, base, home, plist, data };
 }
 
+test("with no data folder, uninstall doesn't claim to have kept data there", async () => {
+  const mac = installedMac();
+  rmSync(mac.data, { recursive: true });
+  expect(await runUninstall({ home: mac.data, data: false, port: 4999 }, mac.host, () => expect.unreachable())).toBe(0);
+  expect(mac.printed.at(-1)).toStartWith(`desk: ${mac.data} doesn't exist, so there was no data to keep; rewind's snapshots stay in `);
+  expect(mac.printed.at(-1)).not.toContain("kept your data");
+});
+
 test("uninstall stops and removes the service and the binary, and names the data it kept", async () => {
   const mac = installedMac();
   expect(await runUninstall({ home: mac.data, data: false, port: 4999 }, mac.host, () => expect.unreachable())).toBe(0);

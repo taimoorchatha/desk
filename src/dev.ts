@@ -76,6 +76,10 @@ const FAILED_PAGE =
   "<p>desk failed to start after a code change; fix it and save.</p>" +
   "<script>setTimeout(() => location.reload(), 2000)</script>";
 
+// What a fetch from the page gets: the page's own error line shows it, and
+// an HTML body there would be unreadable.
+const FAILED_API = { error: "desk failed to start after a code change; fix it and save." };
+
 // Answers in desk's place while a broken edit keeps it from starting, so the
 // browser says so instead of showing a dead page. It holds no data and no
 // session, so it checks only what desk's guard checks first: Host, and Origin
@@ -91,6 +95,9 @@ function serveFailure(port: number): Server<undefined> {
       const fromPage = req.headers.get("origin") === `http://${host}`;
       const isLive = fromPage && new URL(req.url).pathname === "/api/live";
       if (isLive && server.upgrade(req, { data: undefined })) return undefined;
+      if (new URL(req.url).pathname.startsWith("/api/")) {
+        return Response.json(FAILED_API, { status: 503 });
+      }
       return new Response(FAILED_PAGE, { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
     },
     websocket: {

@@ -83,10 +83,23 @@ test("a drain lets a running command finish, asks nothing more, and the reply re
   await until(() => !after.isRunning("t1"));
   expect(types().slice(-4)).toEqual(["execution.ended", "execution.started", "msg.assistant", "execution.ended"]);
   expect(threadEvents(db, "t1").filter((event) => event.type === "execution.ended").map((event) => event.data)).toMatchObject([
-    { outcome: "cut" },
+    { outcome: "cut", drained: true },
     { outcome: "done" },
   ]);
   expect(second.requests.length).toBe(1);
+});
+
+test("a crash with no drain ends the open execution as a plain cut", async () => {
+  startThread("go");
+  const before = desk(countingLlm([{ text: "", toolCalls: [{ name: "never", input: {} }] }]).llm);
+  before.start("t1");
+  await until(() => types().includes("tool.started"));
+
+  const after = desk(countingLlm([{ text: "back" }]).llm);
+  after.resume();
+  await until(() => !after.isRunning("t1"));
+  const ended = threadEvents(db, "t1").filter((event) => event.type === "execution.ended").map((event) => event.data);
+  expect(ended[0]).toEqual({ executionId: expect.any(String), outcome: "cut" });
 });
 
 test("a drain gives up on a command that outlasts the grace period", async () => {
@@ -134,7 +147,7 @@ test("a drain during the last allowed step leaves its skipped call paired and th
   await draining;
 
   expect(types()).not.toContain("execution.ended");
-  const last = threadEvents(db, "t1").at(-1)!;
+  const last = threadEvents(db, "t1").at(-2)!;
   expect(last.type).toBe("tool.ended");
   expect(last.data).toMatchObject({ status: "aborted", output: "desk restarted after a code change before this ran" });
 });
@@ -158,7 +171,7 @@ test("a drain during a retry wait sends no new model request, and the next desk 
   await before.drain();
   expect(Date.now() - startedAt).toBeLessThan(1000);
   expect(requests).toBe(1);
-  expect(types()).toEqual(["thread.created", "msg.user", "execution.started"]);
+  expect(types()).toEqual(["thread.created", "msg.user", "execution.started", "execution.drained"]);
 
   const after = desk(createFakeLlm([{ text: "Hi." }]));
   after.resume();
@@ -185,7 +198,7 @@ test("a model call that fails after a drain began is not retried", async () => {
   await before.drain();
   expect(Date.now() - startedAt).toBeLessThan(1000);
   expect(requests).toBe(1);
-  expect(types()).toEqual(["thread.created", "msg.user", "execution.started"]);
+  expect(types()).toEqual(["thread.created", "msg.user", "execution.started", "execution.drained"]);
 });
 
 test("a drain cancels a call waiting for the owner, which can no longer allow it", async () => {
@@ -202,7 +215,7 @@ test("a drain cancels a call waiting for the owner, which can no longer allow it
   expect(before.answer("t1", askId, "allow_once")).toBe("closed");
   const events = threadEvents(db, "t1");
   expect(events.filter((event) => event.type === "perm.answered").map((event) => event.data)).toEqual([{ askId, decision: "cancelled" }]);
-  expect(events.at(-1)!.data).toMatchObject({ status: "aborted", output: "desk restarted after a code change before this ran" });
+  expect(events.at(-2)!.data).toMatchObject({ status: "aborted", output: "desk restarted after a code change before this ran" });
   expect(types()).not.toContain("execution.ended");
 });
 
@@ -222,4 +235,55 @@ test("a drain waits for a rewind to release its thread, up to the grace period",
   const startedAt = Date.now();
   await other.drain(30);
   expect(Date.now() - startedAt).toBeLessThan(1000);
+});
+
+// The model chooses a call's name, and desk's own `*: ask` row puts a card in front of an unknown one.
+test("a card open for a call named like an Object.prototype member still ends with text, at Stop, a drain and a resume", async () => {
+  const names = ["__proto__", "constructor", "toString"];
+  const toolCalls = names.map((name) => ({ name, input: {} }));
+  const noOwnerRules = (llm: Llm) => createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools });
+  const outputs = () => threadEvents(db, "t1").filter((event) => event.type === "tool.ended").map((event) => (event.data as { output: unknown }).output);
+
+  startThread("go");
+  const stopped = noOwnerRules(createFakeLlm([{ text: "", toolCalls }]));
+  stopped.start("t1");
+  await until(() => types().includes("perm.asked"));
+  await stopped.stop("t1");
+  expect(outputs()).toEqual(names.map(() => "Stopped by the user before this finished."));
+
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  startThread("go");
+  const drained = noOwnerRules(createFakeLlm([{ text: "", toolCalls }]));
+  drained.start("t1");
+  await until(() => types().includes("perm.asked"));
+  await drained.drain(2000);
+  expect(outputs()).toEqual(names.map(() => "desk restarted after a code change before this ran"));
+
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  startThread("go");
+  noOwnerRules(createFakeLlm([{ text: "", toolCalls }])).start("t1");
+  await until(() => types().includes("perm.asked"));
+  const after = noOwnerRules(createFakeLlm([{ text: "back" }]));
+  after.resume();
+  await until(() => !after.isRunning("t1"));
+  expect(outputs()).toEqual(names.map(() => "desk restarted before this finished; it may or may not have taken effect"));
+});
+
+test("a drain right after Stop, on a tool that ignores Stop, is not marked clean: the call was cut off", async () => {
+  startThread("go");
+  const stubborn = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: createFakeLlm([{ text: "", toolCalls: [{ name: "never", input: {} }] }]), bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll, stopGraceMs: 50 });
+  stubborn.start("t1");
+  await until(() => types().includes("tool.started"));
+  const stopping = stubborn.stop("t1");
+  await stubborn.drain(5000);
+  await stopping;
+  expect(types()).not.toContain("execution.drained");
+
+  const after = desk(createFakeLlm([{ text: "carried on" }]));
+  after.resume();
+  await until(() => !after.isRunning("t1"));
+  const ends = threadEvents(db, "t1").filter((event) => event.type === "execution.ended").map((event) => event.data);
+  expect(ends[0]).toEqual({ executionId: expect.any(String), outcome: "cut" });
 });

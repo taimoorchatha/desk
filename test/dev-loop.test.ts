@@ -100,6 +100,10 @@ test("a broken edit leaves dev.ts watching, tells the browser, and the next good
   await until(failedPage);
   expect(await (await fetch(page)).text()).toContain("desk failed to start after a code change; fix it and save");
 
+  const api = await fetch(`${page}api/threads/x/messages`, { method: "POST", body: "{}" });
+  expect(api.status).toBe(503);
+  expect(await api.json()).toEqual({ error: "desk failed to start after a code change; fix it and save." });
+
   const origin = `http://127.0.0.1:${port}`;
   const socket = new WebSocket(`ws://127.0.0.1:${port}/api/live`, { headers: { Origin: origin } } as any);
   const frame = await new Promise((resolve) => (socket.onmessage = (message) => resolve(JSON.parse(String(message.data)))));

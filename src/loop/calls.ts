@@ -43,20 +43,28 @@ export function createCalls(deps: CallDeps) {
   // Ends every call of this execution that has no result yet, so each tool_use
   // stays paired when the execution stops early. Late results are then skipped.
   // An ask still open is answered "cancelled" in the same transaction.
-  function endOpenCalls(thread: string, reply: CallLedger, output: string) {
+  // `notRunOutputs` gives, by tool name, what to say for a call whose card was
+  // still open, where the tool is known not to have acted yet.
+  function endOpenCalls(thread: string, reply: CallLedger, output: string, notRunOutputs: Record<string, string> = {}) {
     const { executionId } = reply;
     const events = deps.eventsOf(thread);
     const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as Answered).askId));
-    const aborted: EventData["tool.ended"][] = [];
+    const startedCalls: string[] = [];
     const cancelled: AppendInput[] = [];
+    const notRunByCall = new Map<string, string>();
     for (const event of events) {
       const started = event.data as EventData["tool.started"];
       const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
-      if (isThisExecution) aborted.push({ executionId, callId: started.callId, status: "aborted", output, ms: 0 });
+      if (isThisExecution) startedCalls.push(started.callId);
       const asked = event.data as Asked;
       const isOpenAsk = event.type === "perm.asked" && asked.executionId === executionId && !answered.has(asked.askId);
-      if (isOpenAsk) cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
+      if (!isOpenAsk) continue;
+      cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
+      // Own keys only: the model chose this name, and "__proto__" or "toString" would find a member of Object.prototype.
+      const notRun = Object.hasOwn(notRunOutputs, asked.tool) ? notRunOutputs[asked.tool] : undefined;
+      if (notRun) notRunByCall.set(asked.callId, notRun);
     }
+    const aborted = startedCalls.map((callId): EventData["tool.ended"] => ({ executionId, callId, status: "aborted", output: notRunByCall.get(callId) ?? output, ms: 0 }));
     endCalls(thread, reply, aborted, cancelled);
   }
 

@@ -169,3 +169,11 @@ test("renderers read the index when given one, instead of scanning", () => {
   expect(html).not.toContain("Queued until the running reply ends");
   expect(rows(events).join("")).toContain("Queued until the running reply ends");
 });
+
+test("a cut after a planned restart's drain shows no red notice; a plain cut still does", () => {
+  const start = [event("thread.created", { title: "T", model: "m", effort: "medium", system: "s" }), event("msg.user", { text: "go", clientId: "c1" })];
+  const drained = render([...start, event("execution.started", { executionId: "x1" }), event("execution.ended", { executionId: "x1", outcome: "cut", drained: true })]);
+  expect(drained).not.toContain("Cut off when desk restarted");
+  const crashed = render([...start, event("execution.started", { executionId: "x1" }), event("execution.ended", { executionId: "x1", outcome: "cut" })]);
+  expect(crashed).toContain("Cut off when desk restarted");
+});

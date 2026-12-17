@@ -7,11 +7,17 @@ import type { CallLedger } from "./calls.ts";
 
 const RESTARTED_OUTPUT = "desk restarted before this finished; it may or may not have taken effect";
 
+// A move waits for the owner's click before it does anything, so an open card
+// at a restart means nothing moved.
+const NOT_RUN_OUTPUTS = {
+  change_workspace: "desk restarted while the owner's card was open, so the move did not happen. This chat still works in the same folder.",
+};
+
 export type ResumeDeps = {
   db: Database;
   eventsOf: (thread: string) => StoredEvent[];
   append: (...inputs: AppendInput[]) => void;
-  endOpenCalls: (thread: string, reply: CallLedger, output: string) => void;
+  endOpenCalls: (thread: string, reply: CallLedger, output: string, notRunOutputs?: Record<string, string>) => void;
   settle: (thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) => void;
   answerUnanswered: (working: Set<string | undefined>) => void;
   wake: (thread: string) => void;
@@ -23,12 +29,16 @@ export function resumeAfterRestart(deps: ResumeDeps): void {
   const open = openExecutions(deps.db);
   for (const { thread, executionId } of open) {
     const endedCalls = new Set<string>();
+    let wasDrained = false;
     for (const event of deps.eventsOf(thread)) {
       const ended = event.data as EventData["tool.ended"];
       if (event.type === "tool.ended" && ended.executionId === executionId) endedCalls.add(ended.callId);
+      const drained = event.data as EventData["execution.drained"];
+      if (event.type === "execution.drained" && drained.executionId === executionId) wasDrained = true;
     }
-    deps.endOpenCalls(thread, { executionId, endedCalls }, RESTARTED_OUTPUT);
-    deps.append({ thread, type: "execution.ended", data: { executionId, outcome: "cut" } });
+    deps.endOpenCalls(thread, { executionId, endedCalls }, RESTARTED_OUTPUT, NOT_RUN_OUTPUTS);
+    const cut: EventData["execution.ended"] = wasDrained ? { executionId, outcome: "cut", drained: true } : { executionId, outcome: "cut" };
+    deps.append({ thread, type: "execution.ended", data: cut });
   }
   // A cut execution still works for its message, which is answered once
   // the thread goes idle.

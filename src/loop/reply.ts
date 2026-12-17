@@ -309,6 +309,9 @@ export function createReplies(deps: ReplyDeps) {
   function releaseDrained(thread: string, reply: RunningReply) {
     try {
       endOpenCalls(thread, reply, DRAINED_OUTPUT);
+      // After Stop a tool that ignores it may be abandoned while still running,
+      // which is a real cut-off, so only a reply that was not stopped counts as a clean drain.
+      if (!reply.stopped) append({ thread, type: "execution.drained", data: { executionId: reply.executionId } });
     } catch (appendErr) {
       console.error("desk: could not record the calls a restart skipped", appendErr);
     }

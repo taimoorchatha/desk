@@ -41,6 +41,7 @@ test("osascript gets the fixed script on stdin, and only the text and title as a
   expect(await shown.answer).toEqual({ code: "BKTW" });
   // The script is the same whatever is asked: nothing is spliced into it.
   expect(readFileSync(`${osascript}.stdin`, "utf8")).toBe(`on run argv
+  activate
   set reply to display dialog (item 1 of argv) with title (item 2 of argv) default answer "" buttons {"Don't sign in", "Sign in"} default button "Sign in" cancel button "Don't sign in" with icon caution giving up after 120
   if gave up of reply then return "timed-out"
   return "code:" & (text returned of reply)

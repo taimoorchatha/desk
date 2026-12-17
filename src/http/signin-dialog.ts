@@ -24,7 +24,11 @@ const STUCK_AFTER_MS = 125_000;
 
 // "Sign in" is the default button, so Return sends the typed code. Stray keys
 // can't produce the right code, so the default does no harm.
+// `activate` brings the window to the front with keyboard focus: osascript is
+// a background program, so without it the window can open behind the browser
+// and the owner may type the code into the wrong app.
 const APPLESCRIPT = `on run argv
+  activate
   set reply to display dialog (item 1 of argv) with title (item 2 of argv) default answer "" buttons {"Don't sign in", "Sign in"} default button "Sign in" cancel button "Don't sign in" with icon caution giving up after 120
   if gave up of reply then return "timed-out"
   return "code:" & (text returned of reply)

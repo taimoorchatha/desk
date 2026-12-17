@@ -132,10 +132,15 @@ export type EventData = {
     stopReason: string | null;
     usage: Usage;
   };
+  // Written by a desk that drained this execution at a restart it planned,
+  // so the next desk can tell that from a crash.
+  "execution.drained": { executionId: string };
   "execution.ended": {
     executionId: string;
     outcome: "done" | "stopped" | "failed" | "cut";
     error?: string;
+    // A cut that a planned restart drained cleanly: nothing was lost.
+    drained?: true;
   };
 };
 

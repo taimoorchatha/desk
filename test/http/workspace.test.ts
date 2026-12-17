@@ -166,7 +166,7 @@ test("no move while desk drains for a restart: the next desk would go on in the 
   await desk.api(`/api/threads/${thread}/messages`, { text: "list", clientId: "c1" });
   await idle();
   const before = types();
-  expect(before.at(-1)).toBe("execution.started");
+  expect(before.slice(-2)).toEqual(["execution.started", "execution.drained"]);
   const refused = await move({ path: other, from: ws });
   expect([refused.status, await refused.text()]).toEqual([409, "Wait for the reply to end before moving this chat to another folder."]);
   expect(types()).toEqual(before);

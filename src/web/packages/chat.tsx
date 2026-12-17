@@ -69,7 +69,9 @@ const ENDINGS = { done: "The reply ended early", stopped: "Stopped", failed: "Th
 // A notice for any reply that ended badly, then what the whole reply cost.
 function ExecutionEnded({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["execution.ended"];
-  const isClean = data.outcome === "done" && data.error === undefined;
+  const isDone = data.outcome === "done" && data.error === undefined;
+  // The restart was desk's own, after the step finished: the reply goes on below.
+  const isClean = isDone || data.drained === true;
   const isReplyHere = (e: StoredEvent) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === data.executionId;
   const replies = index ? (index.repliesByExecution.get(data.executionId) ?? []) : events.filter(isReplyHere);
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

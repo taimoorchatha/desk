@@ -53,6 +53,11 @@ export async function runUninstall(options: { home: string; data: boolean; port:
     host.print(`desk: removed ${host.execPath}`);
   }
   const snapshots = `rewind's snapshots stay in ${defaultStoreRoot()}, which every desk on this account shares`;
+  const hasData = existsSync(options.home);
+  if (!options.data && !hasData) {
+    host.print(`desk: ${options.home} doesn't exist, so there was no data to keep; ${snapshots}.`);
+    return 0;
+  }
   if (!options.data) {
     host.print(`desk: kept your data in ${options.home}, and ${snapshots}. Delete those folders to remove them too.`);
     return 0;

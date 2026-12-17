@@ -47,5 +47,12 @@ export async function postJson(path: string, body: unknown): Promise<any> {
   try {
     said = JSON.parse(text).error ?? text;
   } catch {}
+  if (typeof said !== "string") said = text;
+  // A page in place of an answer is never shown. Only a gateway status says desk
+  // itself is down: a 500 page means desk answered and a route threw.
+  const isHtml = said.trimStart().startsWith("<");
+  const isDown = res.status === 502 || res.status === 503 || res.status === 504;
+  if (isHtml && isDown) throw new DeskError("desk isn't answering right now. Is it running?");
+  if (isHtml) throw new DeskError(`desk answered with an error page (HTTP ${res.status}); its terminal says why`);
   throw new DeskError(said || "desk refused that without saying why.");
 }

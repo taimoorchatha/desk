@@ -99,7 +99,7 @@ test("after a restart with the card open, the ask is cancelled and the move isn'
   expect(desk.events("a", "execution.ended").map((ended) => ended.outcome)).toEqual(["cut", "done"]);
   // The model is told the call ended and answers; nothing calls the tool for it.
   expect(desk.events("a", "tool.started")).toHaveLength(1);
-  expect(desk.events("a", "tool.ended")[0]).toMatchObject({ status: "aborted", output: "desk restarted before this finished; it may or may not have taken effect" });
+  expect(desk.events("a", "tool.ended")[0]).toMatchObject({ status: "aborted", output: expect.stringContaining("the move did not happen") });
   expect(desk.replies().answer("a", ask.askId, "allow_once")).toBe("closed");
   expect(desk.events("a", "thread.workspace_changed")).toEqual([]);
   expect(threadWorkspace(desk.db, "a")).toBe(a);
