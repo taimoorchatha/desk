@@ -42,6 +42,11 @@ Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V
   - **The Bun check** compares versions only when desk runs from source. A compiled binary runs the Bun built into it, so the line reads `ok  bun: built in (1.4.5)`.
   - **The data folder** must be owned by you and closed to others, or not exist yet. **Disk space** wants 1 GB free where DESK_HOME lives.
 - **Not done:** `desk` opens the browser only on macOS, as before. Linux prints the link.
+- **Sign-in as built, since V (docs/spec/signin.md "As built").**
+  - **`desk link` still prints a link that works once, within 10 minutes,** but `/setup` now answers 302 to `/#s=<token>`, a second secret the page keeps, and refuses a link opened by another user's program or one of desk's own children. A sign-in window is the other way in; `desk link` is what the signed-out page offers when no window can open.
+  - **`desk link --revoke-all`** signs every browser out and prints how many. Sessions last 30 days.
+  - **`desk open`** (hosted.md VA1) asks the running desk for a fresh link and opens it on macOS, or prints it. `bun run dev` opens one signed-in tab the same way.
+  - **`link.sock` stays an exception to invariant 6:** its file mode guards it, and it hands out sessions, so `src/http/link.ts` remains a guard rail.
 
 ### W: binaries and the release pipeline (3 commits)
 

@@ -1,6 +1,6 @@
 # Sign-in spec: signing in without a terminal
 
-Status: draft for the owner, 2026-12-16. Nothing here is built yet.
+Status: built, 2026-12-17: SA to SF and SH are merged, with SJ beneath them; SG (Apple Events) is not built. See "As built" before "Done means". Drafted 2026-12-16.
 
 **Why:** the owner said "the login is not intuitive on the UI." Today a signed-out browser shows "run `desk link` in a terminal and open the link it prints." That works if you started desk yourself in a terminal you can see. It fails in the two ways the owner actually uses desk:
 - **The dev desk starts with `DESK_NO_OPEN=1`.** It runs in a background session whose terminal the owner never sees, so the printed link is out of sight too.
@@ -425,13 +425,31 @@ Added to `docs/uat/golden-path.md` when SE merges. **Numbered from G180**, not G
 | G191 | Sign out everywhere | With two browsers signed in, run `desk link --revoke-all`. | It prints "Signed out 2 browsers." Both pages switch to screen 1 within a second, with the revoked reason line. `desk link` still signs one in. |
 | G192 | After 30 days | In the dev desk's `desk.db`, set this browser's `expires_at` to yesterday with `sqlite3`, and reload. | Screen 1 with "Your sign-in lasted 30 days and has ended." |
 | G193 | A copied cookie isn't enough (SH) | Copy the `desk_session_4141` cookie value from DevTools, and call `/api/threads` with it from `curl`, with the right Host and Origin. | 401: no `X-Desk-Session`. |
-| G194 | `localhost` isn't desk | Open `http://localhost:4141` in a signed-out browser. | The page offers only a link to `http://127.0.0.1:4141`. No sign-in button, and no cookie is ever set for `localhost`. |
-| G195 | Revoked while a socket opens | Sign in two browsers. In one, run Sign out everywhere while the other is reloading. | Both land on screen 1, and neither keeps getting live updates. |
+| G208 | `localhost` isn't desk | Open `http://localhost:4141` in a signed-out browser. | The page offers only a link to `http://127.0.0.1:4141`. No sign-in button, and no cookie is ever set for `localhost`. |
+| G209 | Revoked while a socket opens | Sign in two browsers. In one, run Sign out everywhere while the other is reloading. | Both land on screen 1, and neither keeps getting live updates. |
+
+## As built
+
+Written by XA after the packages merged, from the code. Where this differs from the text above, this is what runs.
+
+- **What is built.** SA (sessions that end), SB·SD (the peer check and the window, macOS and Linux), SC1, SB3, SC2, SA4, SE, SF and SH, and SJ, which sends every browser call through `deskFetch` in `src/web/api.ts`. **SG is not built:** the sandbox still allows Apple Events; decision 4 tests SG first, then turns it on if `git`, `bun`, `rg` and `open` still work.
+- **A session is two secrets (SH, tonight.md O9).**
+  - **The cookie** is `desk_session_<port>`, `HttpOnly; SameSite=Strict; Path=/`, with a `Max-Age` of 30 days. A browser sends it to every port on 127.0.0.1, so on its own it signs nothing in.
+  - **The page's token** is 32 random bytes in hex. Only its hash is stored (`sessions.page_hash`), beside the cookie's (`token_hash`), `created_at`, `expires_at`, `browser` and `method` (migrations `guard-002` to `guard-004`). `guard-004` deleted every older session, so each browser signed in once more when SH landed.
+  - **How the page gets it.** `/setup` answers 302 to `/#s=<token>` and sets the cookie. `src/web/session.ts` takes the fragment off the address bar at once, asks `/api/status` with it, and keeps it in `localStorage` (`desk.session`) only if desk answers 200, because any page can send the browser to desk with a fragment of its own. A window sign-in returns it as `session` in the state poll's `signed-in` answer. `deskFetch` sends it as `X-Desk-Session` to paths on the page's own origin only.
+  - **The live socket** carries it as the upgrade URL's `s` parameter, not in `hello` as tonight.md's O9 said: a browser can't put a header on a socket, and the guard takes the parameter from upgrades only. Another tab storing a new token under `desk.session` makes a signed-out tab reconnect.
+  - **The guard** tries every `desk_session_<port>` value a request carries, finds the row by the page token's hash, and needs the cookie's hash to match that row.
+- **Ending sessions (SA, tonight.md O10).** `GET /api/sessions` lists them (`id` is the first 16 hex characters of the cookie's hash). `POST /api/sign-out` ends this browser's and clears its cookie. `POST /api/sessions/revoke` takes `{id}` or `{all: true}`. `desk link --revoke-all` does the latter over `link.sock` and prints "Signed out N browsers. That was the desk on port P. Run `desk link` to sign one in again." Each live socket closes with 4401, the page asks `/api/status` and shows screen 1 with the reason. Sessions last 30 days from sign-in, and the expiry timer waits at most a day and re-arms.
+- **Settings.** The section is "Browsers signed in" (`packages/settings/browsers.tsx`), not "Browsers". Each row reads "Chrome · this browser · signed in with the desk window, 3 Dec · ends 2 Jan", with Sign out, and "Sign out everywhere" asks before it acts.
+- **The signed-out page** is `src/web/signed-out.tsx`, with the copy above. It remembers that this page had been signed in, so a 4401 shows the reason line; it posts `/api/signin/cancel` on `pagehide` with `keepalive`. `AtLocalhost` shows only the link to 127.0.0.1 and opens no socket.
+- **Dev mode (SF).** `bun run dev` starts the child desk with `DESK_NO_OPEN=1`, and `src/dev.ts` opens one signed-in tab on the first start only, through `runOpen` and `openInBrowser` in `src/cli/open.ts`. The opener is imported only when the tab opens, so a bad edit to it costs that tab and never the launcher. `DESK_DEV_NO_OPEN=1` skips it. `openInBrowser` opens only on macOS (osascript, the link on stdin, never in arguments); on Linux `runOpen` prints the link.
+- **Golden paths.** XA wrote them into `docs/uat/golden-path.md`. This spec's G194 and G195 are **G208 and G209** there, because hosted.md's VA owns G194 to G197.
+- **Left stale elsewhere.** SECURITY.md still says "Sign-ins never expire, and there's no sign-out yet (#11)". It belongs to XB.
 
 ## Done means
 
 - SA to SF and SH are merged with the owner's approval of each guard-rail commit, with tests and typecheck green. SG is merged or declined.
-- G180 to G195 pass in Chrome and Safari on this Mac, and G188 and the Linux half of G187 on a Linux box. The results are logged in `docs/uat/runs.md`.
+- G180 to G193, G208 and G209 pass in Chrome and Safari on this Mac, and G188 and the Linux half of G187 on a Linux box. The results are logged in `docs/uat/runs.md`.
 - m1.md's package C notes, release-v0.1.md's V notes and SECURITY.md say how sign-in works now. tonight.md marks O9 and O10 done.
 - `show-docs` has run, so the Desk docs artifact shows this spec.
 
@@ -468,7 +486,7 @@ Added to `docs/uat/golden-path.md` when SE merges. **Numbered from G180**, not G
 
 **2026-12-16, adversarial review** (as a website, another local process, another local user, a sandboxed command and a forwarder). The core design held: every path to a session needs both the id, which only the starting connection receives, and the owner typing that request's code into desk's own window. No attacker found a way to get both. What changed:
 
-- **`localhost` dropped.** desk listens on 127.0.0.1 only, so another user could take `[::1]:4141`, which browsers try first for `localhost`, and harvest any cookie or `localStorage` token desk made for that name. desk now answers only as 127.0.0.1 (top, SC2, SE2, G194).
+- **`localhost` dropped.** desk listens on 127.0.0.1 only, so another user could take `[::1]:4141`, which browsers try first for `localhost`, and harvest any cookie or `localStorage` token desk made for that name. desk now answers only as 127.0.0.1 (top, SC2, SE2, G208).
 - **Rate limits per asking program,** not per desk. A forwarder could otherwise spend the browser's tries for an hour (top, step 4, question 9).
 - **An aborted start opens no window.** If the connection closed during the peer check, its port may belong to someone else by the time `lsof` looks (step 3).
 - **A late answer can't sign in a later request.** A window slow to close after a second start or a revoke is tied to its own request (Routes, SC1).

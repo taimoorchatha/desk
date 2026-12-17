@@ -14,13 +14,14 @@ Report a vulnerability privately through GitHub: the repository's **Security** t
 
 Out of scope: the allowances below, which are known; anything that needs your user account already; running with `DESK_UNSANDBOXED=1`; and the fake model.
 
-## The threat model in five lines
+## The threat model in six lines
 
 1. desk runs as you, on your machine, listening only on 127.0.0.1; you and your user account are trusted.
 2. The model is not trusted, and neither is anything it reads, since a file or a web page can carry instructions (prompt injection).
 3. So every command the model runs is confined by the operating system, and the file tools apply the same rules in process.
 4. Other web pages and other local programs are not trusted, so every request that reads or changes anything must carry the right host, origin and session.
 5. The history is append-only, so the model's past is never rewritten behind its back; redaction is the one, recorded, exception.
+6. YOLO mode, which stops desk asking before work in a chat's folder, can be turned on only by the owner, from the page. The sandbox is still the boundary, and the risk check on commands is a speed bump: code a command runs that the check can't see, such as `npm test`, a script the model wrote or `python -c`, gets past it (a command it can't parse asks); so network is a separate, red choice, and rewind can't undo git-ignored files, `node_modules`, `dist`, `build` or `.venv` folders, the folder's own `.git` or anything sent over the network.
 
 ## What the default sandbox still allows
 
