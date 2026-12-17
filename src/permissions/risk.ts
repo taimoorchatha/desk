@@ -4,7 +4,7 @@
 // rule on every segment. Pure text in, flags out: nothing here runs, expands
 // or touches the disk. It is a speed bump for the obvious case, never a
 // boundary: the sandbox is the boundary, so a wrong guess may only add an ask.
-import { nameOf, programsOf } from "./programs.ts";
+import { envSplitLine, nameOf, programsOf } from "./programs.ts";
 import { type Unrecorded, unrecordedFlags } from "./risk-files.ts";
 import { NETWORK_RULES } from "./risk-network.ts";
 
@@ -302,15 +302,18 @@ function shellCode(words: string[], positions: number[]): string[] {
   return code;
 }
 
-// What a segment gives a shell to run: the code after a shell's -c, and all
-// of eval's arguments. The code after -c is read wherever a shell is named,
-// since programs desk doesn't follow run it too: `find . -exec sh -c '…' \;`.
-// Reading more can only add asks.
+// What a segment gives a shell to run: the code after a shell's -c, all of
+// eval's arguments, and the line env's -S splits. The code after -c is read
+// wherever a shell is named, since programs desk doesn't follow run it too:
+// `find . -exec sh -c '…' \;`. Reading more can only add asks.
 function handedToShell(segment: Segment): string[] {
   const { words } = segment;
+  const programs = programsOf(words);
   const handed = shellCode(words, words.map((_, at) => at));
-  const evalArgs = argsAfter(words, programsOf(words), ["eval"]);
+  const evalArgs = argsAfter(words, programs, ["eval"]);
   if (evalArgs !== undefined) handed.push(evalArgs.join(" "));
+  const split = envSplitLine(argsAfter(words, programs, ["env"]) ?? []);
+  if (split !== undefined) handed.push(split);
   return handed;
 }
 
@@ -389,6 +392,9 @@ function findDeletes(args: string[]): boolean {
 }
 
 const cleansIgnored = (args: string[]) => args.includes("clean") && /[xX]/.test(shortFlags(args));
+// `git -c alias.p=push p` runs push under a name the rules can't follow, as
+// do `--config-env` and a later `git p` after `git config alias.p push`.
+const definesAlias = (args: string[]) => args.some((arg) => /^(--config-env=)?alias\./i.test(arg));
 
 function dropsHistory(args: string[]): boolean {
   const has = (...words: string[]) => words.every((word) => args.includes(word));
@@ -434,6 +440,7 @@ const RULES: Rule[] = [
   { id: "L6", programs: ["eval"], why: (args) => (args.some(isBuilt) ? "runs text built while it runs" : undefined) },
   { id: "L6", programs: RUNTIMES, why: (args) => (isBuilt(inlineCode(args) ?? "") ? "runs text built while it runs" : undefined) },
   { id: "L8", programs: ["alias"], why: () => "defines a command name desk can't follow" },
+  { id: "L8", programs: ["git"], why: (args) => (definesAlias(args) ? "defines a command name desk can't follow" : undefined) },
   {
     id: "L9",
     programs: ["setsid", "disown", "daemonize", "screen", "tmux", "launchctl", "crontab", "at", "batch"],

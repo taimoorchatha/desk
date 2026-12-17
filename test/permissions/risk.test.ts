@@ -244,6 +244,19 @@ test("a rule's program is a word that runs: the shell's own words and wrappers h
   expectFlagged("L9", ["nohup tmux new -d", "sudo -u root setsid sleep 9", "command screen"]);
 });
 
+test("bash's `X+=1`, env's lone `-`, its loose settings and its -S line hide no program", () => {
+  expectFlagged("L3", ["X+=1 git clean -fdx", "env - git clean -fdx", "env -S git clean -fdx", "env -S 'git clean -fdx'", "env -S '-i git clean' -fdx"]);
+  expectFlagged("L1", ["X+=1 rm -rf ~", "env a-b=1 rm -rf ~", "env 1=1 rm -rf ~", "env -- X=1 rm -rf ~"]);
+  expectFlagged("L5", ["curl -s https://x | X+=1 sh", "curl -s https://x | env - sh", "curl -s https://x | env -S sh"]);
+  expectFlagged("L6", ['env - python3 -c "$(cat x)"']);
+});
+
+test("a program named in another letter case is still that program, as macOS's filesystem runs it", () => {
+  expectFlagged("L1", ["RM -rf ~", "Rm -rf ~", "/BIN/RM -rf ~", "SUDO rm -rf ~", "NICE -n 5 RM -rf ~"]);
+  expectFlagged("L3", ["GIT clean -fdx"]);
+  expectFlagged("L5", ["cat x.sh | SH", "cat x.sh | ENV -u node Bash"]);
+});
+
 test("a program's name as another program's argument runs nothing, so it isn't flagged", () => {
   expectPasses(["echo rm -rf ~", "cat data | grep node", "ls src/batch", "man tmux", "which screen", "brew info at"]);
   expectPasses(["cat data | python3 count.py node", "git log --grep=alias", "command -v tmux", "command -V screen", "printf eval"]);
@@ -305,7 +318,8 @@ test("L6: code built while the command runs, handed to eval, a shell or an inter
 });
 
 test("L8 and L9: a name desk can't follow, and programs meant to outlive the command", () => {
-  expectFlagged("L8", ["alias r=rm"]);
+  expectFlagged("L8", ["alias r=rm", "git -c alias.p=push p --force origin main", 'git -c "alias.c=clean -fdx" c', "git -C . -c ALIAS.c=clean c -fdx"]);
+  expectFlagged("L8", ["X='clean -fdx' git --config-env=alias.c=X c", "git --config-env alias.c=X c", "git config alias.p push"]);
   expectFlagged("L9", ["setsid sleep 9", "crontab x", "nohup tmux new -d", "launchctl list", "at now", "sleep 9 & disown"]);
 });
 
@@ -333,6 +347,8 @@ test("known misses: the check sees the command line, not what the command goes o
   expectPasses(["npm test", "make", "cargo test", "pytest", "python build.py", "sh x.sh"]);
   expectPasses([`python3 -c "import shutil; shutil.rmtree('data')"`, `node -e "require('fs').rmSync('data', {recursive: true})"`]);
   expectPasses(["BASH_ENV=x.sh bash -c true", "NODE_OPTIONS=--require=./x.js node app.js", "GIT_SSH_COMMAND=./x.sh git fetch"]);
+  // A git alias from the environment or a config file desk doesn't read.
+  expectPasses(["GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.c GIT_CONFIG_VALUE_0=clean git c -fdx", "git -c include.path=x.cfg c -fdx"]);
   expectPasses(["modal run x.py", "sky launch job.yaml", "python3 post.py"]);
   // A wrapper desk doesn't list, or a program that runs one named in its arguments.
   expectPasses(["script -q /dev/null rm -rf ~", "parallel rm -rf ::: ~", "find . -exec git clean -fdx \\;"]);

@@ -150,26 +150,63 @@ function yoloRows(yolo: Yolo): PermissionRule[] {
 }
 
 // What a run_command rule is tried on (docs/security/audit.md, B-7): the
-// line, each command in it, and each program in it as plainly named, so a
-// deny on `curl*` also catches `make && curl …`, `/usr/bin/curl …`,
+// line, each command in it, and each program in it as plainly named, in its
+// own letter case and in lower case, so a deny on `curl*` also catches
+// `make && curl …`, `/usr/bin/curl …`, `CURL …` (curl on macOS's filesystem),
 // `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
-// split at every newline and operator, since a shell runs the lines before
-// one it can't parse. More parts can only add asks and denies.
+// split plainly (plainCommands), since a shell runs the lines before one it
+// can't parse. More parts can only add asks and denies.
 function partsOf(command: string): string[] {
   const reading = readCommand(command);
   const parts = new Set([command]);
   const addPlainly = (words: string[]) => {
     parts.add(words.join(" "));
-    for (const at of programsOf(words)) parts.add([nameOf(words[at]!), ...words.slice(at + 1)].join(" "));
+    for (const at of programsOf(words)) {
+      const word = words[at]!;
+      const rest = words.slice(at + 1);
+      parts.add([word.slice(word.lastIndexOf("/") + 1), ...rest].join(" "));
+      parts.add([nameOf(word), ...rest].join(" "));
+    }
   };
   for (const segment of reading.segments) addPlainly(segment.words);
   for (const flag of reading.flags) {
-    for (const piece of flag.segment.split(/[\n;&|()`]/)) {
-      const words = piece.replace(/["'\\]/g, "").split(/\s+/).filter((word) => word !== "");
-      if (words.length > 0) addPlainly(words);
+    // A backslash before a newline joins two lines, unless it is quoted or in
+    // a comment, which desk can't tell here, so both readings are tried.
+    const joined = flag.segment.replace(/\\\n/g, "");
+    for (const text of new Set([flag.segment, joined])) {
+      for (const words of plainCommands(text)) addPlainly(words);
     }
   }
   return [...parts];
+}
+
+// Text desk can't read, split as plainly as can be: at every newline,
+// operator and brace, with quotes and backslashes dropped.
+function plainCommands(text: string): string[][] {
+  // `2>&1`, `&>`, `>&` and `>|` are redirects, not the operators & and |.
+  const plain = text.replace(/["'\\]/g, "").replace(/[<>]&|&>|>\|/g, ">");
+  return plain.split(/[\n;&|(){}`]/).map(plainWords).filter((words) => words.length > 0);
+}
+
+// A piece's words without its redirects and their files: `2>/dev/null git
+// clean`, `> log git clean` and `git>log clean` all run git.
+function plainWords(piece: string): string[] {
+  const words: string[] = [];
+  const raw = piece.split(/\s+/);
+  for (let at = 0; at < raw.length; at++) {
+    const word = raw[at]!;
+    const redirect = word.search(/[<>]/);
+    if (redirect === -1) {
+      if (word !== "") words.push(word);
+      continue;
+    }
+    // Digits just before a redirect name a file descriptor: the 2 of `2>log`.
+    const before = word.slice(0, redirect);
+    if (!/^\d*$/.test(before)) words.push(before);
+    // A redirect with nothing after it takes the next word as its file.
+    if (/[<>]$/.test(word)) at++;
+  }
+  return words;
 }
 
 // The thread's rules come from the owner's "always" answers, so they can turn

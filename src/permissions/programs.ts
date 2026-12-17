@@ -4,11 +4,12 @@
 // `sudo -u bob nice rm -rf ~` still runs rm (docs/spec/yolo.md, "Reading the
 // command"). Pure text in, word positions out.
 
-// `/bin/rm` runs rm.
-export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1);
+// `/bin/rm` runs rm. So do `RM` and `/BIN/Rm` on macOS's default filesystem,
+// which ignores letter case, so every list of names is matched in lower case.
+export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1).toLowerCase();
 
-// `X=1 make` sets X for make, which is the program.
-export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
+// `X=1 make` sets X for make, which is the program, and so does bash's `X+=1 make`.
+export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);
 
 // Words the shell reads before a command: `then $R x` runs $R. The shell's own
 // list is closed, unlike the list of wrappers below.
@@ -25,7 +26,8 @@ type Wrapper = { values: string[]; operands?: number; queries?: string };
 const WRAPPERS = new Map<string, Wrapper>([
   ["sudo", { values: ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-r", "-t", "-T", "-U", "--user", "--group"] }],
   ["doas", { values: ["-u", "-C", "-a"] }],
-  ["env", { values: ["-u", "-C", "-P", "-S", "-L", "-U", "--unset", "--chdir"] }],
+  // -S's value is the command itself, split into words (envSplitLine).
+  ["env", { values: ["-u", "-C", "-P", "-L", "-U", "--unset", "--chdir"] }],
   ["xargs", { values: ["-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s"] }],
   ["nice", { values: ["-n", "--adjustment"] }],
   ["ionice", { values: ["-c", "-n"] }],
@@ -58,7 +60,8 @@ function wrappedAt(words: string[], from: number, wrapper: Wrapper): number {
   let optionsEnded = false;
   for (let at = from; at < words.length; at++) {
     const word = words[at]!;
-    const isOption = !optionsEnded && word.length > 1 && word.startsWith("-");
+    // A lone `-` too: env reads it as -i.
+    const isOption = !optionsEnded && word.startsWith("-");
     if (isOption && word === "--") {
       optionsEnded = true;
       continue;
@@ -69,8 +72,10 @@ function wrappedAt(words: string[], from: number, wrapper: Wrapper): number {
       if (takesNext(word, wrapper.values)) at++;
       continue;
     }
-    // `env X=1 make` and `sudo X=1 make` set X for make.
-    if (!optionsEnded && isSetting(word)) continue;
+    // `env X=1 make` and `sudo X=1 make` set X for make. env takes any word
+    // holding `=` as one, `a-b=1` and `1=1` too, even after `--`; behind a
+    // wrapper that takes none, reading past such a word only adds asks.
+    if (word.includes("=")) continue;
     if (operands > 0) {
       operands--;
       continue;
@@ -93,4 +98,18 @@ export function programsOf(words: string[]): number[] {
     at = wrappedAt(words, at + 1, wrapper);
   }
   return programs;
+}
+
+// The command env's -S hands it, as a line to read again: env splits the
+// value into words, runs them with the words after it, and reads its own
+// options among them, so `env -S 'rm -rf ~'` and `env -S '-i rm' -rf ~` run
+// rm. Read as `env <value> <words after>`. An -S after the command is read so
+// too, which can only add asks.
+export function envSplitLine(args: string[]): string | undefined {
+  for (let at = 0; at < args.length; at++) {
+    const split = /^(?:-[A-Za-z]*?S|--split-string=?)(.*)$/s.exec(args[at]!);
+    if (split === null) continue;
+    return ["env", split[1]!, ...args.slice(at + 1)].join(" ");
+  }
+  return undefined;
 }
