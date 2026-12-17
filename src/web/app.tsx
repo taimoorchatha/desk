@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./packages/index.ts";
 import { deskFetch } from "./api.ts";
+import { useKeys } from "./keys.ts";
 import { AtLocalhost, SignedOut } from "./signed-out.tsx";
 import { Slot } from "./slots.tsx";
 import { useSignedOut } from "./socket.ts";
@@ -32,6 +33,7 @@ function Desk({ store }: { store: Store }) {
   const { status, expired } = useStatus(page);
   const restart = useRestart(store);
   const lostSession = useSignedOut(store);
+  useKeys(store);
   // A browser that was never signed in has its socket refused too, which
   // reads as "revoked"; only a page seen signed in before that lost its
   // session. Remembered, because a later status check hears 401 or, once a

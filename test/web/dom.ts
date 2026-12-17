@@ -66,7 +66,14 @@ class FakeElement extends FakeNode {
     delete this.attributes[name];
   }
   scrollIntoView() {}
-  focus() {}
+  // Focus moves only to an element on the page, as in a browser, where
+  // focusing a removed element does nothing.
+  focus() {
+    let top: FakeNode = this;
+    while (top.parentNode) top = top.parentNode;
+    const doc = this.ownerDocument as { page: FakeNode; activeElement: FakeNode | null };
+    if (top === doc.page) doc.activeElement = this;
+  }
   // React reads a <select>'s options to mark the chosen one.
   get options(): FakeNode[] {
     return this.childNodes.filter((child) => child.nodeName === "OPTION");
@@ -83,8 +90,9 @@ export function installDom(): { container: any; uninstall(): void } {
   doc.documentElement = new FakeElement("html", doc);
   const globals = globalThis as any;
   Object.assign(globals, { document: doc, window: globalThis, IS_REACT_ACT_ENVIRONMENT: true, HTMLIFrameElement: class {} });
+  doc.page = new FakeElement("div", doc);
   return {
-    container: new FakeElement("div", doc),
+    container: doc.page,
     uninstall() {
       for (const name of ["document", "window", "IS_REACT_ACT_ENVIRONMENT", "HTMLIFrameElement"]) delete globals[name];
     },

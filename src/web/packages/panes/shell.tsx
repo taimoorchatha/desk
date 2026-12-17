@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type Dispatch,
   type DragEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type SetStateAction,
@@ -17,7 +18,7 @@ import {
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
 import { useRunning, useSynced, useThreadLabel, type Store } from "../../store.ts";
-import { layoutForKey } from "./keys.ts";
+import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
   activeThread,
   arrange,
@@ -77,7 +78,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
   const synced = useSynced(store);
   const current = activeThread(layout);
   const narrow = useNarrow();
-  // The key handler is added once, so it reads the layout through a ref.
+  // The pane keys are attached once, so they read the layout through a ref.
   const latest = useRef(layout);
   latest.current = layout;
 
@@ -108,16 +109,16 @@ function PaneShell({ store, status, banner }: ShellProps) {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  // The core's key listener runs the pane commands on this layout. The ref
+  // moves at once, so a second key before the next render sees the first.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const next = layoutForKey(latest.current, e);
-      if (!next) return;
-      e.preventDefault();
+    const change = (next: Layout) => {
+      latest.current = next;
       setLayout(next);
       focusComposer(next.focused);
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    attachShell({ layout: () => latest.current, change });
+    return () => attachShell(null);
   }, []);
 
   // Cmd or Ctrl-click opens a thread in a new pane to the right. A plain click
@@ -341,8 +342,15 @@ function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
     style.left = `${Math.max(0, left)}px`;
     style.top = `${Math.max(0, top)}px`;
   };
+  // Esc closes the open menu, and is the menu's, so it doesn't also stop a reply.
+  const closeOnEsc = (event: KeyboardEvent<HTMLDetailsElement>) => {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.preventDefault();
+    event.currentTarget.open = false;
+    summary.current?.focus();
+  };
   return (
-    <details className="tab-menu" onToggle={place}>
+    <details className="tab-menu" onToggle={place} onKeyDown={closeOnEsc}>
       <summary ref={summary} aria-label="Tab menu">⋯</summary>
       <div ref={menu} className="menu">
         <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "right"))}>Split right</button>
@@ -353,4 +361,4 @@ function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
   );
 }
 
-export const panes = definePackage({ id: "panes", slots: { shell: { render: PaneShell } } });
+export const panes = definePackage({ id: "panes", slots: { shell: { render: PaneShell }, command: paneCommands, keybinding: paneKeys } });

@@ -16,9 +16,17 @@ export type Contribution = { render?: ComponentType<any>; [field: string]: unkno
 
 // A `command` contribution. With `slash`, the composer runs it for
 // "/<slash> <args>" instead of sending the text; a returned string is shown
-// there, and a thrown error keeps the text with the error's words.
+// there, and a thrown error keeps the text with the error's words. Run from a
+// key or the palette, `thread` is the URL's thread, or "" when none is open.
+// With `ask`, the palette asks for the args with that prompt before it runs.
 export type CommandContext = { store: Store; thread: string };
-export type Command = { id: string; title: string; slash?: string; run: (ctx: CommandContext, args: string) => Promise<string | void> };
+export type Command = { id: string; title: string; slash?: string; ask?: string; run: (ctx: CommandContext, args: string) => Promise<string | void> };
+
+// A `keybinding` contribution: keys such as "Mod+K" (Mod is Cmd on macOS, Ctrl
+// elsewhere) run the command with that id. A key typed into a text field is
+// left alone unless `inInputs`, and so is one whose `when` says no. `when` sees
+// where the key was pressed, for a key that means one thing in one place only.
+export type Keybinding = { keys: string; command: string; inInputs?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
 
 export type DeskPackage = {
   id: string;

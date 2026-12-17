@@ -1,18 +1,74 @@
-// The pane shell's keyboard shortcuts, as a pure function from a key press to
-// the next layout. null means the key isn't a shortcut, so the browser keeps it.
-import { activeThread, closeThread, cycleTab, focusNth, moveThread, type Layout } from "./layout.ts";
+// The pane shell's keyboard shortcuts, as commands and keybindings that the
+// core key listener runs. The mounted shell lends its layout here; with no
+// pane shell on the page, the keys stay the browser's.
+import type { Command, Keybinding } from "../../slots.tsx";
+import { activeThread, closeThread, cycleTab, focusNth, leaves, moveThread, type Layout } from "./layout.ts";
 
-export type KeyPress = { key: string; metaKey: boolean; ctrlKey: boolean };
+type Shell = { layout: () => Layout; change: (next: Layout) => void };
+let shell: Shell | null = null;
 
-export function layoutForKey(layout: Layout, press: KeyPress): Layout | null {
-  if (press.ctrlKey && press.key === "Tab") return cycleTab(layout);
-  const withCommand = press.metaKey || press.ctrlKey;
-  if (!withCommand) return null;
-  if (/^[1-9]$/.test(press.key)) return focusNth(layout, Number(press.key) - 1);
-
-  const thread = activeThread(layout);
-  if (!thread) return null;
-  if (press.key === "\\") return moveThread(layout, thread, layout.focused, "right");
-  if (press.key === "w") return closeThread(layout, thread);
-  return null;
+export function attachShell(next: Shell | null): void {
+  shell = next;
 }
+
+// Each command is one step from a layout to the next; null leaves it alone.
+function paneCommand(id: string, title: string, step: (layout: Layout) => Layout | null): Command {
+  const run = async () => {
+    if (!shell) return;
+    const next = step(shell.layout());
+    if (next) shell.change(next);
+  };
+  return { id, title, run };
+}
+
+function closeTab(layout: Layout): Layout | null {
+  const thread = activeThread(layout);
+  return thread ? closeThread(layout, thread) : null;
+}
+
+function splitRight(layout: Layout): Layout | null {
+  const thread = activeThread(layout);
+  return thread ? moveThread(layout, thread, layout.focused, "right") : null;
+}
+
+// Going forward round the focused pane's tabs, one short of a full turn.
+function previousTab(layout: Layout): Layout {
+  const leaf = leaves(layout.root).find((each) => each.id === layout.focused);
+  let next = layout;
+  for (let i = 1; i < (leaf?.tabs.length ?? 0); i++) next = cycleTab(next);
+  return next;
+}
+
+const PANE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+export const paneCommands: Command[] = [
+  paneCommand("panes.close", "Close tab", closeTab),
+  paneCommand("panes.split-right", "Move tab to a new pane on the right", splitRight),
+  paneCommand("panes.next-tab", "Next tab", cycleTab),
+  paneCommand("panes.previous-tab", "Previous tab", previousTab),
+  ...PANE_NUMBERS.map((n) => paneCommand(`panes.focus-${n}`, `Focus pane ${n}`, (layout) => focusNth(layout, n - 1))),
+];
+
+const shellIsOn = () => shell !== null;
+const hasTab = () => shell !== null && activeThread(shell.layout()) !== null;
+
+// The Alt keys are for the browsers that keep Mod+W and Mod+1..9 for
+// themselves. Every pane key works from the message box too, except Alt on a
+// Mac, where Option types characters; Ctrl+1..9 and Ctrl+\ type nothing
+// there and Chrome leaves them alone. Off a Mac they are Mod's own keys again.
+function bind(keys: string, command: string, when: () => boolean): Keybinding {
+  return { keys, command, inInputs: true, when };
+}
+
+export const paneKeys: Keybinding[] = [
+  bind("Mod+W", "panes.close", hasTab),
+  bind("Alt+W", "panes.close", hasTab),
+  bind("Mod+\\", "panes.split-right", hasTab),
+  bind("Ctrl+\\", "panes.split-right", hasTab),
+  bind("Ctrl+Tab", "panes.next-tab", shellIsOn),
+  bind("Alt+]", "panes.next-tab", shellIsOn),
+  bind("Alt+[", "panes.previous-tab", shellIsOn),
+  ...PANE_NUMBERS.map((n) => bind(`Mod+${n}`, `panes.focus-${n}`, shellIsOn)),
+  ...PANE_NUMBERS.map((n) => bind(`Alt+${n}`, `panes.focus-${n}`, shellIsOn)),
+  ...PANE_NUMBERS.map((n) => bind(`Ctrl+${n}`, `panes.focus-${n}`, shellIsOn)),
+];

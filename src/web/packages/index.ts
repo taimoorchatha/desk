@@ -8,6 +8,7 @@ import { connect } from "./connect.tsx";
 import { envFiles } from "./env-files/index.tsx";
 import { guardRails } from "./guard-rails/index.ts";
 import { machines } from "./machines/index.ts";
+import { palette } from "./palette/index.tsx";
 import { panes } from "./panes/shell.tsx";
 import { peers } from "./peers/package.ts";
 import { pickers } from "./pickers.tsx";
@@ -19,7 +20,7 @@ import { threads } from "./threads/index.ts";
 import { toolTimeline } from "./tools.tsx";
 import { workspace } from "./workspace/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette];
 
 registerPackages(builtinPackages);
 // None on the first run: main.tsx turns packages off after this module loads.

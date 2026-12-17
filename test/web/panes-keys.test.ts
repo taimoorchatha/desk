@@ -1,9 +1,48 @@
-import { expect, test } from "bun:test";
-import { layoutForKey } from "../../src/web/packages/panes/keys.ts";
+// The pane shortcuts, pressed through the core key listener as keybinding
+// contributions, on a layout the test lends in place of a mounted shell.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act, createElement } from "react";
+import { App } from "../../src/web/app.tsx";
+import { onKeyDown } from "../../src/web/keys.ts";
+import "../../src/web/packages/index.ts";
+import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { activeThread, collapsed, edgeAt, EMPTY_LAYOUT, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { parseLayout } from "../../src/web/packages/panes/saved.ts";
+import { createStore } from "../../src/web/store.ts";
+import { installDom } from "./dom.ts";
 
-const press = (key: string, mods: { metaKey?: boolean; ctrlKey?: boolean } = {}) => ({ key, metaKey: false, ctrlKey: false, ...mods });
-const cmd = (key: string) => press(key, { metaKey: true });
+let current: Layout;
+
+function find(root: any, match: (node: any) => boolean): any {
+  if (match(root)) return root;
+  for (const child of root.childNodes ?? []) {
+    const found = find(child, match);
+    if (found) return found;
+  }
+  return null;
+}
+const propsOf = (node: any) => node[Object.keys(node).find((name) => name.startsWith("__reactProps"))!];
+
+beforeEach(() => {
+  (globalThis as any).location = { hash: "" };
+  current = twoPanes();
+  attachShell({ layout: () => current, change: (next) => void (current = next) });
+});
+afterEach(() => {
+  attachShell(null);
+  delete (globalThis as any).location;
+});
+
+type Mods = { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean };
+
+// Presses a key as macOS reports it, unless isMac is false, and says whether desk took it.
+function press(code: string, mods: Mods = {}, isMac = true, target: unknown = null): boolean {
+  const e = { code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods, target, isComposing: false, defaultPrevented: false };
+  onKeyDown(Object.assign(e, { preventDefault: () => void (e.defaultPrevented = true) }) as any, createStore(), isMac);
+  return e.defaultPrevented;
+}
+const cmd = (code: string) => press(code, { metaKey: true });
+const alt = (code: string) => press(code, { altKey: true });
 
 function tabsOf(layout: Layout): string[][] {
   return leaves(layout.root).map((leaf) => leaf.tabs.map((tab) => tab.thread));
@@ -14,35 +53,97 @@ function twoPanes(): Layout {
   return openBeside(openThread(openThread(EMPTY_LAYOUT, "a"), "b"), "c");
 }
 
-test("Cmd or Ctrl+\\ moves the focused tab into a new pane on the right", () => {
-  const start = layoutForKey(twoPanes(), cmd("1"))!;
-  const layout = layoutForKey(start, press("\\", { ctrlKey: true }))!;
-  expect(tabsOf(layout)).toEqual([["a"], ["b"], ["c"]]);
-  expect(activeThread(layout)).toBe("b");
+test("Mod+\\ moves the focused tab into a new pane on the right, with Mod as Ctrl off a Mac", () => {
+  cmd("Digit1");
+  press("Backslash", { ctrlKey: true }, false);
+  expect(tabsOf(current)).toEqual([["a"], ["b"], ["c"]]);
+  expect(activeThread(current)).toBe("b");
 });
 
-test("Cmd+W closes the focused tab", () => {
-  expect(tabsOf(layoutForKey(twoPanes(), cmd("w"))!)).toEqual([["a", "b"]]);
+test("Mod+W and Alt+W close the focused tab, Alt+W from the message box off a Mac", () => {
+  expect(cmd("KeyW")).toBe(true);
+  expect(tabsOf(current)).toEqual([["a", "b"]]);
+  press("KeyW", { altKey: true }, false, { nodeName: "TEXTAREA" });
+  expect(tabsOf(current)).toEqual([["a"]]);
 });
 
-test("Cmd+1 to 9 focus a pane by its place, and a pane that isn't there changes nothing", () => {
-  const layout = twoPanes();
-  expect(activeThread(layoutForKey(layout, cmd("1"))!)).toBe("b");
-  expect(activeThread(layoutForKey(layout, cmd("2"))!)).toBe("c");
-  expect(layoutForKey(layout, cmd("9"))).toBe(layout);
+test("Option keys in the message box on a Mac type their characters and leave the panes alone", () => {
+  const before = current;
+  const messageBox = { nodeName: "TEXTAREA" };
+  for (const code of ["Digit5", "BracketRight", "BracketLeft", "KeyW"]) {
+    expect(press(code, { altKey: true }, true, messageBox)).toBe(false);
+  }
+  expect(current).toBe(before);
 });
 
-test("Ctrl+Tab cycles the tabs of the focused pane", () => {
-  const first = layoutForKey(twoPanes(), cmd("1"))!;
-  const cycled = layoutForKey(first, press("Tab", { ctrlKey: true }))!;
-  expect(activeThread(cycled)).toBe("a");
-  expect(activeThread(layoutForKey(cycled, press("Tab", { ctrlKey: true }))!)).toBe("b");
+test("Ctrl+1..9 and Ctrl+\\ work from the message box on a Mac", () => {
+  const messageBox = { nodeName: "TEXTAREA" };
+  expect(press("Digit1", { ctrlKey: true }, true, messageBox)).toBe(true);
+  expect(activeThread(current)).toBe("b");
+  press("Backslash", { ctrlKey: true }, true, messageBox);
+  expect(tabsOf(current)).toEqual([["a"], ["b"], ["c"]]);
 });
 
-test("other keys are left to the browser", () => {
-  expect(layoutForKey(twoPanes(), press("w"))).toBeNull();
-  expect(layoutForKey(twoPanes(), cmd("k"))).toBeNull();
-  expect(layoutForKey(EMPTY_LAYOUT, cmd("w"))).toBeNull();
+test("Mod or Alt+1 to 9 focus a pane by its place, and a pane that isn't there changes nothing", () => {
+  cmd("Digit1");
+  expect(activeThread(current)).toBe("b");
+  alt("Digit2");
+  expect(activeThread(current)).toBe("c");
+  const before = current;
+  expect(alt("Digit9")).toBe(true);
+  expect(current).toBe(before);
+});
+
+test("Ctrl+Tab and Alt+] cycle the focused pane's tabs forward, and Alt+[ back", () => {
+  cmd("Digit1");
+  press("Tab", { ctrlKey: true });
+  expect(activeThread(current)).toBe("a");
+  alt("BracketRight");
+  expect(activeThread(current)).toBe("b");
+  alt("BracketLeft");
+  expect(activeThread(current)).toBe("a");
+});
+
+test("other keys, a close with no tab, and keys with no pane shell are left to the browser", () => {
+  expect(press("KeyW")).toBe(false);
+  current = EMPTY_LAYOUT;
+  expect(cmd("KeyW")).toBe(false);
+  attachShell(null);
+  expect(cmd("Digit1")).toBe(false);
+  expect(alt("BracketRight")).toBe(false);
+});
+
+test("the mounted pane shell takes the keys the core listener hears, and an open tab menu keeps its Esc", async () => {
+  attachShell(null);
+  const saved = new Map([["desk.panes", JSON.stringify(twoPanes())]]);
+  const dom = installDom();
+  const realFetch = globalThis.fetch;
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) },
+    fetch: async () => new Response("{}", { status: 500 }),
+  });
+  (document as any).querySelector = () => null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(createElement(App, { store: createStore() })));
+    const e = Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyW", metaKey: false, ctrlKey: false, altKey: true, shiftKey: false });
+    await act(async () => void window.dispatchEvent(e));
+    expect(tabsOf(parseLayout(saved.get("desk.panes")!))).toEqual([["a", "b"]]);
+    const menu = find(dom.container, (node) => node.tagName === "details");
+    const esc = { key: "Escape", currentTarget: { open: true }, defaultPrevented: false, preventDefault: () => void (esc.defaultPrevented = true) };
+    propsOf(menu).onKeyDown(esc);
+    expect(esc).toMatchObject({ currentTarget: { open: false }, defaultPrevented: true });
+    await act(async () => root.unmount());
+    // The composer gets focus a tick after a key; that tick runs before the DOM goes.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    globalThis.fetch = realFetch;
+    delete (globalThis as any).matchMedia;
+    delete (globalThis as any).localStorage;
+    dom.uninstall();
+  }
 });
 
 test("collapsing for a narrow screen shows every tab in one pane, on the focused chat", () => {
