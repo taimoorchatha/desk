@@ -23,7 +23,7 @@ test("the unit runs this binary with a fixed environment and nothing from the in
     const text = readFileSync(unit, "utf8");
     expect(text).toContain("ExecStart=/home/alice/.local/bin/desk --port 14151 --workspace /home/alice/work\n");
     expect(text).toContain("Restart=on-failure\n");
-    expect(text).toContain("Environment=DESK_NO_OPEN=1\nEnvironment=DESK_SERVICE=1\nEnvironment=PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\n");
+    expect(text).toContain("Environment=DESK_NO_OPEN=1\nEnvironment=DESK_SERVICE=1\nEnvironment=PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin\n");
     expect(text).not.toContain("sk-test");
     expect(text).not.toContain("ANTHROPIC");
     expect(calls).toEqual([

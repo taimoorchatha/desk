@@ -110,6 +110,10 @@ async function open(workspace: string, deps: CheckpointDeps): Promise<Repo> {
   const storeRoot = deps.storeRoot ?? defaultStoreRoot();
   mkdirSync(storeRoot, { recursive: true, mode: 0o700 });
   const real = realpathSync(workspace);
+  // desk stores a chat's folder as its real path. When that no longer holds,
+  // the folder or one above it became a link, and git would record or restore
+  // whatever folder the link leads to (docs/security/audit.md A1-23).
+  if (real !== workspace) throw new Error(`${workspace} now leads to ${real}, so checkpoints won't follow it`);
   const shadow = shadowDir(real, realpathSync(storeRoot));
   mkdirSync(shadow, { recursive: true, mode: 0o700 });
   const repo = { workspace: real, shadow, spawn: deps.spawn ?? sandboxedSpawn };

@@ -125,6 +125,10 @@ export function workspaceProblem(folder: string, hidden = hiddenPaths()): string
   const real = realish(folder);
   const isRootOrHome = real === "/" || real === realish(userHome());
   if (isRootOrHome) return `${folder} can't be a workspace: it is / or your home folder`;
+  // tmpdir() holds every chat's temp folder and other programs' files and
+  // sockets, which the sandbox hides from commands (docs/security/audit.md B-4).
+  const temp = realish(tmpdir());
+  if (isInside(real, temp)) return `${folder} can't be a workspace: it holds ${temp}, where programs and chats keep their temp files`;
   for (const path of hidden) {
     const overlaps = isInside(path, real) || isInside(real, path);
     if (overlaps) return `${folder} can't be a workspace: it overlaps ${path}, which desk keeps hidden`;
@@ -138,6 +142,15 @@ export function workspaceProblem(folder: string, hidden = hiddenPaths()): string
 export function readablePaths(): string[] {
   const home = userHome();
   return bothEnds([...READABLE_IN_HOME.map((path) => join(home, path)), ...config.readable]);
+}
+
+// Folders every program shares, which the sandbox hides from commands
+// (seatbelt.ts, bwrap.ts): temp files and sockets, every chat's temp folder,
+// macOS's per-user folders and mounted disks. Exported, as readablePaths is,
+// so the workspace folder check refuses the model a move into them.
+export function sharedFolders(): string[] {
+  const fixed = ["/tmp", "/var/tmp", "/var/folders", "/Volumes", `/run/user/${process.getuid?.()}`];
+  return bothEnds([tmpdir(), ...fixed]);
 }
 
 // The per-thread temp folder, passed to commands as TMPDIR. Always the real

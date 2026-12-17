@@ -3,9 +3,10 @@
 // folder's real path, which is what desk stores, or why it's refused.
 // See docs/spec/workspace-change.md, "The folder check".
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { userHome } from "../config.ts";
-import { protectedPaths, readablePaths, workspaceProblem } from "../sandbox/index.ts";
+import { protectedPaths, readablePaths, sharedFolders, workspaceProblem } from "../sandbox/index.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
 
 export type FolderCheck = { folder: string } | { problem: string };
@@ -52,6 +53,23 @@ function isOwnerOnly(real: string): boolean {
   return bothEnds.some((path) => isInside(path, real) || isInside(real, path));
 }
 
+// True for a folder the model may not move a chat into because the sandbox
+// hides it from commands: a shared folder (sharedFolders), a folder in or
+// holding one, or another chat's desk-* temp folder (docs/security/audit.md
+// B-4). The one exception is a plain folder inside tmpdir(): the sandbox binds
+// a workspace there back on purpose, and desk's tests and benches work there.
+// A chat's temp folder is told by its name, not by listing tmpdir(), which on
+// a busy machine holds hundreds of thousands of entries.
+function isShared(real: string): boolean {
+  const temp = realish(tmpdir());
+  const shared = sharedFolders();
+  const holdsShared = shared.some((path) => isInside(real, path));
+  const inShared = shared.some((path) => isInside(path, real));
+  const inTemp = isInside(temp, real);
+  const inChatTemp = inTemp && relative(temp, real).startsWith("desk-");
+  return holdsShared || inChatTemp || (inShared && !inTemp);
+}
+
 // A relative path is taken from `base`, the chat's current folder; without
 // one (a new thread) it is refused. forModel adds isOwnerOnly's refusals.
 export function checkFolder(input: string, base?: string, opts: { forModel?: boolean } = {}): FolderCheck {
@@ -77,6 +95,9 @@ export function checkFolder(input: string, base?: string, opts: { forModel?: boo
   if (isInProtected) return { problem: `${real} is protected by desk, so nothing in it could be written` };
   if (opts.forModel && isOwnerOnly(real)) {
     return { problem: `${real} holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header.` };
+  }
+  if (opts.forModel && isShared(real)) {
+    return { problem: `${real} is shared with other programs or chats (temp files, sockets, disks), so only the owner can move this chat there, from the chat header.` };
   }
   return { folder: real };
 }

@@ -1,8 +1,9 @@
-import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { OutsideWorkspaceError, expandHome, insideWorkspace, shown } from "../../src/tools/paths.ts";
+import { OutsideWorkspaceError, expandHome, insideWorkspace, readCheckedFile, shown } from "../../src/tools/paths.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-paths-")));
 const ws = join(base, "ws");
@@ -72,4 +73,53 @@ test("DESK_WORKSPACE may start with ~", () => {
   const env = { ...process.env, DESK_WORKSPACE: "~/projects" };
   const run = Bun.spawnSync(["bun", "-e", script], { env, cwd: join(import.meta.dir, "../..") });
   expect(run.stdout.toString().trim()).toBe(join(homedir(), "projects"));
+});
+
+test("readCheckedFile returns a regular file up to the cap, and nothing past it", () => {
+  const file = join(ws, "sized.txt");
+  writeFileSync(file, "12345678");
+  expect(readCheckedFile(file, 8)?.toString()).toBe("12345678");
+  expect(readCheckedFile(file, 7)).toBeUndefined();
+  expect(readCheckedFile(ws, 8)).toBeUndefined();
+  writeFileSync(file, "");
+  expect(readCheckedFile(file, 8)?.length).toBe(0);
+});
+
+// Runs `change` on the file between readCheckedFile's size check and its read,
+// as a process left running in the workspace can.
+function readChangedAfterCheck(file: string, change: () => void) {
+  const fstat = fs.fstatSync;
+  const checkThenChange = (fd: number) => {
+    const stats = fstat(fd);
+    change();
+    return stats;
+  };
+  const fstats = spyOn(fs, "fstatSync").mockImplementation(checkThenChange as typeof fstat);
+  const reads = spyOn(fs, "readSync");
+  try {
+    const bytes = readCheckedFile(file, 1024);
+    const bytesRead = reads.mock.results.reduce((sum, read) => sum + (read.value as number), 0);
+    return { bytes, bytesRead };
+  } finally {
+    fstats.mockRestore();
+    reads.mockRestore();
+  }
+}
+
+// The cap was checked on the size and the read then ran to the end of the
+// file, so a file grown in between (sparse, so it costs nothing) was read whole
+// in one synchronous call that held every chat for as long as it took.
+test("readCheckedFile skips a file that grew after the size check, reading one byte past that size", () => {
+  const file = join(ws, "grows.txt");
+  writeFileSync(file, "small\n");
+  const grown = readChangedAfterCheck(file, () => truncateSync(file, 64 * 1024 * 1024));
+  expect(grown.bytes).toBeUndefined();
+  expect(grown.bytesRead).toBe(7);
+});
+
+test("readCheckedFile returns what is left of a file that shrank after the size check", () => {
+  const file = join(ws, "shrinks.txt");
+  writeFileSync(file, "small\n");
+  const shrunk = readChangedAfterCheck(file, () => truncateSync(file, 3));
+  expect(shrunk.bytes?.toString()).toBe("sma");
 });

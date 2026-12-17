@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { changedSince, defaultStoreRoot, restore, shadowDir, snapshot, type SpawnFn } from "../../src/checkpoints/git.ts";
@@ -455,4 +455,29 @@ test("an edited node_modules file an older desk recorded doesn't fail the snapsh
   write(ws, "node_modules/x.js", "two\n");
   expect(await snapshot(ws, deps)).toBe(legacy);
   expect(await snapshot(ws, deps)).toBe(legacy);
+});
+
+// docs/security/audit.md A1-23: the stored path is a real path, so a chat
+// folder that became a link, or sits under one, is refused, not followed.
+test("a workspace that became a link, or moved under one, is refused and its target left alone", async () => {
+  const ws = newWorkspace();
+  write(ws, "a.txt", "one\n");
+  const commit = await snapshot(ws, deps);
+  const other = newWorkspace();
+  write(other, "a.txt", "someone else's\n");
+  renameSync(ws, `${ws}.old`);
+  symlinkSync(other, ws);
+  const refusal = `${ws} now leads to ${other}, so checkpoints won't follow it`;
+  await expect(snapshot(ws, deps)).rejects.toThrow(refusal);
+  await expect(changedSince(ws, commit, deps)).rejects.toThrow(refusal);
+  await expect(restore(ws, commit, deps)).rejects.toThrow(refusal);
+  expect(read(other, "a.txt")).toBe("someone else's\n");
+  expect(existsSync(shadowDir(other, storeRoot))).toBe(false);
+
+  const parent = newWorkspace();
+  mkdirSync(join(parent, "inner"));
+  const linked = `${parent}-link`;
+  symlinkSync(parent, linked);
+  const under = join(linked, "inner");
+  await expect(snapshot(under, deps)).rejects.toThrow(`${under} now leads to ${join(parent, "inner")}, so checkpoints won't follow it`);
 });

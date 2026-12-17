@@ -110,16 +110,15 @@ test("list_files leaves hidden folders out", async () => {
   expect(result.output).toBe("No files match **/*.txt.");
 });
 
-// The walk matches hidden paths by prefix, so it must start from the real path.
-test("a hidden folder reached through a symlinked root is still left out", async () => {
+// The walk matches hidden paths by prefix, which is only right from the real
+// path, so it takes no root that is a link. insideWorkspace's answer never is.
+test("a symlinked root is refused, so no hidden folder is reached through it", async () => {
   const link = join(tmpdir(), `desk-hidden-link-${process.pid}`);
   symlinkSync(ws, link);
   try {
-    const files = await walkFiles(link, signal);
-    expect(files).toContain(join(ws, "notes.md"));
-    expect(files.filter((file) => file.includes("vault"))).toEqual([]);
-    const found = await scanFiles({ pattern: "needle" }, link, signal);
-    expect(found.map((match) => match.text)).toEqual(["needle here"]);
+    await expect(walkFiles(link, signal)).rejects.toThrow("was swapped for a link");
+    await expect(scanFiles({ pattern: "needle" }, link, signal)).rejects.toThrow("was swapped for a link");
+    expect((await walkFiles(ws, signal)).filter((file) => file.includes("vault"))).toEqual([]);
   } finally {
     rmSync(link);
   }

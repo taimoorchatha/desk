@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { threadWorkspace } from "../../src/store/events.ts";
 import { expectEachExtendsTheLast, peerDesk } from "../peers/desk.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-wsstep-")));
+const base = realpathSync(mkdtempSync(join(tmpdir(), "wsstep-")));
 const savedHome = process.env.HOME;
 const NOT_RUN = "Not run: this chat moved to another folder earlier in this step. Call it again to run it in the new folder.";
 let a: string;

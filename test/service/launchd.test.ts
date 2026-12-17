@@ -28,6 +28,8 @@ test("the agent runs this binary, kept alive, with a fixed environment and no sh
     expect(text).toContain("<string>--workspace</string>\n    <string>/Users/alice/work</string>\n");
     expect(text).toContain("<key>KeepAlive</key><true/>");
     expect(text).toContain("<key>DESK_NO_OPEN</key><string>1</string>\n    <key>DESK_SERVICE</key><string>1</string>\n");
+    // Homebrew's folder on Apple Silicon, last: there the service finds rg, so search runs in the sandbox.
+    expect(text).toContain("<key>PATH</key><string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>\n");
     expect(text).not.toContain("sk-test");
     expect(text).not.toContain("ANTHROPIC");
     expect(calls).toEqual([`/bin/launchctl bootstrap gui/501 ${plist}`]);

@@ -2,13 +2,12 @@
 // ripgrep when it is installed and a slower plain scan otherwise. Either way
 // it never follows a symlink, and the model's values never reach rg as flags.
 import { statSync } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
 import { basename, matchesGlob, relative } from "node:path";
 import { z } from "zod";
 import { defaultPolicy, isSecretEnvName, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
-import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, shownPaths } from "./paths.ts";
+import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, readCheckedFile, shownPaths } from "./paths.ts";
 import { allowedEnv } from "./run-command.ts";
 
 // Collected before the search stops. Enough that a typical search is complete,
@@ -118,8 +117,14 @@ async function runRg(input: Input, root: string, ctx: ToolCtx, plainText: boolea
   return { matches, exitCode, stderr, cutFile, hugeMatches };
 }
 
-// The fallback when rg is missing. walkFiles already leaves out symlinks and
-// special files; the lstat here catches a file swapped for one since the walk.
+const nextTurn = () => new Promise((resume) => setImmediate(resume));
+
+// The fallback when rg is missing. It reads in desk's own process, outside the
+// sandbox, and a command left running can swap a folder for a link at any
+// moment after insideWorkspace checked root. So the walk refuses a root that
+// is no longer its own real path, and every file is opened following no link
+// (readCheckedFile), which also takes its type and size from the open file:
+// the walk's answer may be stale by then.
 export async function scanFiles(input: Input, root: string, signal: AbortSignal, readEnvFiles = false, plainText = false): Promise<Match[]> {
   const regex = new RegExp(plainText ? RegExp.escape(input.pattern) : input.pattern, input.ignore_case ? "i" : "");
   const context = input.files_only ? 0 : (input.context ?? 0);
@@ -130,10 +135,12 @@ export async function scanFiles(input: Input, root: string, signal: AbortSignal,
     // Like rg, a glob without a slash matches the file name in any folder.
     const globTarget = input.glob?.includes("/") ? relative(root, file) : basename(file);
     if (input.glob && !matchesGlob(globTarget, input.glob)) continue;
+    // The read is synchronous, so other chats and a Stop get a turn per file.
+    await nextTurn();
     signal.throwIfAborted();
-    const stats = await lstat(file);
-    if (!stats.isFile() || stats.size > MAX_SCAN_BYTES) continue;
-    const text = await readFile(file, "utf8");
+    const bytes = readCheckedFile(file, MAX_SCAN_BYTES);
+    if (!bytes) continue;
+    const text = bytes.toString("utf8");
     if (text.includes("\0")) continue;
 
     const lines = text.split("\n");

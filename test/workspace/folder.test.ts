@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { checkFolder, checkoutOf } from "../../src/workspace/folder.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-folder-")));
+const base = realpathSync(mkdtempSync(join(tmpdir(), "wsfolder-")));
 const home = join(base, "home");
 const ws = join(home, "ws");
 const tools = join(base, "tools");
@@ -148,4 +148,32 @@ test("the model can't move into folders whose files run outside the sandbox; the
 test("a compiled desk has no checkout to refuse", () => {
   expect(checkoutOf("/$bunfs/root")).toEqual([]);
   expect(checkoutOf(join(checkout, "src", "workspace"))).toEqual([checkout]);
+});
+
+// docs/security/audit.md B-4. TMPDIR points at a folder of the test's own, so
+// its chat temp folders and the folder holding it are known.
+test("nobody gets tmpdir() or a folder holding it; the model gets no shared folder, but a plain folder in tmpdir()", () => {
+  const outer = join(base, "outer");
+  const temp = join(outer, "temp");
+  for (const name of ["desk-thread1/sub", "project"]) mkdirSync(join(temp, name), { recursive: true });
+  const savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = temp;
+  try {
+    for (const folder of [temp, outer]) {
+      expect(problem(folder)).toBe(`${folder} can't be a workspace: it holds ${temp}, where programs and chats keep their temp files`);
+    }
+    // Another chat's temp folder, and the shared folders where this machine has them.
+    const shared = [join(temp, "desk-thread1"), join(temp, "desk-thread1", "sub"), realpathSync("/tmp"), realpathSync("/var/tmp")];
+    const cachesBesideTemp = join(dirname(realpathSync(savedTmpdir ?? "/tmp")), "C");
+    if (onMac && existsSync(cachesBesideTemp)) shared.push(cachesBesideTemp);
+    for (const folder of shared) {
+      const refusal = `${folder} is shared with other programs or chats (temp files, sockets, disks), so only the owner can move this chat there, from the chat header.`;
+      expect(problem(folder, ws, true)).toBe(refusal);
+      expect(checkFolder(folder, ws)).toEqual({ folder });
+    }
+    expect(checkFolder(join(temp, "project"), ws, { forModel: true })).toEqual({ folder: join(temp, "project") });
+  } finally {
+    if (savedTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = savedTmpdir;
+  }
 });

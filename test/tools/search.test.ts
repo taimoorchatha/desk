@@ -1,8 +1,9 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { insideWorkspace } from "../../src/tools/paths.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { scanFiles, searchTool } from "../../src/tools/search.ts";
 
@@ -24,16 +25,16 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const signal = new AbortController().signal;
 
-function search(input: unknown) {
-  const ctx = { workspace: ws, thread: "t1", signal, seen: new Map() };
+function search(input: unknown, workspace = ws, stop = signal) {
+  const ctx = { workspace, thread: "t1", signal: stop, seen: new Map() };
   return runTool([searchTool], { name: "search", input }, ctx);
 }
 
 // The same search through the plain scan, as if rg weren't installed.
-async function searchWithoutRg(input: unknown) {
+async function searchWithoutRg(input: unknown, workspace = ws, stop = signal) {
   const which = spyOn(Bun, "which").mockReturnValue(null);
   try {
-    return await search(input);
+    return await search(input, workspace, stop);
   } finally {
     which.mockRestore();
   }
@@ -90,6 +91,66 @@ test("the fallback scan stops when the signal fires mid-walk", async () => {
   const scan = scanFiles({ pattern: "needle" }, ws, stop.signal);
   stop.abort();
   await expect(scan).rejects.toThrow("aborted");
+});
+
+// The plain scan reads in desk's own process, where no sandbox stops a read.
+// A command left running can swap a folder for a link at any moment, so each
+// test makes the swap at one such moment and looks for outside's "needle".
+function swapForLink(folder: string) {
+  renameSync(folder, `${folder}-real`);
+  symlinkSync(outside, folder);
+}
+
+function swapWorkspace(name: string): string {
+  const workspace = join(base, name);
+  mkdirSync(join(workspace, "d"), { recursive: true });
+  writeFileSync(join(workspace, "d", "secret.ts"), "nothing here\n");
+  return workspace;
+}
+
+// A signal whose nth check runs `act`. The walk checks once per folder (the
+// workspace, then d), and the scan once before each file it opens.
+function actAtCheck(nth: number, act: () => void): AbortSignal {
+  const stop = new AbortController().signal;
+  let checks = 0;
+  stop.throwIfAborted = () => {
+    checks++;
+    if (checks === nth) act();
+  };
+  return stop;
+}
+
+test("the plain scan refuses a root whose folder became a link after the check", async () => {
+  const workspace = swapWorkspace("swap-root");
+  const file = insideWorkspace(workspace, "d/secret.ts");
+  const folder = insideWorkspace(workspace, "d");
+  swapForLink(join(workspace, "d"));
+  await expect(scanFiles({ pattern: "needle" }, file, signal)).rejects.toThrow("changed while desk was opening it");
+  await expect(scanFiles({ pattern: "needle" }, folder, signal)).rejects.toThrow("was swapped for a link during the listing");
+});
+
+test("search without rg refuses a folder swapped for a link between the walk and the read", async () => {
+  const workspace = swapWorkspace("swap-walk");
+  const stop = actAtCheck(3, () => swapForLink(join(workspace, "d")));
+  const result = await searchWithoutRg({ pattern: "needle" }, workspace, stop);
+  expect(result.status).toBe("error");
+  expect(result.output).toContain("changed while desk was opening it");
+  expect(result.output).not.toContain("needle outside");
+});
+
+// The walk said "a small file"; by the time it is opened that may be untrue.
+test("the plain scan skips what the open file turns out to be: a FIFO, or over 2 MB", async () => {
+  const workspace = swapWorkspace("swap-type");
+  writeFileSync(join(workspace, "d", "secret.ts"), "needle\n");
+  writeFileSync(join(workspace, "d", "grown.ts"), "needle\n");
+  writeFileSync(join(workspace, "d", "small.ts"), "needle\n");
+  const stop = actAtCheck(3, () => {
+    rmSync(join(workspace, "d", "secret.ts"));
+    execFileSync("mkfifo", [join(workspace, "d", "secret.ts")]);
+    writeFileSync(join(workspace, "d", "grown.ts"), "needle\n" + "x".repeat(2 * 1024 * 1024));
+  });
+  const found = await scanFiles({ pattern: "needle" }, workspace, stop);
+  expect(found.map((match) => basename(match.file))).toEqual(["small.ts"]);
 });
 
 test("output is sorted by path then line, grouped, the same on every run and without rg", async () => {

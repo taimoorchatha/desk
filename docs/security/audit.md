@@ -46,7 +46,7 @@ Fable 5.2 at max effort per surface, a Fable skeptic per surface. Three surfaces
 | A1-20 | ssh.ts's runners take the program to run as a parameter, out of the spawn audit's sight. | Fix the paths inside ssh.ts; audit the runner calls. | open |
 | A1-21 | A failed hash check is logged as exit 0 (the last command's code). | Record ok / waiting / failed in machine.step. | open |
 | A1-22 | Workspace file names reach the model as user-role text, line breaks included. | Encode names; cap length and count. | open |
-| A1-23 | Checkpoint code follows a chat folder that has become a link. Reproduced in a race between two chats. | Refuse when the real path differs from the stored one. | open |
+| A1-23 | Checkpoint code follows a chat folder that has become a link. Reproduced in a race between two chats. | Refuse when the real path differs from the stored one. | fixed (SX4): checkpoint git's open() refuses a folder whose real path isn't the stored one |
 | A1-24 | Redaction reaches less than its dialog says (other chats' pending peer messages, checkpoints; backup failures go to the console). | Reword the dialog; report failures to the page. | open |
 | A1-25 | `desk link --tunnel` prints the box's host name into a laptop command line unchecked. | Run it through parseDest. | open |
 
@@ -72,14 +72,14 @@ The four areas Audit 1 could not finish, redone as a defensive code review (Opus
 
 | ID | Finding | Where | Fix | Status |
 |---|---|---|---|---|
-| B-2 | search's fallback scan (used when `rg` isn't on desk's PATH, which includes a service on Apple Silicon) reads files in desk's own process and follows a folder swapped for a link, so it can read any file the owner can. | `src/tools/search.ts` scanFiles | Read through readChecked (no-follow), or run the scan in the sandbox; add `/opt/homebrew/bin` to the service PATH. | planned (SX3) |
+| B-2 | search's fallback scan (used when `rg` isn't on desk's PATH, which includes a service on Apple Silicon) reads files in desk's own process and follows a folder swapped for a link, so it can read any file the owner can. | `src/tools/search.ts` scanFiles | Read through readChecked (no-follow), or run the scan in the sandbox; add `/opt/homebrew/bin` to the service PATH. | fixed (SX3) |
 
 ### Medium
 
 | ID | Finding | Fix | Status |
 |---|---|---|---|
 | B-3 | Linux: bwrap starts from `--ro-bind / /`, so sockets outside `/tmp` and `/run/user` stay reachable (system D-Bus, screen sessions, LXD), and with network on, abstract sockets too. Unproven until CI runs. | Build the root from an allow-list, or at least `--tmpfs /run` and the LXD folders. | open (needs Linux CI) |
-| B-4 | The model can ask to move a chat into shared temp and socket folders (`/tmp`, `/private/var/folders`, other chats' temp folders) that the sandbox deliberately hides. | Refuse the sandbox's shared-folder list and `tmpdir()` in isOwnerOnly and workspaceProblem. | planned (SX4) |
+| B-4 | The model can ask to move a chat into shared temp and socket folders (`/tmp`, `/private/var/folders`, other chats' temp folders) that the sandbox deliberately hides. | Refuse the sandbox's shared-folder list and `tmpdir()` in isOwnerOnly and workspaceProblem. | fixed (SX4): the model can't move into a shared folder, one holding it or one inside it, or a chat's desk-* temp folder; nobody can pick `tmpdir()` or a folder holding it. Left open: a plain folder inside `tmpdir()` stays allowed, so on Linux, where that is `/tmp`, the model can still ask for an ssh-agent folder there |
 | B-5 | Programs desk starts outside the sandbox (lsof, open, launchctl, the sign-in window) inherit what Bun loaded from `~/.env`, including the API key. | A fixed small environment for every unsandboxed spawn, as ssh.ts and git.ts do. | planned (SX5) |
 | B-6 | Approval cards show model-written text raw: direction overrides, zero-width and tag characters can make a command look different from what runs. | One helper that shows hidden characters as visible escapes on every card. | planned (SX7) |
 | B-7 | Owner run_command and path rules match one whole string, so another spelling or a wider command gets past a deny. | Match per segment with YOLO's planned segment reader. | planned (YB2) |

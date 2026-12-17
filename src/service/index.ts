@@ -40,7 +40,10 @@ type Platform = {
 
 // The service's whole environment. Nothing comes from the installing shell,
 // so a key exported there never lands in a service file.
-export const SERVICE_ENV = { DESK_NO_OPEN: "1", DESK_SERVICE: "1", PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
+// /opt/homebrew/bin is where Homebrew puts rg on Apple Silicon. Without it a
+// service's search falls back to a scan in desk's own process instead of rg
+// in the sandbox. It comes last, so no name found before resolves differently.
+export const SERVICE_ENV = { DESK_NO_OPEN: "1", DESK_SERVICE: "1", PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" };
 
 // systemd expands % and $ in a unit, and launchd reads a plist as XML, so a
 // path with anything else is refused rather than escaped.

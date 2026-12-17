@@ -1,7 +1,7 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, matchesGlob, relative } from "node:path";
@@ -79,6 +79,33 @@ test("results stop at 500 with a note", async () => {
   expect(lines[0]).toBe("many/f0.txt");
   expect(lines[499]).toBe("many/f499.txt");
   expect(lines[500]).toBe("(showing the newest 500 of 501 files; narrow the pattern or the path)");
+});
+
+// A command left running can swap the folder for a link once insideWorkspace
+// has checked it. The swap here lands on the tool's next step, its statSync.
+test("a folder swapped for a link after the check is refused, not listed", async () => {
+  const workspace = join(base, "swap");
+  const folder = join(workspace, "d");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "inside.ts"), "x");
+  const stat = fs.statSync;
+  const swapThenStat = (path: string) => {
+    if (path === folder && !lstatSync(folder).isSymbolicLink()) {
+      renameSync(folder, `${folder}-real`);
+      symlinkSync(outside, folder);
+    }
+    return stat(path);
+  };
+  const stats = spyOn(fs, "statSync").mockImplementation(swapThenStat as typeof stat);
+  try {
+    const ctx = { workspace, thread: "t1", signal: new AbortController().signal, seen: new Map() };
+    const result = await runTool([listFilesTool], { name: "list_files", input: { pattern: "**", path: "d" } }, ctx);
+    expect(result.output).not.toContain("secret.ts");
+    expect(result.status).toBe("error");
+    expect(result.output).toContain("was swapped for a link during the listing");
+  } finally {
+    stats.mockRestore();
+  }
 });
 
 // The walk awaits each readdir, so a Stop that arrives while it runs is seen.

@@ -3,7 +3,7 @@
 // outside, is hidden, or is protected and about to be written. The file tools
 // run in desk's own process, so this is where they meet the sandbox's rules.
 import { createHash } from "node:crypto";
-import { closeSync, constants, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isHidden, isProtected, isSecretEnvName } from "../sandbox/index.ts";
@@ -123,6 +123,31 @@ export function readChecked(abs: string): Buffer {
   const fd = openChecked(abs, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// For a scan over many files: the bytes of a regular file of at most maxBytes,
+// and undefined for anything else. The type and size come from the open file,
+// not from what the path named a moment before. The size can still change
+// after it is checked, and this read is synchronous, so it stops one byte past
+// the checked size: a file that grew is skipped, not read to its new end.
+export function readCheckedFile(abs: string, maxBytes: number): Buffer | undefined {
+  const fd = openChecked(abs, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const stats = fstatSync(fd);
+    const isScannable = stats.isFile() && stats.size <= maxBytes;
+    if (!isScannable) return undefined;
+    const bytes = Buffer.allocUnsafe(stats.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    const grew = length > stats.size;
+    return grew ? undefined : bytes.subarray(0, length);
   } finally {
     closeSync(fd);
   }

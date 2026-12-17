@@ -14,10 +14,18 @@ const SKIPPED_FOLDERS = new Set([".git", "node_modules", "dist", "build", ".venv
 const GLOB_SLICE = 2048;
 const LSTAT_BATCH = 256;
 
-// Absolute paths of the regular files under root's real path. Symlinks, FIFOs
-// and other special files are left out, and so are hidden paths and folders
-// the process can't read.
-// Starting at the real path and never following a symlink, every path the walk
+function swappedForLink(folder: string, realNow: string): OutsideWorkspaceError {
+  return new OutsideWorkspaceError(`A folder on ${folder} was swapped for a link during the listing (it now leads to ${realNow}); desk won't follow it.`);
+}
+
+// Absolute paths of the regular files under root. Symlinks, FIFOs and other
+// special files are left out, and so are hidden paths and folders the process
+// can't read.
+// root must be its own real path, as insideWorkspace returned it. A command
+// left running can swap it for a link after that check, and the walk would
+// then list wherever the link leads. Refused here, once, for both callers:
+// every path the walk builds starts with root.
+// Starting at a real path and never following a symlink, every path the walk
 // builds is real, so hidden paths are matched by prefix: a realpath per entry
 // was most of the walk's time. A folder on that path can still be swapped for
 // a link mid-walk, so after each readdir the folder must still be its own real
@@ -26,8 +34,10 @@ const LSTAT_BATCH = 256;
 // between folders and be seen by the signal check. Secret .env files are left
 // out unless the owner's readEnvFiles switch is on (see insideWorkspace).
 export async function walkFiles(root: string, signal: AbortSignal, readEnvFiles = false): Promise<string[]> {
+  const start = realpathSync(root);
+  if (start !== root) throw swappedForLink(root, start);
   const files: string[] = [];
-  const folders = [realpathSync(root)];
+  const folders = [start];
   const hidden = hiddenPaths();
   while (folders.length > 0) {
     signal.throwIfAborted();
@@ -40,10 +50,7 @@ export async function walkFiles(root: string, signal: AbortSignal, readEnvFiles 
     } catch {
       continue;
     }
-    if (realNow !== folder) {
-      const message = `A folder on ${folder} was swapped for a link during the listing (it now leads to ${realNow}); desk won't follow it.`;
-      throw new OutsideWorkspaceError(message);
-    }
+    if (realNow !== folder) throw swappedForLink(folder, realNow);
     for (const entry of entries) {
       const path = join(folder, entry.name);
       const isHiddenPath = hidden.some((hiddenPath) => isInside(hiddenPath, path));

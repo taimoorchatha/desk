@@ -9,7 +9,7 @@ import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { PermissionRule } from "../../src/types.ts";
 import { peerDesk, readIt } from "../peers/desk.ts";
 
-const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-wstool-")));
+const base = realpathSync(mkdtempSync(join(tmpdir(), "wstool-")));
 const home = join(base, "home");
 const savedHome = process.env.HOME;
 const CARD =
