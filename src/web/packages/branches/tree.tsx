@@ -2,7 +2,10 @@
 // it forked and what it is doing. Keys move through the rows and open one.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { rowsOf, type BranchNode, type TreeRow } from "../../../branches/tree.ts";
+import { branchOf } from "../../../branches/view.ts";
 import { postJson } from "../../api.ts";
+import { commandById } from "../../keys.ts";
+import type { ThreadSummary } from "../../../types.ts";
 import { DEFAULT_TITLE, openThreadFrom, threadLabel, type Store } from "../../store.ts";
 import { branchLabel, originOf } from "../../branch-labels.ts";
 
@@ -43,7 +46,11 @@ export function TreePopover({ store, thread, root, onClose }: Props) {
   useEffect(() => {
     list.current?.focus();
   }, []);
-  const sideQuestions = [...store.get().threads.values()].filter((each) => each.kind === "btw" && each.branchFrom === thread).length;
+  const isOpenTopic = (each: ThreadSummary) => {
+    const isSubtask = branchOf(store.get().events.get(each.id) ?? [])?.how === "subtask";
+    return each.branchFrom === thread && !each.archived && (each.kind === "btw" || isSubtask);
+  };
+  const sideQuestions = [...store.get().threads.values()].filter(isOpenTopic).length;
   const wantsArchived = filter === "archived";
   const matches = (row: TreeRow) => wantsArchived || filterText(store, row).includes(filter.toLowerCase());
   const rows = rowsOf(root, filter ? new Set() : folded).filter((row) => Boolean(row.thread.archived) === wantsArchived && matches(row));
@@ -62,6 +69,12 @@ export function TreePopover({ store, thread, root, onClose }: Props) {
     } catch (err) {
       setError(String(err));
     }
+  }
+
+  // The panel is the tangents package's: its own command opens it, so with that package off the link does nothing.
+  function openTangents() {
+    onClose();
+    void commandById("tangents.open")?.run({ store, thread }, "");
   }
 
   // Esc hands the caret back to the pane's message box, not to the page.
@@ -140,7 +153,7 @@ export function TreePopover({ store, thread, root, onClose }: Props) {
       {filter && <div className="branch-filter">Filter: {filter}</div>}
       {archiving && <div className="branch-confirm">Archive "{branchLabel(store, archiving)}"? Enter / Esc</div>}
       {error && <div className="error">{error}</div>}
-      {sideQuestions > 0 && <div className="branch-side">Side questions ({sideQuestions})</div>}
+      {sideQuestions > 0 && <button className="branch-side" onClick={openTangents}>Side questions ({sideQuestions}) ›</button>}
       <div className="branch-hint">Enter open · Mod+Enter beside · F2 rename · Del archive · Esc close</div>
     </div>
   );
@@ -154,7 +167,9 @@ function BranchRow({ domId, store, row, isCurrent, isCursor, isFolded, renaming,
   useEffect(() => {
     if (isCursor) element.current?.scrollIntoView({ block: "nearest" });
   }, [isCursor]);
-  const status = thread.running ? "● replying" : needsYou(store, thread.id) ? "! needs you" : ago(thread.updatedAt);
+  const isSubtask = branchOf(store.get().events.get(thread.id) ?? [])?.how === "subtask";
+  const working = isSubtask ? "◌ subtask working" : "● replying";
+  const status = thread.running ? working : needsYou(store, thread.id) ? "! needs you" : ago(thread.updatedAt);
   const title = depth === 0 ? "main" : branchLabel(store, thread.id);
   // The field starts with the stored title, never the live label: saving a label that quotes a
   // message would keep the quote after the message is redacted.

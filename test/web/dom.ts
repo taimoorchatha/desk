@@ -16,6 +16,9 @@ class FakeNode {
     return child;
   }
   removeChild(child: FakeNode) {
+    // As in a browser, a removed element that had the focus leaves it on the page body.
+    const doc = this.ownerDocument as { activeElement: FakeNode | null };
+    for (let node = doc.activeElement; node; node = node.parentNode) if (node === child) doc.activeElement = null;
     this.childNodes.splice(this.childNodes.indexOf(child), 1);
     child.parentNode = null;
     return child;

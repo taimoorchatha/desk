@@ -71,11 +71,13 @@ export function browserOn(hash: string) {
 // The page rendered into a fake DOM; `done` removes it.
 export async function mount(store: Store) {
   const dom = installDom();
-  // The fake DOM has no querySelector; Esc in the tree looks for the pane's message box with one.
+  // The fake DOM has no querySelector; Esc in the tree looks for the pane's message box with one,
+  // and the tangent panel for ".messages" and ".composer".
   const fake = Object.getPrototypeOf(dom.container);
   fake.getBoundingClientRect ??= () => ({ top: 0 });
-  fake.querySelector ??= function (tag: string): any {
-    for (const child of this.childNodes) if (child.tagName === tag || child.querySelector?.(tag)) return child.tagName === tag ? child : child.querySelector(tag);
+  fake.querySelector ??= function (selector: string): any {
+    const matches = (node: any) => (selector.startsWith(".") ? node.attributes?.class?.split(" ").includes(selector.slice(1)) : node.tagName === selector);
+    for (const child of this.childNodes) if (matches(child) || child.querySelector?.(selector)) return matches(child) ? child : child.querySelector(selector);
     return null;
   };
   const { createRoot } = await import("react-dom/client");

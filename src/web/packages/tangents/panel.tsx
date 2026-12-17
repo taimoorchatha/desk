@@ -6,9 +6,10 @@ import type { ChatHeaderProps } from "../../slots.tsx";
 import { useStore, useThreads, type Store } from "../../store.ts";
 import { TopicActions } from "./actions.tsx";
 import { clientIdFor, forgetUnsent, startTopic } from "./commands.ts";
-import { PanelHeader } from "./header.tsx";
+import { closeToComposer, PanelHeader } from "./header.tsx";
 import { PANEL_ACTION, type PanelActionDetail } from "./keys.ts";
-import { closePanel, focused, showPanel, usePanel } from "./state.ts";
+import { focused, showPanel, usePanel } from "./state.ts";
+import { SubtaskView } from "./subtask.tsx";
 import { TopicView } from "./topic-view.tsx";
 import { topicsOf, type Topic } from "./topics.ts";
 import "./tangents.css";
@@ -95,7 +96,8 @@ function usePlacement() {
     place();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(place);
-    observer.observe(pane);
+    // The composer grows as the owner types and the header as it wraps; the sheet and the docked top follow them.
+    for (const watched of [pane, pane.querySelector(".messages"), pane.querySelector(".composer")]) if (watched) observer.observe(watched);
     return () => observer.disconnect();
   }, []);
   return { ref, isSheet };
@@ -109,6 +111,7 @@ function Panel({ store, thread }: { store: Store; thread: string }) {
   const topics = topicsOf(store, thread);
   const topic = topics.find((each) => each.thread.id === shown) ?? topics.at(-1);
   const at = topics.findIndex((each) => each === topic);
+  const keepFocus = () => ref.current?.focus();
   useEffect(() => {
     const onAction = (e: Event) => {
       const { thread: target, action } = (e as CustomEvent<PanelActionDetail>).detail;
@@ -123,15 +126,15 @@ function Panel({ store, thread }: { store: Store; thread: string }) {
     if (e.key !== "Escape") return;
     e.preventDefault();
     if (topic?.thread.running) return void postJson(`/api/threads/${topic.thread.id}/stop`, {});
-    const pane = e.currentTarget.closest("[data-pane]");
-    closePanel(thread);
-    pane?.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus();
+    closeToComposer(e.currentTarget, thread);
   }
   return (
-    <aside ref={ref} className={isSheet ? "tangent-panel sheet" : "tangent-panel"} aria-label="Side topics" onKeyDown={onKeyDown}>
+    <aside ref={ref} tabIndex={-1} className={isSheet ? "tangent-panel sheet" : "tangent-panel"} aria-label="Side topics" onKeyDown={onKeyDown}>
       <PanelHeader store={store} thread={thread} topics={topics} topic={topic} />
-      {topic ? <TopicView store={store} topic={topic} /> : <p className="notice">Nothing asked on the side yet.</p>}
-      {topic?.kind === "btw" && <TopicActions store={store} thread={thread} topic={topic} draft={draft} onSent={() => setDraft("")} />}
+      {topic?.kind === "btw" && <TopicView store={store} topic={topic} />}
+      {topic?.kind === "subtask" && <SubtaskView store={store} thread={thread} topic={topic} keepFocus={keepFocus} />}
+      {!topic && <p className="notice">Nothing asked on the side yet.</p>}
+      {topic?.kind === "btw" && <TopicActions store={store} thread={thread} topic={topic} draft={draft} onSent={() => setDraft("")} keepFocus={keepFocus} />}
       <TopicInput thread={thread} topic={topic} text={draft} setText={setDraft} />
     </aside>
   );

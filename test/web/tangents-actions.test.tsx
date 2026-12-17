@@ -1,6 +1,7 @@
 // What the panel's buttons and Esc do to a side question.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
+import { PANEL_ACTION } from "../../src/web/packages/tangents/keys.ts";
 import { closePanel, panelOf, showPanel } from "../../src/web/packages/tangents/state.ts";
 import { OPEN_THREAD } from "../../src/web/store.ts";
 import { createStore } from "../../src/web/store.ts";
@@ -94,5 +95,65 @@ test("Discard stops an answering topic, then archives it", async () => {
   await clickIn(panelElement(page), "Discard");
   expect(posted()).toEqual(["/api/threads/b1/stop", "/api/threads/b1/archive"]);
   expect(requests.at(-1)!.body).toEqual({ archived: true });
+  await done();
+});
+
+const answeredBtw = () => {
+  const store = createStore();
+  mainChat(store);
+  topicStarted(store, "b1", "btw", "why?");
+  topicAnswered(store, "b1", "Because");
+  showPanel("t1", { topic: "b1" });
+  return store;
+};
+const promotes = () => requests.filter((each) => each.url.endsWith("/promote")).map((each) => each.body);
+const runAsSubtask = (page: any) => propsOf(panelElement(page), (node: any) => node.tagName === "button" && node.textContent === "Run as a subtask").onClick({});
+
+test("two quick presses of Run as a subtask start one subtask", async () => {
+  answerWith(() => Response.json({ thread: "t5" }));
+  const { page, done } = await mount(answeredBtw());
+  await act(async () => {
+    void runAsSubtask(page);
+    void runAsSubtask(page);
+  });
+  expect(promotes()).toHaveLength(1);
+  await done();
+});
+
+test("pressing again after a failed promote reuses its clientId", async () => {
+  let calls = 0;
+  answerWith((url) => (url.endsWith("/promote") && calls++ === 0 ? new Response("down", { status: 500 }) : Response.json({ thread: "t5" })));
+  const { page, done } = await mount(answeredBtw());
+  await act(async () => runAsSubtask(page));
+  await act(async () => runAsSubtask(page));
+  const [first, second] = promotes();
+  expect(first.clientId).toBe(second.clientId);
+  await done();
+});
+
+// Where the caret is, as a browser has it: a removed control leaves it on the body.
+const isInside = (node: any, root: any): boolean => node != null && (node === root || isInside(node.parentNode, root));
+
+async function pressDelete() {
+  const detail = { thread: "t1", action: "discard" };
+  await act(async () => void window.dispatchEvent(new CustomEvent(PANEL_ACTION, { detail })));
+}
+
+test("after Esc keeps the topic, focus stays in the panel, so the next Esc closes it and never stops the chat", async () => {
+  const { page, done } = await mount(answeredBtw());
+  await pressDelete();
+  const dialog = propsOf(page, (node: any) => node.attributes?.role === "alertdialog");
+  await act(async () => dialog.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} }));
+  expect(isInside((document as any).activeElement, panelElement(page))).toBe(true);
+  await act(async () => propsOf(page, aside).onKeyDown(escape()));
+  expect(panelOf("t1").open).toBe(false);
+  expect(posted()).toEqual([]);
+  await done();
+});
+
+test("after Stop, focus stays in the panel", async () => {
+  const { page, done } = await mount(answering());
+  await act(async () => propsOf(page, (node: any) => node.tagName === "button" && node.textContent === "Stop").onClick({}));
+  expect(isInside((document as any).activeElement, panelElement(page))).toBe(true);
   await done();
 });

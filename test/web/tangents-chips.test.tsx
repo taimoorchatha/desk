@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { closePanel, panelOf } from "../../src/web/packages/tangents/state.ts";
 import { createStore, OPEN_THREAD } from "../../src/web/store.ts";
-import { browserOn, clickIn, created, event, feed, mainChat, mount, propsOf, topicAnswered, topicStarted } from "./tangents-kit.tsx";
+import { browserOn, clickIn, created, event, feed, mainChat, mount, propsOf, reply, topicAnswered, topicStarted } from "./tangents-kit.tsx";
 
 browserOn("#t-t1");
 afterEach(() => closePanel("t1"));
@@ -75,7 +75,9 @@ test("a subtask's chip goes from working to done to result sent", async () => {
   store.apply({ type: "synced", cursor: 0 });
   const { page, done } = await mount(store);
   expect(page.textContent).toContain("↳ Subtask: write haiku.txt · working");
-  await act(async () => feed(store, [event("s1", "execution.ended", { executionId: "xs", outcome: "done" })]));
+  // The result that goes back is the last reply's, so the subtask has to have one.
+  const finished = [event("s1", "msg.assistant", reply("xs", "Wrote it")), event("s1", "execution.ended", { executionId: "xs", outcome: "done" })];
+  await act(async () => feed(store, finished));
   expect(page.textContent).toContain("↳ Subtask: write haiku.txt · done");
   const from = { thread: "s1", call: "result-xs" };
   await act(async () => feed(store, [event("t1", "peer.pending", { message: "m1", kind: "send", from, sender: {}, text: "x", origin: "xs", originThread: "s1", hops: 0 })]));

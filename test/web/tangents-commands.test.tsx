@@ -19,7 +19,9 @@ test("/btw posts the question to the btw route, never to messages, and opens the
   const posts = requests.filter((each) => each.body);
   expect(posts).toEqual([{ url: "/api/threads/t1/btw", body: { text: "what does seen hold?", clientId: expect.any(String) } }]);
   expect(propsOf(page, message).value).toBe("");
-  expect(panelOf("t1")).toMatchObject({ open: true, topic: "b1" });
+  expect(panelOf("t1")).toMatchObject({ open: true, topic: "b1", focus: false });
+  // The owner keeps talking to the chat: the caret never moves into the panel.
+  expect((document as any).activeElement.attributes["aria-label"]).toBe("Message");
   await done();
 });
 

@@ -1,8 +1,9 @@
 // Stepping through a chat's topics, and bringing a discarded one back.
 import { afterEach, expect, test } from "bun:test";
 import { closePanel, panelOf, showPanel } from "../../src/web/packages/tangents/state.ts";
+import { statusOf, topicsOf, usageLine } from "../../src/web/packages/tangents/topics.ts";
 import { createStore } from "../../src/web/store.ts";
-import { browserOn, clickIn, event, feed, mainChat, mount, panelOf as panelElement, requests, topicAnswered, topicStarted } from "./tangents-kit.tsx";
+import { browserOn, clickIn, event, feed, mainChat, mount, panelOf as panelElement, reply, requests, topicAnswered, topicStarted } from "./tangents-kit.tsx";
 
 browserOn("#t-t1");
 afterEach(() => closePanel("t1"));
@@ -50,4 +51,35 @@ test("discarded topics are listed, and Restore brings one back", async () => {
   expect(requests.filter((each) => each.body)).toEqual([{ url: "/api/threads/b2/archive", body: { archived: false } }]);
   expect(panelOf("t1").topic).toBe("b2");
   await done();
+});
+
+test("a later execution's result still reads as not sent after an earlier one went", () => {
+  const store = createStore();
+  mainChat(store);
+  topicStarted(store, "s1", "subtask", "write haiku.txt");
+  topicAnswered(store, "s1", "First report");
+  const from = { thread: "s1", call: "result-x-s1" };
+  feed(store, [event("t1", "peer.pending", { message: "m1", kind: "send", from, sender: {}, text: "First report", origin: "x-s1", originThread: "s1", hops: 0 })]);
+  const subtask = () => topicsOf(store, "t1").find((each) => each.thread.id === "s1")!;
+  expect(statusOf(store, subtask())).toBe("result sent");
+  feed(store, [
+    event("s1", "execution.started", { executionId: "x2" }),
+    event("s1", "msg.assistant", reply("x2", "Second report")),
+    event("s1", "execution.ended", { executionId: "x2", outcome: "done" }),
+  ]);
+  expect(statusOf(store, subtask())).toBe("done");
+});
+
+test("the usage line sums every step of the last answer", () => {
+  const store = createStore();
+  mainChat(store);
+  topicStarted(store, "b1", "btw", "list the files");
+  const step = (text: string, usage: object) => ({ ...reply("xb", text), usage });
+  feed(store, [
+    event("b1", "execution.started", { executionId: "xb" }),
+    event("b1", "msg.assistant", step("", { input: 2000, output: 40, cacheRead: 50000, cacheWrite: 0 })),
+    event("b1", "msg.assistant", step("I can't.", { input: 100, output: 20, cacheRead: 52000, cacheWrite: 0 })),
+    event("b1", "execution.ended", { executionId: "xb", outcome: "done" }),
+  ]);
+  expect(usageLine(store.get().events.get("b1")!)).toBe("2.1k new · 102.0k cached · 60 out");
 });

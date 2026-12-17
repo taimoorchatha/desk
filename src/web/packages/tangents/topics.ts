@@ -70,29 +70,47 @@ function tokens(count: number): string {
   return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;
 }
 
+// What the last execution cost, every step of it, as the chat's own line counts it.
 // The cached figure is what makes a side question cheap, so it is shown.
 export function usageLine(own: StoredEvent[]): string {
-  const reply = own.findLast((event) => event.type === "msg.assistant");
-  if (!reply) return "";
-  const { input, cacheWrite, cacheRead, output } = (reply.data as EventData["msg.assistant"]).usage;
-  return `${tokens(input + cacheWrite)} new · ${tokens(cacheRead)} cached · ${tokens(output)} out`;
+  const last = own.findLast((event) => event.type === "msg.assistant");
+  if (!last) return "";
+  const executionId = (last.data as EventData["msg.assistant"]).executionId;
+  const total = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+  for (const event of own) {
+    if (event.type !== "msg.assistant") continue;
+    const reply = event.data as EventData["msg.assistant"];
+    if (reply.executionId !== executionId) continue;
+    total.input += reply.usage.input;
+    total.cacheWrite += reply.usage.cacheWrite;
+    total.cacheRead += reply.usage.cacheRead;
+    total.output += reply.usage.output;
+  }
+  return `${tokens(total.input + total.cacheWrite)} new · ${tokens(total.cacheRead)} cached · ${tokens(total.output)} out`;
 }
 
-// Whether an ask of the owner is still waiting in the thread.
-function isAsking(own: StoredEvent[]): boolean {
+// The asks of the owner still waiting in the thread.
+export function pendingAsks(own: StoredEvent[]): StoredEvent[] {
   const answered = new Set(own.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
-  return own.some((event) => event.type === "perm.asked" && !answered.has((event.data as EventData["perm.asked"]).askId));
+  return own.filter((event) => event.type === "perm.asked" && !answered.has((event.data as EventData["perm.asked"]).askId));
 }
 
-// A subtask's result goes back as a message to its chat that names the call "result-<execution>".
+// A subtask's result goes back as a message to its chat that names the call
+// "result-<execution>", for the execution of its last reply with words, as the
+// server picks it; a later execution's result has not gone until it is sent.
 function isResultSent(store: Store, topic: Topic): boolean {
   const { threads, events } = store.get();
+  const own = events.get(topic.thread.id) ?? [];
+  const hasText = (event: StoredEvent) => event.type === "msg.assistant" && (event.data as EventData["msg.assistant"]).content.some((block) => block.type === "text" && block.text !== "");
+  const lastWithText = own.findLast(hasText);
+  if (!lastWithText) return false;
+  const call = `result-${(lastWithText.data as EventData["msg.assistant"]).executionId}`;
   const home = events.get(homeOf(threads, topic.thread) ?? "") ?? [];
-  const isFromTopic = (event: StoredEvent) => {
+  const isThisResult = (event: StoredEvent) => {
     const from = (event.data as EventData["peer.pending"]).from;
-    return event.type === "peer.pending" && from.thread === topic.thread.id && from.call?.startsWith("result-") === true;
+    return event.type === "peer.pending" && from.thread === topic.thread.id && from.call === call;
   };
-  return home.some(isFromTopic);
+  return home.some(isThisResult);
 }
 
 // What the owner reads after a topic's title: a question is "answering",
@@ -103,6 +121,6 @@ export function statusOf(store: Store, topic: Topic): string {
   const state = stateOf(topic.thread, own);
   if (topic.kind === "btw") return state;
   if (state === "stopped" || state === "failed") return state;
-  if (state === "answering") return isAsking(own) ? "! needs you" : "working";
+  if (state === "answering") return pendingAsks(own).length > 0 ? "! needs you" : "working";
   return isResultSent(store, topic) ? "result sent" : "done";
 }

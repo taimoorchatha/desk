@@ -6,6 +6,13 @@ import { threadLabel, type Store } from "../../store.ts";
 import { closePanel, showPanel } from "./state.ts";
 import { topicsOf, type Topic } from "./topics.ts";
 
+// Closing hands the caret back to the chat's message box, which sits in the same pane.
+export function closeToComposer(from: Element, thread: string): void {
+  const pane = from.closest("[data-pane]");
+  closePanel(thread);
+  pane?.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus();
+}
+
 type Props = { store: Store; thread: string; topics: Topic[]; topic: Topic | undefined };
 
 function Discarded({ store, thread }: { store: Store; thread: string }) {
@@ -42,7 +49,7 @@ export function PanelHeader({ store, thread, topics, topic }: Props) {
         </span>
       )}
       {count > 0 && <button aria-expanded={showDiscarded} onClick={() => setShowDiscarded(!showDiscarded)}>Show discarded ({count})</button>}
-      <button aria-label="Close" onClick={() => closePanel(thread)}>×</button>
+      <button aria-label="Close" onClick={(e) => closeToComposer(e.currentTarget, thread)}>×</button>
       {showDiscarded && <Discarded store={store} thread={thread} />}
     </header>
   );

@@ -18,7 +18,8 @@ test("one row per chat: no branch and no side question is listed", () => {
   const html = renderToStaticMarkup(<App store={withSideQuestion()} />);
   expect(html).toContain('href="#t-t1"');
   expect(html).not.toContain('href="#t-t2"');
-  expect(html).not.toContain("quick aside");
+  // The chat itself draws the side question's chip (tangents package); the sidebar never lists it.
+  expect(html.slice(0, html.indexOf("<main"))).not.toContain("quick aside");
 });
 
 test("archiving the chat moves it, with its branches, into Archived", () => {
