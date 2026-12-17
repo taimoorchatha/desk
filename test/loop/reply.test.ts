@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { createBus, type Bus } from "../../src/bus.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
@@ -25,7 +26,7 @@ beforeEach(() => {
 });
 
 function setup(llm: Llm) {
-  return createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 64000 });
+  return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus, maxTokens: 64000 });
 }
 
 function say(text: string) {

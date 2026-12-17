@@ -3,6 +3,7 @@
 // where a chain began is pinned in its messages.
 import { expect, test } from "bun:test";
 import { createPeerRoutes } from "../../src/http/peers.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createPeerSeam } from "../../src/peers/seam.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { startDesk } from "../http/server.ts";
@@ -18,7 +19,7 @@ const answer = (desk: Desk, id: string, decision: "allow_once" | "allow_always" 
 const asked = (desk: Desk, id: string, count: number) => desk.until(() => desk.events(id, "perm.asked").length === count);
 // What chat `thread` may reach, on an execution its owner started.
 function seamOf(desk: Desk, thread: string) {
-  const seam = createPeerSeam({ db: desk.db, append: () => {}, pending: () => {} });
+  const seam = createPeerSeam({ db: desk.db, append: () => {}, pending: () => {}, limits: () => DEFAULT_LIMITS.peers });
   return seam.forExecution({ thread, origin: "x", originThread: thread, hops: 0 });
 }
 function sendToB(desk: Desk) {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { snapshot } from "../../src/checkpoints/git.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { threadEvents } from "../../src/store/events.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
 import type { Llm, LlmRequest, ToolDef } from "../../src/types.ts";
@@ -49,7 +50,7 @@ async function flow(turns: FakeTurn[]) {
   desk = startDesk({
     replies: ({ db, bus, clock, storeRoot }) => {
       const checkpoint = (workspace: string) => snapshot(workspace, { storeRoot });
-      replies = createReplies({ db, node: "node-test", clock, llm, bus, maxTokens: 1000, tools: [writeFileTool, untilStopped], checkpoint });
+      replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-test", clock, llm, bus, maxTokens: 1000, tools: [writeFileTool, untilStopped], checkpoint });
       return replies;
     },
   });

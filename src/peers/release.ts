@@ -40,7 +40,8 @@ export function nextRelease(events: StoredEvent[], typing: boolean): { user: Eve
 function outcomeOf(ended: EventData["execution.ended"] | undefined): string {
   if (!ended || ended.outcome === "cut") return "cut";
   if (ended.outcome === "stopped") return "stopped before answering";
-  if (ended.error === "step limit reached") return "step limit";
+  // The error names the owner's limit after these words; older logs hold the bare words.
+  if (ended.error?.startsWith("step limit reached")) return "step limit";
   if (ended.outcome === "done" && ended.error !== undefined) return "cut";
   return ended.outcome;
 }

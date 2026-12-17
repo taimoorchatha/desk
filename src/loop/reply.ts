@@ -11,6 +11,7 @@ import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
+import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { appendEvent } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
@@ -37,7 +38,10 @@ import { createThreadCache } from "./thread-cache.ts";
 // workspace's .env files, read as each tool call starts so turning it off
 // applies at once; by default from $DESK_HOME/permissions.json. yoloSetting
 // is the owner's yolo section, read per call; desk's defaults without it.
-// freeBytes is the space left on a folder's disk, which YOLO needs.
+// freeBytes is the space left on a folder's disk, which YOLO needs. limits
+// are the owner's caps, read as each execution starts and on every send to
+// another chat; by default from the same file, which tests replace so the
+// owner's own file never changes their results.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -53,13 +57,13 @@ export type ReplyDeps = {
   yoloSetting?: () => YoloSetting;
   freeBytes?: (folder: string) => number;
   readEnvFiles?: (workspace: string) => boolean;
+  limits?: () => Limits;
   checkpoint?: (workspace: string) => Promise<string>;
   changedSince?: (workspace: string, commit: string) => Promise<string[]>;
   typing?: (thread: string) => boolean;
   now?: () => number;
 };
 
-const MAX_STEPS = 100;
 const STOP_GRACE_MS = 3000;
 const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
@@ -101,6 +105,7 @@ export function createReplies(deps: ReplyDeps) {
   const running = new Map<string, RunningReply>();
   // config.home is read at call time, so a test can point it at a temp folder.
   const readEnvFiles = deps.readEnvFiles ?? ((workspace: string) => envFilesReadable(join(config.home, "permissions.json"), workspace));
+  const limits = deps.limits ?? (() => loadLimits().limits);
   // Threads a rewind is restoring, each with a promise that settles on release.
   const holds = new Map<string, { released: Promise<void>; release: () => void }>();
   // Set once desk is about to restart: no new model request or tool call starts.
@@ -115,7 +120,7 @@ export function createReplies(deps: ReplyDeps) {
   // Asks the owner about calls no rule allows; writes through append and endCalls.
   const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
-  const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target) });
+  const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target), limits: () => limits().peers });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
   // Each step's folder, and what goes with it: what the model saw there, its claims.
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
@@ -215,6 +220,7 @@ export function createReplies(deps: ReplyDeps) {
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
     const base = { thread, signal: reply.controller.signal, threads, peer };
     const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
+    const maxSteps = limits().replySteps;
 
     for (let steps = 1; ; steps++) {
       if (draining) return DRAINED;
@@ -238,7 +244,7 @@ export function createReplies(deps: ReplyDeps) {
       if (draining) return DRAINED;
       if (reply.stopped) return { executionId, outcome: "stopped" };
       if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
-      if (steps >= MAX_STEPS) return { executionId, outcome: "done", error: "step limit reached" };
+      if (steps >= maxSteps) return { executionId, outcome: "done", error: `step limit reached (${maxSteps} steps)` };
     }
   }
 

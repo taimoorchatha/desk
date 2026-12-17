@@ -5,6 +5,7 @@ import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../../src/store/events.ts";
 import type { LlmRequest } from "../../src/types.ts";
 import { MOVED_NOTE } from "../../src/workspace/change.ts";
@@ -117,7 +118,7 @@ const during = { hold: () => {}, release: () => {} };
 function realReplies(requests: LlmRequest[]) {
   const llm = createFakeLlm((req) => (requests.push(structuredClone(req)), { text: "ok" }));
   return ({ db, bus, clock }: Core) => {
-    const replies = createReplies({ db, node: "node-test", clock, llm, bus, maxTokens: 1000 });
+    const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-test", clock, llm, bus, maxTokens: 1000 });
     const hold = (id: string) => replies.hold(id) && (during.hold(), true);
     return { ...replies, hold, release: (id: string) => (during.release(), replies.release(id)) };
   };
@@ -186,7 +187,7 @@ test("served end to end: after the owner's move, the next reply's file tools wor
   const turns = [{ text: "", toolCalls: [{ name: "read_file", input: { path: "only-here.txt" } }] }];
   const llm = createFakeLlm(() => turns.shift() ?? { text: "ok" });
   const allowAll = () => [{ tool: "*", effect: "allow" as const }];
-  await start(({ db, bus, clock }) => createReplies({ db, node: "node-test", clock, llm, bus, maxTokens: 1000, ownerRules: allowAll }));
+  await start(({ db, bus, clock }) => createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-test", clock, llm, bus, maxTokens: 1000, ownerRules: allowAll }));
   writeFileSync(join(other, "only-here.txt"), "in the new folder\n");
   expect((await move({ path: other, from: ws })).status).toBe(200);
   await desk.api(`/api/threads/${thread}/messages`, { text: "read it", clientId: "c1" });

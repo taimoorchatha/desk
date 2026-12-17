@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -34,7 +35,7 @@ function testTool(name: string, parallel: boolean, run: ToolDef["run"]): ToolDef
 function setup(turns: FakeTurn[], tools: ToolDef[] = builtinTools) {
   const data = { title: "T", model: "m", effort: "medium", system: "s", workspace, tools: toApiTools(tools) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
-  return createReplies({ db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
+  return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
 }
 
 async function ask(replies: ReturnType<typeof setup>, text: string) {
@@ -120,7 +121,7 @@ test("the step limit ends the execution after 100 steps, without starting anothe
   await ask(setup(turns, [probe]), "loop forever");
 
   expect(dataOf("tool.ended")).toHaveLength(100);
-  expect(dataOf("execution.ended")).toEqual([expect.objectContaining({ outcome: "done", error: "step limit reached" })]);
+  expect(dataOf("execution.ended")).toEqual([expect.objectContaining({ outcome: "done", error: "step limit reached (100 steps)" })]);
 });
 
 test("a change a refusal shows counts as seen only from the model's next turn", async () => {

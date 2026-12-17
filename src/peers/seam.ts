@@ -3,13 +3,11 @@
 // left for its own thread. It writes nothing but peer.pending into another
 // thread: no owner message, no permission event, no change to its tools.
 import type { Database } from "bun:sqlite";
+import type { Limits } from "../permissions/limits.ts";
 import { eventsOfTypes, threadEvents } from "../store/events.ts";
 import type { AppendInput, ChatInfo, EventData, PeerPair, PeerPending, PeerSend, PeerSender, PeerStart, StoredEvent, ThreadsSeam } from "../types.ts";
 import { answerText, waitingMessages } from "./release.ts";
 
-export const MAX_WAITING = 10;
-export const MAX_HOPS = 3;
-export const MAX_PER_ORIGIN = 20;
 const TITLE_LENGTH = 80;
 
 // The fields of peer events that hold another chat's words, for redaction.
@@ -25,6 +23,9 @@ export type PeerSeamDeps = {
   append: (...inputs: AppendInput[]) => void;
   // Called once a message is stored, so the target can take it if it's free.
   pending: (target: string) => void;
+  // The owner's peer limits, read on every send so a change applies at once.
+  // Passed in because the browser bundle imports this file, and can't read one.
+  limits: () => Limits["peers"];
 };
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
@@ -65,23 +66,23 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     return { title: sender.title, workspace: sender.workspace, provider: "anthropic", trusted: false };
   }
 
-  function refusal(chain: PeerChain, target: Chat | undefined, id: string): string | undefined {
+  function refusal(chain: PeerChain, target: Chat | undefined, id: string, limits: Limits["peers"]): string | undefined {
     if (!target) return `There is no chat ${id}.`;
     if (target.id === chain.thread) return "A chat can't send a message to itself.";
     if (!target.takesMessages) return `Chat ${id} was made before chats could talk to each other, so it can't take messages.`;
     if (target.muted) return `Chat "${target.title}" (${id}) isn't taking messages.`;
     const waiting = waitingMessages(eventsOfTypes(deps.db, ["peer.pending", "peer.withdrawn", "msg.user"], id));
-    if (waiting.length >= MAX_WAITING) return `Chat "${target.title}" (${id}) already has ${MAX_WAITING} messages waiting. Try later.`;
+    if (waiting.length >= limits.maxWaiting) return `Chat "${target.title}" (${id}) already has ${limits.maxWaiting} messages waiting. Try later.`;
     return undefined;
   }
 
   // Hops bound ask chains, relays and ping-pong alike; nothing waits on
   // anything, so a cycle can't deadlock. Answers count toward neither limit.
-  function limitReached(chain: PeerChain): string | undefined {
-    if (chain.hops >= MAX_HOPS) return `This would be message ${chain.hops + 1} in a chain of chats; at most ${MAX_HOPS} are allowed.`;
+  function limitReached(chain: PeerChain, limits: Limits["peers"]): string | undefined {
+    if (chain.hops >= limits.maxHops) return `This would be message ${chain.hops + 1} in a chain of chats; at most ${limits.maxHops} are allowed.`;
     const all = eventsOfTypes(deps.db, ["peer.pending"]).map((event) => event.data as PeerPending);
     const sent = all.filter((data) => data.origin === chain.origin && data.kind !== "answer");
-    if (sent.length >= MAX_PER_ORIGIN) return `This task has already sent ${MAX_PER_ORIGIN} messages to other chats, the most it may.`;
+    if (sent.length >= limits.maxPerOrigin) return `This task has already sent ${limits.maxPerOrigin} messages to other chats, the most it may.`;
     return undefined;
   }
 
@@ -127,7 +128,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
       listChats(all = false) {
         const chats = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!);
         const here = chat(chain.thread)!.workspace;
-        const reachable = (target: Chat) => refusal(chain, target, target.id) === undefined && mayReach(chain.thread, here, target);
+        const limits = deps.limits();
+        const reachable = (target: Chat) => refusal(chain, target, target.id, limits) === undefined && mayReach(chain.thread, here, target);
         const shown = chats.filter((target) => target.id !== chain.thread && (all || reachable(target)));
         return shown.map(({ id, title, workspace }) => ({ id, title, workspace }));
       },
@@ -137,7 +139,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
       },
       deliverPeer(send: PeerSend) {
         const target = chat(send.target);
-        const refused = refusal(chain, target, send.target) ?? limitReached(chain);
+        const limits = deps.limits();
+        const refused = refusal(chain, target, send.target, limits) ?? limitReached(chain, limits);
         if (refused) return refused;
         const needsOwner = !send.approved && pairsToApprove(chain, target!).length > 0;
         if (needsOwner) return `Chat "${target!.title}" (${send.target}) is in another workspace, and the owner hasn't allowed this.`;

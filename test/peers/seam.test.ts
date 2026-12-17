@@ -1,7 +1,8 @@
 import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createClock } from "../../src/node/clock.ts";
-import { createPeerSeam, MAX_WAITING, type PeerChain } from "../../src/peers/seam.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
+import { createPeerSeam, type PeerChain } from "../../src/peers/seam.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, eventsAfter, threadEvents } from "../../src/store/events.ts";
 import type { AppendInput } from "../../src/types.ts";
@@ -26,7 +27,7 @@ function chat(id: string, opts: { title?: string; workspace?: string; pinned?: b
 
 function seam() {
   const append = (...inputs: AppendInput[]) => inputs.forEach((input) => appendEvent(db, "node-a", clock, input));
-  return createPeerSeam({ db, append, pending: (target) => woken.push(target) });
+  return createPeerSeam({ db, append, pending: (target) => woken.push(target), limits: () => DEFAULT_LIMITS.peers });
 }
 
 const fromA: PeerChain = { thread: "a", origin: "exec-a", originThread: "a", hops: 0 };
@@ -71,8 +72,8 @@ test("a send to itself, an unknown chat, a muted chat or one made before chats c
 test("the eleventh waiting message to one chat is refused, and a released one frees a place", () => {
   chat("a");
   chat("b");
-  for (let i = 0; i < MAX_WAITING; i++) expect(typeof send("b")).toBe("object");
-  expect(send("b")).toContain(`already has ${MAX_WAITING} messages waiting`);
+  for (let i = 0; i < DEFAULT_LIMITS.peers.maxWaiting; i++) expect(typeof send("b")).toBe("object");
+  expect(send("b")).toContain(`already has ${DEFAULT_LIMITS.peers.maxWaiting} messages waiting`);
 
   const first = threadEvents(db, "b").find((event) => event.type === "peer.pending")!.data as { message: string };
   appendEvent(db, "node-a", clock, { thread: "b", type: "msg.user", data: { text: "[desk]", clientId: "peer-1", from: { peer: first.message } } });

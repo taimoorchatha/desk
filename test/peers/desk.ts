@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies, type ReplyDeps } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -50,7 +51,7 @@ export function peerDesk(extra: Partial<ReplyDeps> = {}, tools: ToolDef[] = buil
     return typeof turn === "function" ? turn(req) : turn;
   });
   const allowAll = () => [{ tool: "*", effect: "allow" as const }];
-  const deps = { db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, ownerRules: allowAll, tools, ...extra };
+  const deps = { db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, ownerRules: allowAll, tools, limits: () => DEFAULT_LIMITS, ...extra };
   let replies = createReplies(deps);
   // A new reply loop on the same log, as after desk dies and starts again.
   function restart() {

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -57,7 +58,7 @@ function setup(llm: Llm, tools: ToolDef[], newThread = true) {
   const bus = createBus();
   frames = [];
   bus.subscribe((frame) => frames.push(frame));
-  replies = createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools, stopGraceMs: 50, retryDelaysMs: [1, 1, 1], ownerRules: allowAll });
+  replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools, stopGraceMs: 50, retryDelaysMs: [1, 1, 1], ownerRules: allowAll });
 }
 
 // The fake model, recording each request; an Error turn makes that call fail.

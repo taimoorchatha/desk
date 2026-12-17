@@ -8,6 +8,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -52,7 +53,7 @@ test.skipIf(!enabled)("a stopped thread whose last turn lost its thinking takes 
   migrate(db, coreMigrations);
   const clock = createClock();
   const append = (type: string, data: unknown) => appendEvent(db, "node-a", clock, { thread: "t1", type, data });
-  const replies = createReplies({ db, node: "node-a", clock, llm: strictModel(), bus: createBus(), maxTokens: 8000, tools: [untilStopped] });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: strictModel(), bus: createBus(), maxTokens: 8000, tools: [untilStopped] });
   const created = { title: "T", model: "claude-opus-5-5", effort: "high", system: "Use tools when asked.", workspace: realpathSync("/tmp"), tools: toApiTools([untilStopped]) };
   append("thread.created", created);
   const events = (type: string) => threadEvents(db, "t1").filter((event) => event.type === type);

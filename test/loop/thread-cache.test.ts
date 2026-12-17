@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { createBus, type Bus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import { CACHED_THREADS, createThreadCache } from "../../src/loop/thread-cache.ts";
 import { createClock } from "../../src/node/clock.ts";
@@ -124,7 +125,7 @@ async function run(replies: ReturnType<typeof createReplies>) {
 test("a reply's steps read the thread from the log at most once", async () => {
   const call = { text: "", toolCalls: [{ name: "probe", input: {} }] };
   const llm = createFakeLlm([call, call, { text: "done" }]);
-  const replies = createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools: [probe], ownerRules: allowAll });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools: [probe], ownerRules: allowAll });
   say("go");
   await run(replies);
   expect(reads()).toBe(1);
@@ -134,7 +135,7 @@ test("a reply's steps read the thread from the log at most once", async () => {
 test("through a steer, a queued message, a redaction and a rewind, each request matches a fresh read", async () => {
   bus.subscribe((frame) => frame.type === "event" && deepFreeze(frame.event));
   const { llm, seen } = checkedLlm([{ text: "", toolCalls: [{ name: "probe", input: {} }] }, { text: "a1" }, { text: "a2" }, { text: "a3" }]);
-  const replies = createReplies({ db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools: [probe], ownerRules: allowAll });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus, maxTokens: 1000, tools: [probe], ownerRules: allowAll });
   onProbe = () => (say("steer"), say("queued", "queue"));
   const first = say("u1");
   await run(replies);

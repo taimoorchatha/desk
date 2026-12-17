@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createPeerSeam, MAX_PER_ORIGIN } from "../../src/peers/seam.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
+import { createPeerSeam } from "../../src/peers/seam.ts";
 import { appendEvent } from "../../src/store/events.ts";
 import type { AppendInput } from "../../src/types.ts";
 import { peerDesk, readIt, workspaceDir } from "./desk.ts";
@@ -83,7 +84,7 @@ test("a chain stops at its third hop, and a task stops after 20 messages", () =>
   desk.chat("a3", w1);
   desk.chat("a4", w1);
   const append = (...inputs: AppendInput[]) => inputs.forEach((input) => appendEvent(desk.db, "node-a", desk.clock, input));
-  const seam = createPeerSeam({ db: desk.db, append, pending: () => {} });
+  const seam = createPeerSeam({ db: desk.db, append, pending: () => {}, limits: () => DEFAULT_LIMITS.peers });
   const deliver = (target: string, hops: number) => {
     const chain = { thread: "a", origin: "task-1", originThread: "a", hops };
     return seam.forExecution(chain).deliverPeer({ target, kind: "send", text: "x", call: "c" });
@@ -91,6 +92,6 @@ test("a chain stops at its third hop, and a task stops after 20 messages", () =>
   expect(typeof deliver("a2", 2)).toBe("object");
   expect(deliver("a2", 3)).toBe("This would be message 4 in a chain of chats; at most 3 are allowed.");
   // Spread over three chats, so no chat has more than 10 waiting.
-  for (let sent = 1; sent < MAX_PER_ORIGIN; sent++) expect(typeof deliver(["a2", "a3", "a4"][sent % 3]!, 0)).toBe("object");
-  expect(deliver("a3", 0)).toBe(`This task has already sent ${MAX_PER_ORIGIN} messages to other chats, the most it may.`);
+  for (let sent = 1; sent < DEFAULT_LIMITS.peers.maxPerOrigin; sent++) expect(typeof deliver(["a2", "a3", "a4"][sent % 3]!, 0)).toBe("object");
+  expect(deliver("a3", 0)).toBe(`This task has already sent ${DEFAULT_LIMITS.peers.maxPerOrigin} messages to other chats, the most it may.`);
 });

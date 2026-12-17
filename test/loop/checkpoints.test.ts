@@ -8,6 +8,7 @@ import { createBus } from "../../src/bus.ts";
 import { shadowDir, snapshot } from "../../src/checkpoints/git.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { askChatTool, sendToChatTool } from "../../src/peers/tools.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
@@ -52,7 +53,7 @@ async function run(turns: FakeTurn[], checkpoint: (workspace: string) => Promise
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
   const ownerRules = () => [{ tool: "*", effect: "allow" as const }];
   const llm = createFakeLlm(turns);
-  const replies = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, ownerRules, checkpoint });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, ownerRules, checkpoint });
   appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "go", clientId: "go" } });
   replies.start("t1");
   while (replies.isRunning("t1")) await Bun.sleep(1);
@@ -118,7 +119,7 @@ test("a new thread's workspace is snapshotted in the background, so its first wr
         return snapshot(folder, { storeRoot: core.storeRoot });
       };
       const llm = createFakeLlm([{ text: "", toolCalls: [write] }, { text: "done" }]);
-      replies = createReplies({ ...core, node: "node-test", llm, maxTokens: 1000, tools: [writeFileTool], checkpoint });
+      replies = createReplies({ limits: () => DEFAULT_LIMITS, ...core, node: "node-test", llm, maxTokens: 1000, tools: [writeFileTool], checkpoint });
       return replies;
     },
   });

@@ -8,6 +8,7 @@ import { createBus } from "../../src/bus.ts";
 import { config } from "../../src/config.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
@@ -43,7 +44,7 @@ async function run(turns: FakeTurn[]) {
   migrate(db, coreMigrations);
   const thread = { title: "T", model: "m", effort: "medium", system: "s", workspace: ws, tools: toApiTools(builtinTools) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data: thread });
-  const replies = createReplies({ db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, ownerRules: allowAll });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: createFakeLlm(turns), bus: createBus(), maxTokens: 1000, ownerRules: allowAll });
   appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "go", clientId: "go" } });
   replies.start("t1");
   while (replies.isRunning("t1")) await Bun.sleep(1);

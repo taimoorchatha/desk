@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -44,7 +45,7 @@ function setup(turns: FakeTurn[], ownerRules: PermissionRule[] = [], thread = tr
   const data = { title: "T", model: "m", effort: "medium", system: "s", workspace, tools: toApiTools([command]) };
   if (thread) appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
   const llm = createFakeLlm(turns);
-  return createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [command], ownerRules: () => ownerRules });
+  return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [command], ownerRules: () => ownerRules });
 }
 
 function send(replies: ReturnType<typeof setup>, text: string) {

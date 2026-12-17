@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -47,7 +48,7 @@ test("after redacting a tool call, its output and a message, no secret is sent a
   const requests: LlmRequest[] = [];
   const fake = createFakeLlm(turns);
   const llm = { ...fake, stream: (req: LlmRequest, ...rest: [any, AbortSignal]) => (requests.push(structuredClone(req)), fake.stream(req, ...rest)) };
-  const replies = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [shout], ownerRules: allowAll });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [shout], ownerRules: allowAll });
 
   async function ask(text: string) {
     appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text, clientId: text } });

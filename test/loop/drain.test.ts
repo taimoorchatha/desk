@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { createBus } from "../../src/bus.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -42,7 +43,7 @@ function countingLlm(turns: FakeTurn[]): { llm: Llm; requests: LlmRequest[] } {
 
 // One desk process: a reply loop over the shared log.
 function desk(llm: Llm) {
-  return createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
+  return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, ownerRules: allowAll });
 }
 
 function startThread(text: string) {
@@ -148,7 +149,7 @@ test("a drain during a retry wait sends no new model request, and the next desk 
       throw new APIConnectionError({ message: "connection dropped" });
     },
   };
-  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
+  const before = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
   before.start("t1");
   await until(() => requests === 1);
   await Bun.sleep(5);
@@ -176,7 +177,7 @@ test("a model call that fails after a drain began is not retried", async () => {
       throw new APIConnectionError({ message: "connection dropped" });
     },
   };
-  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
+  const before = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools, retryDelaysMs: [60_000], ownerRules: allowAll });
   before.start("t1");
   await until(() => requests === 1);
 
@@ -190,7 +191,7 @@ test("a model call that fails after a drain began is not retried", async () => {
 test("a drain cancels a call waiting for the owner, which can no longer allow it", async () => {
   startThread("go");
   const { llm } = countingLlm([{ text: "", toolCalls: [{ name: "quick", input: {} }] }]);
-  const before = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools });
+  const before = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools });
   before.start("t1");
   await until(() => types().includes("perm.asked"));
   const { askId } = threadEvents(db, "t1").find((event) => event.type === "perm.asked")!.data as { askId: string };
