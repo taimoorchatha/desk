@@ -22,8 +22,8 @@ beforeEach(() => {
   (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
   (globalThis as any).location = { hash: "", pathname: "/", search: "" };
-  globalThis.fetch = (async (url: string) => {
-    posted.push(url);
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    posted.push(`${init?.method ?? "GET"} ${url}`);
     return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
   }) as typeof fetch;
 });
@@ -100,7 +100,8 @@ test("every tab has a × named for its chat; it closes only the view, and the ch
     const sidebarLinks = find(container, (node) => node.tagName === "a" && node.textContent === "Title t1");
     expect(sidebarLinks.length).toBe(1);
   });
-  expect(posted.filter((url) => url.includes("/api/threads/"))).toEqual([]);
+  // The YOLO picker reads each shown chat's folder check with a GET; closing a tab sends nothing else about a chat.
+  expect(posted.filter((request) => request.includes("/api/threads/") && !request.startsWith("GET "))).toEqual([]);
 });
 
 test("a middle click on a tab closes it; a right click doesn't", async () => {

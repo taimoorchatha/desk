@@ -1,0 +1,5 @@
+/* The first-time explanation floats over the chat, so the composer bar keeps its row. */
+.yolo-dialog { position: fixed; z-index: 10; left: 50%; bottom: 80px; transform: translateX(-50%); width: min(560px, 92vw); max-height: 70vh; overflow-y: auto; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); }
+.yolo-dialog p { margin: 0 0 8px; }
+.yolo-badge .error { margin-left: 8px; }
+.yolo-paused { background: var(--sunken); color: var(--muted); }

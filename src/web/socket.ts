@@ -60,6 +60,27 @@ function withSessionToken(url: string): string {
   return withToken.href;
 }
 
+// The chats this page's panes show, told to desk on every (re)connect and on
+// each change, so YOLO can end in a chat no tab shows (docs/spec/yolo.md).
+// Kept beside each store, as the sign-out is.
+type ShownChats = { threads: string[] | null; send: ((frame: ClientFrame) => void) | null };
+const shownChats = new WeakMap<Store, ShownChats>();
+
+function shownOf(store: Store): ShownChats {
+  let shown = shownChats.get(store);
+  if (!shown) {
+    shown = { threads: null, send: null };
+    shownChats.set(store, shown);
+  }
+  return shown;
+}
+
+export function showingChats(store: Store, threads: string[]): void {
+  const shown = shownOf(store);
+  shown.threads = threads;
+  shown.send?.({ type: "open", threads });
+}
+
 export function connectLive(url: string, store: Store, opts?: { backoffMs?: number[] }): { close(): void } {
   const backoffMs = opts?.backoffMs ?? DEFAULT_BACKOFF_MS;
   let failures = 0;
@@ -80,6 +101,9 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
       const hello: ClientFrame = { type: "hello", after: store.get().cursor };
       ws.send(JSON.stringify(hello));
       store.attach((frame) => ws.send(JSON.stringify(frame)));
+      const shown = shownOf(store);
+      shown.send = (frame) => ws.send(JSON.stringify(frame));
+      if (shown.threads) shown.send({ type: "open", threads: shown.threads });
     };
 
     ws.onmessage = (message) => {
@@ -88,6 +112,7 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
 
     ws.onclose = (event) => {
       store.attach(null);
+      shownOf(store).send = null;
       if (closed) return;
       // The browser reports a refused upgrade, such as the 401 for a session
       // that ended while desk was down, only as a close before open.

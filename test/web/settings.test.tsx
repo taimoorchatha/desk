@@ -127,7 +127,7 @@ test("tool and package switches save what is off, and never offer Settings, thre
   // Off in the file, so not registered, yet still offered to turn back on.
   expect(ui.props(named("test-off")).checked).toBe(false);
   // Without these the owner couldn't get back here, or see a loosened guard rail.
-  for (const id of ["settings", "threads", "guard-rails", "env-files"]) expect(named(id)).toBeUndefined();
+  for (const id of ["settings", "threads", "guard-rails", "env-files", "yolo"]) expect(named(id)).toBeUndefined();
   expect(ui.text()).toContain("Settings is always at /#settings.");
   await act(async () => ui.props(named("read_file")).onChange({ target: { checked: false } }));
   await act(async () => ui.props(named("run_command")).onChange({ target: { checked: true } }));
@@ -168,10 +168,11 @@ test("a package the file turns off is unregistered, and a desk that can't answer
 // principles.md 6: a loosened guard rail is always in view, so a hand-edited
 // file can't take away the badge or the .env banner.
 test("the file can't turn off the packages that show a loosened guard rail", async () => {
-  globalThis.fetch = (async () => Response.json({ file: { disabledPackages: ["guard-rails", "env-files"] } })) as unknown as typeof fetch;
+  globalThis.fetch = (async () => Response.json({ file: { disabledPackages: ["guard-rails", "env-files", "yolo"] } })) as unknown as typeof fetch;
   await unregisterDisabledPackages();
   expect(registeredIds()).toContain("guard-rails");
   expect(registeredIds()).toContain("env-files");
+  expect(registeredIds()).toContain("yolo");
 });
 
 // In dev mode an edit to the package list runs packages/index.ts again: its

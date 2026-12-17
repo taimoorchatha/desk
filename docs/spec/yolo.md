@@ -340,7 +340,7 @@ New `src/http/yolo.ts`, spread into `createRoutes` with one line, like workspace
 
 ## The UI
 
-A new web package, `yolo` (`src/web/packages/yolo/`), one entry in `builtinPackages`. Turning the package off removes the picker and the badge; the server side keeps working, and the mode can still be turned off with the route.
+A new web package, `yolo` (`src/web/packages/yolo/`), one entry in `builtinPackages`. The package can't be turned off in Settings or with `disabledPackages`, like the guard-rails and env-files packages: a chat can stay in YOLO, and the badge and notices are how the owner sees it (principles.md 6). The server side doesn't depend on it, and the mode can still be turned off with the route.
 
 - **The picker** (`composer.action`, beside Y's model and effort): a select labelled "Permissions" with "Ask as usual", "YOLO" and "YOLO + network".
   - Options that are unavailable are disabled, with `GET /api/yolo`'s reason as the title.

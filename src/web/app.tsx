@@ -9,7 +9,7 @@ import { deskFetch } from "./api.ts";
 import { useKeys } from "./keys.ts";
 import { AtLocalhost, SignedOut } from "./signed-out.tsx";
 import { Slot } from "./slots.tsx";
-import { useSignedOut } from "./socket.ts";
+import { showingChats, useSignedOut } from "./socket.ts";
 import { StoreContext, useRestart, type Store } from "./store.ts";
 
 export type Status =
@@ -82,6 +82,10 @@ function PageView({ store, status, banner, page }: ShellProps & { page: string }
 
 function SingleChat({ store, status, banner }: ShellProps) {
   const thread = threadFromHash(useHash());
+  // Desk ends YOLO in a chat no page shows, so the page says which one it does.
+  useEffect(() => {
+    showingChats(store, thread ? [thread] : []);
+  }, [store, thread]);
   return (
     <div className="app">
       <Slot name="panel" keyedBy="threads" props={{ store, active: thread, defaultWorkspace: status?.defaultWorkspace ?? "", version: status?.version ?? "" }} />

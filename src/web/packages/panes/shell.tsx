@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
+import { showingChats } from "../../socket.ts";
 import { useRunning, useSynced, useThreadLabel, type Store } from "../../store.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
@@ -26,6 +27,7 @@ import {
   collapsed,
   dropMissing,
   edgeAt,
+  leaves as leavesOf,
   focusPane,
   moveThread,
   openBeside,
@@ -91,6 +93,14 @@ function PaneShell({ store, status, banner }: ShellProps) {
     if (!synced) return;
     setLayout((now) => dropMissing(now, new Set(store.get().threads.keys())));
   }, [synced, store]);
+
+  // Every chat with a tab counts as open, visible or not: desk turns YOLO off
+  // in a chat no tab has, after its grace period.
+  const openThreads = leavesOf(layout.root).flatMap((leaf) => leaf.tabs.map((tab) => tab.thread));
+  const openKey = openThreads.join("\n");
+  useEffect(() => {
+    showingChats(store, openThreads);
+  }, [store, openKey]);
 
   // The URL follows the chat you're in, and a changed URL opens its chat.
   useEffect(() => {

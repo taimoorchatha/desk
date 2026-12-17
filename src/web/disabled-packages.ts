@@ -5,8 +5,9 @@ import { deskFetch } from "./api.ts";
 import { unregister } from "./slots.tsx";
 
 // These show a loosened guard rail, which docs/principles.md 6 keeps in view
-// while it is off, so settings.json can't turn them off.
-export const SHOWS_GUARD_RAILS = ["guard-rails", "env-files"];
+// while it is off, so settings.json can't turn them off. "yolo" is one: a chat
+// can stay in YOLO, and its badge and notices are how the owner sees that.
+export const SHOWS_GUARD_RAILS = ["guard-rails", "env-files", "yolo"];
 
 // What the file turned off on this page. In dev mode an edit to the package
 // list registers every built-in again, and these must leave again.
