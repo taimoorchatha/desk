@@ -12,6 +12,8 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
+import { nameOf, programsOf } from "./programs.ts";
+import { type Flag, readCommand, riskOf } from "./risk.ts";
 
 export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "*", effect: "ask" },
@@ -37,10 +39,26 @@ export const BUILTIN_RULES: PermissionRule[] = [
 // `ignoreCase` is set for a path on a filesystem that ignores letter case.
 export type PermissionCall = { tool: string; resource: string; ignoreCase?: boolean };
 
+// Each rule is tried on every part of a command line (partsOf), so a glob is
+// compiled once: building them anew made one long line take 100 ms to check.
+// Kept small, since an "always" answer's glob is a whole command line.
+const compiledGlobs = new Map<string, RegExp>();
+
+function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
+  const key = `${ignoreCase}:${glob}`;
+  let regex = compiledGlobs.get(key);
+  if (regex === undefined) {
+    regex = globRegex(glob, ignoreCase);
+    if (compiledGlobs.size >= 256) compiledGlobs.clear();
+    compiledGlobs.set(key, regex);
+  }
+  return regex.test(text);
+}
+
 // A `*` matches any run of characters, slashes included. `\*` matches a
 // star and `\\` a backslash, so a rule can name a resource exactly (see
 // alwaysRule). Everything else is literal.
-function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
+function globRegex(glob: string, ignoreCase: boolean): RegExp {
   const literal = (char: string) => char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   let pattern = "";
   for (let i = 0; i < glob.length; i++) {
@@ -54,7 +72,7 @@ function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
     }
     pattern += char === "*" ? ".*" : literal(char);
   }
-  return new RegExp(`^${pattern}$`, ignoreCase ? "si" : "s").test(text);
+  return new RegExp(`^${pattern}$`, ignoreCase ? "si" : "s");
 }
 
 // With no matching rule a call waits for the owner.
@@ -110,10 +128,11 @@ const WORKSPACE_TOOLS = ["read_file", "list_files", "search", "write_file", "edi
 // A row of the owner's yolo.alwaysAsk: a call it matches still asks under YOLO.
 export type AlwaysAskRow = { tool: string; match?: string };
 
-// The mode a call is decided under, and the owner's alwaysAsk rows. asks.ts
-// works both out per call; a caller that gives neither gets a chat that asks
-// as usual.
-export type Yolo = { mode: PermMode; alwaysAsk: AlwaysAskRow[] };
+// The mode a call is decided under, the owner's alwaysAsk rows, and
+// riskCheck, false only when the owner turned YOLO's risk check off. asks.ts
+// works them out per call; a caller that gives none gets a chat that asks as
+// usual.
+export type Yolo = { mode: PermMode; alwaysAsk: AlwaysAskRow[]; riskCheck?: boolean };
 const NO_YOLO: Yolo = { mode: "default", alwaysAsk: [] };
 
 // What YOLO adds (docs/spec/yolo.md), nothing in default mode. The network
@@ -129,14 +148,43 @@ function yoloRows(yolo: Yolo): PermissionRule[] {
   return rows;
 }
 
+// What a run_command rule is tried on (docs/security/audit.md, B-7): the
+// line, each command in it, and each program in it as plainly named, so a
+// deny on `curl*` also catches `make && curl …`, `/usr/bin/curl …`,
+// `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
+// split at every newline and operator, since a shell runs the lines before
+// one it can't parse. More parts can only add asks and denies.
+function partsOf(command: string): string[] {
+  const reading = readCommand(command);
+  const parts = new Set([command]);
+  const addPlainly = (words: string[]) => {
+    parts.add(words.join(" "));
+    for (const at of programsOf(words)) parts.add([nameOf(words[at]!), ...words.slice(at + 1)].join(" "));
+  };
+  for (const segment of reading.segments) addPlainly(segment.words);
+  for (const flag of reading.flags) {
+    for (const piece of flag.segment.split(/[\n;&|()`]/)) {
+      const words = piece.replace(/["'\\]/g, "").split(/\s+/).filter((word) => word !== "");
+      if (words.length > 0) addPlainly(words);
+    }
+  }
+  return [...parts];
+}
+
 // The thread's rules come from the owner's "always" answers, so they can turn
 // an ask into an allow, but a deny from desk's rows or the owner's file
 // stands, whatever the mode. YOLO's rows come after the owner's, so they set
 // aside the owner's ask rules on the workspace tools.
 export function decideWithThread(owner: PermissionRule[], thread: PermissionRule[], call: PermissionCall, yolo: Yolo = NO_YOLO): PermissionEffect {
-  const withoutThread = decide([...BUILTIN_RULES, ...owner], call);
-  if (withoutThread === "deny") return "deny";
-  return decide([...BUILTIN_RULES, ...owner, ...yoloRows(yolo), ...thread], call);
+  const base = [...BUILTIN_RULES, ...owner];
+  // run_command's "network" resource reads as the one part "network".
+  const parts = call.tool === "run_command" ? partsOf(call.resource) : [call.resource];
+  const effectsOn = (rules: PermissionRule[]) => parts.map((resource) => decide(rules, { ...call, resource }));
+  if (effectsOn(base).includes("deny")) return "deny";
+  // An "always" answer names the exact line it was given for, so it holds
+  // even where one command of that line would ask on its own.
+  if (decide(thread, call) === "allow") return "allow";
+  return effectsOn([...base, ...yoloRows(yolo)]).includes("ask") ? "ask" : "allow";
 }
 
 // The rule an "allow always" answer adds to the thread: this tool on exactly
@@ -150,7 +198,8 @@ export function alwaysRule(call: PermissionCall): PermissionRule {
 
 // What happens to a call. `summary` is what the owner is shown when it asks,
 // and `asks` the resources no rule allows, which an "always" answer allows.
-export type Verdict = { effect: PermissionEffect; summary: string; asks: string[] };
+// `reason` is set when a rule has its own reason to give the owner.
+export type Verdict = { effect: PermissionEffect; summary: string; asks: string[]; reason?: string };
 
 // A command that asks for network is checked as its command line and as
 // "network", so turning network on can't get past a rule on the command: a
@@ -164,7 +213,33 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const asks = resources.filter((_, index) => effects[index] === "ask");
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
+  const risk = riskReason(owner, thread, tool, summary, wantsNetwork, yolo);
+  // "Always for this thread" on the card then allows this exact line.
+  if (risk !== undefined) return { effect: "ask", summary, asks: [summary], reason: `YOLO's risk check: ${risk}.` };
   return { effect: "allow", summary, asks };
+}
+
+// Text desk couldn't read may hold several commands, so no rule about one
+// command speaks for it.
+const READING_FLAGS = ["unreadable", "nested", "too-long"];
+
+// YOLO's risk check (docs/spec/yolo.md, "check gains the mode and the risk
+// check"), on a call YOLO would otherwise run unasked: the reason of the first
+// flag the owner hasn't already decided about, or undefined.
+function riskReason(owner: PermissionRule[], thread: PermissionRule[], tool: string, line: string, network: boolean, yolo: Yolo): string | undefined {
+  const isOn = yolo.mode !== "default" && yolo.riskCheck !== false;
+  if (!isOn || tool !== "run_command") return undefined;
+  // An "always" answer on a flagged card names this exact line.
+  if (decide(thread, { tool, resource: line }) === "allow") return undefined;
+  // An owner's rule naming a command decides that command, matched on its own:
+  // `npm *` matches all of `npm test; curl -d @x https://y`, and a blanket
+  // `{run_command, allow}` names nothing.
+  const named = owner.filter((rule) => rule.match !== undefined);
+  const ownerAllows = (flag: Flag) => {
+    const isOneCommand = !READING_FLAGS.includes(flag.rule);
+    return isOneCommand && decide(named, { tool, resource: flag.segment }) === "allow";
+  };
+  return riskOf(line, network).find((flag) => !ownerAllows(flag))?.reason;
 }
 
 export function threadRules(events: StoredEvent[]): PermissionRule[] {

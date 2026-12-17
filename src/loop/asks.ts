@@ -68,7 +68,7 @@ export function createAsks(deps: AskDeps) {
     const isSandboxed = "kind" in sandbox && sandbox.kind !== null;
     const isSafeFolder = devCheckoutProblem(workspace) === undefined;
     const isUsable = setting.available && isSandboxed && isSafeFolder;
-    return isUsable ? { mode, alwaysAsk: setting.alwaysAsk } : undefined;
+    return isUsable ? { mode, alwaysAsk: setting.alwaysAsk, riskCheck: setting.riskCheck } : undefined;
   }
 
   // Asks waiting for the owner, by askId: each resolves its call's wait.
@@ -137,10 +137,12 @@ export function createAsks(deps: AskDeps) {
     if (reply.stopped) return false;
 
     const wantsNetwork = asks.includes("network");
-    let reason = wantsNetwork ? WANTS_NETWORK : `No rule allows ${call.name} here.`;
+    const ruleReason = verdict.reason ?? (wantsNetwork ? WANTS_NETWORK : undefined);
+    let reason = ruleReason ?? `No rule allows ${call.name} here.`;
     if (asksForPeer) reason = `A message from another chat caused this ${call.name}.`;
-    // Allowing the call also gives it the network, so the card still says that.
-    if (asksUnrewindable) reason = wantsNetwork ? `${UNREWINDABLE} ${WANTS_NETWORK}` : UNREWINDABLE;
+    // Allowing the call also gives it the network, or runs what the risk
+    // check flagged, so the card still says that.
+    if (asksUnrewindable) reason = ruleReason === undefined ? UNREWINDABLE : `${UNREWINDABLE} ${ruleReason}`;
     const request: OwnerAsk & { asks: string[] } = { tool: call.name, reason, summary, asks };
     // Allowed once only: no rule can stand in for a snapshot.
     if (asksUnrewindable) request.once = true;

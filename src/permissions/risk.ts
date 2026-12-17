@@ -4,6 +4,8 @@
 // rule on every segment. Pure text in, flags out: nothing here runs, expands
 // or touches the disk. It is a speed bump for the obvious case, never a
 // boundary: the sandbox is the boundary, so a wrong guess may only add an ask.
+import { nameOf, programsOf } from "./programs.ts";
+import { NETWORK_RULES } from "./risk-network.ts";
 
 // One part of a command that should ask, and the reason the owner is shown.
 export type Flag = { segment: string; rule: string; reason: string };
@@ -40,9 +42,6 @@ const MAX_DEPTH = 3;
 // The model writes the command, so its length is capped. The check is linear,
 // and at this size the worst input takes about 15 ms on a busy machine.
 const MAX_LENGTH = 10_000;
-
-// `/bin/rm` runs rm.
-const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 
 // The index of the `)` that closes the `(` at `open`, or -1. A quoted or
 // escaped paren doesn't count, and a `$(…)` inside is stepped over whole.
@@ -260,14 +259,12 @@ function inlineCode(args: string[]): string | undefined {
   return at === -1 ? undefined : args[at + 1];
 }
 
-// The words after the first word that names one of `programs`, or undefined
-// when none does. Any word may be the program: there is no list of wrappers to
-// skip (sudo, env, nice, xargs, …), because such a list never ends. The first
-// such word has the longest tail, so it sees every flag and operand a later
-// one would, and looking once keeps the check linear.
-function argsAfter(words: string[], programs: string[]): string[] | undefined {
-  const at = words.findIndex((word) => programs.includes(nameOf(word)));
-  return at === -1 ? undefined : words.slice(at + 1);
+// The words after the first of a segment's programs (programsOf) named one of
+// `names`, or undefined when none is. Only a word that runs counts: `grep
+// node` and `echo rm -rf ~` run grep and echo, not node or rm.
+function argsAfter(words: string[], programs: number[], names: string[]): string[] | undefined {
+  const at = programs.find((index) => names.includes(nameOf(words[index]!)));
+  return at === undefined ? undefined : words.slice(at + 1);
 }
 
 // How a shell is started: its one-letter options, and its first operand, which
@@ -293,11 +290,10 @@ function shellStart(words: string[], from: number): Start {
   return { options, operand: undefined };
 }
 
-// The code each shell named in a segment is handed after -c. Every shell word
-// is tried, since the first may be an argument: `sudo -u bash sh -c …`.
-function shellCode(words: string[]): string[] {
+// The code each shell at one of `positions` is handed after -c.
+function shellCode(words: string[], positions: number[]): string[] {
   const code: string[] = [];
-  for (let at = 0; at < words.length; at++) {
+  for (const at of positions) {
     if (!SHELLS.includes(nameOf(words[at]!))) continue;
     const start = shellStart(words, at + 1);
     if (start.options.includes("c") && start.operand !== undefined) code.push(start.operand);
@@ -306,10 +302,13 @@ function shellCode(words: string[]): string[] {
 }
 
 // What a segment gives a shell to run: the code after a shell's -c, and all
-// of eval's arguments.
+// of eval's arguments. The code after -c is read wherever a shell is named,
+// since programs desk doesn't follow run it too: `find . -exec sh -c '…' \;`.
+// Reading more can only add asks.
 function handedToShell(segment: Segment): string[] {
-  const handed = shellCode(segment.words);
-  const evalArgs = argsAfter(segment.words, ["eval"]);
+  const { words } = segment;
+  const handed = shellCode(words, words.map((_, at) => at));
+  const evalArgs = argsAfter(words, programsOf(words), ["eval"]);
   if (evalArgs !== undefined) handed.push(evalArgs.join(" "));
   return handed;
 }
@@ -353,14 +352,11 @@ export function readCommand(command: string): Reading {
 
 // The local rules: what rewind can't undo, and code desk can't read. `why`
 // gets the words after the program and gives the reason, or nothing.
-type Rule = { id: string; programs: string[]; why: (args: string[]) => string | undefined };
+export type Rule = { id: string; programs: string[]; why: (args: string[]) => string | undefined };
 
 // Never flagged, so a chat can always stop its own runaway process. The
 // sandbox lets a command signal only processes inside its own sandbox.
 const STOPS = ["kill", "pkill", "killall"];
-// Words the shell reads before a command: `then $R x` runs $R. The shell's own
-// list is closed, unlike the list of wrappers (env, sudo, …), which never ends.
-const RESERVED = ["if", "then", "else", "elif", "do", "while", "until", "!", "time"];
 
 // Text the shell fills in while the command runs.
 const isBuilt = (text: string) => /[$`]/.test(text);
@@ -411,12 +407,12 @@ function scriptAt(words: string[], from: number): string | undefined {
 }
 
 // L5. With no script to run, or with -s, an interpreter runs what a pipe or a
-// redirect feeds it. Every interpreter word is tried, since the first may be
-// an argument: in `cat x.sh | env -u node sh`, sh is what reads the pipe.
-function readsPipedCode(segment: Segment): boolean {
+// redirect feeds it. Each of the segment's programs is tried: in `cat x.sh |
+// env -u node sh`, node is env's option value and sh reads the pipe.
+function readsPipedCode(segment: Segment, programs: number[]): boolean {
   const { words } = segment;
   const isFed = segment.piped || segment.redirects.some((redirect) => redirect.operator.startsWith("<"));
-  for (let at = 0; at < words.length; at++) {
+  for (const at of programs) {
     const name = nameOf(words[at]!);
     if (!INTERPRETERS.includes(name)) continue;
     const start = SHELLS.includes(name) ? shellStart(words, at + 1) : { options: "", operand: scriptAt(words, at + 1) };
@@ -444,36 +440,37 @@ const RULES: Rule[] = [
   },
 ];
 
-function flagsOf(segment: Segment): Flag[] {
+// A glob or a brace builds a name too: `/bin/r[m]`, `{rm,-rf,x}`. `[` and `[[` are the test commands.
+const isBuiltName = (word: string) => isBuilt(word) || (/[*?[{]/.test(word) && word !== "[" && word !== "[[");
+
+function flagsOf(segment: Segment, rules: Rule[]): Flag[] {
   const { words } = segment;
-  const shown = words.join(" ");
-  const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
-  const command = words.find((word) => !isSetting(word) && !RESERVED.includes(word)) ?? "";
-  if (STOPS.includes(nameOf(command))) return [];
+  // Only where a word runs as a program, so `nice caffeinate /bin/rm -rf ~` is
+  // checked as `rm -rf ~` and `echo rm -rf ~` as an echo. Each rule looks once,
+  // at the first program it names, which keeps the check linear.
+  const programs = programsOf(words);
+  const program = programs.length > 0 ? words[programs.at(-1)!]! : "";
+  if (STOPS.includes(nameOf(program))) return [];
   const flags: Flag[] = [];
-  const add = (rule: string, reason: string) => flags.push({ segment: shown, rule, reason });
-  // A glob or a brace builds a name too: `/bin/r[m]`, `{rm,-rf,x}`. `[` and `[[` are the test commands.
-  const isGlob = /[*?[{]/.test(command) && command !== "[" && command !== "[[";
-  if (isBuilt(command) || isGlob) add("built-name", "runs a command whose name is built while it runs");
-  // A rule's program may be any word, so `nice caffeinate /bin/rm -rf ~` is
-  // checked as `rm -rf ~`. The cost is an ask for `echo rm -rf ~`: an ask is
-  // cheap, and a missed delete isn't. Each rule looks once (see argsAfter);
-  // only the two interpreter checks after them try every word.
-  for (const rule of RULES) {
-    const args = argsAfter(words, rule.programs);
+  const add = (rule: string, reason: string) => flags.push({ segment: words.join(" "), rule, reason });
+  // After the shell's own words or a wrapper too: `then $R x`, `sudo $R x`.
+  if (programs.some((at) => isBuiltName(words[at]!))) add("built-name", "runs a command whose name is built while it runs");
+  for (const rule of rules) {
+    const args = argsAfter(words, programs, rule.programs);
     const reason = args === undefined ? undefined : rule.why(args);
     if (reason !== undefined) add(rule.id, reason);
   }
-  if (readsPipedCode(segment)) add("L5", "runs code it reads from a pipe");
-  if (shellCode(words).some(isBuilt)) add("L6", "runs text built while it runs");
+  if (readsPipedCode(segment, programs)) add("L5", "runs code it reads from a pipe");
+  if (shellCode(words, programs).some(isBuilt)) add("L6", "runs text built while it runs");
   return flags;
 }
 
 // The parts of a command that still ask under YOLO. It asks; it never refuses.
-export function riskOf(command: string): Flag[] {
+export function riskOf(command: string, network = false): Flag[] {
   const reading = readCommand(command);
   const flags = [...reading.flags];
-  for (const segment of reading.segments) flags.push(...flagsOf(segment));
+  const rules = network ? [...RULES, ...NETWORK_RULES] : RULES;
+  for (const segment of reading.segments) flags.push(...flagsOf(segment, rules));
   // A here-document's body is read twice, so a flag inside one comes up twice.
   const seen = new Set<string>();
   return flags.filter((flag) => {
