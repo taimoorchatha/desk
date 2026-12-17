@@ -3,6 +3,7 @@
 // identity, and only the keys whose data changed are notified. The first
 // replay is the exception: it writes in place and tells everyone once, at sync.
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import { branchOf, forkPrefix, joinView } from "../branches/view.ts";
 import { rewritesFor } from "../store/redact.ts";
 import type { ClientFrame, EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
 
@@ -105,6 +106,26 @@ export function createStore() {
     return true;
   }
 
+  // A thread's history as the model sees it: for a branch, what it inherits
+  // from its parent's view, then its own events. Each part is rebuilt only
+  // when what it reads changed, so the snapshots are stable for React, and a
+  // thread that isn't a branch is its own list.
+  type Built = { parent: StoredEvent[]; parentLength: number; inherited: StoredEvent[]; own: StoredEvent[]; ownLength: number; view: StoredEvent[] };
+  const built = new Map<string, Built>();
+  function viewOf(thread: string): StoredEvent[] {
+    const own = state.events.get(thread) ?? NO_EVENTS;
+    const branch = branchOf(own);
+    if (!branch) return own;
+    const parent = viewOf(branch.from);
+    const earlier = built.get(thread);
+    const parentSame = earlier?.parent === parent && earlier.parentLength === parent.length;
+    if (parentSame && earlier.own === own && earlier.ownLength === own.length) return earlier.view;
+    const inherited = parentSame ? earlier.inherited : forkPrefix(parent, branch.after, branch.through);
+    const view = joinView(inherited, own);
+    built.set(thread, { parent, parentLength: parent.length, inherited, own, ownLength: own.length, view });
+    return view;
+  }
+
   function applyEvent(event: StoredEvent): string[] {
     // Replay after a reconnect can resend events we already hold.
     if (event.cursor <= state.cursor) return [];
@@ -115,11 +136,17 @@ export function createStore() {
 
     if (event.type === "thread.created") {
       const data = event.data as EventData["thread.created"];
-      setThread({ id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false, workspace: data.workspace });
-      changed.push("threads");
+      const { branch } = data;
+      const summary: ThreadSummary = { id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false, workspace: data.workspace };
+      if (branch) Object.assign(summary, { chat: branch.chat, branchFrom: branch.from, branchAfter: branch.after });
+      if (data.kind === "btw") summary.kind = "btw";
+      setThread(summary);
+      changed.push("threads", `chat:${branch?.chat ?? thread}`);
       return changed;
     }
 
+    // A branch shows its ancestors' events, so it listens to its whole chat.
+    changed.push(`chat:${state.threads.get(thread)?.chat ?? thread}`);
     const change: Partial<ThreadSummary> = { updatedAt: event.at };
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
     if (event.type === "thread.archived") change.archived = (event.data as EventData["thread.archived"]).archived;
@@ -216,7 +243,7 @@ export function createStore() {
     send({ type: "typing", thread });
   }
 
-  return { apply, get: () => state, subscribe, hold, attach, typed, setConnection };
+  return { apply, get: () => state, subscribe, viewOf, hold, attach, typed, setConnection };
 }
 
 // The server rewrote the target, and its tool call's partner, before sending
@@ -249,6 +276,34 @@ export function useThreads(store: Store): ThreadSummary[] {
 export function useThread(store: Store, id: string): StoredEvent[] {
   const snapshot = () => store.get().events.get(id) ?? NO_EVENTS;
   return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
+}
+
+// What the thread's chat shows and sends: its own events, and for a branch the
+// parent's up to where it forked. Own events notify under `thread:` and an
+// ancestor's under `chat:`, which a branch's chat id is known by once it exists.
+export function useView(store: Store, id: string): StoredEvent[] {
+  const chat = store.get().threads.get(id)?.chat ?? id;
+  const snapshot = () => store.viewOf(id);
+  const subscribe = (fn: () => void) => {
+    const unsubscribes = [store.subscribe(`thread:${id}`, fn), store.subscribe(`chat:${chat}`, fn)];
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
+  };
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+// The thread a tab holds. A row drawn from an inherited event belongs to
+// another thread (event.thread), but what it does, such as a rewind, goes
+// by the tab's own thread, whose view holds it.
+export const TabThreadContext = createContext<string | null>(null);
+
+// A package that makes a thread the owner should see asks the shell to show
+// it: in the tab that asked (`from`), or in a new pane beside it. A window
+// event rather than an import, so no package reaches into the shell.
+export const OPEN_THREAD = "desk:open-thread";
+export type OpenThread = { from: string; thread: string; beside: boolean };
+
+export function openThreadFrom(detail: OpenThread): void {
+  window.dispatchEvent(new CustomEvent(OPEN_THREAD, { detail }));
 }
 
 // A boolean snapshot, so the threads map changing for another thread's events

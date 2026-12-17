@@ -1,11 +1,12 @@
 // One thread's chat: its messages in the order the model saw them, the reply
 // being written, and the composer.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { branchOf } from "../../../branches/view.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
-import { useLive, useRunning, useThread, useWorkspace, type Store } from "../../store.ts";
+import { TabThreadContext, useLive, useRunning, useThreadLabel, useView, useWorkspace, type Store } from "../../store.ts";
 import "./chat.css";
 import { Composer } from "./composer.tsx";
 
@@ -15,7 +16,8 @@ const WINDOW = 200;
 
 // A shell with several chats on screen says which one takes the caret when it appears.
 export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
-  const events = useThread(store, thread);
+  // For a branch, the parent's history up to the fork, then its own.
+  const events = useView(store, thread);
   const running = useRunning(store, thread);
   const workspace = useWorkspace(store, thread);
   const { shown, index } = useMemo(() => {
@@ -93,8 +95,11 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   const announcedAt = announcedId === null ? undefined : index.position.get(announcedId);
   const announced = announcedAt === undefined ? "" : replyText(shown[announcedAt]!);
 
+  // The first event stored in this thread; for a branch, what comes before it was inherited.
+  const ownStart = shown.find((event) => event.thread === thread)?.id;
+  const branch = branchOf(events);
   return (
-    <>
+    <TabThreadContext.Provider value={thread}>
       <Slot name="chat.header" props={{ thread }} />
       {/* Keyed, so a reply that repeats the last one's words is still a new node and still announced. */}
       <div className="chat-announcer" aria-live="polite">
@@ -104,14 +109,30 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start).map((event) => (
-          <Row key={event.id} event={event} events={shown} store={store} index={index} />
+          <Fragment key={event.id}>
+            {branch && event.id === ownStart && <BranchDivider store={store} thread={thread} root={branch.chat} parent={branch.from} />}
+            <Row event={event} events={shown} store={store} index={index} />
+          </Fragment>
         ))}
         <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
         <div ref={bottom} />
       </div>
       <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
-    </>
+    </TabThreadContext.Provider>
+  );
+}
+
+type DividerProps = { store: Store; thread: string; root: string; parent: string };
+
+// Titles are the owner's or the model's words, so they show as text.
+function BranchDivider({ store, thread, root, parent }: DividerProps) {
+  const title = useThreadLabel(store, thread);
+  const parentTitle = useThreadLabel(store, parent);
+  return (
+    <div className="branch-divider" role="separator">
+      ⑂ Branch "{title}" starts here · from <a href={`#t-${parent}`}>{parent === root ? "main" : parentTitle}</a>
+    </div>
   );
 }
 

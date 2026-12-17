@@ -3,10 +3,11 @@
 // that would change, and the rewind restores exactly those or nothing. While
 // the rewind runs, the thread's composer waits, so no message starts a reply
 // as files are being restored.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { EventData } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { definePackage, type MessageRendererProps } from "../../slots.tsx";
+import { TabThreadContext } from "../../store.ts";
 
 // The parsed JSON of a desk route, or an Error carrying the server's text.
 async function call(path: string, init?: RequestInit): Promise<any> {
@@ -22,7 +23,9 @@ function RewindAction({ event, store }: MessageRendererProps) {
   const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const thread = event.thread;
+  // An inherited checkpoint is stored in the parent, but the tab's thread is
+  // the one whose view holds it, so its routes find it and its composer waits.
+  const thread = useContext(TabThreadContext) ?? event.thread;
 
   async function confirm() {
     setError(null);

@@ -101,6 +101,17 @@ export function openThread(layout: Layout, thread: string): Layout {
   return { ...layout, root, focused: layout.main };
 }
 
+// Shows `to` in the tab that held `from`, in place, so jumping between a
+// chat's branches doesn't pile up tabs. A thread that's already open gets focus.
+export function switchThread(layout: Layout, leaf: string, from: string, to: string): Layout {
+  if (leafWith(layout, to)) return selectThread(layout, to);
+  const target = leaves(layout.root).find((each) => each.id === leaf);
+  const at = target?.tabs.findIndex((tab) => tab.thread === from) ?? -1;
+  if (!target || at === -1) return openThread(layout, to);
+  const tabs = target.tabs.map((tab, index): Item => (index === at ? { kind: "chat", thread: to } : tab));
+  return { ...layout, root: replace(layout.root!, leaf, () => ({ ...target, tabs })), focused: leaf };
+}
+
 // Opens a chat in a new pane to the right of the focused one. A chat that's
 // already open and shares its pane leaves it for a new pane on its right; a
 // pane's only tab has nothing to split from, so it's only selected.

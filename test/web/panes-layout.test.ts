@@ -11,6 +11,8 @@ import {
   openBeside,
   openThread,
   resize,
+  selectThread,
+  switchThread,
   type Layout,
   type Pane,
   type Split,
@@ -145,4 +147,20 @@ test("arranging the tree gives each pane and split its box, in percent of the wh
   expect(boxOf("c")).toEqual({ left: 80, top: 0, width: 20, height: 100 });
   expect(placed.splits.map(([split, box]) => [split.id === outer.id, box.left, box.width])).toEqual([[true, 0, 100], [false, 60, 40]]);
   expect(arrange(null)).toEqual({ leaves: [], splits: [] });
+});
+
+test("switching replaces the tab's thread in place and keeps its place and the other tabs", () => {
+  const layout = open("a", "b", "c");
+  const leaf = leaves(layout.root)[0]!;
+  const next = switchThread(selectThread(layout, "b"), leaf.id, "b", "b2");
+  expect(shape(next.root)).toBe("a,*b2,c");
+  expectValid(next);
+});
+
+test("switching to a thread that is open elsewhere focuses it, and from a tab that isn't there opens a tab", () => {
+  const layout = openBeside(open("a"), "b");
+  const [left, right] = leaves(layout.root);
+  expect(shape(switchThread(layout, left!.id, "a", "b").root)).toBe(shape(layout.root));
+  expect(activeThread(switchThread(layout, left!.id, "a", "b"))).toBe("b");
+  expect(shape(switchThread(layout, right!.id, "gone", "c").root)).toBe("row(a,*c | *b)");
 });

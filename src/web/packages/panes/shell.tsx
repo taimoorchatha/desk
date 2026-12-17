@@ -18,7 +18,7 @@ import {
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
 import { showingChats } from "../../socket.ts";
-import { useRunning, useSynced, useThreadLabel, type Store } from "../../store.ts";
+import { OPEN_THREAD, useRunning, useSynced, useThreadLabel, type OpenThread, type Store } from "../../store.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
   activeThread,
@@ -34,6 +34,7 @@ import {
   openThread,
   resize,
   selectThread,
+  switchThread,
   type Box,
   type Edge,
   type Layout,
@@ -125,6 +126,20 @@ function PaneShell({ store, status, banner }: ShellProps) {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  // A package asking to show a thread it made: in the tab it asked from, or beside.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const { from, thread, beside } = (e as CustomEvent<OpenThread>).detail;
+      if (beside) return setLayout((now) => openBeside(now, thread));
+      setLayout((now) => {
+        const holder = leavesOf(now.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === from));
+        return holder ? switchThread(now, holder.id, from, thread) : openThread(now, thread);
+      });
+    };
+    window.addEventListener(OPEN_THREAD, onOpen);
+    return () => window.removeEventListener(OPEN_THREAD, onOpen);
   }, []);
 
   // The core's key listener runs the pane commands on this layout. The ref
