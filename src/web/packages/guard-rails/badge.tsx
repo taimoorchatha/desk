@@ -1,8 +1,9 @@
 // On every page while any guard rail is loosened, so one is never out of
-// sight (docs/principles.md 6). It reads again when the page shown changes
-// and when the owner comes back to the tab: that is when a switch flipped in
-// Settings, or a hand edit of permissions.json, would have changed the count.
+// sight (docs/principles.md 6). It reads again when the page shown changes,
+// when the owner comes back to the tab (a hand edit of permissions.json), and
+// when a Settings section announces that its switch changed.
 import { useEffect } from "react";
+import { GUARD_RAILS_CHANGED } from "../../api.ts";
 import type { StatusItemProps } from "../../slots.tsx";
 import { showGuardRailsSection } from "./section.tsx";
 import { reloadGuardRails, useGuardRails } from "./state.ts";
@@ -13,9 +14,13 @@ export function LoosenedBadge({ page }: StatusItemProps) {
     void reloadGuardRails();
   }, [page]);
   useEffect(() => {
-    const onFocus = () => void reloadGuardRails();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    const reread = () => void reloadGuardRails();
+    window.addEventListener("focus", reread);
+    window.addEventListener(GUARD_RAILS_CHANGED, reread);
+    return () => {
+      window.removeEventListener("focus", reread);
+      window.removeEventListener(GUARD_RAILS_CHANGED, reread);
+    };
   }, []);
 
   const loosened = (answer?.rails ?? []).filter((rail) => rail.state === "loosened");

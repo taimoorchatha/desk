@@ -66,6 +66,16 @@ function click(root: any, text: string, nth = 0) {
   return found[nth][props].onClick({ preventDefault() {} });
 }
 
+const propsOf = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+function find(root: any, match: (node: any) => boolean): any {
+  if (match(root)) return root;
+  for (const child of root.childNodes ?? []) {
+    const found = find(child, match);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function mounted(store: Store, check: (container: any) => Promise<void>) {
   const dom = installDom();
   try {
@@ -174,15 +184,71 @@ test("the chat shows a badge while an 'always' network rule holds, and only that
 });
 
 // Audit B-22: a once-only card, such as the change_workspace card, starts on Deny.
-test("a once-only card puts the focus on Deny, and an ordinary card doesn't", () => {
+test("a once-only card puts the focus on Deny, and an ordinary card doesn't", async () => {
   const store = createStore();
   asking(store, "t1");
-  const move = { executionId: "x-t2", callId: "call-t2", askId: "ask-t2", tool: "change_workspace", reason: "r", summary: "from /a\nto /b", asks: [], once: true };
-  store.apply({ type: "event", event: event("t2", "thread.created", { title: "Title t2", model: "m", effort: "medium", system: "s" }) });
-  store.apply({ type: "event", event: event("t2", "perm.asked", move) });
-  const html = renderToStaticMarkup(<App store={store} />);
-  expect(html.split('<button autofocus="">Deny</button>').length).toBe(2);
-  expect(html).toContain("<button>Deny</button>");
-  store.apply({ type: "event", event: event("t2", "perm.answered", { askId: "ask-t2", decision: "deny" }) });
-  expect(renderToStaticMarkup(<App store={store} />)).not.toContain('autofocus="">Deny');
+  asking(store, "t2");
+  addMoveCard(store, "t2");
+  await mounted(store, async (container) => {
+    const denies: any[] = [];
+    const collect = (node: any) => {
+      if (node.tagName === "button" && node.textContent === "Deny") denies.push(node);
+      node.childNodes?.forEach(collect);
+    };
+    collect(container);
+    expect(denies.length).toBe(3);
+    expect(document.activeElement).toBe(denies[2]);
+  });
+});
+
+test("an answered once-only card doesn't take the focus", async () => {
+  const store = createStore();
+  asking(store, "t1");
+  addMoveCard(store, "t1");
+  store.apply({ type: "event", event: event("t1", "perm.answered", { askId: "move-ask-t1", decision: "deny" }) });
+  await mounted(store, async () => {
+    expect(active()).not.toBe("Deny");
+  });
+});
+
+function addMoveCard(store: Store, thread: string) {
+  const move = { executionId: `x-${thread}`, callId: `move-${thread}`, askId: `move-ask-${thread}`, tool: "change_workspace", reason: "r", summary: "from /a\nto /b", asks: [], once: true };
+  store.apply({ type: "event", event: event(thread, "perm.asked", move) });
+}
+
+const active = () => (document.activeElement as any)?.textContent;
+
+// UAT1M-3: the message box takes the caret when a chat opens, after the card is drawn.
+test("a chat opened after its once-only card arrived starts on Deny, not in the message box", async () => {
+  const store = createStore();
+  asking(store, "t1");
+  addMoveCard(store, "t1");
+  await mounted(store, async () => {
+    expect(active()).toBe("Deny");
+  });
+});
+
+test("a once-only card arriving while the message box is empty takes the caret", async () => {
+  const store = createStore();
+  asking(store, "t1");
+  store.apply({ type: "synced", cursor: 0 });
+  await mounted(store, async (container) => {
+    find(container, (node) => node.tagName === "textarea").focus();
+    await act(async () => addMoveCard(store, "t1"));
+    expect(active()).toBe("Deny");
+  });
+});
+
+test("a once-only card arriving while the owner types leaves the caret in the message box", async () => {
+  const store = createStore();
+  asking(store, "t1");
+  store.apply({ type: "synced", cursor: 0 });
+  await mounted(store, async (container) => {
+    const box = find(container, (node) => node.tagName === "textarea");
+    await act(async () => propsOf(box).onChange({ target: { value: "half a sentence" } }));
+    box.value = "half a sentence";
+    box.focus();
+    await act(async () => addMoveCard(store, "t1"));
+    expect(document.activeElement).toBe(box);
+  });
 });

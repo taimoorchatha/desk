@@ -71,7 +71,7 @@ function MovePanel({ thread, workspace, running, recent, close }: PanelProps) {
   return (
     <div className="workspace-panel">
       <ul>
-        {recent.map((folder) => (
+        {recent.filter((folder) => folder.path !== workspace).map((folder) => (
           <li key={folder.path}>
             <button className="link" disabled={folder.problem !== undefined} onClick={() => setPath(folder.path)}>{folder.path}</button>{" "}
             {folder.problem ?? `${folder.threads} ${folder.threads === 1 ? "chat" : "chats"}`}

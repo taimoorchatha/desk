@@ -202,3 +202,13 @@ test("the rewind confirm names a checkpoint's folder this chat no longer works i
   expect(ui.text()).not.toContain("no longer works in");
   await ui.unmount();
 });
+
+// UAT1-7 (WD-4): moving to the folder the chat is already in is not a choice.
+test("the panel's recent folders leave out the chat's own folder", async () => {
+  recent = () => Response.json([{ path: "/home/me/ws-a", threads: 3 }, { path: "/home/me/ws-b", threads: 2 }]);
+  const ui = await mount(thread(), <FolderHeader thread="t1" />);
+  await ui.click("Change");
+  expect(ui.text()).toContain("/home/me/ws-b 2 chats");
+  expect(ui.text()).not.toContain("/home/me/ws-a 3 chats");
+  await ui.unmount();
+});

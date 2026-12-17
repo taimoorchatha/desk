@@ -127,6 +127,27 @@ test("closing a pane's last tab removes the pane, and the caret moves to the nei
   });
 });
 
+// UAT1-6: the card's Deny takes the caret as the chat shows; closing a tab must not take it back.
+test("closing a tab leaves the caret where the shown chat put it in the pane, and otherwise goes to the message box", async () => {
+  const layout = openThread(openThread(openThread(EMPTY_LAYOUT, "t1"), "t2"), "t3");
+  await mounted(["t1", "t2", "t3"], layout, async (container) => {
+    // The shell's call comes from a timer; the message box's autoFocus comes from React mounting it, and isn't counted.
+    const shellFocusedBox: any[] = [];
+    Object.getPrototypeOf(container).focus = function () {
+      if (this.tagName === "textarea" && !new Error().stack!.includes("commitMount")) shellFocusedBox.push(this);
+    };
+    const tabStrip = find(container, (node) => node.attributes?.role === "tablist")[0];
+    (document as any).activeElement = tabStrip;
+    await act(async () => reactProps(closeButtons(container)[2]).onClick({}));
+    await settle();
+    expect(shellFocusedBox.length).toBe(0);
+    (document as any).activeElement = container;
+    await act(async () => reactProps(closeButtons(container)[1]).onClick({}));
+    await settle();
+    expect(shellFocusedBox.length).toBe(1);
+  });
+});
+
 // Hidden or display-none buttons drop out of the Tab order, so the × only fades.
 test("the × always shows on the active tab, on hover or keyboard focus on the others, and is never hidden", async () => {
   const css = await Bun.file(new URL("../../src/web/packages/panes/tab-close.css", import.meta.url)).text();

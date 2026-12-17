@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StoredEvent } from "../../src/types.ts";
+import { LoosenedBadge } from "../../src/web/packages/guard-rails/badge.tsx";
 import { EnvFilesBanner, EnvFilesMark, EnvFilesSetting, reloadEnvSwitches } from "../../src/web/packages/env-files/index.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -18,13 +19,17 @@ for (const each of [created("a", "/w1"), created("b", "/w2")]) store.apply({ typ
 const inStore = (node: React.ReactNode) => <StoreContext.Provider value={store}>{node}</StoreContext.Provider>;
 
 // A fake server holding the switches, recording what the page asks of it.
-const requests: { method: string; body?: unknown }[] = [];
+const requests: { method: string; url: string; body?: unknown }[] = [];
 let saved: Record<string, boolean> = {};
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-  requests.push({ method: init?.method ?? "GET", body });
-  if (body?.on) saved = { ...saved, [body.workspace]: true };
+  requests.push({ method: init?.method ?? "GET", url, body });
+  if (body?.on !== undefined) saved = { ...saved, [body.workspace]: body.on };
+  if (url === "/api/guard-rails") {
+    const loosened = Object.values(saved).some(Boolean);
+    return Response.json({ rails: loosened ? [{ state: "loosened", title: ".env files readable" }] : [], versions: [] });
+  }
   return Response.json(body ? { ok: true } : saved);
 }) as typeof fetch;
 afterEach(() => {
@@ -61,7 +66,10 @@ test("the owner's tick in Settings turns it on for one workspace, and that works
   } finally {
     dom.uninstall();
   }
-  expect(requests).toEqual([{ method: "PUT", body: { workspace: "/w1", on: true } }, { method: "GET" }]);
+  expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
+    "PUT /api/settings/env-files",
+    "GET /api/settings/env-files",
+  ]);
   expect(renderToStaticMarkup(inStore(<EnvFilesMark thread="a" />))).toContain("reads .env");
   expect(renderToStaticMarkup(inStore(<EnvFilesBanner thread="a" />))).toContain("This chat can read its workspace");
   expect(renderToStaticMarkup(inStore(<EnvFilesMark thread="b" />))).toBe("");
@@ -95,4 +103,41 @@ test("a chat moved into or out of a switched-on workspace gains or loses its mar
   expect(renderToStaticMarkup(inStore(<EnvFilesBanner thread="a" />))).toContain("This chat can read its workspace");
   expect(renderToStaticMarkup(inStore(<EnvFilesMark thread="b" />))).toBe("");
   expect(renderToStaticMarkup(inStore(<EnvFilesBanner thread="b" />))).toBe("");
+});
+
+// UAT1-1: the Guard rails badge on the Settings page itself follows the tick.
+test("ticking and unticking a workspace updates the loosened badge at once", async () => {
+  saved = {};
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () =>
+      root.render(
+        inStore(
+          <>
+            <LoosenedBadge store={store} status={null} page="settings" />
+            <EnvFilesSetting />
+          </>,
+        ),
+      ),
+    );
+    expect(dom.container.textContent).not.toContain("Guard rails loosened");
+    const box = (n: number): any => {
+      const boxes: any[] = [];
+      const walk = (node: any) => {
+        if (node.tagName === "input") boxes.push(node);
+        node.childNodes?.forEach(walk);
+      };
+      walk(dom.container);
+      return boxes[n][Object.keys(boxes[n]).find((key) => key.startsWith("__reactProps"))!];
+    };
+    await act(async () => box(0).onChange({ target: { checked: true } }));
+    expect(dom.container.textContent).toContain("Guard rails loosened: 1");
+    await act(async () => box(0).onChange({ target: { checked: false } }));
+    expect(dom.container.textContent).not.toContain("Guard rails loosened");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
 });

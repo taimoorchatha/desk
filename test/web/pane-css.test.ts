@@ -27,3 +27,10 @@ test("the tab menu is fixed, so the tab strip can't clip it", () => {
   expect(menu).toContain("position: fixed;");
   expect(menu).not.toMatch(/\b(top|right|bottom|left):/);
 });
+
+// UAT1-7 (WD-3): a disabled link-styled button must not look like a live link.
+test("a disabled link button is muted and has no pointer", () => {
+  const disabled = ruleFor("button.link:disabled");
+  expect(disabled).toContain("color: var(--muted);");
+  expect(disabled).toContain("cursor: default;");
+});

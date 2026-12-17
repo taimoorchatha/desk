@@ -1,7 +1,7 @@
 // "Work requested by another chat" in Settings: globally, and for each
 // workspace a chat works in. Only the owner's answer here changes it.
 import { useEffect, useState } from "react";
-import { deskFetch } from "../../api.ts";
+import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { useStore, useThreads } from "../../store.ts";
 
 type Mode = "ask" | "own_rules";
@@ -40,6 +40,9 @@ export function PeerSetting() {
       return;
     }
     await load();
+    // "Use the chat's own rules" loosens a guard rail and marks no chat, so the
+    // badge is the only sign of it (principle 6).
+    announceGuardRailsChanged();
   }
 
   const used = threads.map((thread) => thread.workspace);

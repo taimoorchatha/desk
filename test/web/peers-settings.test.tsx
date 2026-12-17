@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
+import { LoosenedBadge } from "../../src/web/packages/guard-rails/badge.tsx";
 import { PeerSetting } from "../../src/web/packages/peers/settings.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
@@ -80,6 +81,50 @@ test("a chat that moved lists the folder it works in now", async () => {
     await act(async () => root.render(<StoreContext.Provider value={store}><PeerSetting /></StoreContext.Provider>));
     expect(dom.container.textContent).toContain("/w3");
     expect(dom.container.textContent).not.toContain("/w1");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+// The same as the .env switch: this one marks no chat, so the badge is the only sign.
+test("choosing the chat's own rules shows the loosened badge at once, and asking again clears it", async () => {
+  let mode = "ask";
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (body) mode = body.mode;
+    if (url === "/api/guard-rails") {
+      const rails = mode === "own_rules" ? [{ state: "loosened", title: "Work requested by another chat" }] : [];
+      return Response.json({ rails, versions: [] });
+    }
+    return Response.json(body ? { ok: true } : { mode, workspaces: {} });
+  }) as typeof fetch;
+  const store = storeWith([created("a", "/w1")]);
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    const page = (
+      <StoreContext.Provider value={store}>
+        <LoosenedBadge store={store} status={null} page="settings" />
+        <PeerSetting />
+      </StoreContext.Provider>
+    );
+    await act(async () => root.render(page));
+    expect(dom.container.textContent).not.toContain("Guard rails loosened");
+    const select = (): any => {
+      const found: any[] = [];
+      const walk = (node: any) => {
+        if (node.tagName === "select") found.push(node);
+        node.childNodes?.forEach(walk);
+      };
+      walk(dom.container);
+      return found[0][Object.keys(found[0]).find((key) => key.startsWith("__reactProps"))!];
+    };
+    await act(async () => select().onChange({ target: { value: "own_rules" } }));
+    expect(dom.container.textContent).toContain("Guard rails loosened: 1");
+    await act(async () => select().onChange({ target: { value: "ask" } }));
+    expect(dom.container.textContent).not.toContain("Guard rails loosened");
     await act(async () => root.unmount());
   } finally {
     dom.uninstall();

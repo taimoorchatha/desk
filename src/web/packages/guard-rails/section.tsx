@@ -139,7 +139,7 @@ export function GuardRailsSection() {
         Everything desk ships safe, and what you have changed. Only you can loosen a guard rail: in the shell that starts desk, in
         a file in desk's folder, or in Settings. A chat, a tool or a command can't.
       </p>
-      {/* A switch flipped in another section of this page shows here after this, a change of page, or a return to the tab. */}
+      {/* A switch flipped in another section of this page shows here once that section announces it, or after this, a change of page, or a return to the tab. */}
       <button className="link" onClick={() => void reloadGuardRails()}>Check again</button>
       {error && <p className="error">{error}</p>}
       <ul>{switched.map((rail) => <Rail key={rail.id} rail={rail} />)}</ul>

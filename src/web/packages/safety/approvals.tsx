@@ -1,7 +1,7 @@
 // Approval cards: a tool call waiting for the owner shows what it would do,
 // why desk asks, and the three answers. Once answered, or once its call has
 // ended without an answer, the card greys out and says what happened.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { HiddenNote, Shown } from "../../hidden.tsx";
@@ -24,6 +24,15 @@ function decisionFor(asked: Asked, events: StoredEvent[]): PermissionDecision | 
   return (answer?.data as Answered | undefined)?.decision;
 }
 
+// True when the owner has text in a box, so a card arriving must not take the caret from it.
+function isTyping(): boolean {
+  const active = document.activeElement as HTMLInputElement | null;
+  const tag = active?.tagName.toLowerCase();
+  const isTextBox = tag === "textarea" || tag === "input";
+  const hasText = (active?.value ?? "") !== "";
+  return isTextBox && hasText;
+}
+
 function ApprovalCard({ event, events }: MessageRendererProps) {
   const asked = event.data as Asked;
   // True from a click until the answer arrives, so a second click can't race the first.
@@ -38,6 +47,15 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   const callEnded = events.some((each) => each.type === "tool.ended" && (each.data as EventData["tool.ended"]).callId === asked.callId);
   const isOpen = decision === undefined && !callEnded;
   const disabled = !isOpen || sending;
+
+  // A once-only card, such as a move to another folder, starts on Deny, so Enter
+  // refuses it. This is an effect, not autoFocus: the message box below it
+  // takes the caret when a chat opens, and effects run after that.
+  const deny = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asked.once === true && isOpen && !isTyping()) deny.current?.focus();
+    // Only when the card first shows: a later re-render must not pull focus back.
+  }, []);
 
   async function answer(choice: Exclude<PermissionDecision, "cancelled">) {
     setSending(true);
@@ -73,8 +91,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowOnce}</button>
         {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>{always}</button>}
-        {/* A once-only card, such as a move to another folder, starts on Deny, so Enter refuses it. */}
-        <button disabled={disabled} autoFocus={asked.once === true && isOpen} onClick={() => void answer("deny")}>Deny</button>
+        <button ref={deny} disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
       </div>
       {outcome && <div className="notice">{outcome}</div>}
       {error && <p className="error">{error}</p>}

@@ -66,6 +66,14 @@ class FakeElement extends FakeNode {
     delete this.attributes[name];
   }
   scrollIntoView() {}
+  // Only the [name="value"] selector, which is all the shell asks for.
+  closest(selector: string): FakeElement | null {
+    const [, name, value] = selector.match(/^\[([\w-]+)="([^"]*)"\]$/) ?? [];
+    for (let node: FakeNode | null = this; node; node = node.parentNode) {
+      if (node instanceof FakeElement && node.attributes[name!] === value) return node;
+    }
+    return null;
+  }
   // Focus moves only to an element on the page, as in a browser, where
   // focusing a removed element does nothing.
   focus() {

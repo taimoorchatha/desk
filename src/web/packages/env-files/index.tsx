@@ -5,7 +5,7 @@
 // permissions.json changes it.
 import { useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
-import { deskFetch } from "../../api.ts";
+import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { type ChatHeaderProps, definePackage, type ThreadMarkProps } from "../../slots.tsx";
 import { useStore, useThreads, useWorkspace } from "../../store.ts";
 import "./env-files.css";
@@ -69,6 +69,9 @@ export function EnvFilesSetting() {
     const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ workspace, on }) };
     const res = await deskFetch("/api/settings/env-files", init);
     setError(res.ok ? await reloadEnvSwitches() : await res.text());
+    // The badge and the .env row in Guard rails read the same file; without this
+    // they show the old switch until the page changes (principle 6).
+    announceGuardRailsChanged();
   }
 
   const used = threads.map((thread) => workspaceOf(store.get().events.get(thread.id)));

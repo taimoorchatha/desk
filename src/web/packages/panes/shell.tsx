@@ -64,9 +64,17 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeToWidth, () => matchMedia(NARROW).matches, () => false);
 }
 
-// Keyboard focus moves into the pane's message box once it has rendered.
+// Keyboard focus moves into the pane's message box once it has rendered,
+// unless the chat just shown put it somewhere in the pane itself, such as on
+// Deny for a once-only card. A closed tab's button has left the page and a
+// pane-focus key comes from outside the pane, so both still reach the box.
 function focusComposer(pane: string) {
-  setTimeout(() => document.querySelector<HTMLElement>(`[data-pane="${pane}"] textarea`)?.focus());
+  setTimeout(() => {
+    const focused = document.activeElement as HTMLElement | null;
+    const isAlreadyInPane = focused?.closest(`[data-pane="${pane}"]`) != null;
+    if (isAlreadyInPane) return;
+    document.querySelector<HTMLElement>(`[data-pane="${pane}"] textarea`)?.focus();
+  });
 }
 
 // The URL's thread opens on load, so a link to a chat still works.

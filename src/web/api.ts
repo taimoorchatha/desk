@@ -17,6 +17,15 @@ export function deskFetch(path: string, init?: RequestInit): Promise<Response> {
   return fetch(path, { ...init, headers });
 }
 
+// A settings section that changes what a guard rail allows calls this after the
+// save, and the badge (guard-rails package) reads the rails again. A window
+// event rather than an import, so no package reaches into another's internals.
+export const GUARD_RAILS_CHANGED = "desk:guard-rails-changed";
+
+export function announceGuardRailsChanged(): void {
+  window.dispatchEvent(new Event(GUARD_RAILS_CHANGED));
+}
+
 // Packages show a failure with String(err), which for a plain Error would put
 // "Error: " before the words meant for the owner.
 class DeskError extends Error {
