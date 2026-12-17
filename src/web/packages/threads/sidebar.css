@@ -24,3 +24,7 @@
   .sidebar .drawer { display: none; flex-basis: 100%; max-height: calc(100dvh - 72px); overflow-y: auto; }
   .sidebar.open .drawer { display: block; }
 }
+/* The search box, and its matches in place of the list. */
+.sidebar .thread-search { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.sidebar li a .hit-title { display: block; }
+.sidebar li a .hit-snippet { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

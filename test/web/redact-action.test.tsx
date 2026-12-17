@@ -81,7 +81,7 @@ async function mounted(store: Store, check: (container: any) => Promise<void>) {
 // Opens the confirm step of the nth action labelled `label`, types a reason and confirms.
 async function redactNth(container: any, nth: number, reason: string, label = "Redact") {
   await act(async () => propsOf(container, button(label))[nth].onClick());
-  await act(async () => propsOf(container, (node) => node.tagName === "input")[0].onChange({ target: { value: reason } }));
+  await act(async () => propsOf(container, (node) => node.tagName === "input" && node.attributes.placeholder === "e.g. an API key leaked")[0].onChange({ target: { value: reason } }));
   await act(async () => propsOf(container, (node) => node.tagName === "form")[0].onSubmit({ preventDefault() {} }));
 }
 

@@ -464,6 +464,12 @@ That is about 47 code commits and 3 docs commits, in four waves.
 - Catch-up after a restart indexes what was missed.
 - `q` with quotes and `*` can't break the query.
 
+**As built (EU):**
+- The index lives in its own file, `desk.db-search`, attached as `search`, so the pre-migration backup never copies it. Deleting the file rebuilds the index.
+- Hits come newest first, not by relevance: bm25 ranking read every match and froze desk on a common word. Queries use at most 10 distinct words.
+- A new thread's title isn't indexed (it is nearly always "New thread"); renames are.
+- **Open deviation:** a hit opens its thread but does not scroll to the event. That needs a per-message anchor in chat-view, outside EU's files, so it waits for the orchestrator's approval.
+
 ### EV: readable colours, a theme slot, and package CSS in packages (3 commits)
 **Files:** `src/web/styles.css`, new CSS files for the connect, panes and timeline packages (each imported from its module: `connect.tsx`, `panes/shell.tsx`, `tools.tsx`), `src/web/app.tsx` (the theme applier), new `src/web/packages/settings/appearance.tsx` plus its registration, and tests.
 

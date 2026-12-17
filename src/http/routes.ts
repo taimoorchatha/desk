@@ -14,6 +14,7 @@ import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
 import { createRewindRoutes } from "./rewind.ts";
+import { createSearchRoutes } from "./search.ts";
 import { createSettingsRoutes } from "./settings.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
@@ -251,5 +252,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createSettingsRoutes(deps),
     ...createGuardRailRoutes(deps),
     ...createYoloRoutes(deps),
+    ...createSearchRoutes(deps),
   };
 }

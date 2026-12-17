@@ -8,14 +8,18 @@ import { Logo } from "../../logo.tsx";
 import type { ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads } from "../../store.ts";
 import { NewThread } from "./new-thread.tsx";
+import { SearchBox, SearchResults } from "./search.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const isSearching = query.trim() !== "";
   const pick = (thread: string, e: MouseEvent) => {
     setDrawerOpen(false);
+    setQuery("");
     onThreadClick?.(thread, e);
   };
   const listed = threads.filter((thread) => !thread.archived);
@@ -25,18 +29,20 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   );
 
   return (
-    <nav className={drawerOpen ? "sidebar open" : "sidebar"} aria-label="Threads">
+    <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">
       <div className="brand">
         <Logo />
         <span>desk</span>
       </div>
       <NewThread defaultWorkspace={defaultWorkspace} />
+      <SearchBox query={query} onQuery={setQuery} />
       <button className="drawer-toggle" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
         Threads
       </button>
       <div className="drawer">
-        <ul>{listed.map(row)}</ul>
-        {archived.length > 0 && (
+        {isSearching && <SearchResults query={query.trim()} store={store} onPick={pick} />}
+        {!isSearching && <ul>{listed.map(row)}</ul>}
+        {!isSearching && archived.length > 0 && (
           <details className="archived">
             <summary>Archived ({archived.length})</summary>
             <ul>{archived.map(row)}</ul>
