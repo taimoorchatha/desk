@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { alwaysRule, check, type Yolo } from "../../src/permissions/rules.ts";
 import type { PermissionRule } from "../../src/types.ts";
 
@@ -52,4 +55,34 @@ test("an always answer on a flagged card allows that exact command line only", (
   const thread = [alwaysRule({ tool: "run_command", resource: "rm -rf ~" })];
   expect(run("rm -rf ~", YOLO, { thread }).effect).toBe("allow");
   expect(run("rm -rf ~/x", YOLO, { thread }).reason).toBe("YOLO's risk check: deletes `~/x`, a path desk can't pin down; git-ignored files aren't in checkpoints.");
+});
+
+test("with the step's unrecorded list, a change or a file-tool overwrite there asks, and a new file doesn't", () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "desk-yolo-risk-")));
+  mkdirSync(join(workspace, "data"));
+  writeFileSync(join(workspace, "data", "db.sqlite"), "rows");
+  writeFileSync(join(workspace, "notes.md"), "notes");
+  const yolo: Yolo = { ...YOLO, unrecorded: [".git", "data"] };
+  const write = (path: string, thread: PermissionRule[] = [], given = yolo) => check([], thread, "write_file", { path }, workspace, given);
+  const overwrite = "YOLO's risk check: overwrites `data/db.sqlite`, which checkpoints don't keep, so rewind can't bring it back.";
+  expect(write("data/db.sqlite")).toEqual({ effect: "ask", summary: "data/db.sqlite", asks: ["data/db.sqlite"], reason: overwrite });
+  expect(check([], [], "edit_file", { path: "data/db.sqlite" }, workspace, yolo).reason).toBe(overwrite);
+  expect(write("data/new.sqlite").effect).toBe("allow");
+  expect(write("notes.md").effect).toBe("allow");
+  expect(write("notes.md", [], { ...YOLO, unrecorded: "too many" }).reason).toBe("YOLO's risk check: too many unrecorded files to check.");
+  expect(write("data/db.sqlite", [alwaysRule({ tool: "write_file", resource: "data/db.sqlite" })]).effect).toBe("allow");
+  // A command: L7 runs with the list, and not without it.
+  const command = (line: string, given = yolo) => check([], [], "run_command", { command: line }, workspace, given);
+  expect(command("rm -rf data").reason).toBe("YOLO's risk check: changes `data`, which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back.");
+  expect(command(`rm ${workspace}/data/db.sqlite`).effect).toBe("ask");
+  expect(command("rm -rf dist").effect).toBe("allow");
+  expect(command("rm -rf data", YOLO).effect).toBe("allow");
+});
+
+test("a command naming an unrecorded folder in another letter case asks where the filesystem would reach it", () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "desk-yolo-case-")));
+  mkdirSync(join(workspace, "data"));
+  const reachesData = existsSync(join(workspace, "DATA"));
+  const verdict = check([], [], "run_command", { command: "rm -rf DATA" }, workspace, { ...YOLO, unrecorded: [".git", "data"] });
+  expect(verdict.effect).toBe(reachesData ? "ask" : "allow");
 });

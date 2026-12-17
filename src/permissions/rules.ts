@@ -6,6 +6,7 @@
 // the owner: by editing the file (a path no command or tool may write), or by
 // answering an ask in the UI. No tool can add or change a rule.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -128,11 +129,11 @@ const WORKSPACE_TOOLS = ["read_file", "list_files", "search", "write_file", "edi
 // A row of the owner's yolo.alwaysAsk: a call it matches still asks under YOLO.
 export type AlwaysAskRow = { tool: string; match?: string };
 
-// The mode a call is decided under, the owner's alwaysAsk rows, and
-// riskCheck, false only when the owner turned YOLO's risk check off. asks.ts
-// works them out per call; a caller that gives none gets a chat that asks as
-// usual.
-export type Yolo = { mode: PermMode; alwaysAsk: AlwaysAskRow[]; riskCheck?: boolean };
+// The mode a call is decided under, the owner's alwaysAsk rows, riskCheck,
+// false only when the owner turned YOLO's risk check off, and what the step's
+// checkpoint doesn't keep (unrecordedPaths), when it was listed. asks.ts works
+// them out per call; a caller that gives none gets a chat that asks as usual.
+export type Yolo = { mode: PermMode; alwaysAsk: AlwaysAskRow[]; riskCheck?: boolean; unrecorded?: string[] | "too many" };
 const NO_YOLO: Yolo = { mode: "default", alwaysAsk: [] };
 
 // What YOLO adds (docs/spec/yolo.md), nothing in default mode. The network
@@ -213,8 +214,8 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const asks = resources.filter((_, index) => effects[index] === "ask");
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
-  const risk = riskReason(owner, thread, tool, summary, wantsNetwork, yolo);
-  // "Always for this thread" on the card then allows this exact line.
+  const risk = riskReason(owner, thread, { tool, resource: summary, ignoreCase }, wantsNetwork, yolo, workspace);
+  // "Always for this thread" on the card then allows this exact line or path.
   if (risk !== undefined) return { effect: "ask", summary, asks: [summary], reason: `YOLO's risk check: ${risk}.` };
   return { effect: "allow", summary, asks };
 }
@@ -223,23 +224,37 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
 // command speaks for it.
 const READING_FLAGS = ["unreadable", "nested", "too-long"];
 
+// write_file or edit_file over a file checkpoints don't keep. Creating a new
+// one there loses nothing.
+function overwriteFlags(path: string, workspace: string, unrecorded: Yolo["unrecorded"]): Flag[] {
+  if (unrecorded === undefined || !existsSync(join(workspace, path))) return [];
+  if (unrecorded === "too many") return [{ segment: path, rule: "L7", reason: "too many unrecorded files to check" }];
+  const isUnrecorded = unrecorded.some((entry) => path === entry || path.startsWith(`${entry}/`));
+  const reason = `overwrites \`${path}\`, which checkpoints don't keep, so rewind can't bring it back`;
+  return isUnrecorded ? [{ segment: path, rule: "L7", reason }] : [];
+}
+
 // YOLO's risk check (docs/spec/yolo.md, "check gains the mode and the risk
 // check"), on a call YOLO would otherwise run unasked: the reason of the first
 // flag the owner hasn't already decided about, or undefined.
-function riskReason(owner: PermissionRule[], thread: PermissionRule[], tool: string, line: string, network: boolean, yolo: Yolo): string | undefined {
+function riskReason(owner: PermissionRule[], thread: PermissionRule[], call: PermissionCall, network: boolean, yolo: Yolo, workspace: string): string | undefined {
   const isOn = yolo.mode !== "default" && yolo.riskCheck !== false;
-  if (!isOn || tool !== "run_command") return undefined;
-  // An "always" answer on a flagged card names this exact line.
-  if (decide(thread, { tool, resource: line }) === "allow") return undefined;
-  // An owner's rule naming a command decides that command, matched on its own:
+  const isFileTool = call.tool === "write_file" || call.tool === "edit_file";
+  const isChecked = isFileTool || call.tool === "run_command";
+  if (!isOn || !isChecked) return undefined;
+  // An "always" answer on a flagged card names this exact line or path.
+  if (decide(thread, call) === "allow") return undefined;
+  const files = yolo.unrecorded === undefined ? undefined : { workspace, home: homedir(), paths: yolo.unrecorded, ignoreCase: ignoresCase(workspace) };
+  const flags = isFileTool ? overwriteFlags(call.resource, workspace, yolo.unrecorded) : riskOf(call.resource, network, files);
+  // An owner's rule naming a command or path decides it, matched on its own:
   // `npm *` matches all of `npm test; curl -d @x https://y`, and a blanket
   // `{run_command, allow}` names nothing.
   const named = owner.filter((rule) => rule.match !== undefined);
   const ownerAllows = (flag: Flag) => {
     const isOneCommand = !READING_FLAGS.includes(flag.rule);
-    return isOneCommand && decide(named, { tool, resource: flag.segment }) === "allow";
+    return isOneCommand && decide(named, { ...call, resource: flag.segment }) === "allow";
   };
-  return riskOf(line, network).find((flag) => !ownerAllows(flag))?.reason;
+  return flags.find((flag) => !ownerAllows(flag))?.reason;
 }
 
 export function threadRules(events: StoredEvent[]): PermissionRule[] {

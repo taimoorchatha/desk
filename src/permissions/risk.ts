@@ -5,6 +5,7 @@
 // or touches the disk. It is a speed bump for the obvious case, never a
 // boundary: the sandbox is the boundary, so a wrong guess may only add an ask.
 import { nameOf, programsOf } from "./programs.ts";
+import { type Unrecorded, unrecordedFlags } from "./risk-files.ts";
 import { NETWORK_RULES } from "./risk-network.ts";
 
 // One part of a command that should ask, and the reason the owner is shown.
@@ -466,11 +467,13 @@ function flagsOf(segment: Segment, rules: Rule[]): Flag[] {
 }
 
 // The parts of a command that still ask under YOLO. It asks; it never refuses.
-export function riskOf(command: string, network = false): Flag[] {
+// L7 runs only when the step listed what checkpoints don't keep.
+export function riskOf(command: string, network = false, unrecorded?: Unrecorded): Flag[] {
   const reading = readCommand(command);
   const flags = [...reading.flags];
   const rules = network ? [...RULES, ...NETWORK_RULES] : RULES;
   for (const segment of reading.segments) flags.push(...flagsOf(segment, rules));
+  if (unrecorded !== undefined) flags.push(...unrecordedFlags(reading.segments, unrecorded));
   // A here-document's body is read twice, so a flag inside one comes up twice.
   const seen = new Set<string>();
   return flags.filter((flag) => {

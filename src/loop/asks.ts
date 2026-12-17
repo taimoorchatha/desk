@@ -58,7 +58,7 @@ export function createAsks(deps: AskDeps) {
   // source while dev mode restarts on edits. The chat's mode is one row, read
   // per call, so turning YOLO off holds from the next call; a chat that isn't
   // in YOLO reads nothing more. Undefined means the chat asks as usual.
-  function yoloFor(thread: string, reply: AskingReply, workspace: string): Yolo | undefined {
+  function yoloFor(thread: string, reply: AskingReply, workspace: string, unrecorded: Yolo["unrecorded"]): Yolo | undefined {
     // Threads have no parent yet, so each chat is its own root.
     const { mode } = threadMode(deps.db, thread);
     const isOwnersWork = reply.peer === undefined;
@@ -68,7 +68,7 @@ export function createAsks(deps: AskDeps) {
     const isSandboxed = "kind" in sandbox && sandbox.kind !== null;
     const isSafeFolder = devCheckoutProblem(workspace) === undefined;
     const isUsable = setting.available && isSandboxed && isSafeFolder;
-    return isUsable ? { mode, alwaysAsk: setting.alwaysAsk, riskCheck: setting.riskCheck } : undefined;
+    return isUsable ? { mode, alwaysAsk: setting.alwaysAsk, riskCheck: setting.riskCheck, unrecorded } : undefined;
   }
 
   // Asks waiting for the owner, by askId: each resolves its call's wait.
@@ -102,7 +102,7 @@ export function createAsks(deps: AskDeps) {
   // watching; under YOLO rewind is the undo, so there it asks. A call that
   // asks anyway, for the network or by the owner's own rule, says so too:
   // otherwise its card would get a change nothing can undo approved unseen.
-  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean }): Promise<boolean> {
+  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean; unrecorded?: Yolo["unrecorded"] }): Promise<boolean> {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
@@ -123,7 +123,7 @@ export function createAsks(deps: AskDeps) {
     const peer = isOwnRules ? undefined : caused;
     // The thread's "always" answers apply only in the folder they were given in.
     const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(sinceWorkspaceChange(events)) };
-    const yolo = yoloFor(thread, reply, workspace);
+    const yolo = yoloFor(thread, reply, workspace, about.unrecorded);
     const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace, yolo);
     const { summary, asks } = verdict;
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);

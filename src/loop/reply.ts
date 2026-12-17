@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
-import { appendEvent } from "../store/events.ts";
+import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
+import { appendEvent, threadMode } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule } from "../types.ts";
@@ -41,7 +42,8 @@ import { createThreadCache } from "./thread-cache.ts";
 // freeBytes is the space left on a folder's disk, which YOLO needs. limits
 // are the owner's caps, read as each execution starts and on every send to
 // another chat; by default from the same file, which tests replace so the
-// owner's own file never changes their results.
+// owner's own file never changes their results. unrecorded lists what a
+// checkpoint doesn't keep, for YOLO; by default desk's own snapshot's list.
 export type ReplyDeps = {
   db: Database;
   node: string;
@@ -59,6 +61,7 @@ export type ReplyDeps = {
   readEnvFiles?: (workspace: string) => boolean;
   limits?: () => Limits;
   checkpoint?: (workspace: string) => Promise<string>;
+  unrecorded?: (workspace: string) => Promise<string[] | "too many">;
   changedSince?: (workspace: string, commit: string) => Promise<string[]>;
   typing?: (thread: string) => boolean;
   now?: () => number;
@@ -115,8 +118,11 @@ export function createReplies(deps: ReplyDeps) {
   const drainStarted = new AbortController();
   const stream: StreamDeps = { llm: deps.llm, bus: deps.bus, retryDelaysMs: deps.retryDelaysMs, isDraining: () => draining, drainStarted: drainStarted.signal };
   const cache = createThreadCache(deps.db, deps.bus);
+  // Only desk's own snapshot keeps a shadow repo that can say what it doesn't record.
+  const unrecorded = deps.unrecorded ?? (deps.checkpoint === snapshot ? unrecordedPaths : undefined);
+  const isYolo = (thread: string) => threadMode(deps.db, thread).mode !== "default";
   // Runs tool calls and is the only writer of their results.
-  const { endCalls, endOpenCalls, runCall, checkpoint } = createCalls({ append, eventsOf: cache.eventsOf, readEnvFiles, checkpoint: deps.checkpoint });
+  const { endCalls, endOpenCalls, runCall, checkpointStep } = createCalls({ append, eventsOf: cache.eventsOf, readEnvFiles, checkpoint: deps.checkpoint, unrecorded, isYolo });
   // Asks the owner about calls no rule allows; writes through append and endCalls.
   const asks = createAsks({ db: deps.db, eventsOf: cache.eventsOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
@@ -166,14 +172,7 @@ export function createReplies(deps: ReplyDeps) {
     reply.text = "";
     if (calls.length === 0) return { executionId, outcome: "done" };
 
-    const changing = calls.filter((call) => {
-      const def = defs.find((candidate) => candidate.name === call.name);
-      const mayChangeFiles = def?.parallel === false && def.checkpoint !== false;
-      return mayChangeFiles;
-    });
-    const commit = changing.length > 0 ? await checkpoint(thread, reply, stepNumber, ctx.workspace) : undefined;
-    // With no snapshot, rewind can't undo what these calls change.
-    const unrewindable = commit === undefined ? changing : [];
+    const { commit, unrewindable, unrecorded } = await checkpointStep(thread, reply, stepNumber, calls, defs, ctx.workspace);
 
     for (const batch of batches(calls, defs)) {
       if (reply.stopped || draining) break;
@@ -186,7 +185,7 @@ export function createReplies(deps: ReplyDeps) {
       }
       // A tool that ignores Stop is abandoned after the grace period; the
       // single writer then drops its late result.
-      const runs = batch.map((call) => runCall(asks, thread, reply, call, defs, ctx, { unrewindable: unrewindable.includes(call) }));
+      const runs = batch.map((call) => runCall(asks, thread, reply, call, defs, ctx, { unrewindable: unrewindable.includes(call), unrecorded }));
       await Promise.race([Promise.all(runs), reply.abandoned]);
     }
     acceptShownChanges(ctx.seen);

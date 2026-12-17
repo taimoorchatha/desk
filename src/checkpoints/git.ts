@@ -216,6 +216,28 @@ async function commitAll(workspace: string, deps: CheckpointDeps): Promise<strin
   return (await headCommit(repo))!;
 }
 
+// The most paths unrecordedPaths lists. Past it YOLO's risk check asks before
+// anything that could change one, rather than checking against a long list.
+const MAX_UNRECORDED = 1000;
+
+// Workspace-relative paths checkpoints don't keep, for YOLO's risk check
+// (docs/spec/yolo.md, "What checkpoints don't record"): git-ignored files and
+// folders (a folder with nothing recorded in it as one entry), nested repos,
+// and the workspace's own .git. The folders a build or an install makes again
+// are left out. Meant for right after a snapshot, when the index holds every
+// file git records, so whatever it still calls untracked is never recorded.
+export function unrecordedPaths(workspace: string, deps: CheckpointDeps = {}): Promise<string[] | "too many"> {
+  return oneAtATime(workspace, deps, async () => {
+    const repo = await open(workspace, deps);
+    // Without --exclude-standard this lists ignored files too.
+    const listing = await git(repo, ["ls-files", "--others", "--directory", "--no-empty-directory", "-z"]);
+    const entries = listing.split("\0").filter((entry) => entry !== "").map((entry) => entry.replace(/\/$/, ""));
+    const isRebuilt = (entry: string) => entry.split("/").some((part) => IGNORED_FOLDERS.includes(part));
+    const paths = [".git", ...entries.filter((entry) => !isRebuilt(entry))];
+    return paths.length > MAX_UNRECORDED ? "too many" : paths;
+  });
+}
+
 // Workspace-relative paths that differ from the checkpoint: edited, created or deleted.
 export function changedSince(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
   return oneAtATime(workspace, deps, async () => changed(await open(workspace, deps), commit));

@@ -23,7 +23,13 @@ export type CallDeps = {
   eventsOf: (thread: string) => StoredEvent[];
   readEnvFiles: (workspace: string) => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
+  // What a snapshot doesn't keep, listed for YOLO's risk check in a chat in YOLO.
+  unrecorded?: (workspace: string) => Promise<Unrecorded>;
+  isYolo?: (thread: string) => boolean;
 };
+
+// The paths checkpoints don't keep (unrecordedPaths), or "too many" to check.
+type Unrecorded = string[] | "too many";
 
 export function createCalls(deps: CallDeps) {
   // The only writer of tool.ended. A call that already ended is skipped, so
@@ -56,7 +62,7 @@ export function createCalls(deps: CallDeps) {
   }
 
   // `about` is what the step knows about this call that the rules don't.
-  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean }) {
+  async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean; unrecorded?: Unrecorded }) {
     if (!(await asks.mayRun(thread, reply, call, ctx.workspace, about))) return;
     const startedAt = Date.now();
     const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
@@ -89,7 +95,35 @@ export function createCalls(deps: CallDeps) {
     }
   }
 
-  return { endCalls, endOpenCalls, runCall, checkpoint };
+  // Under YOLO, what the snapshot just made doesn't keep. Listed right after
+  // it, while the index still holds every file git records.
+  async function unrecordedAfter(thread: string, workspace: string): Promise<Unrecorded | undefined> {
+    if (!deps.unrecorded || deps.isYolo?.(thread) !== true) return undefined;
+    try {
+      return await deps.unrecorded(workspace);
+    } catch (err) {
+      console.error(`desk: can't list what checkpoints don't keep in ${workspace}`, err);
+      // Not knowing, the risk check asks before every change it would look at.
+      return "too many";
+    }
+  }
+
+  // The checkpoint before a step whose calls may change files, if one was
+  // made, the calls rewind couldn't undo, and under YOLO what it doesn't keep.
+  async function checkpointStep(thread: string, reply: CallLedger, stepNumber: number, calls: ToolCall[], defs: ToolDef[], workspace: string) {
+    const changing = calls.filter((call) => {
+      const def = defs.find((candidate) => candidate.name === call.name);
+      const mayChangeFiles = def?.parallel === false && def.checkpoint !== false;
+      return mayChangeFiles;
+    });
+    const commit = changing.length > 0 ? await checkpoint(thread, reply, stepNumber, workspace) : undefined;
+    // With no snapshot, rewind can't undo what these calls change.
+    const unrewindable = commit === undefined ? changing : [];
+    const unrecorded = commit === undefined ? undefined : await unrecordedAfter(thread, workspace);
+    return { commit, unrewindable, unrecorded };
+  }
+
+  return { endCalls, endOpenCalls, runCall, checkpointStep };
 }
 
 // Neighbouring calls that change nothing run together; any other call runs alone.
