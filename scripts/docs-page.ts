@@ -31,6 +31,7 @@ const docs = [
   { id: "new-thread", title: "New thread: one click, a dropdown, defaults", file: "docs/spec/new-thread.md" },
   { id: "tonight", title: "Tonight's build plan (2026-12-16)", file: "docs/spec/tonight.md" },
   { id: "providers", title: "Providers: OpenAI and open models next", file: "docs/spec/providers.md" },
+  { id: "browser", title: "Browser for agents (P1)", file: "docs/spec/browser.md" },
   { id: "ui", title: "UI packages", file: "docs/spec/ui-packages.md" },
   { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
