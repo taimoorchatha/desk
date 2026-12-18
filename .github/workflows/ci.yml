@@ -82,6 +82,11 @@ jobs:
   # The six-heavy-chats budget in test/perf used about six cores on the
   # owner's Mac, which a standard runner may not have. Its own job, so a miss
   # shows red here alone. macOS doesn't run it: the owner's Mac does, locally.
+  # Here the test runs max(4, min(6, nproc)) heavy chats (CI is set), with
+  # every budget unchanged. Four is the fewest that runs a stream, cmd, walk
+  # and spawns chat, so a green run exercises every isolation fix on a small
+  # machine. Only the owner's Mac, with exactly six, proves the
+  # six-chat budget; run `bun test test/perf` there before a release.
   timing:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
