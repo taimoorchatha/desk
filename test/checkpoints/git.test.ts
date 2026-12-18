@@ -481,3 +481,18 @@ test("a workspace that became a link, or moved under one, is refused and its tar
   const under = join(linked, "inner");
   await expect(snapshot(under, deps)).rejects.toThrow(`${under} now leads to ${join(parent, "inner")}, so checkpoints won't follow it`);
 });
+
+// Behind the Xcode shim every call needs a cache file the sandbox won't let
+// git make (CI's macOS runner, a fresh login), so desk runs the real git.
+test.skipIf(process.platform !== "darwin")("on macOS git runs from the developer folder, not the /usr/bin shim", async () => {
+  const ws = newWorkspace();
+  const binaries: string[] = [];
+  const recording: SpawnFn = (argv, policy, options) => {
+    binaries.push(argv[0]!);
+    return testSpawn(argv, policy, options);
+  };
+  await snapshot(ws, { spawn: recording, storeRoot });
+  const developerDir = Bun.spawnSync(["/usr/bin/xcode-select", "-p"]).stdout.toString().trim();
+  expect(binaries.length).toBeGreaterThan(0);
+  for (const binary of binaries) expect(binary).toBe(realpathSync(join(developerDir, "usr/bin/git")));
+});

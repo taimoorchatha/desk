@@ -122,6 +122,14 @@ The first real bwrap runs on GitHub showed what the Linux sandbox does not do th
 | L-4 | With network on, a command can reach services on localhost. | A network namespace with a proxy that refuses loopback. | open, owner's call |
 | L-5 | A command can add a `commondir` to a git folder that has none, such as a fresh repo's `.git`, and git then reads its config, fsmonitor included, from the folder it names. bwrap read-only binds only the git files that exist when a command starts. | Refuse a new `commondir` after each command, with L-3's check. A placeholder bind would leave an empty `commondir` on disk, which breaks git. | open, owner's call |
 
+## macOS gaps found by CI (2026-12-17)
+
+The first macOS run on GitHub (macos-15, 15.8.3; the owner's Mac is 14.4) differs from the owner's Mac in what follows.
+
+| ID | Gap | Fix | Status |
+|---|---|---|---|
+| CIX4-1 | Most likely with the network on (the old assertion didn't name the case, and with it off nothing is allowed to answer), `curl` inside the sandbox reached a server on 127.0.0.1 and on localhost (the test saw `TCP-OK TCP-OK`). The profile allowed all IPv4 and then denied `(remote ip4 "localhost:*")`; that deny held on macOS 14.4 and did not on 15.8. The ::1, `::ffff:127.0.0.1` and unix-socket checks held. | `src/sandbox/seatbelt.ts` leaves localhost out of the allow itself and denies it again as `ip`, `ip4`, `tcp` and `udp`. Tightening only; it changes nothing on 14.4 (the tests, with the network on and off, pass there). **Not confirmed on 15.8**: no macOS 15 machine was available, so the next macOS run on main is the check. If it still fails, the deny doesn't match loopback on 15 at all and the network-on case needs another way to keep loopback out, and SECURITY.md should say localhost is reachable on macOS 15 until then. | fix landed, awaiting CI on macOS 15 |
+
 ### Not yet audited
 
 - **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.

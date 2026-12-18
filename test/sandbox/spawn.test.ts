@@ -226,7 +226,10 @@ describe.skipIf(noSandbox)("network and leftover processes", () => {
       for (const network of [false, true]) {
         const run = await runIn(command, { network });
         const sharesNetwork = network && bwrapLimits;
-        expect(run.output).not.toContain(sharesNetwork ? "UNIX-OK" : "OK");
+        // Names the mode and what got through, so a runner's log says which.
+        const mustNotReach = sharesNetwork ? ["UNIX-OK"] : ["TCP-OK", "TCP6-OK", "UNIX-OK"];
+        const reached = mustNotReach.filter((answer) => run.output.includes(answer));
+        expect({ network, reached }).toEqual({ network, reached: [] });
       }
     } finally {
       tcp.stop(true);

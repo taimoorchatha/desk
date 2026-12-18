@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { seatbeltArgs } from "../../src/sandbox/seatbelt.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "./required.ts";
 
@@ -58,5 +59,23 @@ describe.skipIf(noSeatbelt)("seatbelt with a symlinked HOME", () => {
   test("files outside home stay readable", async () => {
     const run = await cat("/etc/hosts");
     expect(run.code).toBe(0);
+  });
+});
+
+// One deny of "localhost" let a local server answer on macOS 15.8 (CI's
+// runner) with the network on, so localhost is outside the allow and denied
+// again by every filter that can name it. Needs macOS only for getconf.
+describe.skipIf(!onMac)("seatbelt with the network on", () => {
+  const profile = () => seatbeltArgs(["/usr/bin/true"], defaultPolicy(ws, tmp, true), [home])[2]!;
+
+  test("localhost is left out of the allow", () => {
+    expect(profile()).toContain('(allow network-outbound (require-all (remote ip4 "*:*") (require-not (remote ip "localhost:*"))))');
+  });
+
+  test("localhost is denied as ip, ip4, tcp and udp, after the allow", () => {
+    const rules = profile().split("\n");
+    const denied = rules.findIndex((rule) => rule.startsWith("(deny network-outbound (remote ip \"localhost:*\")"));
+    expect(rules[denied]).toContain('(remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*")');
+    expect(denied).toBeGreaterThan(rules.findIndex((rule) => rule.includes('(remote ip4 "*:*")')));
   });
 });

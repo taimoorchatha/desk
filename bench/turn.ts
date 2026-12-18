@@ -58,7 +58,7 @@ export async function benchTurn(opts: { events: number; turns?: number; src?: st
 
     const runs = [];
     for (turn = 0; turn < (opts.turns ?? 3); turn++) {
-      const ended = Promise.withResolvers<void>();
+      const ended = Promise.withResolvers<{ outcome: string; error?: string }>();
       let toolMs = 0;
       const statuses: string[] = [];
       const off = desk.bus.subscribe((frame) => {
@@ -68,16 +68,17 @@ export async function benchTurn(opts: { events: number; turns?: number; src?: st
           toolMs += data.ms;
           statuses.push(data.status);
         }
-        if (frame.event.type === "execution.ended") ended.resolve();
+        if (frame.event.type === "execution.ended") ended.resolve(frame.event.data as { outcome: string; error?: string });
       });
       desk.probe.reset();
       const started = performance.now();
       await post(`/api/threads/${thread}/messages`, { text: `turn ${turn}`, clientId: `turn-${turn}` });
       const postMs = performance.now() - started;
-      await ended.promise;
+      // How the turn ended, so a turn that fails before its first call says why.
+      const end = await ended.promise;
       const wallMs = performance.now() - started;
       off();
-      runs.push({ postMs, wallMs, toolMs, loopMs: wallMs - toolMs, stallMs: desk.probe.summary().max, statuses });
+      runs.push({ postMs, wallMs, toolMs, loopMs: wallMs - toolMs, stallMs: desk.probe.summary().max, statuses, end });
     }
     return { events: opts.events, runs };
   } finally {

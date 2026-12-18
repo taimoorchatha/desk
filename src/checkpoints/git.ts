@@ -3,6 +3,7 @@
 // outside the workspace and DESK_HOME, and git runs in the sandbox with only
 // the workspace and the shadow repo writable. Nothing the owner's global git
 // config or the workspace says can steer git.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -42,11 +43,31 @@ export function shadowDir(workspace: string, storeRoot: string): string {
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
 let systemGit: string | undefined;
 
+// On macOS /usr/bin/git is a shim that asks xcrun which git to run, and xcrun
+// keeps its answer in a cache file in the per-user temp folder. The sandbox
+// won't let git write there, so where nothing has made the cache yet (a fresh
+// login, CI's runner) every call prints "couldn't create cache file" and takes
+// seconds (2 to 36 s measured). The real git sits in the developer folder and
+// needs no cache. xcode-select runs outside the sandbox, so it gets an empty
+// environment: desk's DEVELOPER_DIR must not pick the git that checkpoints
+// run, which can read .env files that model commands can't.
+const XCODE_SHIM = "/usr/bin/git";
+function behindShim(path: string): string {
+  if (process.platform !== "darwin" || path !== XCODE_SHIM) return path;
+  try {
+    const developerDir = execFileSync("/usr/bin/xcode-select", ["-p"], { encoding: "utf8", env: {} }).trim();
+    const real = join(developerDir, "usr/bin/git");
+    return existsSync(real) ? realpathSync(real) : path;
+  } catch {
+    return path;
+  }
+}
+
 function gitBinary(workspace: string): string {
   if (systemGit === undefined) {
     const found = SYSTEM_PATH.split(":").map((dir) => join(dir, "git")).find((path) => existsSync(path));
     if (found === undefined) throw new Error(`checkpoints need git in ${SYSTEM_PATH}`);
-    systemGit = realpathSync(found);
+    systemGit = behindShim(realpathSync(found));
   }
   const fromWorkspace = relative(workspace, systemGit);
   const insideWorkspace = !fromWorkspace.startsWith("..") && !isAbsolute(fromWorkspace);

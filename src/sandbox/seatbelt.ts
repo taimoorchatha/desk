@@ -169,9 +169,13 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   if (policy.network) {
     // IPv4 only: an IPv6 socket reaches 127.0.0.1 as ::ffff:127.0.0.1, which
     // no SBPL localhost rule matches. Hosts with IPv6 also have IPv4 addresses.
-    rules.push('(allow network-outbound (remote ip4 "*:*"))');
+    // Localhost is left out of the allow itself and denied again after it, in
+    // each way the filter can name it: GitHub's macOS 15.8 runner let a
+    // command reach a local server with the network on, though the one deny
+    // that was here passes on macOS 14 (docs/security/audit.md CIX4-1).
+    rules.push('(allow network-outbound (require-all (remote ip4 "*:*") (require-not (remote ip "localhost:*"))))');
     rules.push("(deny network* (remote unix-socket))");
-    rules.push('(deny network-outbound (remote ip4 "localhost:*"))');
+    rules.push('(deny network-outbound (remote ip "localhost:*") (remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*"))');
     // Name lookups go through this one system socket; without it no host name resolves.
     rules.push('(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))');
   }

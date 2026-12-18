@@ -320,6 +320,7 @@ test("the typical turn makes its 10 calls in a long thread, here and on another 
     const here = await benchTurn({ events: 400, turns: 2 });
     expect(here.runs).toHaveLength(2);
     for (const run of here.runs) {
+      expect({ outcome: run.end.outcome, error: run.end.error ?? "" }).toEqual({ outcome: "done", error: "" });
       expect(run.statuses).toEqual(Array(10).fill("completed"));
       expect(run.wallMs).toBeGreaterThan(run.toolMs);
       expect(run.postMs).toBeGreaterThan(0);
