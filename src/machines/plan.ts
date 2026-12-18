@@ -16,9 +16,13 @@ export type BoxStatus = { installed: boolean; running: boolean; port: number | n
 
 export type Facts = {
   dest: string; // [user@]host, already checked
+  pin: { knownHosts: string; alias: string }; // desk's known_hosts, and the name the box's key is pinned under there
   port: number; // the box's port, free here and among this laptop's machines
+  // The laptop ports a machine may use. Each is a browser origin with its own
+  // cookie, so a box's say-so about its port counts only inside this range.
+  portRange: { first: number; last: number };
   laptopPort: number;
-  otherPorts: number[]; // the ports of this laptop's other machines
+  otherPorts: number[]; // the ports of this laptop's other machines, removed ones too: a port is never reused
   upload: string; // the upload's temporary name, from newUploadName
   os?: "Linux" | "Darwin";
   arch?: string;
@@ -41,18 +45,39 @@ function onBox(facts: Facts, ...words: string[]): string[] {
   return ["ssh", facts.dest, ...words];
 }
 
+// For the steps the owner runs in their own terminal: plain `ssh` would trust
+// the owner's known_hosts, not the key checked in the trust step, so it
+// carries desk's pin. UpdateHostKeys=no, as in desk's own ssh, so a config
+// that says yes can't add keys under desk's alias.
+function ownSsh(facts: Facts, ...words: string[]): string[] {
+  const { knownHosts, alias } = facts.pin;
+  // The shell and then ssh's own parser each read the value: a path with a
+  // space needs ssh's double quotes inside the shell's single ones, and ssh
+  // would read % as a token. A " or \ can't be quoted for every OpenSSH.
+  const isPlain = /^[A-Za-z0-9._/:=@+,-]+$/.test(knownHosts);
+  if (/["\\\n]/.test(knownHosts)) return ["echo", "refused:", "desk-data-folder-has-a-quote-or-backslash"];
+  const inSingleQuotes = `'UserKnownHostsFile="${knownHosts.replaceAll("%", "%%").replaceAll("'", "'\\''")}"'`;
+  const fileOption = isPlain ? `UserKnownHostsFile=${knownHosts}` : inSingleQuotes;
+  const pinned = ["StrictHostKeyChecking=yes", fileOption, "GlobalKnownHostsFile=/dev/null", "KnownHostsCommand=none", "UpdateHostKeys=no", `HostKeyAlias=${alias}`];
+  return ["ssh", "-t", ...pinned.flatMap((option) => ["-o", option]), facts.dest, ...words];
+}
+
 function isClash(facts: Facts, port: number): boolean {
   return port === facts.laptopPort || facts.otherPorts.includes(port);
 }
 
-// A desk already running as a service, on a port nothing here needs, is used as it is.
+// A desk already running as a service, on a port in desk's range that nothing
+// here needs, is used as it is. Any other port the box names is not taken:
+// the service step then installs on a port this laptop chose.
 export function keepsFoundDesk(facts: Facts): boolean {
   const status = facts.found?.status;
   if (!status) return false;
   // No port to tunnel to, so the service step installs on facts.port.
   if (status.port === null) return false;
   const isService = status.installed && status.running;
-  return isService && !isClash(facts, status.port);
+  const { first, last } = facts.portRange;
+  const isInRange = status.port >= first && status.port <= last;
+  return isService && isInRange && !isClash(facts, status.port);
 }
 
 export function boxPort(facts: Facts): number {
@@ -68,7 +93,7 @@ function sandboxStep(facts: Facts): Step {
   const title = "Check the sandbox";
   if (facts.sandbox === false) {
     const why = "desk runs commands inside bubblewrap, and installing it needs root. Run this yourself on Ubuntu or Debian; otherwise install bubblewrap with your package manager. Then press \"I ran it\".";
-    return { id: "sandbox", title, why, kind: "you-run", commands: [["ssh", "-t", facts.dest, "sudo", "apt-get", "install", "-y", "bubblewrap"]] };
+    return { id: "sandbox", title, why, kind: "you-run", commands: [ownSsh(facts, "sudo", "apt-get", "install", "-y", "bubblewrap")] };
   }
   return { id: "sandbox", title, why: "desk runs commands inside bubblewrap.", kind: "run", commands: [onBox(facts, "bwrap", "--version")] };
 }
@@ -78,7 +103,7 @@ function lingerStep(facts: Facts): Step {
   const user = facts.user;
   if (facts.linger === false && user) {
     const why = "Without linger, a user service stops when your last SSH session closes. Turning it on needs root, so run this yourself, then press \"I ran it\".";
-    return { id: "linger", title, why, kind: "you-run", commands: [["ssh", "-t", facts.dest, "sudo", "loginctl", "enable-linger", user]] };
+    return { id: "linger", title, why, kind: "you-run", commands: [ownSsh(facts, "sudo", "loginctl", "enable-linger", user)] };
   }
   const commands = user ? [onBox(facts, "loginctl", "show-user", user, "--property=Linger")] : [];
   return { id: "linger", title, why: "Without linger, a user service stops when your last SSH session closes.", kind: "run", commands };

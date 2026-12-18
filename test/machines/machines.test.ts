@@ -31,7 +31,7 @@ let boxPort: number;
 // A desk on this laptop; called again, it's that desk after a restart.
 function startDesk() {
   const release = { checkout: null, execPath: "/nowhere", compiled: false };
-  return createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+  return createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: 14152, last: 65535 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
 }
 beforeEach(() => {
   db = openDb(":memory:");
@@ -104,6 +104,62 @@ test("each machine gets its own name and a port nothing here uses, and a destina
   expect(second!.port).toBeGreaterThan(first!.port);
 });
 
+test("a removed machine's port is never given to the next machine", async () => {
+  const first = await machines.add("alice@box");
+  const firstPort = machines.list()[0]!.port;
+  expect(await machines.start("remove", first)).toBeNull();
+  expect(machines.list()).toEqual([]);
+  await machines.add("bob@other");
+  expect(machines.list()[0]!.port).toBeGreaterThan(firstPort);
+});
+
+// A port is a browser origin with a cookie: any port another machine had stays that machine's.
+test("a port a machine moved off is never given to the next machine", async () => {
+  await machines.stop();
+  const release = { checkout: null, execPath: "/nowhere", compiled: false };
+  machines = createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: boxPort, last: boxPort + 40 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+  const id = await addReady();
+  const releases = join(home, "releases", "0.1.0");
+  mkdirSync(releases, { recursive: true });
+  writeFileSync(join(releases, "desk-0.1.0-darwin-arm64"), "the binary");
+  const hash = createHash("sha256").update("the binary").digest("hex");
+  writeFileSync(join(releases, "SHASUMS256.txt"), `${hash}  desk-0.1.0-darwin-arm64\n`);
+  const install = `.local/bin/desk service install --port ${boxPort}`;
+  fake.answer({ replies: { ...adoptedBox(boxPort), shasum: { stdout: `${hash}  upload\n` }, [install]: { exitCode: 3 } } });
+  await machines.start("update", id);
+  for (const step of ["release", "upload", "check", "service", "service", "doctor"]) await machines.answer(id, step, "run");
+  expect(machines.list()[0]!.port).toBe(boxPort + 1);
+
+  // After a restart, the old port is free here and only the log remembers it.
+  await machines.stop();
+  await until(() => isPortFree(boxPort));
+  machines = createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: boxPort, last: boxPort + 40 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+  fake.answer({ replies: adoptedBox(boxPort) });
+  await machines.add("bob@other");
+  const given = machines.list().find((machine) => machine.dest === "bob@other")!.port;
+  expect(given).toBe(boxPort + 2);
+});
+
+test("a box can't adopt the port given to a machine added after its setup began", async () => {
+  const first = await machines.add("alice@box");
+  const second = await machines.add("bob@other");
+  const secondPort = machines.list().find((machine) => machine.id === second)!.port;
+  fake.answer({ replies: adoptedBox(secondPort) });
+  await machines.answer(first, "config", "run");
+  const shown = machines.view(first)!.steps.find((step) => step.id === "host-key")!.fingerprint!;
+  await machines.answer(first, "host-key", "trust", shown.sha256);
+  for (const step of ["login", "read", "doctor", "tunnel"]) await machines.answer(first, step, "run");
+  const ports = machines.list().map((machine) => machine.port);
+  expect(new Set(ports).size).toBe(ports.length);
+});
+
+test("the ports run out at the end of the range, and an add says so", async () => {
+  const only = freePort();
+  const small = createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: only, last: only }, version: "0.1.0", release: { checkout: null, execPath: "/nowhere", compiled: false }, ssh: fake.path, keygen: fake.path });
+  await small.add("alice@box");
+  await expect(small.add("bob@other")).rejects.toThrow(`no port from ${only} to ${only} is free`);
+});
+
 test("two adds at once still give each destination one machine, with its own name and port", async () => {
   // A double click on Add: the second one meets the first's record.
   const twice = await Promise.allSettled([machines.add("alice@box"), machines.add("alice@box")]);
@@ -167,7 +223,7 @@ test("a tunnel that meets a changed key at start-up marks the machine and never 
   const id = await addReady();
   await machines.stop();
   await until(() => isPortFree(boxPort));
-  fake.answer({ exitCode: 255, log: "Host key verification failed.\n" });
+  fake.answer({ exitCode: 255, log: "Host key verification failed.\n", key: "AAAAkey2" });
   const before = tunnelRuns().length;
   machines = startDesk();
   machines.startTunnels();
@@ -354,7 +410,7 @@ test("open asks nothing of a box that isn't ready, and a changed key there stops
   expect(fake.runs()).toEqual([]);
 
   const id = await addReady();
-  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
+  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n", key: "AAAAkey2" });
   await expect(machines.open(id)).rejects.toThrow("box answered with a different host key than the one you trusted");
   expect(machines.list().find((machine) => machine.id === id)!.state).toBe("host-key-changed");
   await until(() => isPortFree(boxPort));
@@ -394,4 +450,67 @@ test("while the box is asked for its link, the open card reads as running, not d
 
   await answering;
   expect(machines.view(id)!.steps.at(-1)).toMatchObject({ state: "waiting", url: signInUrl(boxPort) });
+});
+
+// A1-5: a link is only good while desk's own tunnel carries its port; otherwise whatever listens there gets the code.
+const tunnelPid = (id: string) => Number(readFileSync(join(home, "machines", `${id}.tunnel.pid`), "utf8"));
+
+function squat(port: number, caught: string[]) {
+  const handle = (req: Request) => {
+    caught.push(new URL(req.url).search);
+    return new Response("Unauthorized", { status: 401 });
+  };
+  return Bun.serve({ hostname: "127.0.0.1", port, fetch: handle });
+}
+
+test("the Open card drops its link once the tunnel is gone and another program holds the port", async () => {
+  const id = await addReady();
+  expect(machines.view(id)!.steps.at(-1)).toMatchObject({ id: "open", url: signInUrl(boxPort) });
+  process.kill(tunnelPid(id), "SIGKILL");
+  await until(() => isPortFree(boxPort));
+  const squatter = squat(boxPort, []);
+  try {
+    await until(() => machines.list()[0]!.state === "port-taken");
+    expect(machines.view(id)!.steps.at(-1)!.url).toBeUndefined();
+  } finally {
+    squatter.stop(true);
+  }
+});
+
+test("open refuses a link when the tunnel stopped being up while the box was asked", async () => {
+  const id = await addReady();
+  fake.answer({ replies: { ...adoptedBox(boxPort), ".local/bin/desk link": { stdout: signInUrl(boxPort) + "\n", delayMs: 2000 } } });
+  const opening = machines.open(id).then((url) => url, (error: Error) => error.message);
+  await Bun.sleep(300);
+  process.kill(tunnelPid(id), "SIGKILL");
+  await until(() => isPortFree(boxPort));
+  const squatter = squat(boxPort, []);
+  try {
+    expect(await opening).toContain("tunnel stopped while its desk was asked for a link");
+  } finally {
+    squatter.stop(true);
+  }
+});
+
+test("when an update moves the box's desk to another port, the tunnel follows and the link names that port", async () => {
+  await machines.stop();
+  const release = { checkout: null, execPath: "/nowhere", compiled: false };
+  machines = createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: boxPort, last: boxPort + 40 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+  const id = await addReady();
+  const releases = join(home, "releases", "0.1.0");
+  mkdirSync(releases, { recursive: true });
+  writeFileSync(join(releases, "desk-0.1.0-darwin-arm64"), "the binary");
+  const hash = createHash("sha256").update("the binary").digest("hex");
+  writeFileSync(join(releases, "SHASUMS256.txt"), `${hash}  desk-0.1.0-darwin-arm64\n`);
+  const install = `.local/bin/desk service install --port ${boxPort}`;
+  fake.answer({ replies: { ...adoptedBox(boxPort), shasum: { stdout: `${hash}  upload\n` }, [install]: { exitCode: 3 } } });
+  await machines.start("update", id);
+  for (const step of ["release", "upload", "check", "service", "service", "doctor"]) await machines.answer(id, step, "run");
+  const moved = boxPort + 1;
+  expect(machines.list()[0]!.port).toBe(moved);
+
+  fake.answer({ replies: { ...adoptedBox(moved), ".local/bin/desk link": { stdout: signInUrl(moved) + "\n" } } });
+  await until(() => machines.list()[0]!.state === "ready");
+  expect(tunnelRuns().at(-1)).toContain(`127.0.0.1:${moved}:127.0.0.1:${moved}`);
+  expect(await machines.open(id)).toBe(signInUrl(moved));
 });

@@ -7,18 +7,21 @@
 // pid is kept in a file, and the next desk waits for a port its own old
 // tunnel holds instead of giving up on it as a stranger's. It doesn't end
 // that ssh: nothing here can check that a pid is still the same program.
+import type { FileSink } from "bun";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkConfig } from "./known-hosts.ts";
-import { knownHostsPath, spawnSsh, sshOptions } from "./ssh.ts";
+import { knownHostsPath, offersOtherKey, spawnSsh, sshOptions } from "./ssh.ts";
 
 export type TunnelState = "connecting" | "up" | "offline" | "host-key-changed" | "port-taken" | "stopped";
 export type TunnelOptions = { home: string; ssh?: string; retryMs?: number; answerWaitMs?: number };
 // firstTry is true once the first ssh carries a request, false when it ends without one.
 // why is one line for the owner when the last try was refused before any ssh started.
-export type Tunnel = { state: () => TunnelState; why: () => string | null; firstTry: Promise<boolean>; stop: () => Promise<void> };
+// port is the laptop port it was opened for; it never changes, so a machine whose port moved needs a new tunnel.
+export type Tunnel = { state: () => TunnelState; why: () => string | null; port: number; firstTry: Promise<boolean>; stop: () => Promise<void> };
 // port-held: taken by the ssh of a desk before this one; port-taken: by anything else.
 type Ended = "port-taken" | "port-held" | "host-key-changed" | "dropped" | "failed";
 
@@ -45,7 +48,21 @@ function answers(port: number): Promise<boolean> {
 
 async function discard(stream: ReadableStream<Uint8Array>) {
   for await (const _chunk of stream) {
-    // Dropped: `cat` has nothing to say, and a box that floods must not fill desk's memory.
+    // Dropped: a box that floods must not fill desk's memory.
+  }
+}
+
+// Drops what `cat` sends back, and calls `onToken` once the token desk wrote
+// has come back through the pipe.
+async function watchFor(stream: ReadableStream<Uint8Array>, token: string, onToken: () => void) {
+  const decoder = new TextDecoder();
+  let tail = "";
+  let hasSeen = false;
+  for await (const chunk of stream) {
+    if (hasSeen) continue;
+    tail = (tail + decoder.decode(chunk, { stream: true })).slice(-4 * token.length);
+    hasSeen = tail.includes(token);
+    if (hasSeen) onToken();
   }
 }
 
@@ -107,8 +124,19 @@ export function openTunnel(machine: { id: string; dest: string; port: number }, 
     const ssh = spawnSsh(args, { ssh: opts.ssh, stdin: "pipe" });
     child = ssh;
     writeFileSync(pidFile, String(ssh.pid));
-    void discard(ssh.stdout);
+    // An echo through desk's own ssh, before any HTTP: a stranger that took
+    // the port after the probe answers HTTP too, but can't send this back.
+    const token = randomBytes(8).toString("hex");
+    let isEchoed = false;
+    void watchFor(ssh.stdout, token, () => (isEchoed = true));
     void discard(ssh.stderr);
+    const pipe = ssh.stdin as FileSink;
+    try {
+      pipe.write(token + "\n");
+      void Promise.resolve(pipe.flush()).catch(() => {});
+    } catch {
+      // An ssh that is already gone ends the loop below with its exit.
+    }
     let hasExited = false;
     void ssh.exited.then(() => {
       hasExited = true;
@@ -118,7 +146,7 @@ export function openTunnel(machine: { id: string; dest: string; port: number }, 
     let wasUp = false;
     const giveUpAt = Date.now() + (opts.answerWaitMs ?? ANSWER_WAIT_MS);
     while (!hasExited && !isStopped() && !wasUp) {
-      wasUp = await answers(machine.port);
+      wasUp = isEchoed && (await answers(machine.port));
       // Connected, but nothing answers on the box: start over, so the first
       // try ends and a forward that carries nothing isn't held open.
       if (!wasUp && Date.now() > giveUpAt) ssh.kill();
@@ -135,7 +163,8 @@ export function openTunnel(machine: { id: string; dest: string; port: number }, 
     rmSync(pidFile, { force: true });
     const log = readFileSync(logFile, "utf8");
     const saysKeyChanged = KEY_CHANGED.some((text) => log.includes(text));
-    if (exitCode === 255 && saysKeyChanged) return "host-key-changed";
+    // The message only says a check is worth making; the keys decide (see offersOtherKey).
+    if (exitCode === 255 && saysKeyChanged && (await offersOtherKey(machine, opts.home, opts.ssh))) return "host-key-changed";
     return wasUp ? "dropped" : "failed";
   }
 
@@ -183,5 +212,5 @@ export function openTunnel(machine: { id: string; dest: string; port: number }, 
     await ended;
   }
 
-  return { state: () => state, why: () => why, firstTry, stop };
+  return { state: () => state, why: () => why, port: machine.port, firstTry, stop };
 }

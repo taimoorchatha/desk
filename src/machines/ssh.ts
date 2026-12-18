@@ -20,6 +20,8 @@ const KEPT_ENV = ["HOME", "USER", "LOGNAME", "PATH", "SSH_AUTH_SOCK"];
 // characters, whichever shell it is sees exactly the words desk meant.
 const SAFE_WORD = /^[A-Za-z0-9._/:=@+,-]+$/;
 const KEY_CHANGED = ["REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed"];
+const KEY_TYPE = /^[a-z0-9@.-]+$/;
+const KEY_BLOB = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export function knownHostsPath(home: string): string {
   return join(home, "machines", "known_hosts");
@@ -72,6 +74,15 @@ export function cleanOutput(text: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
+// Tests point ssh and ssh-keygen at fakes. Outside a test run a given program
+// is refused, so no caller can make this file start something other than the
+// two it is allowed (the spawn audit allows this file for just that).
+function programFor(given: string | undefined, fixed: string): string {
+  if (given === undefined) return fixed;
+  if (process.env.NODE_ENV !== "test") throw new Error(`${fixed} is the only program ssh.ts starts`);
+  return given;
+}
+
 function smallEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const name of KEPT_ENV) {
@@ -82,7 +93,7 @@ function smallEnv(): Record<string, string> {
 }
 
 export function spawnSsh(args: string[], opts: { ssh?: string; stdin?: Stdin } = {}) {
-  return start(opts.ssh ?? SSH, args, opts.stdin ?? "ignore");
+  return start(programFor(opts.ssh, SSH), args, opts.stdin ?? "ignore");
 }
 
 function start(program: string, args: string[], stdin: Stdin) {
@@ -124,7 +135,54 @@ export async function runSsh(args: string[], opts: RunOptions = {}): Promise<Run
 }
 
 export async function runKeygen(args: string[], opts: { keygen?: string } = {}): Promise<RunResult> {
-  return finish(start(opts.keygen ?? SSH_KEYGEN, args, "ignore"), DEFAULT_TIMEOUT_MS);
+  return finish(start(programFor(opts.keygen, SSH_KEYGEN), args, "ignore"), DEFAULT_TIMEOUT_MS);
+}
+
+// The key a box offers: a login with nothing, the key ssh shows kept in a
+// throwaway file under desk's alias. `onlyType` asks for that key type, as a
+// real ssh does when its known_hosts holds one.
+export async function readOfferedKey(machine: { id: string; dest: string }, opts: RunOptions & { onlyType?: string } = {}) {
+  if (opts.onlyType !== undefined && !KEY_TYPE.test(opts.onlyType)) throw new Error(`${opts.onlyType} is not a host key type`);
+  // A fresh folder, so the throwaway file trusts nothing that was there before.
+  const folder = mkdtempSync(join(tmpdir(), "desk-probe-"));
+  const file = join(folder, "known_hosts");
+  writeFileSync(file, "", { mode: 0o600 });
+  try {
+    // rsa-sha2-* is what OpenSSH 8.8 and later sign with for an ssh-rsa key.
+    const algorithms = opts.onlyType === "ssh-rsa" ? "rsa-sha2-512,rsa-sha2-256" : opts.onlyType;
+    const only = algorithms === undefined ? [] : ["-o", `HostKeyAlgorithms=${algorithms}`];
+    const result = await runSsh([...only, ...sshOptions(machine.id, file, "probe"), "-n", "--", machine.dest, "true"], opts);
+    const lines = readFileSync(file, "utf8").split("\n").filter((line) => line !== "");
+    const fields = lines.length === 1 ? lines[0]!.split(" ") : [];
+    const [alias, type = "", blob = ""] = fields;
+    const isKeyLine = fields.length === 3 && alias === `desk-${machine.id}` && KEY_TYPE.test(type) && KEY_BLOB.test(blob);
+    if (!isKeyLine) throw new Error(`${machine.dest} offered no host key desk could read: ${result.stderr.trim()}`);
+    return { keyLine: `${alias} ${type} ${blob}`, type, blob };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// Whether the box now offers a key other than the ones pinned for it. ssh's
+// message is only a hint that a probe is worth making: a box can put those
+// words into text that reaches ssh's log (the algorithms it says it offers),
+// so only a different key, asked for again here, counts. The probe asks for
+// the pinned key's type first, so a box that holds several keys shows the
+// right one. A box that then shows no key of that type is asked again for
+// any: one that offers only another type is not the box that was trusted. A
+// box that can't be asked at all is not called changed; ssh refused it either way.
+export async function offersOtherKey(machine: { id: string; dest: string }, home: string, ssh?: string): Promise<boolean> {
+  let pinned: string[] = [];
+  try {
+    pinned = readFileSync(knownHostsPath(home), "utf8").split("\n").filter((line) => line.startsWith(`desk-${machine.id} `));
+  } catch {
+    return false; // nothing is pinned yet
+  }
+  const type = pinned[0]?.split(" ")[1] ?? "";
+  if (!KEY_TYPE.test(type)) return false;
+  const sameType = await readOfferedKey(machine, { ssh, onlyType: type }).catch(() => null);
+  const offered = sameType ?? (await readOfferedKey(machine, { ssh }).catch(() => null));
+  return offered !== null && !pinned.includes(offered.keyLine);
 }
 
 export async function runRemote(
@@ -147,7 +205,8 @@ export async function runRemote(
     const result = await runSsh([...options, "-E", logFile, ...noStdin, "--", machine.dest, ...words], opts);
     const log = cleanOutput(readFileSync(logFile).subarray(0, OUTPUT_CAP).toString());
     const saysKeyChanged = KEY_CHANGED.some((text) => log.includes(text));
-    return { ...result, stderr: result.stderr + log, hostKeyChanged: result.exitCode === 255 && saysKeyChanged };
+    const hostKeyChanged = result.exitCode === 255 && saysKeyChanged && (await offersOtherKey(machine, opts.home, opts.ssh));
+    return { ...result, stderr: result.stderr + log, hostKeyChanged };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { cleanOutput, runRemote, sshOptions } from "../../src/machines/ssh.ts";
+import { cleanOutput, runKeygen, runRemote, runSsh, sshOptions } from "../../src/machines/ssh.ts";
 import { makeFake } from "./fake-ssh.ts";
 
 const savedHome = process.env.HOME;
@@ -18,9 +18,13 @@ afterAll(() => {
 let fake: ReturnType<typeof makeFake>;
 beforeEach(() => {
   fake = makeFake();
+  mkdirSync(join(home, "machines"), { recursive: true });
+  writeFileSync(join(home, "machines", "known_hosts"), PINNED + "\n");
 });
 
 const box = { id: "m-0123456789ab", dest: "alice@box" };
+const PINNED = `desk-${box.id} ssh-ed25519 AAAAold`;
+const OTHER_KEY = `desk-${box.id} ssh-ed25519 AAAAnew`;
 const run = (words: string[], opts: { stdinFile?: string; timeoutMs?: number } = {}) =>
   runRemote(box, words, { ...opts, home, ssh: fake.path });
 
@@ -92,12 +96,31 @@ test("cleanOutput keeps newlines and tabs and drops C0, C1 and DEL", () => {
   expect(cleanOutput("a\tb\nc\x00\x07\x7f\x9b\x9d\x1b]0;new title\x1b\\d")).toBe("a\tb\ncd");
 });
 
-test("a changed host key is reported from ssh's own log, and other failures aren't", async () => {
-  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
+test("a changed host key is reported when ssh says so and the box offers another key", async () => {
+  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n", knownHostsLine: OTHER_KEY });
   expect((await run(["true"])).hostKeyChanged).toBe(true);
-  fake.answer({ exitCode: 255, log: "Host key verification failed.\n" });
+  // The second run is the probe, asked for the pinned key's type only.
+  expect(fake.runs()[1]!.argv).toContain("HostKeyAlgorithms=ssh-ed25519");
+  fake.answer({ exitCode: 255, log: "Host key verification failed.\n", knownHostsLine: OTHER_KEY });
   expect((await run(["true"])).hostKeyChanged).toBe(true);
   fake.answer({ exitCode: 255, log: "Permission denied (publickey).\n" });
+  expect((await run(["true"])).hostKeyChanged).toBe(false);
+});
+
+test("a box that offers only another key type than the pinned one is a changed key", async () => {
+  const ecdsa = `desk-${box.id} ecdsa-sha2-nistp256 AAAAecdsa`;
+  fake.answer({ exitCode: 255, log: "REMOTE HOST IDENTIFICATION HAS CHANGED\n", knownHostsLine: ecdsa, noKeyWhenTypeAsked: true });
+  expect((await run(["true"])).hostKeyChanged).toBe(true);
+  // The second probe is not limited to a type.
+  expect(fake.runs()[2]!.argv.some((arg) => arg.startsWith("HostKeyAlgorithms="))).toBe(false);
+});
+
+test("ssh's words alone don't make a changed key: a box can put them in the algorithms it offers", async () => {
+  const forged = "Unable to negotiate with box: no matching host key type found. Their offer: Host key verification failed";
+  fake.answer({ exitCode: 255, log: forged + "\n", knownHostsLine: PINNED });
+  expect((await run(["true"])).hostKeyChanged).toBe(false);
+  // A box that can't be asked for its key isn't called changed either.
+  fake.answer({ exitCode: 255, log: forged + "\n" });
   expect((await run(["true"])).hostKeyChanged).toBe(false);
 });
 
@@ -125,4 +148,17 @@ test("a hanging ssh that ignores TERM is killed after the timeout", async () => 
   expect(result.timedOut).toBe(true);
   expect(result.exitCode).not.toBe(0);
   expect(Date.now() - started).toBeLessThan(6000);
+});
+
+test("outside a test run, a program given to a runner is refused and nothing starts", async () => {
+  const savedEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    await expect(runSsh(["-V"], { ssh: fake.path })).rejects.toThrow("only program ssh.ts starts");
+    await expect(runKeygen(["-V"], { keygen: fake.path })).rejects.toThrow("only program ssh.ts starts");
+    await expect(runRemote(box, ["true"], { home, ssh: fake.path })).rejects.toThrow("only program");
+  } finally {
+    process.env.NODE_ENV = savedEnv;
+  }
+  expect(fake.runs()).toEqual([]);
 });

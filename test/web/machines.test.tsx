@@ -135,6 +135,12 @@ test("output that looks like HTML renders as text", async () => {
   expect(all(page, (each) => each.attributes?.class === "machine-output")[0].textContent).toBe(output.join("\n"));
 });
 
+test("the output box says which lines the box printed", async () => {
+  fakeDesk({ "GET /api/machines/m1/setup": setup(step("read", "run"), { output: ["$ ssh alice@box true", "| hello"] }) });
+  const page = await render(<Setup id="m1" onClose={() => {}} />);
+  expect(page.textContent).toContain("Lines that start with | are what the box printed");
+});
+
 test("a step to run yourself shows its line with Copy, and no switch to run the rest unasked", async () => {
   const line = "ssh -t alice@box sudo loginctl enable-linger alice";
   fakeDesk({ "GET /api/machines/m1/setup": setup(step("linger", "you-run", { commands: [line] })), "POST /api/machines/m1/answer": setup(step("service", "run")) });

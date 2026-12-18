@@ -73,3 +73,13 @@ export function listMachines(db: Database): Machine[] {
   }
   return [...byId.values()];
 }
+
+// Every port any machine other than `exceptId` has been added on or moved to,
+// removed machines included. A laptop port is a browser origin with its own
+// cookie and storage, so one that was ever another machine's is never given
+// to this one. Read from the log each time it is needed, not kept.
+export function portsOfOthers(db: Database, exceptId?: string): number[] {
+  const events = eventsOfTypes(db, ["machine.added", "machine.ready"], MACHINES_THREAD);
+  const others = events.filter((event) => (event.data as { id: string }).id !== exceptId);
+  return others.map((event) => (event.data as { port: number }).port);
+}

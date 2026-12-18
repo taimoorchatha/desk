@@ -4,6 +4,7 @@
 // It never suggests turning host-key checking off.
 import { hostname, userInfo } from "node:os";
 import { requestLink } from "../http/link.ts";
+import { parseDest } from "../machines/dest.ts";
 import { type HostKey, hostKeys } from "./host-keys.ts";
 
 const SETUP_LINK = /^http:\/\/127\.0\.0\.1:\d+\/setup\?code=[0-9a-f]+$/;
@@ -20,16 +21,27 @@ function keyStep(keys: HostKey[]): string[] {
 }
 
 // `hostname` is only this box's own name; the laptop may call it something else.
+// It is printed into a command the owner pastes, so a name that isn't a plain
+// [user@]host (spaces, quotes, `;`) is replaced by a placeholder to fill in.
+function pastedDest(user: string, host: string): string {
+  try {
+    return parseDest(`${user}@${host}`).text;
+  } catch {
+    return "USER@HOST";
+  }
+}
+
 export function tunnelText(link: string, user = userInfo().username, host = hostname(), keys: HostKey[] = hostKeys()): string {
   const port = new URL(link).port;
+  const dest = pastedDest(user, host);
   return [
     `desk here listens on 127.0.0.1:${port} only. To open it from your laptop:`,
     "1. On your laptop, run this and leave it open (use the name you ssh to):",
-    `     ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:127.0.0.1:${port} ${user}@${host}`,
+    `     ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:127.0.0.1:${port} ${dest}`,
     ...keyStep(keys),
     "3. Then open this in your laptop's browser. It works once, within 10 minutes:",
     `     ${link}`,
-    `If your laptop runs desk, \`desk remote add ${user}@${host}\` does all of this for you.`,
+    `If your laptop runs desk, \`desk remote add ${dest}\` does all of this for you.`,
   ].join("\n");
 }
 

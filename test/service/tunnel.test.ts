@@ -60,6 +60,14 @@ test("the tunnel text gives the ssh line, the keys to expect and the link, and n
   expect(text + tunnelText(LINK, "alice", "box", [])).not.toContain("StrictHostKeyChecking");
 });
 
+test("a host name that isn't a plain host is never printed into the laptop's command", () => {
+  const evil = tunnelText(LINK, "alice", "box; touch /tmp/x #", []);
+  expect(evil).not.toContain("touch");
+  expect(evil).toContain("-L 127.0.0.1:14151:127.0.0.1:14151 USER@HOST\n");
+  expect(evil).toContain("`desk remote add USER@HOST`");
+  expect(tunnelText(LINK, "alice", "-oProxyCommand=x", [])).not.toContain("ProxyCommand");
+});
+
 test("desk link --tunnel prints the block for the running desk's port", async () => {
   const { base: deskBase, env } = tempHome();
   const port = freePort();

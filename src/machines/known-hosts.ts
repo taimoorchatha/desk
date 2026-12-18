@@ -2,11 +2,10 @@
 // desk-<machine id>, first learnt by a probe that logs in with nothing, and
 // trusted only when the owner says so. The file is rebuilt from the log.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Machine } from "./records.ts";
-import { knownHostsPath, runKeygen, runSsh, sshOptions } from "./ssh.ts";
+import { knownHostsPath, readOfferedKey, runKeygen, runSsh } from "./ssh.ts";
 
 export type SshConfig = { hostname: string; port: number; user: string };
 export type HostKey = { keyLine: string; type: string; fingerprint: string; yours: "matches" | "differs" | "none" };
@@ -15,8 +14,6 @@ type Programs = { ssh?: string; keygen?: string; timeoutMs?: number };
 // Settings that would open a forward or let a command decide which host keys
 // are trusted; desk refuses a destination whose config adds one.
 const REFUSED = ["localforward", "remoteforward", "dynamicforward", "knownhostscommand"];
-const KEY_TYPE = /^[a-z0-9@.-]+$/;
-const KEY_BLOB = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export async function checkConfig(dest: string, opts: Programs = {}): Promise<SshConfig> {
   const result = await runSsh(["-G", "--", dest], opts);
@@ -40,33 +37,29 @@ export function fingerprint(keyLine: string): string {
 }
 
 export async function probeHostKey(machine: { id: string; dest: string }, where: SshConfig, opts: Programs = {}): Promise<HostKey> {
-  // A fresh folder, so the throwaway file trusts nothing that was there before.
-  const folder = mkdtempSync(join(tmpdir(), "desk-probe-"));
-  const file = join(folder, "known_hosts");
-  writeFileSync(file, "", { mode: 0o600 });
-  try {
-    const result = await runSsh([...sshOptions(machine.id, file, "probe"), "-n", "--", machine.dest, "true"], opts);
-    const lines = readFileSync(file, "utf8").split("\n").filter((line) => line !== "");
-    const fields = lines.length === 1 ? lines[0]!.split(" ") : [];
-    const [alias, type = "", blob = ""] = fields;
-    const isKeyLine = fields.length === 3 && alias === `desk-${machine.id}` && KEY_TYPE.test(type) && KEY_BLOB.test(blob);
-    if (!isKeyLine) throw new Error(`${machine.dest} offered no host key desk could read: ${result.stderr.trim()}`);
-    const keyLine = `${alias} ${type} ${blob}`;
-    return { keyLine, type, fingerprint: fingerprint(keyLine), yours: await yourVerdict(type, blob, where, opts) };
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+  const { keyLine, type, blob } = await readOfferedKey(machine, opts);
+  return { keyLine, type, fingerprint: fingerprint(keyLine), yours: await yourVerdict(machine, { type, blob }, where, opts) };
 }
 
-// What the owner's own ssh already trusts for this host, read only.
-async function yourVerdict(type: string, blob: string, where: SshConfig, opts: Programs): Promise<HostKey["yours"]> {
+// What the owner's own ssh already trusts for this host, read only. Keys are
+// compared type by type: a box holds several, and the owner's file may hold
+// one the probe didn't negotiate (OpenSSH before 8.5 recorded ecdsa). So the
+// box is asked for each type the owner's ssh holds. It differs when the box
+// offers that type with another key, or no longer offers it.
+async function yourVerdict(machine: { id: string; dest: string }, offered: { type: string; blob: string }, where: SshConfig, opts: Programs): Promise<HostKey["yours"]> {
   const name = where.port === 22 ? where.hostname : `[${where.hostname}]:${where.port}`;
   const yours = join(process.env.HOME ?? "", ".ssh", "known_hosts");
   const result = await runKeygen(["-F", name, "-f", yours], { keygen: opts.keygen });
-  const keys = result.stdout.split("\n").filter((line) => line !== "" && !line.startsWith("#")).map((line) => line.split(" "));
-  if (keys.some((key) => key[1] === type && key[2] === blob)) return "matches";
-  if (keys.some((key) => key[1] === type)) return "differs";
-  return "none";
+  const lines = result.stdout.split("\n").filter((line) => line !== "" && !line.startsWith("#") && !line.startsWith("@"));
+  const keys = lines.map((line) => line.split(" ")).map(([, type = "", blob = ""]) => ({ type, blob }));
+  if (keys.length === 0) return "none";
+  if (keys.some((key) => key.type === offered.type && key.blob === offered.blob)) return "matches";
+  const otherTypes = [...new Set(keys.map((key) => key.type))].filter((type) => type !== offered.type);
+  for (const type of otherTypes) {
+    const sameType = await readOfferedKey(machine, { ...opts, onlyType: type }).catch(() => null);
+    if (sameType !== null && keys.some((key) => key.type === type && key.blob === sameType.blob)) return "matches";
+  }
+  return "differs";
 }
 
 export function writeKnownHosts(home: string, machines: Machine[]): void {

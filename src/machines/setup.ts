@@ -24,6 +24,7 @@ export type SetupDeps = {
   tunnelUp: () => boolean;
   forget: () => Promise<void>; // appends machine.removed, which also clears its known_hosts line
   listed: () => boolean; // whether the machine is still in the fold
+  otherPorts: () => number[]; // every port another machine ever had, read when asked
   append: (data: MachineStep) => void;
 };
 
@@ -45,6 +46,7 @@ const plainText = z.string().regex(/^[^\x00-\x08\x0b-\x1f\x7f-\x9f]*$/);
 const doctorShape = z.array(z.strictObject({ name: plainText, ok: z.boolean(), detail: plainText, fix: plainText.optional() }));
 const HASH = /^([0-9a-f]{64})(\s|$)/;
 const MAX_LINES = 200;
+const BOX_LINE = "| ";
 // Every later step stands on these: config refuses risky SSH settings, login
 // proves your key works, and read supplies the facts later commands use.
 const UNSKIPPABLE = ["config", "login", "read"];
@@ -68,6 +70,7 @@ function parseJson<T>(shape: z.ZodType<T>, text: string, what: string): T {
 function nextFreePort(facts: Facts): number {
   let port = facts.port + 1;
   while (port === facts.laptopPort || facts.otherPorts.includes(port)) port += 1;
+  if (port > facts.portRange.last) throw new Error("no port is left in the range desk uses for machines");
   return port;
 }
 
@@ -89,11 +92,22 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
   const currentStep = () => plan().find((step) => step.id === current);
   const isOver = () => state !== "running";
 
-  function keep(text: string) {
+  // `prefix` marks what the box printed, so a box can't pass its lines off as
+  // desk's own steps and messages (A1-17).
+  function keep(text: string, prefix = "") {
     if (text === "") return;
     // Sliced first: a 1 MB stream of newlines would overflow push's arguments.
-    output.push(...text.replace(/\n$/, "").split("\n").slice(-MAX_LINES));
+    output.push(...text.replace(/\n$/, "").split("\n").slice(-MAX_LINES).map((line) => prefix + line));
     output.splice(0, Math.max(0, output.length - MAX_LINES));
+  }
+
+  // An error's first line is desk's. Its later lines may carry what the box
+  // sent (doctor's details, ssh's stderr before any key is trusted), so they
+  // are marked like the rest of the box's output (A1-17).
+  function keepError(title: string, error: unknown) {
+    const [first = "", ...rest] = (error as Error).message.split("\n");
+    keep(`${title}: ${first}`);
+    keep(rest.join("\n"), BOX_LINE);
   }
 
   // auto ends with the setup it was turned on for.
@@ -106,8 +120,8 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
     keep(`$ ssh ${facts.dest} ${words.join(" ")}`);
     const result = await deps.run(words, opts);
     lastExit = result.exitCode;
-    keep(result.stdout);
-    keep(result.stderr);
+    keep(result.stdout, BOX_LINE);
+    keep(result.stderr, BOX_LINE);
     if (result.hostKeyChanged) {
       end("host-key-changed");
       throw new Error("the box answered with a different host key than the one you trusted");
@@ -254,7 +268,7 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
       probed = await deps.probe();
       states.delete(step.id);
     } catch (error) {
-      keep(`${step.title}: ${(error as Error).message}`);
+      keepError(step.title, error);
       states.set(step.id, { state: "failed" });
     }
   }
@@ -271,6 +285,8 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
 
   async function runOne(step: Step): Promise<Outcome> {
     const started = Date.now();
+    // Not the list from when the setup began: a machine added since owns its port.
+    facts.otherPorts = deps.otherPorts();
     lastExit = null;
     states.set(step.id, { state: "running" });
     let outcome: Outcome = "failed";
@@ -278,9 +294,12 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
       outcome = await handlers[step.id]!(step);
     } catch (error) {
       // A failed step stays current, so the owner can run it again or stop.
-      keep(`${step.title}: ${(error as Error).message}`);
+      keepError(step.title, error);
     }
-    const exitCode = lastExit ?? (outcome === "failed" ? 1 : 0);
+    // lastExit is the last command's: a clean-up that worked after the check
+    // that failed, or a read that found no desk (127) on a step that went well.
+    // So a failed step is never logged as 0, and a step that went well always is.
+    const exitCode = outcome === "ok" ? 0 : outcome === "failed" ? lastExit || 1 : lastExit ?? 0;
     deps.append({ id: deps.machine, step: step.id, exitCode, ms: Date.now() - started });
     const stepState = outcome === "ok" ? "done" : outcome === "wait" ? "waiting" : "failed";
     states.set(step.id, { state: stepState, exitCode });

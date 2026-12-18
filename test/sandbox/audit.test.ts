@@ -86,6 +86,17 @@ test("the remote machines increment may spawn only from its own files, and opens
   expect(spawnSites().filter((site) => site.startsWith("src/cli/remote.ts"))).toEqual([]);
 });
 
+// A1-20: a runner's program parameter is how a fake gets in, so it is checked in one place.
+test("ssh.ts starts only the program programFor gives it, which is a fixed path outside tests", () => {
+  const source = readFileSync(join(root, "src/machines/ssh.ts"), "utf8");
+  expect(source).toContain('const SSH = "/usr/bin/ssh";');
+  expect(source).toContain('const SSH_KEYGEN = "/usr/bin/ssh-keygen";');
+  expect(spawnSites().filter((site) => site.startsWith("src/machines/ssh.ts"))).toHaveLength(1);
+  expect(source).toContain("Bun.spawn([program, ...args]");
+  expect(source.match(/start\(programFor\(/g)).toHaveLength(2);
+  expect(source.match(/\bstart\(/g)).toHaveLength(3); // the definition and the two calls
+});
+
 test("a sign-in link is opened from one line, with osascript by absolute path", () => {
   expect(isAllowed(`src/cli/open.ts:9: ${BROWSER_OPENER}`)).toBe(true);
   expect(isAllowed(`src/cli/open.ts:9: ${BROWSER_OPENER} Bun.spawn(["sh", "-c", line]);`)).toBe(false);

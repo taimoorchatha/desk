@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { newUploadName, setupPlan, type BoxStatus, type Facts } from "../../src/machines/plan.ts";
+import { boxPort, keepsFoundDesk, newUploadName, setupPlan, type BoxStatus, type Facts } from "../../src/machines/plan.ts";
 
 const UPLOAD = ".desk-upload-0123456789abcdef";
-const base: Facts = { dest: "alice@box", port: 14151, laptopPort: 4141, otherPorts: [14152], upload: UPLOAD };
+const PIN = { knownHosts: "/home/a/.desk/machines/known_hosts", alias: "desk-m-0123456789ab" };
+const base: Facts = { dest: "alice@box", pin: PIN, portRange: { first: 1024, last: 65535 }, port: 14151, laptopPort: 4141, otherPorts: [14152], upload: UPLOAD };
 const service = (port: number): BoxStatus => ({ installed: true, running: true, port, version: "0.1.0", linger: true });
 
 const ids = (facts: Facts) => setupPlan("add", facts).map((step) => step.id);
@@ -68,13 +69,49 @@ test("a Mac skips the sandbox and linger steps and checks with shasum -a 256", (
   expect(stepOf(facts, "check").commands[0]).toEqual(["ssh", "alice@box", "shasum", "-a", "256", `.local/bin/${UPLOAD}`]);
 });
 
+const OWN_SSH = [
+  "ssh", "-t",
+  "-o", "StrictHostKeyChecking=yes",
+  "-o", `UserKnownHostsFile=${PIN.knownHosts}`,
+  "-o", "GlobalKnownHostsFile=/dev/null",
+  "-o", "KnownHostsCommand=none",
+  "-o", "UpdateHostKeys=no",
+  "-o", `HostKeyAlias=${PIN.alias}`,
+];
+
+// A1-6: a box's say-so about its port is a browser origin on this laptop.
+test("a desk on a port outside desk's range is not adopted: the service step picks a port here", () => {
+  const found = (port: number): Facts => ({ ...base, portRange: { first: 14151, last: 14650 }, found: { desk: "desk", version: "0.1.0", status: service(port) } });
+  expect(keepsFoundDesk(found(14160))).toBe(true);
+  for (const port of [22, 3000, 14651, 50000]) {
+    expect(keepsFoundDesk(found(port))).toBe(false);
+    expect(boxPort(found(port))).toBe(base.port);
+    expect(ids(found(port))).toContain("service");
+  }
+});
+
 test("the root steps are lines for you to run, never desk", () => {
   const facts: Facts = { ...base, os: "Linux", user: "alice", sandbox: false, linger: false };
   const sandbox = stepOf(facts, "sandbox");
   expect(sandbox.kind).toBe("you-run");
-  expect(sandbox.commands).toEqual([["ssh", "-t", "alice@box", "sudo", "apt-get", "install", "-y", "bubblewrap"]]);
+  expect(sandbox.commands).toEqual([[...OWN_SSH, "alice@box", "sudo", "apt-get", "install", "-y", "bubblewrap"]]);
   expect(sandbox.why).toContain("otherwise install bubblewrap with your package manager");
-  expect(stepOf(facts, "linger")).toMatchObject({ kind: "you-run", commands: [["ssh", "-t", "alice@box", "sudo", "loginctl", "enable-linger", "alice"]] });
+  expect(stepOf(facts, "linger")).toMatchObject({ kind: "you-run", commands: [[...OWN_SSH, "alice@box", "sudo", "loginctl", "enable-linger", "alice"]] });
+});
+
+// A1-7: plain ssh would trust the owner's known_hosts, not the key checked in the trust step.
+test("a line for you to run carries desk's pinned key and never lets ssh add keys", () => {
+  const line = stepOf({ ...base, os: "Linux", sandbox: false }, "sandbox").commands[0]!;
+  expect(line).toContain("StrictHostKeyChecking=yes");
+  expect(line).toContain("UpdateHostKeys=no");
+  expect(line.indexOf("-o")).toBeLessThan(line.indexOf("alice@box"));
+});
+
+// The shell removes the single quotes; ssh then reads the double ones, so a space stays in one file name.
+test("a path with a space or a quote reaches ssh as one file name; one ssh can't read is refused", () => {
+  const sandboxLine = (knownHosts: string) => stepOf({ ...base, pin: { knownHosts, alias: PIN.alias }, os: "Linux", sandbox: false }, "sandbox").commands[0]!;
+  expect(sandboxLine("/Users/a b/it's/100%/known_hosts")).toContain(`'UserKnownHostsFile="/Users/a b/it'\\''s/100%%/known_hosts"'`);
+  expect(sandboxLine('/Users/a"b/known_hosts')).toEqual(["echo", "refused:", "desk-data-folder-has-a-quote-or-backslash"]);
 });
 
 test("a missing release makes the release step yours to run", () => {

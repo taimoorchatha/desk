@@ -57,9 +57,29 @@ test("your own known_hosts can differ from the box, or not know it", async () =>
   ssh.answer({ exitCode: 255, knownHostsLine: `desk-${box.id} ssh-ed25519 ${BLOB}` });
   keygen.answer({ exitCode: 0, stdout: "|1|salt|hash ssh-ed25519 AAAAother\n|1|salt|hash ssh-rsa AAAArsa\n" });
   expect((await probe()).yours).toBe("differs");
-  keygen.answer({ exitCode: 0, stdout: "[box.example.com]:2222 ssh-rsa AAAArsa\n" });
+  keygen.answer({ exitCode: 0, stdout: "" });
   expect((await probe({ ...where, port: 2222 })).yours).toBe("none");
   expect(keygen.runs()[1]!.argv[1]).toBe("[box.example.com]:2222");
+});
+
+test("a host your ssh knows only under another key type differs, not unseen", async () => {
+  ssh.answer({ exitCode: 255, knownHostsLine: `desk-${box.id} ssh-ed25519 ${BLOB}` });
+  keygen.answer({ exitCode: 0, stdout: "box.example.com ssh-rsa AAAArsa\n" });
+  expect((await probe()).yours).toBe("differs");
+});
+
+// A1-8: OpenSSH before 8.5 recorded the ecdsa key; desk's probe negotiates ed25519.
+test("an unchanged box whose ecdsa key your ssh holds matches; another ecdsa key or none differs", async () => {
+  const ecdsa = (blob: string) => `desk-${box.id} ecdsa-sha2-nistp256 ${blob}`;
+  const boxKeys = { "ssh-ed25519": `desk-${box.id} ssh-ed25519 ${BLOB}`, "ecdsa-sha2-nistp256": ecdsa("AAAAecdsa") };
+  ssh.answer({ exitCode: 255, knownHostsLine: boxKeys["ssh-ed25519"], keysByType: boxKeys });
+  keygen.answer({ exitCode: 0, stdout: "box.example.com ecdsa-sha2-nistp256 AAAAecdsa\n" });
+  expect((await probe()).yours).toBe("matches");
+  keygen.answer({ exitCode: 0, stdout: "box.example.com ecdsa-sha2-nistp256 AAAAother\n" });
+  expect((await probe()).yours).toBe("differs");
+  keygen.answer({ exitCode: 0, stdout: "box.example.com ssh-rsa AAAArsa\n" });
+  expect((await probe()).yours).toBe("differs");
+  expect(ssh.runs().some((run) => run.argv.includes("HostKeyAlgorithms=ecdsa-sha2-nistp256"))).toBe(true);
 });
 
 test("a probe that captures no key, or a key for another alias, fails", async () => {

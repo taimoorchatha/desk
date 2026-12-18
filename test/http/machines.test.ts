@@ -32,7 +32,7 @@ function deskWithMachines(signedIn = true) {
     signedIn,
     extraRoutes: (guard, { db, node, clock }) => {
       const release = { checkout: null, execPath: "/nowhere", compiled: false };
-      machines = createMachines({ db, node, clock, home: join(fakeHome, ".desk"), laptopPort: 14151, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+      machines = createMachines({ db, node, clock, home: join(fakeHome, ".desk"), laptopPort: 14151, ports: { first: 14152, last: 65535 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
       return createMachineRoutes({ guard, machines });
     },
   });

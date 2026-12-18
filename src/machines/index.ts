@@ -8,10 +8,10 @@ import { isCompiled } from "../cli/doctor.ts";
 import { machineName, parseDest } from "./dest.ts";
 import { checkConfig, probeHostKey, writeKnownHosts } from "./known-hosts.ts";
 import { boxPort, INSTALLED_DESK, type Facts, type SetupKind } from "./plan.ts";
-import { appendMachineEvent, listMachines, newMachineId, type Machine, type MachineEventData } from "./records.ts";
+import { appendMachineEvent, listMachines, newMachineId, portsOfOthers, type Machine, type MachineEventData } from "./records.ts";
 import { findRelease } from "./release.ts";
 import { startSetup, type Answer, type SetupDeps } from "./setup.ts";
-import { runRemote } from "./ssh.ts";
+import { knownHostsPath, runRemote } from "./ssh.ts";
 import { isPortFree, openTunnel, type Tunnel } from "./tunnel.ts";
 
 export type MachinesDeps = {
@@ -22,6 +22,7 @@ export type MachinesDeps = {
   laptopPort: number;
   version: string;
   release: { checkout: string | null; execPath: string; compiled: boolean };
+  ports?: { first: number; last: number }; // the laptop ports machines use
   ssh?: string; // tests point these two at fakes
   keygen?: string;
 };
@@ -33,7 +34,7 @@ type SignIn = { url?: string; problem?: string; until: number };
 // isEndShown: the owner has been shown this setup's end, so asking for the steps again starts afresh.
 type Entry = { kind: SetupKind; setup: Awaited<ReturnType<typeof startSetup>>; isSaved: boolean; isEndShown: boolean; signIn?: SignIn };
 
-const FIRST_PORT = 14151;
+const DESK_PORTS = { first: 14151, last: 14650 };
 const NAME = /^[a-z0-9][a-z0-9-]{0,23}$/;
 // The box's desk honours a sign-in code for ten minutes.
 const LINK_MS = 10 * 60_000;
@@ -59,6 +60,7 @@ export function createMachines(deps: MachinesDeps) {
   // Only the owner trusting a key again clears the mark.
   const changedKeys = new Set<string>();
   const programs = { ssh: deps.ssh, keygen: deps.keygen };
+  const portRange = deps.ports ?? DESK_PORTS;
 
   const listed = () => listMachines(db).filter((machine) => !machine.removed);
   const find = (id: string) => listed().find((machine) => machine.id === id);
@@ -101,6 +103,14 @@ export function createMachines(deps: MachinesDeps) {
     tunnels.set(machine.id, openTunnel(machine, { home, ssh: deps.ssh }));
   }
 
+  // Whether the tunnel's own ssh carries this machine's current port right now.
+  // A link for that port is safe to hand out only then: with no such ssh,
+  // whatever listens on the port gets the box's one-time code.
+  function isTunnelUp(machine: Machine): boolean {
+    const tunnel = tunnels.get(machine.id);
+    return tunnel !== undefined && tunnel.state() === "up" && tunnel.port === machine.port;
+  }
+
   function setupDeps(machine: Machine): SetupDeps {
     const box = { id: machine.id, dest: machine.dest };
     return {
@@ -124,32 +134,40 @@ export function createMachines(deps: MachinesDeps) {
       tunnelUp: () => tunnels.has(machine.id),
       forget: async () => record("machine.removed", { id: machine.id }),
       listed: () => find(machine.id) !== undefined,
+      otherPorts: () => portsOfOthers(db, machine.id),
       // FB's runner always gives an exit code; FC's type also allows none.
       append: (step) => record("machine.step", { ...step, exitCode: step.exitCode ?? -1 }),
     };
   }
 
   async function begin(kind: SetupKind, machine: Machine) {
-    const otherPorts = listed().filter((other) => other.id !== machine.id).map((other) => other.port);
+    // Every port another machine ever had, removed machines too: see portsOfOthers.
+    const otherPorts = portsOfOthers(db, machine.id);
     // An update has no read step: it stands on what the add read.
     const read = { os: machine.read?.os as Facts["os"], arch: machine.read?.arch, user: machine.read?.user };
     // A remove asks nothing of a box whose key changed: it only forgets the machine here.
     const keyChanged = kind === "remove" && stateOf(machine) === "host-key-changed";
-    const known = { dest: machine.dest, port: machine.port, laptopPort: deps.laptopPort, otherPorts, ...read, keyChanged };
+    const pin = { knownHosts: knownHostsPath(home), alias: `desk-${machine.id}` };
+    const known = { dest: machine.dest, pin, port: machine.port, portRange, laptopPort: deps.laptopPort, otherPorts, ...read, keyChanged };
     const setup = await startSetup(kind, known, setupDeps(machine));
     setups.set(machine.id, { kind, setup, isSaved: false, isEndShown: false });
   }
 
   // What a finished add or update learnt goes into the log once, so the next
   // desk start knows the box, its desk's version and the port it listens on.
-  function save(id: string, entry: Entry) {
+  async function save(id: string, entry: Entry) {
     const isDone = entry.setup.state() === "done";
     if (entry.isSaved || !isDone || entry.kind === "remove") return;
     entry.isSaved = true;
     const facts: Facts = entry.setup.facts;
+    // Another machine may have been added since the setup began.
+    facts.otherPorts = portsOfOthers(db, id);
     const init = facts.os === "Darwin" ? "launchd" : "systemd";
     if (entry.kind === "add") record("machine.read", { id, os: facts.os!, arch: facts.arch!, user: facts.user!, init });
-    record("machine.ready", { id, port: boxPort(facts), version: facts.found?.version ?? deps.version });
+    const port = boxPort(facts);
+    record("machine.ready", { id, port, version: facts.found?.version ?? deps.version });
+    // The box's desk moved to another port: the tunnel is reopened for it by ensureTunnel.
+    if (tunnels.get(id)?.port !== port) await stopTunnel(id);
   }
 
   function stateOf(machine: Machine): MachineState {
@@ -182,9 +200,10 @@ export function createMachines(deps: MachinesDeps) {
     const isNameOk = givenName === undefined || (NAME.test(givenName) && !names.includes(givenName));
     if (!isNameOk) throw new Error("a machine's name is up to 24 lowercase letters, digits and dashes, and not one already in use");
 
-    const takenPorts = [deps.laptopPort, ...machines.map((machine) => machine.port)];
-    let port = FIRST_PORT;
-    while (takenPorts.includes(port) || !(await isPortFree(port))) port += 1;
+    const takenPorts = [deps.laptopPort, ...portsOfOthers(db)];
+    let port = portRange.first;
+    while (port <= portRange.last && (takenPorts.includes(port) || !(await isPortFree(port)))) port += 1;
+    if (port > portRange.last) throw new Error(`no port from ${portRange.first} to ${portRange.last} is free here for another machine`);
     const id = newMachineId();
     record("machine.added", { id, name: givenName ?? machineName(dest.host, names), dest: dest.text, port });
     await begin("add", find(id)!);
@@ -208,7 +227,10 @@ export function createMachines(deps: MachinesDeps) {
     if (!entry) return null;
     const shown = entry.setup.view();
     entry.isEndShown = entry.setup.state() !== "running";
-    const trusted = listMachines(db).find((machine) => machine.id === id)?.trusted;
+    const machine = listMachines(db).find((listed) => listed.id === id);
+    const trusted = machine?.trusted;
+    // A shown link is dropped once its tunnel isn't up: its port may be held by another program.
+    if (entry.signIn?.url !== undefined && !(machine && isTunnelUp(machine))) entry.signIn = undefined;
     const signIn = entry.signIn !== undefined && Date.now() < entry.signIn.until ? entry.signIn : undefined;
     const steps = shown.steps.map((step) => {
       const commands = step.commands.map((words) => words.join(" "));
@@ -234,7 +256,7 @@ export function createMachines(deps: MachinesDeps) {
       changedKeys.add(id);
       await stopTunnel(id);
     }
-    save(id, entry);
+    await save(id, entry);
     if (entry.setup.state() !== "running") ensureTunnel(find(id));
     // An add ends at its open step, which is the sign-in link: reaching it asks the box for one.
     const reachedOpen = entry.kind === "add" && entry.setup.state() === "done" && entry.signIn === undefined;
@@ -275,6 +297,8 @@ export function createMachines(deps: MachinesDeps) {
     const ownLink = new RegExp(`^http://127\\.0\\.0\\.1:${machine.port}/setup\\?code=([0-9a-f]{64})$`);
     const code = result.exitCode === 0 ? result.stdout.trim().match(ownLink)?.[1] : undefined;
     if (!code) throw new Error(`${machine.name}'s desk gave no sign-in link for port ${machine.port} (desk link exited with ${result.exitCode})`);
+    // The tunnel can end while the box is asked, and its port then go to another program.
+    if (!isTunnelUp(machine)) throw new Error(`${machine.name}'s tunnel stopped while its desk was asked for a link; try again once it is ready`);
     return `http://127.0.0.1:${machine.port}/setup?code=${code}`;
   }
 

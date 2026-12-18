@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPortFree, openTunnel, type Tunnel } from "../../src/machines/tunnel.ts";
@@ -24,6 +24,8 @@ let port: number;
 beforeEach(() => {
   fake = makeFakeBox();
   port = freePort();
+  mkdirSync(join(home, "machines"), { recursive: true });
+  writeFileSync(join(home, "machines", "known_hosts"), "desk-m-0123456789ab ssh-ed25519 AAAAkey1\n");
 });
 afterEach(async () => {
   await tunnel?.stop();
@@ -85,12 +87,20 @@ test("the config is checked before every ssh, so a forward it gained since the a
 });
 
 test("a changed host key stops the tunnel, and it never tries again", async () => {
-  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n" });
+  fake.answer({ exitCode: 255, log: "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\n", key: "AAAAkey2" });
   tunnel = open();
   expect(await tunnel.firstTry).toBe(false);
   await until(() => tunnel!.state() === "host-key-changed");
   await Bun.sleep(300);
   expect(tunnelRuns()).toHaveLength(1);
+});
+
+test("the box's own words about a changed key, with the pinned key still offered, are only a failed try", async () => {
+  fake.answer({ exitCode: 255, log: "Their offer: Host key verification failed\n" });
+  tunnel = open();
+  expect(await tunnel.firstTry).toBe(false);
+  await until(() => tunnelRuns().length >= 3);
+  expect(tunnel.state()).toBe("offline");
 });
 
 test("a port taken on this laptop starts no ssh, and is never tried again", async () => {
@@ -117,6 +127,19 @@ test("an ssh that fails is tried again, until the tunnel answers", async () => {
   await until(() => tunnel!.state() === "up");
 });
 
+test("a stranger that answers on the port is not the tunnel: up needs an echo through desk's own ssh", async () => {
+  fake.answer({ silent: true, noEcho: true });
+  tunnel = open({ answerWaitMs: 500 });
+  await until(() => tunnelRuns().length >= 1);
+  const stranger = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("Unauthorized", { status: 401 }) });
+  try {
+    expect(await tunnel.firstTry).toBe(false);
+    expect(tunnel.state()).not.toBe("up");
+  } finally {
+    stranger.stop(true);
+  }
+});
+
 test("an ssh that connects but carries no answer is ended and tried again", async () => {
   fake.answer({ silent: true });
   tunnel = open({ answerWaitMs: 300 });
@@ -131,7 +154,7 @@ async function startDesk() {
   const tunnelPath = join(import.meta.dir, "../../src/machines/tunnel.ts");
   const start = `openTunnel({ id: "m-0123456789ab", dest: "alice@box", port: ${port} }, { home: ${JSON.stringify(home)}, ssh: ${JSON.stringify(fake.path)} })`;
   writeFileSync(harness, `import ${JSON.stringify(leash)};\nimport { openTunnel } from ${JSON.stringify(tunnelPath)};\nawait ${start}.firstTry;\nconsole.log("up");\nsetInterval(() => {}, 1000);\n`);
-  const desk = Bun.spawn([process.execPath, "--no-env-file", harness], { env: { PATH: process.env.PATH!, HOME: process.env.HOME! }, stdout: "pipe" });
+  const desk = Bun.spawn([process.execPath, "--no-env-file", harness], { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, NODE_ENV: "test" }, stdout: "pipe" });
   for await (const chunk of desk.stdout) {
     if (new TextDecoder().decode(chunk).includes("up")) break;
   }

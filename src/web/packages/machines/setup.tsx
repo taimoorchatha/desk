@@ -83,6 +83,7 @@ export function Setup({ id, machine, onClose }: { id: string; machine?: Named; o
       </ol>
       {view?.done && <p>Done.</p>}
       {current && !view?.done && <StepCard step={current} auto={view!.auto} answer={answer} output={output ?? ""} />}
+      {output && <p className="notice">Lines that start with | are what the box printed. Anything else is desk's.</p>}
       {output && <pre className="machine-output">{output}</pre>}
       {error && <p className="error">{error}</p>}
     </div>

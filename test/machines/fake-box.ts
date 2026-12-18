@@ -16,7 +16,8 @@ export type Reply = { exitCode?: number; stdout?: string; delayMs?: number };
 // key is the blob the probe is offered; config is more lines for `ssh -G` to
 // print; replies are keyed by a command's words joined by spaces, or else by
 // its first word.
-export type BoxScenario = { exitCode?: number; log?: string; silent?: boolean; key?: string; config?: string; replies?: Record<string, Reply> };
+// noEcho: the ssh never sends back what is written to `cat`, as no ssh of desk's would for a stranger on the port.
+export type BoxScenario = { exitCode?: number; log?: string; silent?: boolean; noEcho?: boolean; key?: string; config?: string; replies?: Record<string, Reply> };
 
 export function makeFakeBox() {
   const dir = mkdtempSync(join(tmpdir(), "desk-fake-box-"));
@@ -90,7 +91,8 @@ if (import.meta.main) {
     if (!scenario.silent) Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, fetch });
     // A killed desk's tunnel must outlive it, so no leash: a cap far above any test.
     setTimeout(() => process.exit(0), 120_000);
-    await Bun.stdin.text();
+    // `cat` on the box: whatever desk writes to the pipe comes back.
+    for await (const chunk of Bun.stdin.stream()) if (!scenario.noEcho) await Bun.write(Bun.stdout, chunk);
     while (held > 0) await Bun.sleep(20);
     process.exit(0);
   }

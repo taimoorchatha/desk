@@ -36,7 +36,7 @@ beforeEach(() => {
   boxPort = freePort();
   fake.answer({ replies: adoptedBox(boxPort) });
   const release = { checkout: null, execPath: "/nowhere", compiled: false };
-  machines = createMachines({ db, node: "node-a", clock: createClock(), home: join(fakeHome, ".desk"), laptopPort: 14151, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
+  machines = createMachines({ db, node: "node-a", clock: createClock(), home: join(fakeHome, ".desk"), laptopPort: 14151, ports: { first: 14152, last: 65535 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
   server = serveLinkSocket(socket, () => "a-link", machinesHandler(machines));
 });
 afterEach(async () => {
@@ -180,7 +180,7 @@ test("a root step shows its line and desk never runs it", async () => {
   fake.answer({ replies: { ...adoptedBox(boxPort), uname: { stdout: "Linux x86_64\n" }, bwrap: { exitCode: 127 } } });
   const shown = terminal(["y", "yes", "y", "y", "y", "y", "n"]);
   await runRemoteCommand({ verb: "add", target: "alice@box" }, socket, shown);
-  expect(shown.text()).toContain("  $ ssh -t alice@box sudo apt-get install -y bubblewrap");
+  expect(shown.text()).toMatch(/  \$ ssh -t -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\S+machines\/known_hosts .* -o HostKeyAlias=desk-m-[0-9a-f]{12} alice@box sudo apt-get install -y bubblewrap/);
   expect(shown.text()).toContain("desk won't run that.");
   expect(ranOnBox().filter((command) => command.includes("sudo") || command.includes("apt-get"))).toEqual([]);
   expect(ranOnBox().filter((command) => command === "bwrap --version")).toHaveLength(2);
