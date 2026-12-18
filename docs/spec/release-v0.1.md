@@ -189,6 +189,16 @@ Specified in `docs/spec/chats.md`, which says what v0.1 builds and what waits fo
 - **`CONTRIBUTING.md`:** start with an issue; DCO sign-off (`git commit -s`); the 150-line commit rule; the principles.
 - **Licence files:** keep `LICENSE` and `NOTICE`, and add a third-party licence notice for the Bun runtime embedded in binaries.
 
+### Notes from XB, as built (docs for strangers, written after the P1 packages)
+
+XB rewrote `README.md` and `SECURITY.md` from the code, and checked each command, button label and path against it. Where the earlier text above differs, this is what the docs now say.
+- **Install (VA).** `install.sh` installs the binary, then runs `desk service install` and `desk open`, so desk runs as the login service and a signed-in tab opens. `--no-service` installs the binary only, an existing service is left as it is, and `desk uninstall [--data]` undoes it. On Linux `desk open` prints the link, and the service needs `loginctl enable-linger`.
+- **Sign-in.** README "Signing in" explains the window (four letters, two minutes), `desk link`, `desk link --revoke-all`, the 30-day sessions and Settings → "Browsers signed in". SECURITY.md "Signing in" says the window never asks for a password or for anything to be run, that a session is the cookie plus the page's own token, and lists signin.md's disclosed limits.
+- **Guard rails.** README "Guard rails and their switches" lists each switch and where it lives: the shell (`DESK_UNSANDBOXED`, `DESK_READABLE`, `DESK_HIDE`), `permissions.json` (rules, `limits`, `peers`, `readEnvFiles`, `yolo`) and `settings.json` (`disabledTools`, `disabledPackages`), with Settings → Guard rails, its versions and its "Guard rails loosened" banner.
+- **P1 features in the README:** moving a chat to another folder (Change, `/workspace`, Move back, the model's `change_workspace` card), branches (Edit in new branch, Retry in new branch, Branch from here, Alt+B and the arrow keys), `/btw` and `/subtask`, YOLO, and `desk remote`.
+- **SECURITY.md** lists the five open Linux sandbox gaps from `docs/security/audit.md` (L-1 to L-5) plainly. Its old lines "sign-ins never expire" and "no sign-out yet" were stale, and it no longer says a page on another port could frame desk: guarded answers carry `X-Frame-Options: DENY` and the page refuses to run framed. desk still sets no Content-Security-Policy header.
+- **Not done by XB:** G280 to G289 (golden paths for palette and Esc, search, themes, jump to latest, a large file's diff, disconnect a saved key and YOLO's switches), because `docs/uat/golden-path.md` is edited by TE in the same wave.
+
 ## Done means
 
 - A tagged release builds in CI with checksums and attestations.
@@ -198,5 +208,6 @@ Specified in `docs/spec/chats.md`, which says what v0.1 builds and what waits fo
   - a pasted key works;
   - G1 to G32 and G51 to G54 (chats talking to chats) pass in Chrome;
   - `desk doctor` is all green.
+- **The docs match the build:** README.md and SECURITY.md are the reference for install, sign-in, guard rails, YOLO, moving a chat, branches, `/btw` and `desk remote` (see "Notes from XB" above). Every command and button label they name works as written.
 
 Making the repository public is the owner's decision. `install.sh` needs public release downloads, so test it against a local server until then.

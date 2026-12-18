@@ -6,7 +6,7 @@ An AI agent workspace you own and run yourself: you talk to it in a browser, and
 
 ## Install
 
-desk is one binary, installed to `~/.local/bin/desk` by `install.sh`, which checks the download against the release's checksums and never uses sudo.
+desk is one binary, installed to `~/.local/bin/desk` by `install.sh`, which checks the download against the release's checksums and never uses sudo. It then starts desk as your login service, so desk is running whenever you are signed in to the computer, and opens a browser tab that is already signed in (on Linux it prints the link instead, and starts no service until you have run `sudo loginctl enable-linger $USER`; see "On Linux" below). Pass `--no-service` to install the binary only; then run `desk` yourself.
 
 **While the repository is private,** download a release with the GitHub CLI and point `install.sh` at that folder:
 
@@ -17,16 +17,21 @@ gh release download v0.1.0 -R taimoorchatha/desk -D ~/desk-release/download/v0.1
 DESK_DOWNLOAD_BASE="file://$HOME/desk-release" DESK_VERSION=0.1.0 sh desk/install.sh
 ```
 
-The release job attests each binary, and GitHub attests builds only in public repositories, so there may be no release yet. Until there is, build the binary for your machine from a checkout (see `CONTRIBUTING.md` for `bun install`):
+The release job attests each binary, and GitHub attests builds only in public repositories, so there may be no release yet. Until there is, build the binary for your machine from a checkout (see `CONTRIBUTING.md` for `bun install`), and install it by hand:
 
 ```sh
 bun run build darwin-arm64    # or darwin-x64, linux-x64, linux-arm64
 mkdir -p ~/.local/bin && cp dist/desk-0.1.0-darwin-arm64 ~/.local/bin/desk
+desk service install          # optional: run desk as your login service (on Linux, after enable-linger)
 ```
 
 **Once the repository is public:** `curl -fsSL https://raw.githubusercontent.com/taimoorchatha/desk/main/install.sh | sh`.
 
-**On Linux,** install bubblewrap (`apt install bubblewrap`). Without a sandbox, desk refuses to run commands.
+**On Linux,** install bubblewrap (`apt install bubblewrap`). Without a sandbox, desk refuses to run commands. To get the sign-in window (see "Signing in"), also install `zenity` or `kdialog`. On Linux, `desk service install` (and so `install.sh`) sets up no service until you run `sudo loginctl enable-linger $USER` once. It says so, and `install.sh` then leaves desk installed but not running: run that line, then run `install.sh` again.
+
+**Upgrading** is running `install.sh` again. If the service is already installed, it keeps the port and folder you gave it and says that it runs the old version until it restarts; run `desk service install` again, with the same `--port` and `--workspace`, to restart it.
+
+**Uninstalling:** `desk uninstall` stops the service and removes the binary, and keeps your data in `~/.desk`. `desk uninstall --data` also deletes the data folder, after you type `delete`. Rewind's snapshots in `~/.desk-checkpoints` stay either way, because every desk on the account shares them.
 
 ## Before the first run
 
@@ -36,13 +41,22 @@ mkdir -p ~/.local/bin && cp dist/desk-0.1.0-darwin-arm64 ~/.local/bin/desk
 
 ## First run
 
-Run `desk`. It prints a sign-in link, which works once within 10 minutes, and opens it in your browser on macOS (on Linux, open it yourself).
+After `install.sh` on macOS, desk is already running and a signed-in tab is open on it. On Linux, open the link `install.sh` printed; if it started no service, run `desk`. `desk` prints a sign-in link, which works once within 10 minutes, and opens it in your browser on macOS (on Linux, open it yourself).
 
-- **Your data** lives in `~/.desk` (set `DESK_HOME` to move it).
-- **The workspace,** the folder new threads work in, is `~/desk-workspace` unless you pass `--workspace PATH`. You can name another folder for each new thread.
-- **Another browser:** run `desk link` for a fresh sign-in link. A browser that isn't signed in says the same.
+- **Your data** lives in `~/.desk` (set `DESK_HOME` to move it). A service always uses `~/.desk`.
+- **The workspace,** the folder new threads work in, is `~/desk-workspace` unless you pass `--workspace PATH`. You can name another folder for each new thread, and move a thread later (see "Moving a chat to another folder").
+- **Back to desk later:** `desk open` opens the running desk in your browser, signed in.
 - **Something wrong?** `desk doctor` checks the sandbox, the model, the port, the data folder, git, ripgrep and disk space, and says how to fix each failure.
-- `desk --help` lists the rest, such as `--port N`.
+- `desk --help` lists the rest, such as `--port N` (the default is 4141).
+
+## Signing in
+
+A browser that isn't signed in shows a **Sign in to desk** button. Press it and desk opens a small window on the computer it runs on, titled "desk (port 4141)", that names the program that asked. Type the four letters the page shows into the window and press Sign in. The window closes after two minutes, or when you press Don't sign in, and then nothing is signed in.
+
+- **The window never asks for a password,** and never asks you to run anything. If a window asks for either, it isn't desk's: close it. It asks for the four letters shown on desk's own page at 127.0.0.1, and nothing else.
+- **No window?** On a server, over SSH or on Linux without `zenity` or `kdialog`, the page says so. Run `desk link` in a terminal on that computer and open the link it prints. A link works once, within 10 minutes. `desk link --tunnel` also says how to reach a desk on another machine through ssh.
+- **A sign-in lasts 30 days.** Settings → "Browsers signed in" lists each browser with Sign out, and "Sign out everywhere" ends all of them, this one included. `desk link --revoke-all` does the same from a terminal and says how many browsers it signed out. A reply a signed-out browser started keeps running; stop it from its thread.
+- **From a checkout,** `bun run dev link` does what `desk link` does for the dev desk, and `bun run dev` opens one signed-in tab on macOS (on Linux it prints the link).
 
 ## Connecting a model
 
@@ -52,21 +66,51 @@ With no working credentials, desk opens a "Connect a model" screen:
 - **Or sign in** by running `ant auth login` in a terminal, then click "Check again".
 - **Or try the fake model,** whose replies are canned. A banner says so.
 
-desk looks for credentials in this order: `ANTHROPIC_API_KEY`, then the saved key, then the `ant` profile. Claude Max, Ultra and Team plans include monthly API credits; the connect screen links to how to claim them.
+desk looks for credentials in this order: `ANTHROPIC_API_KEY`, then the saved key, then the `ant` profile. Claude Max, Ultra and Team plans include monthly API credits; the connect screen links to how to claim them. Settings → Connection says which one is in use, and has **Disconnect saved key** to delete the saved one (paste it again to undo).
 
 ## What you can do
 
-Start a thread, talk, and watch the reply stream in. The model can read, list, search, write and edit files in the thread's workspace, and run commands there. While a reply runs you can stop it, steer it with a new message, or queue one with Alt+Enter. Cmd or Ctrl-click a thread to open it beside the current one, and drag tabs to split panes. Everything you and the model do is kept in an append-only history in `~/.desk/desk.db`.
+Start a thread, talk, and watch the reply stream in. The model can read, list, search, write and edit files in the thread's workspace, and run commands there. The Model and Effort pickers under the message box apply to that thread. While a reply runs you can stop it, steer it with a new message, or queue one with Alt+Enter. Rename or archive a thread from its menu in the sidebar, search every thread with Mod+Shift+F, and press Mod+K for every command (Mod is Cmd on a Mac and Ctrl elsewhere). Cmd or Ctrl-click a thread to open it beside the current one, and drag tabs to split panes. Everything you and the model do is kept in an append-only history in `~/.desk/desk.db`.
+
+### Moving a chat to another folder
+
+A chat works in one folder, shown above it as "Folder: <name>". Press **Change** beside it, pick a recent folder or type another, and press **Move**, or type `/workspace <folder>` in the message box. The move takes effect at the chat's next step, with its history intact: the model is told, and everything it has read comes along. "Always" answers you gave in the old folder stop applying unless you tick "Keep this chat's "Always" answers". The timeline says where the chat moved from, with **Move back**.
+
+- **You can't move while a reply runs.** Stop it first.
+- **desk refuses some folders:** `/`, your home folder and desk's own data. A chat whose folder later becomes a link stops until you move it to the real folder, because a link can point anywhere.
+- **The model can ask,** with its `change_workspace` tool. It shows a card that always asks, with no "Always", because a move makes the whole folder writable by commands. The model can't ask for folders where a written file would run later outside the sandbox, such as `~/.ssh`, `~/.config` or `~/Library`; only you can move a chat there, from the header.
+
+### Branches and side questions
+
+- **Branch a chat:** under a message of yours, **Edit in new branch** keeps everything above it and lets you rewrite it, and **Retry in new branch** answers it again. Under a reply, **Branch from here** continues from it. The original stays as it was, and a branch reads the history up to its start without copying it. If files changed after that point, you choose to keep them or to rewind them to it.
+- **Move between branches:** the `‹ ›` arrows under a message that has branches, Alt+, and Alt+. for the previous and next branch, Alt+P for the parent, and Alt+B for the branch tree, where the arrow keys move, Enter opens, F2 renames and Delete archives. The `⑂` mark in the sidebar lists a chat's branches.
+- **`/btw <question>`** asks on the side, in a panel beside the chat, even while a reply runs. The model sees the conversation so far, can't run tools in a side question, and nothing it says goes into the chat's history. From the panel you can copy the answer, **Continue as a branch**, **Run as a subtask**, or **Discard** it; Esc closes the panel. Two side questions can answer at once, and each takes at most three steps.
+- **`/subtask <task>`** starts a branch with tools that works in the background, in the same folder. Its result goes back to the chat only when you press **Send result to main**.
 
 ## How desk keeps you safe
 
 - **Every command runs in an OS sandbox** (Seatbelt on macOS, bubblewrap on Linux). It can write only to the workspace and its own temp folder. It can't read your home folder, apart from toolchain folders such as `~/.cargo` and `~/.npm`, and it can never read desk's own data.
-- **No network unless you allow it.** A command that asks for the network waits for your permission. Your own rules go in `~/.desk/permissions.json`. On macOS it never reaches your own machine (localhost and local sockets stay closed). On Linux, a command with the network on can reach services on 127.0.0.1, and some local sockets stay reachable either way (see `SECURITY.md`).
+- **No network unless you allow it.** A command that asks for the network waits for your answer on a card (Allow for this command, Always allow network in this chat, or Deny). Your own rules go in `~/.desk/permissions.json`. On macOS it never reaches your own machine (localhost and local sockets stay closed). On Linux, a command with the network on can reach services on 127.0.0.1, and some local sockets stay reachable either way (see `SECURITY.md`).
 - **Some files are never written:** on macOS, `.env` files and git's control files anywhere in a workspace. On Linux, only the `.env` files at the top of the workspace and the git control files already in the workspace's top-level `.git` when a command starts. On both, when desk runs from its source, the code that enforces these rules.
-- **Before a step changes files, desk takes a checkpoint** of the workspace in `~/.desk-checkpoints`, so the files can be rewound.
+- **Before a step changes files, desk takes a checkpoint** of the workspace in `~/.desk-checkpoints`. **Rewind files to before this step**, under that step, shows the files it would restore and restores exactly those. **Redact**, under a command or its output, blanks a secret that leaked into the history.
 - **The browser side is locked down.** desk listens only on 127.0.0.1, a one-time link signs a browser in, and every request that reads or changes anything is checked for the right host, origin and session. Model and tool output is shown as text, never as HTML.
 
 `SECURITY.md` lists what the sandbox still allows.
+
+### Guard rails and their switches
+
+Every guard rail ships safe, and you can loosen or tighten each one. It is your machine, so what matters is that only you can: a chat, a tool, a command, another chat's message or a file the model reads can't change a guard rail. Settings → **Guard rails** lists each one as "as shipped", "loosened", "tightened" or "fixed", says where its setting comes from and how to change it. While any is loosened, a banner on every page says "Guard rails loosened: N", with a link to the list.
+
+- **The sandbox:** start desk with `DESK_UNSANDBOXED=1` to run commands with no sandbox (a banner says so; `desk doctor` fails). Start it without to bring the sandbox back.
+- **Folders commands can read:** `DESK_READABLE` adds folders and `DESK_HIDE` hides them, separated by colons, set in the shell that starts desk. These switches and `DESK_UNSANDBOXED` are read when desk starts, and the login service starts desk with a fixed environment that copies nothing from your shell. To use them, run `desk service uninstall` and start `desk` from a shell that sets them; Settings → Guard rails shows which are in force. A way to give them to the service is not built yet.
+- **Network, tools that ask, approval cards:** rules in `~/.desk/permissions.json`, a file shaped like `{"rules": [{"tool": "run_command", "match": "network", "effect": "allow"}]}`. `allow`, `ask` and `deny` are the effects; of the rules that match, the last decides, and a command is read part by part, so a deny on any part refuses it. Settings shows which rule decided.
+- **`.env` files:** hidden from tools and commands everywhere (on Linux, commands can still read a `.env` below the top of a workspace and create new ones: `SECURITY.md` L-1, L-2). Settings → ".env files" lets a workspace's be read; its chats then show "reads .env".
+- **Work requested by another chat:** Settings → "Work requested by another chat" chooses whether a message from a chat in the same folder borrows the receiving chat's own rules.
+- **Limits:** `limits` in `permissions.json` caps messages between chats, steps in one reply, how deep branches go and how many side questions answer at once. A misspelt key is reported, and desk's own limits stay in force.
+- **Tools and packages:** Settings → Packages, or `disabledTools` and `disabledPackages` in `~/.desk/settings.json`, turn them off for new threads.
+- **YOLO:** see the next section. Its switches are the `yolo` part of `permissions.json`, and Settings → Guard rails edits them.
+
+desk keeps each earlier `permissions.json` as a version (the last 50), and Settings → Guard rails → "Earlier versions of permissions.json" restores one after asking. A `permissions.json` desk can't read stops every tool call, rather than dropping a deny. Some guard rails have no switch in v0.1, and Settings says why: who counts as you (the guard on every request), protected files, folders a chat can't work in, SSH host keys, security headers and linked folders.
 
 ### YOLO mode
 
@@ -78,15 +122,23 @@ A chat can be put in **YOLO** with the Permissions picker beside the model and e
 - **What rewind can't undo.** It undoes file changes step by step, and "Rewind files to before YOLO" goes back to the start of the session. It doesn't restore git-ignored files, or `node_modules`, `dist`, `build` and `.venv` folders even when git tracks them (deleting those doesn't ask either), the folder's own `.git` (commits, branches, stashes), nested git repositories, anything outside the folder, or anything sent over the network.
 - **What YOLO + network can send.** Anything a command can read, not only the folder: `.env` files in it, once you let this folder's be read (on Linux, also any below its top level), toolchain folders that may hold tokens (such as `~/.cargo`), and drives outside your home. Any chat that writes into the folder can try to steer the one with network. Pushes, deploys and installs can't be rewound.
 - **What runs after YOLO.** Files the model edited can run outside the sandbox later, when you or your tools run them: git hooks (`.husky/*`, `lefthook.yml`), `package.json` scripts and lockfiles, `Makefile`, `*.sh`, CI workflows (with the repository's secrets after a push), `.vscode/tasks.json` and `.envrc`. When YOLO ends, desk lists the changed files with these first, marked "runs code". The list comes from checkpoints, so it leaves out git-ignored files and `node_modules`, `dist`, `build` and `.venv`: a `.vscode` folder, `.envrc` or hook your project ignores won't be listed, so look there yourself before running the project's tools. Read the listed ones before you commit, push or run the project's own tools. If the folder syncs (iCloud Drive, Dropbox and the like), whatever is written there leaves your machine, network or not.
-- **Your switches** are the `yolo` section of `~/.desk/permissions.json`: `available`, `network`, `capTokens`, `offAfterClosedMinutes`, `minFreeGB`, `riskCheck`, `inDevCheckout` and `alwaysAsk` (rows that keep asking under YOLO, such as `git push*`). Turning the risk check off shows "no risk check" on every YOLO badge. Settings → Guard rails lists these switches and edits all but `alwaysAsk`, keeping each earlier file as a version.
+- **Your switches** are the `yolo` section of `~/.desk/permissions.json`: `available`, `network`, `capTokens`, `offAfterClosedMinutes`, `minFreeGB`, `riskCheck`, `inDevCheckout` and `alwaysAsk` (rows that keep asking under YOLO, each a rule object such as `{"tool": "run_command", "match": "git push*"}`). Turning the risk check off shows "no risk check" on every YOLO badge. Settings → Guard rails lists these switches and edits all but `alwaysAsk`, keeping each earlier file as a version.
+
+## Other machines: `desk remote`
+
+desk can run on another machine you reach over SSH, such as a Mac mini at home or a server, kept running as that machine's service. You reach it through an SSH tunnel from this computer, and sign in with a one-time link. There is no sync between machines yet: each desk keeps its own threads.
+
+- **`desk remote add [user@]host`** sets it up, one shown step at a time (`--name NAME` names it here). Each step shows its exact command and waits for your answer: check your SSH config, check the machine's host key with you, log in, read what's there, upload this desk's binary and check its SHA-256 there, run `desk service install`, `desk doctor`, open the tunnel and open it in your browser. It never asks for a password, uses your own SSH keys and agent, and runs a root step, such as installing bubblewrap, only as a line for you to run. Settings → Machines does the same with buttons.
+- **`desk remote ls`** lists your machines and whether each is up. **`desk remote open NAME`** signs this browser in to it. **`desk remote update NAME`** installs this desk's version there. **`desk remote remove NAME`** takes desk off it, step by step, keeping its data unless you say otherwise, and forgets it here.
+- **The host key is checked, always.** The first time, desk shows the key's fingerprint and what your own ssh knows about the host, and you check it on the machine. A changed key stops everything until you check the new one. No switch turns the check off.
+- **From the machine itself,** `desk link --tunnel` prints the ssh command and the link to open it from a laptop that doesn't run desk.
 
 ## What isn't done yet
 
-- **The browser can't yet answer a permission question,** rewind files or redact a message. The server already does all three; the buttons come next. Until then a command that asks for the network waits until you press Stop, unless a rule in `permissions.json` allows it.
-- **The Linux sandbox is unverified:** no CI job runs its tests yet.
+- **Five Linux sandbox gaps are open,** because bubblewrap can't do what macOS's sandbox does: a command can read a `.env` below the top of a workspace, create a `.env`, plant git control files in a nested folder, add a `commondir` to a git folder that has none (L-5), and reach services on localhost when it has the network. `SECURITY.md` lists them.
 - **macOS binaries are unsigned.** A download through `install.sh` isn't quarantined, so Gatekeeper doesn't block it; a binary downloaded with a browser is.
-- **Sign-ins never expire,** and there's no sign-out yet.
-- **No model or effort picker yet:** new threads use Claude Opus 5.5 at medium effort.
+- **No sync between machines,** so a desk on another machine has its own threads.
+- **Apple Events aren't closed to the sandbox on macOS yet.** See `SECURITY.md`.
 
 ## Licence and problems
 
