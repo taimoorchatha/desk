@@ -10,7 +10,7 @@ import { loadPeerSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsOfTypes, threadWorkspace } from "../store/events.ts";
 import type { AppendInput } from "../types.ts";
 import type { Guard } from "./guard.ts";
-import { readBody } from "./routes.ts";
+import { readBody, withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
 // permissionsFile is the owner's $DESK_HOME/permissions.json.
@@ -80,13 +80,12 @@ export function createPeerRoutes(deps: PeerRouteDeps) {
     return Response.json({ ok: true });
   }
 
+  function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
+    return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
+  }
+
   return {
-    "/api/threads/:id/peers": {
-      POST: (req: Request & { params: { id: string } }, server: Server) => deps.guard.check(req, server) ?? postPeers(req),
-    },
-    "/api/settings/peers": {
-      GET: (req: Request, server: Server) => deps.guard.check(req, server) ?? getSetting(),
-      PUT: (req: Request, server: Server) => deps.guard.check(req, server) ?? putSetting(req),
-    },
+    "/api/threads/:id/peers": { POST: guarded(postPeers) },
+    "/api/settings/peers": { GET: guarded(getSetting), PUT: guarded(putSetting) },
   };
 }

@@ -10,7 +10,7 @@ import { eventsAfter } from "../store/events.ts";
 import type { ServerFrame, StoredEvent } from "../types.ts";
 import { createOpenChats } from "../yolo/open.ts";
 import type { Guard } from "./guard.ts";
-import type { Replies } from "./routes.ts";
+import { type Replies, withSecurityHeaders } from "./routes.ts";
 
 // highWaterMark: bytes queued on a socket before the replay waits for Bun's drain.
 // now and after are the clock and timer behind a socket's expiry (after also
@@ -103,12 +103,12 @@ export function createLive(deps: LiveDeps) {
   // Bun only upgrades a request we hand it, so the guard sees the request first.
   function upgrade(req: Request, server: Server<LiveSocket>): Response | undefined {
     const refused = deps.guard.check(req, server);
-    if (refused) return refused;
+    if (refused) return withSecurityHeaders(refused);
     const session = deps.guard.sessionOf(req);
-    if (!session) return new Response("Unauthorized", { status: 401 });
+    if (!session) return withSecurityHeaders(new Response("Unauthorized", { status: 401 }));
     const data = { replay: null, behind: false, session: session.hash, expiresAt: session.expiresAt };
     const upgraded = server.upgrade(req, { data });
-    if (!upgraded) return new Response("Expected a WebSocket upgrade", { status: 400 });
+    if (!upgraded) return withSecurityHeaders(new Response("Expected a WebSocket upgrade", { status: 400 }));
     return undefined;
   }
 

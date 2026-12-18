@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { askerName } from "../src/http/client-process.ts";
 import { guardMigrations } from "../src/http/guard.ts";
+import { linkSocketPath, requestPeerCheck } from "../src/http/link.ts";
 import { createClock } from "../src/node/clock.ts";
 import { migrate, openDb } from "../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../src/store/events.ts";
@@ -246,8 +247,13 @@ test.skipIf(!canLookUp)("a link opened by a program desk itself started is refus
   try {
     expect(warned()).toBe("");
     expect(childStatus).toBe("403");
+    expect(await requestPeerCheck(linkSocketPath(join(base, "child")))).toBe(true);
     // This test started desk, so it isn't desk's child: it plays the owner's browser.
-    const sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: await signIn(setupUrl) });
+    const signedIn = await signIn(setupUrl);
+    const sessions = await fetch(`http://127.0.0.1:${port}/api/sessions`, { headers: signedIn });
+    expect((await (await fetch(`http://127.0.0.1:${port}/api/status`, { headers: signedIn })).json()).peerCheck).toBe("on");
+    const rails = (await (await fetch(`http://127.0.0.1:${port}/api/guard-rails`, { headers: signedIn })).json()).rails;
+    expect(rails.some((rail: { id: string }) => rail.id === "peer-check-off")).toBe(false);
     // The name comes from the kernel, which proves the check ran and passed.
     expect(await sessions.json()).toMatchObject([{ browser: askerName(realpathSync(process.execPath)), method: "link", current: true }]);
   } finally {
@@ -291,11 +297,19 @@ test("where the peer check can't see desk's own connection, desk says so, opens 
   const { proc, port, childStatus, warned } = await startDeskAndChild("blind", { DESK_TEST_BLIND: "1" });
   try {
     expect(warned()).toContain(`desk: desk couldn't connect to its own port (${port}), so the sign-in check can't run.`);
-    expect(warned()).toContain("So desk shows no sign-in window here, and doesn't check which program opens a sign-in link. `desk link` works as before.\n");
+    expect(warned()).toContain("So desk shows no sign-in window here, doesn't check which program opens a sign-in link, and doesn't open its link in a browser itself. `desk link` works as before.\n");
     // As before the check existed: the owner is never locked out, so not even desk's own child is refused.
     expect(childStatus).toBe("302");
+    // What `bun run dev` asks before it opens its own tab.
+    expect(await requestPeerCheck(linkSocketPath(join(base, "blind")))).toBe(false);
     const start = await signedOutPost(port, "/api/signin", {});
     expect([start.status, await start.json()]).toEqual([200, { window: false, machine: hostname(), reason: "no-peer-check" }]);
+    // Settings and the status say the check is off, so nobody reads "Who counts as you" as the whole story.
+    // The child used up the printed link, so the owner asks for another.
+    const signedIn = await signIn(runDesk(["link"], { ...env, DESK_HOME: join(base, "blind") }).stdout.trim());
+    expect((await (await fetch(`http://127.0.0.1:${port}/api/status`, { headers: signedIn })).json()).peerCheck).toBe("off");
+    const rails = (await (await fetch(`http://127.0.0.1:${port}/api/guard-rails`, { headers: signedIn })).json()).rails;
+    expect(rails.find((rail: { id: string }) => rail.id === "peer-check-off")).toMatchObject({ title: "Sign-in program check", state: "loosened" });
   } finally {
     proc.kill();
     await proc.exited;

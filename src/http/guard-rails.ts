@@ -14,7 +14,8 @@ import { readBody, withSecurityHeaders } from "./routes.ts";
 type Server = { upgrade?: unknown };
 // The files default to desk's home; tests point them at a temp folder.
 // yolo: see GuardRailDeps; unset, it reads the yolo section of permissionsFile.
-export type GuardRailRouteDeps = { guard: Guard; permissionsFile?: string; settingsFile?: string; yolo?: () => YoloSwitches };
+// peerCheckOff: desk's start-up test of the sign-in peer check failed (A1-13).
+export type GuardRailRouteDeps = { guard: Guard; permissionsFile?: string; settingsFile?: string; yolo?: () => YoloSwitches; peerCheckOff?: boolean };
 
 const restoreBody = z.object({ stamp: z.string().min(1).max(100) });
 // Fields of the yolo section; null puts a field back to desk's default. The
@@ -42,7 +43,7 @@ export function createGuardRailRoutes(deps: GuardRailRouteDeps) {
   // any other text from the file, which the owner may fill with anything.
   function getState(): Response {
     const settingsFile = deps.settingsFile ?? join(config.home, "settings.json");
-    const rails = guardRailState({ permissionsFile, settingsFile, yolo });
+    const rails = guardRailState({ permissionsFile, settingsFile, yolo, peerCheckOff: deps.peerCheckOff });
     return Response.json({ rails, versions: listPermissionVersions(permissionsFile), yolo: yoloFields() });
   }
 

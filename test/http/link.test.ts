@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { linkSocketPath, requestLink, requestRevokeAll, serveLinkSocket } from "../../src/http/link.ts";
+import { linkSocketPath, requestLink, requestPeerCheck, requestRevokeAll, serveLinkSocket } from "../../src/http/link.ts";
 
 // Short, because a unix socket path must fit in about 100 bytes.
 const home = realpathSync(mkdtempSync(join(tmpdir(), "dk-")));
@@ -56,4 +56,26 @@ test("revoke-all says so when the running desk is too old to know it, or no desk
   }
   const missing = linkSocketPath(join(home, "none"));
   await expect(requestRevokeAll(missing)).rejects.toThrow(`no desk is running with its data in ${join(home, "none")}`);
+});
+
+test("the peer check's state is asked on a GET once desk knows it; a desk that can't say counts as off", async () => {
+  const path = linkSocketPath(home);
+  let known!: (on: boolean) => void;
+  const answer = new Promise<boolean>((resolve) => (known = resolve));
+  const server = serveLinkSocket(path, () => "link", undefined, undefined, () => answer);
+  try {
+    const asking = requestPeerCheck(path);
+    known(true);
+    expect(await asking).toBe(true);
+    expect((await fetch("http://desk/peer-check", { method: "POST", unix: path })).status).toBe(404);
+  } finally {
+    server.stop(true);
+  }
+  const older = serveLinkSocket(path, () => "link");
+  try {
+    expect(await requestPeerCheck(path)).toBe(false);
+  } finally {
+    older.stop(true);
+  }
+  await expect(requestPeerCheck(linkSocketPath(join(home, "none")))).rejects.toThrow("no desk is running");
 });

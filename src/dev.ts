@@ -1,6 +1,7 @@
 // `bun run dev`: runs desk and restarts it after a server change under src/.
 // Edits under src/web/ never restart it: desk serves the page with Bun's hot
-// reload in dev mode, which swaps them into the open page. A server change
+// reload in dev mode. A CSS edit swaps into the open page; the page's policy
+// blocks the swap of a script edit, which reloads the page instead. A server change
 // restarts once the saves settle, after desk drains its running replies.
 import type { Server, Subprocess } from "bun";
 import { watch } from "node:fs";
@@ -141,11 +142,14 @@ function isUiChange(filename: string | null): boolean {
 // restart doesn't), so dev.ts opens one signed in, through the one opener that
 // keeps the sign-in code out of every program's arguments (audit A1-4). The
 // opener loads only here: the model may edit it, and a bad edit must cost this
-// one tab, never the launcher and its failure page.
+// one tab, never the launcher and its failure page. With the child's sign-in
+// peer check off, any program could be the one that opens the link, so the
+// link is printed for the owner instead (A1-13).
 export async function openSignedInTab(home: string, env = process.env, open?: typeof runOpen) {
   if (env.DESK_DEV_NO_OPEN === "1") return;
   const opener = open ?? (await import("./cli/open.ts")).runOpen;
-  await opener(home, true);
+  const { linkSocketPath, requestPeerCheck } = await import("./http/link.ts");
+  await opener(home, await requestPeerCheck(linkSocketPath(home)));
 }
 
 export function runDev(watchDir = srcDir, entry = mainPath, openTab = openSignedInTab) {

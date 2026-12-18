@@ -137,7 +137,7 @@ test("a fixed guard rail says it is fixed and why, and offers no way to change i
   const ui = await render(<GuardRailsSection />);
   const reasons = {
     "Who counts as you": "They decide who the owner is, so loosening them would let someone else loosen everything here.",
-    "Security headers": "Most answers from desk carry the no-framing header, nosniff and no-store; a few, such as the peers settings, unknown paths and the live socket's refusals, don't yet. The page holds no data and is served without them, and it refuses to run inside a frame, so another page can't show desk under a click of its own. desk sets no Content-Security-Policy yet.",
+    "Security headers": "Every answer from desk's routes carries the no-framing header, nosniff and no-store, refusals included. The page itself holds no data and is served without them, so it refuses to run inside a frame, so another page can't show desk under a click of its own, and it carries a Content-Security-Policy in a tag: scripts, styles, images and connections only from desk's own address, no plugins, no forms. In dev mode a script edit reloads the whole page instead of swapping in place, because Bun's hot reload loads updates from an address the policy blocks, and Bun's own inline script, which tells its dev server a tab is hidden, is blocked.",
     "A chat folder that became a link": "because a link can point anywhere",
     "YOLO without the sandbox": "the sandbox is the only thing between YOLO and the rest of this machine",
   };

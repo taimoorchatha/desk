@@ -209,3 +209,39 @@ test("the start's answer says when there's no window, and who was refused", asyn
   expect([refused.status, await refused.json()]).toEqual([403, { error: "not-owner", reason: "other-user", user: "owner" }]);
   expect(windows).toEqual([]);
 });
+
+// The head and the start of a body, over a raw socket, so the length claimed
+// can be far more than what is sent: fetch would send all of it.
+async function rawPost(path: string, headLines: string[], body: string): Promise<string> {
+  const head = [`POST ${path} HTTP/1.1`, `Host: ${desk.host}`, `Origin: http://${desk.host}`, "Content-Type: application/json", "Connection: close", ...headLines];
+  const { promise: closed, resolve } = Promise.withResolvers<void>();
+  let answer = "";
+  await Bun.connect({
+    hostname: "127.0.0.1",
+    port: desk.server.port!,
+    socket: {
+      open: (socket) => void socket.write(`${head.join("\r\n")}\r\n\r\n${body}`),
+      data: (_socket, chunk) => void (answer += chunk.toString()),
+      close: () => resolve(),
+    },
+  });
+  await closed;
+  return answer.split("\r\n")[0]!;
+}
+
+test("a signed-out route refuses a body over 4 KB before reading it", async () => {
+  for (const path of ROUTES) {
+    const big = await rawPost(path, [`Content-Length: ${40 * 1024 * 1024}`], '{"id":"');
+    expect(big).toContain("413");
+    const justOver = await post(path, { id: "a".repeat(4096) });
+    expect(justOver.status).toBe(413);
+    expect(justOver.headers.get("x-frame-options")).toBe("DENY");
+  }
+  expect(windows).toHaveLength(0);
+});
+
+test("a signed-out route refuses a body with no length, and still takes a small one", async () => {
+  const chunked = await rawPost("/api/signin", ["Transfer-Encoding: chunked"], "2\r\n{}\r\n0\r\n\r\n");
+  expect(chunked).toContain("411");
+  expect((await post("/api/signin", {})).status).toBe(202);
+});

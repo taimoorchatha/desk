@@ -213,6 +213,19 @@ export function createSignIn(deps: SignInDeps) {
 // history, a log or a Referer.
 const idBody = z.object({ id: z.string().min(1).max(200) });
 
+// Anyone on this machine can send to these routes with no session, and the
+// bodies are an id or empty, so a big one is refused before any of it is read.
+// A body with no length can't be checked up front, so it is refused too:
+// browsers always send one with a JSON string.
+const MAX_BODY_BYTES = 4096;
+
+function bodyTooBig(req: Request): Response | null {
+  const length = req.headers.get("content-length");
+  if (length === null) return new Response("Length Required", { status: 411 });
+  if (!(Number(length) <= MAX_BODY_BYTES)) return new Response("Payload Too Large", { status: 413 });
+  return null;
+}
+
 // These three are how a signed-out page gets a session, so they ask the guard
 // for its signed-out check: Host, Origin and JSON, and no session.
 export function createSignInRoutes(guard: Guard, signIn: SignIn) {
@@ -246,7 +259,7 @@ export function createSignInRoutes(guard: Guard, signIn: SignIn) {
   }
 
   const signedOut = (handler: (req: Request) => Response | Promise<Response>) => async (req: Request) =>
-    withSecurityHeaders(guard.checkSignedOut(req) ?? (await handler(req)));
+    withSecurityHeaders(guard.checkSignedOut(req) ?? bodyTooBig(req) ?? (await handler(req)));
   return {
     "/api/signin": { POST: signedOut(postStart) },
     "/api/signin/state": { POST: signedOut(postState) },

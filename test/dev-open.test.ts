@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSignedInTab } from "../src/dev.ts";
+import { linkSocketPath, serveLinkSocket } from "../src/http/link.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-devopen-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -62,13 +63,34 @@ test("the first start opens a tab on the dev desk's home, and a restart opens no
   expect(lines().filter((line) => line.startsWith("open "))).toEqual([`open ${home}`]);
 }, 20_000);
 
-test("DESK_DEV_NO_OPEN=1 opens nothing; otherwise the home is handed to the opener", async () => {
-  const opened: string[] = [];
-  const open = async (home: string) => void opened.push(home);
-  await openSignedInTab("/h", { DESK_DEV_NO_OPEN: "1" }, open);
-  expect(opened).toEqual([]);
-  await openSignedInTab("/h", {}, open);
-  expect(opened).toEqual(["/h"]);
+// A running desk whose start-up test of the sign-in peer check passed or failed.
+async function withDesk(peerCheckOn: boolean, run: (home: string) => Promise<void>) {
+  const home = mkdtempSync(join(base, "h-"));
+  const socket = serveLinkSocket(linkSocketPath(home), () => "link", undefined, undefined, async () => peerCheckOn);
+  try {
+    await run(home);
+  } finally {
+    socket.stop(true);
+  }
+}
+
+test("DESK_DEV_NO_OPEN=1 opens nothing; otherwise the opener may open the browser", async () => {
+  const asked: [string, boolean][] = [];
+  const open = async (home: string, mayOpen: boolean) => void asked.push([home, mayOpen]);
+  await withDesk(true, async (home) => {
+    await openSignedInTab(home, { DESK_DEV_NO_OPEN: "1" }, open);
+    expect(asked).toEqual([]);
+    await openSignedInTab(home, {}, open);
+    expect(asked).toEqual([[home, true]]);
+  });
+});
+
+test("with the desk's sign-in peer check off, the tab isn't opened: the opener only prints the link", async () => {
+  const asked: [string, boolean][] = [];
+  await withDesk(false, async (home) => {
+    await openSignedInTab(home, {}, async (home, mayOpen) => void asked.push([home, mayOpen]));
+    expect(asked).toEqual([[home, false]]);
+  });
 });
 
 test("a broken opener file costs the tab, not the launcher", async () => {

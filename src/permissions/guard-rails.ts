@@ -37,7 +37,8 @@ export type YoloSwitches = {
 
 // yolo is handed in by the package that reads YOLO's setting, so showing it
 // needs no edit to this file. While it is unset, YOLO's rows say "not built".
-export type GuardRailDeps = { permissionsFile: string; settingsFile: string; yolo?: () => YoloSwitches };
+// peerCheckOff: desk's start-up test of the sign-in peer check failed, so links sign in without it.
+export type GuardRailDeps = { permissionsFile: string; settingsFile: string; yolo?: () => YoloSwitches; peerCheckOff?: boolean };
 
 const BUILT_IN = "desk's default";
 const SHELL = "in the shell that started desk";
@@ -251,15 +252,26 @@ function turnedOffRail(settingsFile: string): GuardRail {
   return { ...rail, state: "tightened", detail: `${count(tools, "tool")} and ${count(packages, "package")} are off.`, source: settingsFile };
 }
 
+// Shown only while the check is off, so "Who counts as you" below is never
+// the only thing Settings says about it.
+const PEER_CHECK_OFF: GuardRail = {
+  id: "peer-check-off",
+  title: "Sign-in program check",
+  state: "loosened",
+  detail: "Off on this machine: desk's start-up test couldn't see which program holds a connection, so a sign-in link signs in without checking which program opened it, the page's sign-in button opens no window, and desk doesn't open its link in a browser itself. `desk link` works as before.",
+  source: "desk's start-up test",
+  howToChange: "No switch. Fix what desk printed at start-up, then restart desk.",
+};
+
 // No switch in v0.1 (docs/spec/v0.1-plan.md, decision 6). Each says who the
 // owner is or keeps desk's own files whole, so loosening it would let
 // something else loosen everything above.
 const FIXED = [
-  { id: "fixed-identity", title: "Who counts as you", detail: "The Host, Origin and session checks on every request, the check of which program opened a sign-in link, localhost refused, sessions that end after 30 days, and the sign-in rate limits. They decide who the owner is, so loosening them would let someone else loosen everything here." },
+  { id: "fixed-identity", title: "Who counts as you", detail: "The Host, Origin and session checks on every request, the check of which program opened a sign-in link (unless desk's start-up test of it failed, which the \"Sign-in program check\" row then says), localhost refused, sessions that end after 30 days, and the sign-in rate limits. They decide who the owner is, so loosening them would let someone else loosen everything here." },
   { id: "fixed-protected-files", title: "Protected files", detail: "Tools and commands can't write git's control files, desk's guard-rail files, permissions.json or ~/.desk. Only DESK_UNSANDBOXED=1 lifts this." },
   { id: "fixed-workspace-folders", title: "Folders a chat can't work in", detail: `/, your home folder and ~/.desk are refused. A chat that asks to change its folder asks every time, with no "Always"; you can deny the tool, or move the chat yourself.` },
   { id: "fixed-ssh", title: "SSH to your other machines", detail: "Host keys are always checked, and desk's ssh never forwards your agent or X11 and refuses forwards set in your ssh config. Your own ssh does anything else." },
-  { id: "fixed-headers", title: "Security headers", detail: "Most answers from desk carry the no-framing header, nosniff and no-store; a few, such as the peers settings, unknown paths and the live socket's refusals, don't yet. The page holds no data and is served without them, and it refuses to run inside a frame, so another page can't show desk under a click of its own. desk sets no Content-Security-Policy yet." },
+  { id: "fixed-headers", title: "Security headers", detail: "Every answer from desk's routes carries the no-framing header, nosniff and no-store, refusals included. The page itself holds no data and is served without them, so it refuses to run inside a frame, so another page can't show desk under a click of its own, and it carries a Content-Security-Policy in a tag: scripts, styles, images and connections only from desk's own address, no plugins, no forms. In dev mode a script edit reloads the whole page instead of swapping in place, because Bun's hot reload loads updates from an address the policy blocks, and Bun's own inline script, which tells its dev server a tab is hidden, is blocked." },
   { id: "fixed-linked-folder", title: "A chat folder that became a link", detail: "Refused, because a link can point anywhere. Move the chat to the real folder instead." },
   { id: "fixed-yolo-sandbox", title: "YOLO without the sandbox", detail: "Never offered: the sandbox is the only thing between YOLO and the rest of this machine." },
   { id: "fixed-dev-environment", title: "Dev mode's environment", detail: "bun run dev starts desk with an allow-list of environment variables, so a secret exported in your shell can't reach a command." },
@@ -276,6 +288,7 @@ export function guardRailState(deps: GuardRailDeps): GuardRail[] {
     ...yoloRails(file, deps.yolo),
     REMOTE_SETUP,
     turnedOffRail(deps.settingsFile),
+    ...(deps.peerCheckOff ? [PEER_CHECK_OFF] : []),
     ...fixed,
   ];
 }

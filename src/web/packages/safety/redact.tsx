@@ -75,7 +75,9 @@ function RedactAction({ event, events }: EventActionProps) {
   }
   return (
     <form className="msg confirm" onSubmit={(e) => void redact(e)}>
-      This replaces the text with "[redacted]" everywhere it is shown or sent to the model, for good.
+      This replaces the text with "[redacted]" in this chat's log, on this page and in every later request to the model, for good.
+      It doesn't reach copies elsewhere: a message sent to or received from another chat, or a subtask's result sent to main (redact each copy too), files saved in checkpoints, or what the model has already received.
+      desk also rewrites the backup it keeps of the log; if that fails, it says so only in its terminal.
       {sharedBy.length > 1 && (
         <p>
           This is shared by {sharedBy.length} branches of this chat ({sharedBy.map((holder) => `"${nameOf(holder, event, store)}"`).join(", ")}). Redacting it blanks it in all of them.

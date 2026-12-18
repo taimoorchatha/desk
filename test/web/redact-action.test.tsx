@@ -124,3 +124,16 @@ test("once redacted, the message shows [redacted] and offers Redact no more", ()
   expect(html).toContain("[redacted]");
   expect(html.match(/<button>Redact<\/button>/g)).toHaveLength(1);
 });
+
+test("the confirm step says what redaction doesn't reach", async () => {
+  const { store } = printedSecret();
+  let said = "";
+  await mounted(store, async (container) => {
+    await act(async () => propsOf(container, button("Redact"))[0].onClick());
+    said = propsOf(container, (node) => node.tagName === "form").length > 0 ? container.textContent : "";
+  });
+  expect(said).toContain("in this chat's log, on this page and in every later request to the model");
+  expect(said).toContain("a message sent to or received from another chat, or a subtask's result sent to main (redact each copy too)");
+  expect(said).toContain("files saved in checkpoints");
+  expect(said).toContain("it says so only in its terminal");
+});

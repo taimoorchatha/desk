@@ -83,6 +83,26 @@ function recordIncompleteRewind(deps: HttpDeps, about: RewindAbout, folder: stri
 // branch: it is never made when the rewind fails.
 type RewindAbout = { thread: string; checkpointEventId: string };
 
+// A character that draws nothing, reorders text or breaks a line. The same
+// set as the approval cards' escapes (web/hidden.tsx), plus newline and tab.
+const HIDDEN = /\p{C}|[^\P{Z} ]|[\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/gu;
+const MAX_NAME_LENGTH = 200;
+
+// The model can write file names, and the request builder sends the stored
+// list to it as the owner's own note. A name with a line break could start
+// a line that reads as the owner's words, so the list is stored as one plain
+// line per file, hidden characters shown as [U+000A] and long names cut. The
+// cut counts code points of the raw name, before escaping: cutting the escaped
+// text by UTF-16 units could split an emoji or an escape, and the event that
+// holds a lone surrogate can never be edited.
+export function storableName(name: string): string {
+  const codePoints = Array.from(name);
+  const isLong = codePoints.length > MAX_NAME_LENGTH;
+  const kept = isLong ? codePoints.slice(0, MAX_NAME_LENGTH).join("") : name;
+  const shown = kept.replace(HIDDEN, (char) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
+  return isLong ? `${shown}[cut]` : shown;
+}
+
 // The files as they are now are recorded first, so the rewind loses nothing:
 // not the last step's writes, which no checkpoint holds, nor the owner's
 // own edits. Either way no file has changed on a 409 that says "nothing was
@@ -93,8 +113,8 @@ export async function restoreFiles(deps: HttpDeps, folder: string, commit: strin
   let commitBefore: string | undefined;
   try {
     commitBefore = await deps.checkpoints.snapshot(folder);
-    const files = await deps.checkpoints.restore(folder, commit);
-    return { files, commitBefore };
+    const restored = await deps.checkpoints.restore(folder, commit);
+    return { files: restored.map(storableName), commitBefore };
   } catch (err) {
     if (err instanceof IncompleteRewind && commitBefore !== undefined) recordIncompleteRewind(deps, about, folder, commitBefore, err);
     return new Response(err instanceof Error ? err.message : String(err), { status: 409 });

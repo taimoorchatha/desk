@@ -16,7 +16,7 @@ import { createGuard, guardMigrations } from "./http/guard.ts";
 import { linkSocketPath, serveLinkSocket } from "./http/link.ts";
 import { createLive } from "./http/live.ts";
 import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
-import { createRoutes } from "./http/routes.ts";
+import { createRoutes, withSecurityHeaders } from "./http/routes.ts";
 import { createSessionRoutes } from "./http/sessions.ts";
 import { createSignIn, createSignInRoutes, onlyFromLoopback } from "./http/signin.ts";
 import { canShowWindow, showSignInWindow } from "./http/signin-dialog.ts";
@@ -64,12 +64,17 @@ try {
   process.exit(1);
 }
 
+// Settled once the start-up test of the sign-in peer check has run, and
+// asked through the link socket, which opens before then.
+let peerCheckSettled: (on: boolean) => void;
+const peerCheckKnown = new Promise<boolean>((resolve) => (peerCheckSettled = resolve));
+
 // Claimed straight after the probe, so a second desk started while this one
 // migrates or waits on its model check finds it. The handler can't run before
 // the guard below exists: nothing yields until the model check.
 try {
   const revokeAll = () => ({ signedOut: guard.revoke("all"), port: config.port });
-  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()), (req, path) => machinesDoor(req, path), revokeAll);
+  serveLinkSocket(linkPath, () => newSetupUrl(guard.newSetupCode()), (req, path) => machinesDoor(req, path), revokeAll, () => peerCheckKnown);
 } catch (err) {
   console.warn(`desk: \`desk link\` won't work: ${(err as Error).message}`);
 }
@@ -129,17 +134,15 @@ const machines = createMachines({ db, node, clock, home: config.home, laptopPort
 const machinesDoor = machinesHandler(machines);
 
 function getStatus(req: Request, server: Server<unknown>): Response {
-  const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus() };
-  const answer = guard.check(req, server) ?? Response.json(status);
-  // Never cached, sniffed or framed, refusals included: the headers package
-  // EG gives every answer from routes.ts's guarded().
-  answer.headers.set("X-Content-Type-Options", "nosniff");
-  answer.headers.set("Cache-Control", "no-store");
-  answer.headers.set("X-Frame-Options", "DENY");
-  return answer;
+  // peerTest is set before routes that call this exist. "off" means a sign-in link
+  // signs in without the check of which program opened it (A1-13).
+  const peerCheck = peerTest.ok ? "on" : "off";
+  const status = { ...connection.status(), version, defaultWorkspace: config.defaults.workspace, sandbox: sandboxStatus(), peerCheck };
+  return withSecurityHeaders(guard.check(req, server) ?? Response.json(status));
 }
 
-// In dev mode Bun's hot reload swaps edits under src/web/ into the open page.
+// In dev mode Bun's hot reload picks up edits under src/web/ (the page's CSP
+// turns a script edit's swap into a page reload; CSS still swaps).
 // Its dev server answers its own /_bun/ paths (the page's code and the reload
 // socket) before desk's guard sees them, but refuses a foreign Host or Origin
 // itself. They carry only the page's code, never data.
@@ -163,10 +166,10 @@ try {
     // With development: false Bun shares a port another process already
     // serves, so a second desk would quietly answer half of the first's requests.
     reusePort: false,
-    routes: { "/": index, "/setup": { GET: (req) => guard.checkSignedOut(req) ?? starting() } },
+    routes: { "/": index, "/setup": { GET: (req) => withSecurityHeaders(guard.checkSignedOut(req) ?? starting()) } },
     websocket: live.websocket,
     development,
-    fetch: (req, server) => guard.check(req, server) ?? starting(),
+    fetch: (req, server) => withSecurityHeaders(guard.check(req, server) ?? starting()),
   });
 } catch {
   console.error(`desk: port ${config.port} is in use; pick another with --port`);
@@ -190,11 +193,12 @@ process.on("SIGUSR2", async () => {
 // port, which is why it waits until the port is taken. It runs beside the
 // model check, so it adds nothing to a start that waits on the network.
 const [reason, peerTest] = await Promise.all([connection.connect(), selfTestPeerCheck(config.port)]);
+peerCheckSettled!(peerTest.ok);
 console.log(`desk: using the ${connection.status().llm} model (${reason})`);
 // A check that can't see connections here would refuse every browser. So the
 // owner is never locked out, a link then signs in without it, as it always
 // did, and the page's button opens no window: screen 5 says to use a link.
-if (!peerTest.ok) console.warn(`desk: ${peerTest.why} So desk shows no sign-in window here, and doesn't check which program opens a sign-in link. \`desk link\` works as before.`);
+if (!peerTest.ok) console.warn(`desk: ${peerTest.why} So desk shows no sign-in window here, doesn't check which program opens a sign-in link, and doesn't open its link in a browser itself. \`desk link\` works as before.`);
 const checkAsker = onlyFromLoopback(server, (req) => checkPeer(req, server));
 
 function windowProblem() {
@@ -234,7 +238,7 @@ server.reload({
   },
   websocket: live.websocket,
   development,
-  fetch: (req, server) => guard.check(req, server) ?? new Response("Not found", { status: 404 }),
+  fetch: (req, server) => withSecurityHeaders(guard.check(req, server) ?? new Response("Not found", { status: 404 })),
 });
 
 // Once this desk holds its own port, so a tunnel can't take it first. When
@@ -255,4 +259,5 @@ const setupUrl = newSetupUrl(guard.setupCode);
 // it never holds a live code (the owner's call in cloud.md, reversible here).
 if (config.service) console.log("desk: running as a service; run `desk link` for a sign-in link");
 else console.log(`desk: open ${setupUrl} (it works once, within 10 minutes)`);
-if (config.openBrowser) void openInBrowser(setupUrl);
+// With the peer check off, any program could be the one that opens a link, so the owner does.
+if (config.openBrowser && peerTest.ok) void openInBrowser(setupUrl);

@@ -274,7 +274,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/log": { GET: guarded(getLog) },
     "/api/models": { GET: guarded(getModels) },
     ...createSettingsRoutes(deps),
-    ...createGuardRailRoutes(deps),
+    ...createGuardRailRoutes({ ...deps, peerCheckOff: deps.checkPeer === "self-test-not-passed" }),
     ...createYoloRoutes(deps),
     ...createSearchRoutes(deps),
     ...createMetricsRoutes(deps),
