@@ -31,6 +31,11 @@ export type Command = { id: string; title: string; slash?: string; ask?: string;
 // character isn't typed.
 export type Keybinding = { keys: string; command: string; inInputs?: boolean; winsOnMac?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
 
+// A `theme` contribution: the CSS variables (each named with its "--") the
+// page takes while the theme is chosen, one set for a light system and one for
+// a dark one. A variable it leaves out keeps styles.css's value.
+export type Theme = { id: string; title: string; tokens: { light: Record<string, string>; dark: Record<string, string> } };
+
 export type DeskPackage = {
   id: string;
   defines?: Record<string, SlotDef>; // each named "<id>.<something>"

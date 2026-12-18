@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StoredEvent } from "../../src/types.ts";
@@ -14,8 +14,13 @@ function created(thread: string, workspace: string): StoredEvent {
   return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread, type: "thread.created", v: 1, at: `${cursor}`, epoch: 0, data, cursor };
 }
 
-const store = createStore();
-for (const each of [created("a", "/w1"), created("b", "/w2")]) store.apply({ type: "event", event: each });
+// A fresh store and no switches before every test, so no test depends on what
+// an earlier one switched on or moved, and the tests pass in any order.
+let store = createStore();
+function freshStore() {
+  store = createStore();
+  for (const each of [created("a", "/w1"), created("b", "/w2")]) store.apply({ type: "event", event: each });
+}
 const inStore = (node: React.ReactNode) => <StoreContext.Provider value={store}>{node}</StoreContext.Provider>;
 
 // A fake server holding the switches, recording what the page asks of it.
@@ -32,6 +37,12 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   }
   return Response.json(body ? { ok: true } : saved);
 }) as typeof fetch;
+beforeEach(async () => {
+  freshStore();
+  saved = {};
+  await reloadEnvSwitches();
+  requests.length = 0;
+});
 afterEach(() => {
   requests.length = 0;
 });
@@ -48,9 +59,11 @@ test("with the switch off, no chat is marked", async () => {
 test("the owner's tick in Settings turns it on for one workspace, and that workspace's chats are marked", async () => {
   const dom = installDom();
   const boxes: any[] = [];
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  // Unmounted in finally, so a failed assertion can't leave a root subscribed
+  // to the module's listeners after the DOM is gone.
   try {
-    const { createRoot } = await import("react-dom/client");
-    const root = createRoot(dom.container);
     await act(async () => root.render(inStore(<EnvFilesSetting />)));
     const walk = (node: any) => {
       if (node.tagName === "input") boxes.push(node);
@@ -62,8 +75,8 @@ test("the owner's tick in Settings turns it on for one workspace, and that works
     const props = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
     expect(boxes.map((box) => props(box).checked)).toEqual([false, false]);
     await act(async () => props(boxes[0]).onChange({ target: { checked: true } }));
-    await act(async () => root.unmount());
   } finally {
+    await act(async () => root.unmount());
     dom.uninstall();
   }
   expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
@@ -109,9 +122,9 @@ test("a chat moved into or out of a switched-on workspace gains or loses its mar
 test("ticking and unticking a workspace updates the loosened badge at once", async () => {
   saved = {};
   const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
   try {
-    const { createRoot } = await import("react-dom/client");
-    const root = createRoot(dom.container);
     await act(async () =>
       root.render(
         inStore(
@@ -136,8 +149,8 @@ test("ticking and unticking a workspace updates the loosened badge at once", asy
     expect(dom.container.textContent).toContain("Guard rails loosened: 1");
     await act(async () => box(0).onChange({ target: { checked: false } }));
     expect(dom.container.textContent).not.toContain("Guard rails loosened");
-    await act(async () => root.unmount());
   } finally {
+    await act(async () => root.unmount());
     dom.uninstall();
   }
 });

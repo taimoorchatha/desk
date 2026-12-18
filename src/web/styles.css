@@ -10,14 +10,19 @@
   --user-bg: #eef2fb;
   --code-bg: #f5f3ef;
   --danger: #b3261e;
+  --ok: #2e7d32;
   --warn-bg: #fff4d6;
+  --focus: var(--accent);
   --radius: 10px;
   --gap: 16px;
   --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
+/* The page follows the system unless the owner chose Light or Dark (src/web/theme.ts, Settings -> Appearance),
+   which sets data-theme. The dark tokens are listed twice, for the system and for a chosen Dark; the
+   contrast test checks the two lists match. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #161514;
     --surface: #1e1d1b;
     --sunken: #121110;
@@ -28,11 +33,38 @@
     --user-bg: #232a3a;
     --code-bg: #262421;
     --danger: #f2b8b5;
+    --ok: #7bd88a;
     --warn-bg: #3a3220;
   }
 }
+:root[data-theme="dark"] {
+  --bg: #161514;
+  --surface: #1e1d1b;
+  --sunken: #121110;
+  --text: #ece9e4;
+  --muted: #a29d94;
+  --border: #34312d;
+  --accent: #8fb0ff;
+  --user-bg: #232a3a;
+  --code-bg: #262421;
+  --danger: #f2b8b5;
+  --ok: #7bd88a;
+  --warn-bg: #3a3220;
+}
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
+/* Every colour pair here and in the packages' CSS is checked for WCAG AA in test/web/contrast.test.ts. */
+a { color: var(--accent); }
+/* One ring for keyboard focus everywhere; a package that draws its own must still show one. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The browser's grey placeholder is below 4.5:1 on a dark surface. */
+::placeholder { color: var(--muted); opacity: 1; }
+/* color-scheme: dark gives a field with no background of its own Chrome's dark grey, where --muted is 4.15:1.
+   :where() keeps this at zero specificity, so a package's own field style still wins. */
+:where(input:not([type=checkbox]):not([type=radio]), textarea, select) { background-color: var(--surface); color: var(--text); }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--font); }
 .app { display: grid; grid-template-columns: 240px 1fr; height: 100dvh; }
 
@@ -48,6 +80,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .banner.danger { background: var(--danger); color: var(--bg); font-weight: 600; }
+/* The accent and the danger colour are both unreadable on red, so what sits inside a red banner (YOLO's Off and Pin, its error) takes the banner's own colours. */
+.banner.danger button.link, .banner.danger a, .banner.danger .error { color: inherit; text-decoration: underline; }
+.banner.danger :focus-visible { outline-color: var(--bg); }
 .banner { background: var(--warn-bg); font-size: 13px; padding: 6px var(--gap); border-bottom: 1px solid var(--border); }
 .empty { color: var(--muted); text-align: center; margin-top: 20vh; }
 .messages { flex: 1; overflow-y: auto; padding: var(--gap); }
@@ -64,10 +99,6 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .composer .error { max-width: 760px; margin: 0 auto 8px; }
 
 .signed-out { max-width: 480px; margin: 20vh auto; padding: var(--gap); }
-.connect { max-width: 520px; margin: 12vh auto; padding: var(--gap); overflow-y: auto; }
-.connect label { display: block; font-size: 13px; color: var(--muted); }
-.connect input { display: block; width: 100%; margin: 4px 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: 13px var(--mono); }
-.connect button { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 
 /* Styles for the Markdown component's output (src/web/markdown.tsx). */
 .markdown > :first-child { margin-top: 0; }
@@ -91,16 +122,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
   .sidebar button { width: auto; flex: none; }
 }
 
-/* The tool timeline package (src/web/packages/tools.tsx) and usage lines. */
-.timeline .fold { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 0; cursor: pointer; }
-.step { margin: 4px 0 0 16px; font-size: 13px; }
-.step summary { cursor: pointer; font-family: var(--mono); }
-.step.failed summary, .step.aborted summary { color: var(--danger); }
+/* Used by the tool timeline and by the peers package's messages, so it stays here. */
 .step-status { color: var(--muted); font-family: var(--font); font-size: 12px; }
-.step pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; overflow-x: auto; max-height: 360px; white-space: pre-wrap; }
-.step .stderr { color: var(--danger); }
-.diff .del { color: var(--danger); }
-.diff .add { color: #2e7d32; }
 .usage { color: var(--muted); font-size: 12px; }
 .slot-failed button { margin-left: 6px; font-size: 12px; }
 
@@ -115,36 +138,6 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 
 .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;letter-spacing:-0.01em;padding:4px 4px 12px}
 .brand svg{flex:none}
-
-/* The pane shell package (src/web/packages/panes/). */
-.panes { position: relative; flex: 1; min-height: 0; }
-/* A short pane shrinks its message list and clips the rest, so it never draws over the pane below or makes the page scroll.
-   clip, not hidden: hidden makes a scroll container that focus() can scroll but the user can't, hiding the tabs. */
-.pane { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; border: 1px solid transparent; }
-.pane .messages { min-height: 0; }
-.panes.split > .pane { border-color: var(--border); }
-.panes.split > .pane.focused { border-top-color: var(--accent); }
-.tabs { display: flex; gap: 2px; padding: 4px 6px 0; background: var(--sunken); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
-.tab { display: flex; align-items: center; gap: 4px; max-width: 220px; padding: 2px 4px 2px 8px; border-radius: 6px 6px 0 0; }
-.tab.active { background: var(--bg); }
-.tab > button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
-.tab.active > button { color: var(--text); }
-.tab-menu { position: relative; }
-.tab-menu summary { list-style: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
-.tab-menu summary::-webkit-details-marker { display: none; }
-/* Fixed, so it escapes the clipping of .tabs and .pane. TabMenu sets top and left when it opens, because fixed doesn't follow the strip's scroll. */
-.tab-menu .menu { position: fixed; z-index: 10; display: flex; flex-direction: column; min-width: 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
-.tab-menu .menu button { border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 4px 8px; cursor: pointer; border-radius: 4px; }
-.tab-menu .menu button:hover { background: var(--sunken); }
-.divider { position: absolute; z-index: 2; background: var(--border); }
-.divider.row { width: 4px; cursor: col-resize; }
-.divider.column { height: 4px; cursor: row-resize; }
-.divider:hover { background: var(--accent); }
-.drop-hint { position: absolute; z-index: 5; pointer-events: none; background: var(--accent); opacity: 0.15; inset: 0; }
-.drop-hint.left { right: 50%; }
-.drop-hint.right { left: 50%; }
-.drop-hint.top { bottom: 50%; }
-.drop-hint.bottom { top: 50%; }
 
 /* The safety packages (src/web/packages/safety/). */
 .approval { border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; background: var(--surface); font-size: 13px; }

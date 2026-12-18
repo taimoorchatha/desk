@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
@@ -6,6 +6,12 @@ import { connectLive } from "../../src/web/socket.ts";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
+
+// The localhost test below leaves its address behind, and a page opened at
+// "localhost" shows only a link, so each test starts at 127.0.0.1.
+beforeEach(() => {
+  (globalThis as any).location = { hostname: "127.0.0.1", port: "4141", hash: "" };
+});
 
 // Server rendering runs no effects, so this checks what a thread looks like
 // from the store alone; the status banner and sockets are out of scope.
@@ -177,6 +183,9 @@ test("at localhost the page opens no socket and asks desk nothing", async () => 
 
 // A client render whose every request gets `answer()`, with a live socket
 // whose close the test fires.
+let openPage: { done(): Promise<void> } | undefined;
+afterEach(() => openPage?.done());
+
 async function renderLive(answer: (url: string) => Response | Promise<Response>, close: { code: number }) {
   const realFetch = globalThis.fetch;
   const realWebSocket = globalThis.WebSocket;
@@ -197,10 +206,14 @@ async function renderLive(answer: (url: string) => Response | Promise<Response>,
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(dom.container);
   await act(async () => root.render(<App store={store} />));
-  return {
+  const page = {
     text: () => dom.container.textContent as string,
     close: () => act(async () => sockets[0].onclose(close)),
+    // Safe to call twice: the test ends it, and afterEach ends it again when an
+    // assertion failed first, so a failure can't leak the DOM into later files.
     async done() {
+      if (openPage !== page) return;
+      openPage = undefined;
       live.close();
       await act(async () => root.unmount());
       dom.uninstall();
@@ -208,6 +221,8 @@ async function renderLive(answer: (url: string) => Response | Promise<Response>,
       globalThis.WebSocket = realWebSocket;
     },
   };
+  openPage = page;
+  return page;
 }
 
 const signedIn = () => Response.json({ llm: "fake", version: "1", defaultWorkspace: "/w" });

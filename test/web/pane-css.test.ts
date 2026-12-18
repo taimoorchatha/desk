@@ -3,12 +3,13 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
-const css = await Bun.file(join(import.meta.dir, "../../src/web/styles.css")).text();
+const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/panes/panes.css")).text();
+const coreCss = await Bun.file(join(import.meta.dir, "../../src/web/styles.css")).text();
 
-function ruleFor(selector: string): string {
-  const start = css.indexOf(`\n${selector} {`);
+function ruleFor(selector: string, sheet = css): string {
+  const start = sheet.indexOf(`\n${selector} {`);
   expect(start).toBeGreaterThan(-1);
-  return css.slice(start, css.indexOf("}", start));
+  return sheet.slice(start, sheet.indexOf("}", start));
 }
 
 // clip, not hidden: hidden makes the pane a scroll container, so focusing a
@@ -30,7 +31,7 @@ test("the tab menu is fixed, so the tab strip can't clip it", () => {
 
 // UAT1-7 (WD-3): a disabled link-styled button must not look like a live link.
 test("a disabled link button is muted and has no pointer", () => {
-  const disabled = ruleFor("button.link:disabled");
+  const disabled = ruleFor("button.link:disabled", coreCss);
   expect(disabled).toContain("color: var(--muted);");
   expect(disabled).toContain("cursor: default;");
 });

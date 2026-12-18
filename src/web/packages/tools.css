@@ -1,0 +1,9 @@
+/* The tool timeline package (src/web/packages/tools.tsx). */
+.timeline .fold { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 0; cursor: pointer; }
+.step { margin: 4px 0 0 16px; font-size: 13px; }
+.step summary { cursor: pointer; font-family: var(--mono); }
+.step.failed summary, .step.aborted summary { color: var(--danger); }
+.step pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; overflow-x: auto; max-height: 360px; white-space: pre-wrap; }
+.step .stderr { color: var(--danger); }
+.diff .del { color: var(--danger); }
+.diff .add { color: var(--ok); }

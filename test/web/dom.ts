@@ -55,9 +55,20 @@ class FakeText extends FakeNode {
   }
 }
 
+// React sets a custom property (a theme's "--bg") through setProperty, and the theme applier removes one.
+class FakeStyle {
+  [name: string]: unknown;
+  setProperty(name: string, value: string) {
+    this[name] = value;
+  }
+  removeProperty(name: string) {
+    delete this[name];
+  }
+}
+
 class FakeElement extends FakeNode {
   namespaceURI = "http://www.w3.org/1999/xhtml";
-  style: Record<string, string> = {};
+  style = new FakeStyle();
   attributes: Record<string, string> = {};
   constructor(public tagName: string, doc: unknown) {
     super(1, tagName.toUpperCase(), doc);

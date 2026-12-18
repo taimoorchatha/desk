@@ -11,6 +11,7 @@ import { AtLocalhost, SignedOut } from "./signed-out.tsx";
 import { Slot } from "./slots.tsx";
 import { showingChats, useSignedOut } from "./socket.ts";
 import { StoreContext, useRestart, type Store } from "./store.ts";
+import { useThemeApplier } from "./theme.ts";
 
 export type Status =
   | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true } }
@@ -18,6 +19,7 @@ export type Status =
   | null;
 
 export function App({ store }: { store: Store }) {
+  useThemeApplier();
   // desk refuses every request made at localhost, so there is nothing to load.
   if (location.hostname === "localhost") return <AtLocalhost />;
   return (

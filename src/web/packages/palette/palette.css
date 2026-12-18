@@ -2,7 +2,7 @@
 .palette-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgb(0 0 0 / 0.2); }
 .palette { width: min(520px, calc(100vw - 24px)); max-height: 60vh; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / 0.2); overflow: hidden; }
 .palette input { padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: 15px var(--font); }
-.palette input:focus-visible { outline: none; }
+.palette input:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .palette ul { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
 .palette li { padding: 6px 8px; border-radius: 6px; color: var(--text); font: 14px var(--font); cursor: pointer; }
 .palette li[aria-selected="true"], .palette li:hover { background: var(--sunken); }

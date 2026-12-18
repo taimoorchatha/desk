@@ -1,0 +1,4 @@
+.connect { max-width: 520px; margin: 12vh auto; padding: var(--gap); overflow-y: auto; }
+.connect label { display: block; font-size: 13px; color: var(--muted); }
+.connect input { display: block; width: 100%; margin: 4px 0 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: 13px var(--mono); }
+.connect button { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }

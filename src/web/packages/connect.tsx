@@ -9,6 +9,7 @@ import { refreshModels } from "../models.ts";
 import { definePackage, type StatusItemProps } from "../slots.tsx";
 import { useSignedOut } from "../socket.ts";
 import { useLostAt, useRestart, type Store } from "../store.ts";
+import "./connect.css";
 
 // A reconnect that succeeds within this long is not worth a banner.
 const LOST_GRACE_MS = 1000;

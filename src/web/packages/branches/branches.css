@@ -5,9 +5,10 @@
 .branch-bar { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 12px; color: var(--muted); font-size: 13px; }
 .branch-bar > button { border: 0; background: none; padding: 4px 0; color: var(--text); font: inherit; cursor: pointer; }
 .branch-tree { position: absolute; top: 100%; left: 12px; z-index: 5; width: min(440px, calc(100% - 24px)); max-height: 60vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 4px 0; outline: none; }
-.branch-tree [role="tree"] { outline: none; }
+.branch-tree [role="tree"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .branch-tree [role="treeitem"] { display: flex; gap: 8px; padding: 4px 8px; cursor: pointer; }
-.branch-tree [role="treeitem"][aria-selected="true"] { background: var(--border); }
+/* Muted text on --border measured 4.33:1 in light mode, so the selected row is --sunken with an accent bar. */
+.branch-tree [role="treeitem"][aria-selected="true"] { background: var(--sunken); box-shadow: inset 3px 0 var(--accent); }
 .branch-tree .current .branch-title { font-weight: 600; }
 .branch-title { flex: none; }
 .branch-origin { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

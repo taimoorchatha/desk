@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 import type { EventData, StoredEvent } from "../../types.ts";
 import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
+import "./tools.css";
 
 // Results and replies that show nothing sit between steps without ending a run.
 function continuesRun(event: StoredEvent): boolean {
@@ -49,7 +50,7 @@ function Timeline({ event, events, index }: MessageRendererProps) {
 
   return (
     <div className="msg timeline">
-      <button className="fold" onClick={() => setOpen(!open)}>
+      <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? "▾" : "▸"} {isRunning ? `Working… (${count})` : `Ran ${count}`}
       </button>
       {shown.map(({ started, startedEvent, ended, endedEvent }) => (

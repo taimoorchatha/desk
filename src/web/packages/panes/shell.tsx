@@ -43,6 +43,7 @@ import {
   type Split,
 } from "./layout.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
+import "./panes.css";
 import "./tab-close.css";
 
 type Ctx = Pick<ShellProps, "store"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
