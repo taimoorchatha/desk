@@ -3,9 +3,9 @@
 // outside, is hidden, or is protected and about to be written. The file tools
 // run in desk's own process, so this is where they meet the sandbox's rules.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isHidden, isProtected, isSecretEnvName } from "../sandbox/index.ts";
 
 export class OutsideWorkspaceError extends Error {}
@@ -71,6 +71,20 @@ function linkMessage(workspace: string, real: string): string {
   return `This chat's folder ${workspace} is now a link to ${real}; desk won't follow it.`;
 }
 
+// A .git folder that doesn't exist yet on the way to `target`, any letter
+// case. Commands can never create one (seatbelt.ts denies it), so a write
+// that makes one would plant a repo whose config and hooks run on the
+// owner's next git command (audit B-9).
+function newGitFolder(root: string, target: string): string | undefined {
+  let folder = root;
+  for (const part of relative(root, target).split(sep)) {
+    folder = join(folder, part);
+    const isGitName = part.toLowerCase() === ".git";
+    if (isGitName && !existsSync(folder)) return folder;
+  }
+  return undefined;
+}
+
 // Returns the absolute real path for `input` (relative to the workspace or
 // absolute), or throws OutsideWorkspaceError. readEnvFiles is the owner's
 // switch for the workspace (ToolCtx.readEnvFiles), never the model's.
@@ -91,6 +105,9 @@ export function insideWorkspace(workspace: string, input: string, access: "read"
   if (isHiddenEnvRead) throw new OutsideWorkspaceError(`${input} is a .env file: ${ENV_REFUSAL}`);
   if (access === "write" && isProtected(given)) {
     throw new OutsideWorkspaceError(`${input} is protected: desk's tools can't change it; the owner edits it by hand`);
+  }
+  if (access === "write" && newGitFolder(root, target)) {
+    throw new OutsideWorkspaceError(`${input} would create a .git folder: desk's tools can't, only the owner can (git init)`);
   }
   return target;
 }

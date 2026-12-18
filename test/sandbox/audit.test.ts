@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "../..");
-const PATTERNS = [/\bspawn\(/, /Bun\.spawn/, /Bun\.spawnSync/, /Bun\.\$/, /child_process/, /\bexecSync?\(/, /\bexecFile\(/];
+const PATTERNS = [/\bspawn\(/, /Bun\.spawn/, /Bun\.spawnSync/, /Bun\.\$/, /child_process/, /\bexecSync?\(/, /\bexecFile(Sync)?\(/];
 // dev.ts starts desk itself; the checkpoint runner has its own policy.
 // Remote machines (cloud.md, Increment 2, approved by the owner): ssh.ts runs
 // ssh and ssh-keygen with a fixed argv the model never writes.
@@ -17,19 +17,21 @@ const ALLOWED_FOLDERS = ["src/sandbox/", "src/service/"];
 // writes. The whole line must be one of these, so no other spawn rides on it.
 const SIGN_IN_SPAWNS: Record<string, string[]> = {
   // The peer check asks lsof which program holds the client's end of a connection.
-  "src/http/client-process.ts": ['const lsof = Bun.spawn([LSOF, "-nP", `-iTCP@127.0.0.1:${clientPort}`, "-sTCP:ESTABLISHED", "-Fpun"], { stdout: "pipe", stderr: "ignore" });'],
+  "src/http/client-process.ts": ['const lsof = Bun.spawn([lsofPath, "-nP", `-iTCP@127.0.0.1:${clientPort}`, "-sTCP:ESTABLISHED", "-Fpun"], { stdout: "pipe", stderr: "ignore", env: smallEnv() });'],
   // The approval window: osascript with a fixed script on stdin, or zenity or
   // kdialog from /usr/bin or /bin; and launchctl, to ask once whether desk runs
   // in the owner's screen session.
   "src/http/signin-dialog.ts": [
     'program = Bun.spawn(argv, { stdin: new Blob([script]), stdout: "pipe", stderr: "pipe", env });',
-    'const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore" });',
+    'const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore", env: smallEnv() });',
   ],
 };
 // The one browser opener (hosted.md VA1, owner-approved in v0.1-plan.md):
 // `desk`, `bun run dev`, `desk open` and `desk remote open` hand a sign-in link to osascript on
 // stdin, never in its arguments, where `ps` would show the code.
 const BROWSER_OPENER = 'const opener = Bun.spawn([osascript, "-"], { stdin: new Blob([script]), stdout: "ignore", stderr: "ignore", env: smallEnv(), timeout: OPEN_MS });';
+
+const DOCTOR_PS = 'return execFileSync("/bin/ps", ["-wwE", "-o", "command=", "-p", String(process.pid)], { encoding: "utf8", env: smallEnv() });';
 
 function spawnSites(): string[] {
   const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" });
@@ -51,10 +53,11 @@ function isAllowed(site: string): boolean {
   const isBrowserOpener = path === "src/cli/open.ts" && code === BROWSER_OPENER;
   // doctor runs ps on desk's own pid to read its starting environment; a
   // sandboxed ps can't, because Seatbelt refuses to exec a setuid program.
-  const isDoctorPs = path === "src/cli/doctor.ts" && site.includes('import { execFileSync } from "node:child_process"');
+  const isDoctorImport = path === "src/cli/doctor.ts" && code === 'import { execFileSync } from "node:child_process";';
+  const isDoctorPs = path === "src/cli/doctor.ts" && code === DOCTOR_PS;
   const isSignIn = SIGN_IN_SPAWNS[path]?.includes(code) === true;
   const isInAllowedFolder = ALLOWED_FOLDERS.some((folder) => path.startsWith(folder));
-  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpener || isDoctorPs || isSignIn;
+  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpener || isDoctorImport || isDoctorPs || isSignIn;
 }
 
 test("only src/sandbox/ spawns processes for the model", () => {
@@ -106,4 +109,32 @@ test("sign-in may run only its fixed programs, each by absolute path", () => {
   expect(dialog).toContain('const OSASCRIPT = "/usr/bin/osascript";');
   expect(dialog).toContain('const LAUNCHCTL = "/bin/launchctl";');
   expect(dialog).toContain('const PROGRAM_FOLDERS = ["/usr/bin", "/bin"];');
+});
+
+// B-5: a program started outside the sandbox gets a small environment, never
+// desk's own, which holds what bun loaded from ~/.env (the model key). desk's
+// own start-up (dev.ts) and the two lines that run under the sandbox, whose
+// env the caller builds, are the exceptions; every other spawn, getconf and
+// xcode-select included, must name an env on its line, and none may pass
+// process.env.
+const SANDBOXED_SPAWNS = [
+  "const child = spawn(command!, args, { cwd: opts.cwd, env: opts.env,",
+  "const child = repo.spawn(argv, policy, { cwd: repo.workspace, env });",
+];
+test("every program desk starts outside the sandbox is given a small environment", () => {
+  const isException = (site: string) => {
+    const code = site.slice(site.indexOf(": ") + 2);
+    return site.startsWith("src/dev.ts") || SANDBOXED_SPAWNS.some((line) => code.startsWith(line));
+  };
+  const unsandboxed = spawnSites().filter((site) => !isException(site) && !site.includes("child_process"));
+  expect(unsandboxed.length).toBeGreaterThanOrEqual(8);
+  for (const site of unsandboxed) {
+    expect(site).toMatch(/\benv\b/);
+    expect(site).not.toContain("process.env");
+  }
+  expect(unsandboxed.some((site) => site.includes("/usr/bin/getconf"))).toBe(true);
+  expect(unsandboxed.some((site) => site.includes("/usr/bin/xcode-select"))).toBe(true);
+  const dialog = readFileSync(join(root, "src/http/signin-dialog.ts"), "utf8");
+  // runWindow has no default environment to fall back on.
+  expect(dialog).toContain("read: (exit: Exit) => WindowAnswer, env: Env): SignInWindow");
 });

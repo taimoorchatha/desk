@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
@@ -58,6 +58,39 @@ test("desk's guard rails, node_modules and .env files are protected; its other s
   expect(isProtected(join(ws, "deep", ".env"))).toBe(true);
   expect(isProtected(join(ws, "src", "tools", "search.ts"))).toBe(false);
   expect(isProtected(join(ws, "env.md"))).toBe(false);
+});
+
+test("release files, and files that spawn or decide sandbox paths, are protected, built or not (B-10, A1-18)", () => {
+  const guarded = ["src/checkpoints/git.ts", "src/cli/remote.ts", "src/cli/doctor.ts", "src/tools/paths.ts", "test/sandbox/audit.test.ts", ".github/workflows/ci.yml", "scripts/build.ts", "install.sh", ".npmrc", ".gitattributes", ".gitignore", "dist/desk", "dist/SHASUMS256.txt"];
+  for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
+  expect(isProtected(join(checkout, "test/tools/paths.test.ts"))).toBe(false);
+});
+
+// The spawn audit (audit.test.ts) lets these files start processes outside the
+// sandbox, so desk's own edits must never reach any file that has such a call.
+test("every source file that spawns a process is protected", () => {
+  const spawns = [/\bspawn\(/, /Bun\.spawn/, /Bun\.\$/, /child_process/, /\bexecSync?\(/, /\bexecFile\(/];
+  const files = readdirSync(join(checkout, "src"), { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
+  const spawners = files.filter((name) => spawns.some((pattern) => pattern.test(readFileSync(join(checkout, "src", name), "utf8"))));
+  expect(spawners.length).toBeGreaterThan(5);
+  const unprotected = spawners.filter((name) => !isProtected(join(checkout, "src", name)));
+  expect(unprotected).toEqual([]);
+});
+
+// macOS volumes ignore letter case, so the file tools must too (B-8).
+test.skipIf(process.platform !== "darwin")("a guard-rail path that doesn't exist yet is protected in any letter case", () => {
+  expect(isProtected(join(checkout, "DIST/new.js"))).toBe(true);
+  expect(isProtected(join(checkout, "Scripts/new.ts"))).toBe(true);
+  expect(isProtected(join(checkout, "SRC/Sandbox/new.ts"))).toBe(true);
+  expect(isProtected(join(checkout, "SRC/Tools/Search.ts"))).toBe(false);
+});
+
+// APFS folds case the way Unicode does, so a ligature or long s is a letter too.
+test.skipIf(process.platform !== "darwin")("a guard-rail path is protected under APFS's Unicode case folding", () => {
+  for (const name of ["BUNFIG.TOML", "bun\uFB01g.toml", "di\u017Ft/x", "di\uFB06/x", ".gitattribute\u017F"]) {
+    expect(isProtected(join(checkout, name))).toBe(true);
+  }
+  expect(isProtected(join(checkout, "docs/x.md"))).toBe(false);
 });
 
 test("a submodule's and a linked worktree's git control files are protected", () => {

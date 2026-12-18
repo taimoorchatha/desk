@@ -8,6 +8,7 @@ import { join } from "node:path";
 import packageJson from "../../package.json";
 import { isCompiled } from "../cli/doctor.ts";
 import { linkSocketPath } from "../http/link.ts";
+import { smallEnv } from "../sandbox/small-env.ts";
 import * as launchd from "./launchd.ts";
 import * as systemd from "./systemd.ts";
 import { tunnelTextWhenUp } from "./tunnel.ts";
@@ -50,9 +51,12 @@ export const SERVICE_ENV = { DESK_NO_OPEN: "1", DESK_SERVICE: "1", PATH: "/usr/l
 const SAFE_PATH = /^[A-Za-z0-9._/+-]+$/;
 
 // Spawned by absolute path with an argv array, never through a shell.
-function runCommand(argv: string[]) {
+// systemctl and loginctl find the owner's session bus through these two.
+const SESSION_BUS = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+
+export function runCommand(argv: string[]) {
   try {
-    const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" });
+    const result = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: smallEnv(SESSION_BUS) });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   } catch (err) {
     return { code: 127, stdout: "", stderr: (err as Error).message };

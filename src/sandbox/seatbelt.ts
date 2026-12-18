@@ -90,9 +90,10 @@ function cacheFilters(readable: string[], homes: string[], param: (value: string
 // macOS gives each user a temp folder of its own, whatever TMPDIR says: desk
 // started over ssh or from cron has no TMPDIR, so tmpdir() is /tmp, yet other
 // programs still keep their files here. Asked once, since it never changes.
+// The empty env keeps desk's own (the model key) from a program outside the sandbox.
 let userTemp = "";
 function userTempDir(): string {
-  if (!userTemp) userTemp = realish(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"]).toString().trim());
+  if (!userTemp) userTemp = realish(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { env: {} }).toString().trim());
   return userTemp;
 }
 

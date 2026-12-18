@@ -3,25 +3,14 @@
 // never goes into a process's arguments: `ps` shows those to every user on
 // macOS, and /proc does on Linux (docs/security/audit.md, A1-4).
 import { linkSocketPath, requestLink } from "../http/link.ts";
+import { smallEnv } from "../sandbox/small-env.ts";
 
 // By absolute path, so a program planted on desk's PATH can't stand in (A1-3).
 const OSASCRIPT = "/usr/bin/osascript";
 // The only shape ever opened. It has no quote or backslash, so it can sit
 // inside the script's string as it is.
 const SIGN_IN = /^http:\/\/127\.0\.0\.1:\d+\/setup\?code=[0-9a-f]{64}$/;
-// osascript gets a fixed PATH and these, never desk's whole environment,
-// which may hold the model key.
-const KEPT_ENV = ["HOME", "USER", "LOGNAME", "TMPDIR"];
 const OPEN_MS = 10_000;
-
-function smallEnv(): Record<string, string> {
-  const env: Record<string, string> = { PATH: "/usr/bin:/bin" };
-  for (const name of KEPT_ENV) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
 
 // Says whether the browser was given the link. On macOS osascript reads it on
 // stdin and launchd opens it, so the browser is never desk's child, which the

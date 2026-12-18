@@ -10,6 +10,7 @@ import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
 import type { Connection } from "../llm/connection.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
+import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
 import type { Llm } from "../types.ts";
 
@@ -208,7 +209,7 @@ function isWritable(path: string): boolean {
 // from .env files, which stays in this process's memory.
 function startingEnvironment(): string {
   if (process.platform === "linux") return " " + readFileSync("/proc/self/environ", "utf8").split("\0").join(" ");
-  return execFileSync("/bin/ps", ["-wwE", "-o", "command=", "-p", String(process.pid)], { encoding: "utf8" });
+  return execFileSync("/bin/ps", ["-wwE", "-o", "command=", "-p", String(process.pid)], { encoding: "utf8", env: smallEnv() });
 }
 
 // On macOS a sandboxed command can read the environment of the process that

@@ -124,3 +124,19 @@ test("a stale write shows lines that are gone, and the next turn's write needs n
   acceptShownChanges(c.seen);
   expect((await write(c, "shrink.txt", "mine\n")).isError).toBeUndefined();
 });
+
+test("refuses to create a .git folder, in any letter case, but writes inside one that exists", async () => {
+  for (const path of [".git/HEAD", "sub/.git/refs/x", ".GIT/description", "a/.Git/x"]) {
+    const result = await write(ctx(), path, "x");
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("would create a .git folder");
+  }
+  expect(existsSync(join(ws, ".git"))).toBe(false);
+  expect(existsSync(join(ws, "sub"))).toBe(false);
+
+  mkdirSync(join(ws, "repo/.git"), { recursive: true });
+  const inside = await write(ctx(), "repo/.git/description", "mine");
+  expect(inside.isError).toBeUndefined();
+  const config = await write(ctx(), "repo/.git/config", "x");
+  expect(config.output).toContain("is protected");
+});

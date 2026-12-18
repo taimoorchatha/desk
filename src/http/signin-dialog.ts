@@ -5,6 +5,7 @@
 // them: any process running as the owner can read desk's arguments with ps.
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { smallEnv } from "../sandbox/small-env.ts";
 
 export type WindowAnswer = "timed-out" | "declined" | "no-window" | { code: string };
 export type SignInWindow = { answer: Promise<WindowAnswer>; close(): void };
@@ -18,6 +19,8 @@ const OSASCRIPT = "/usr/bin/osascript";
 const LAUNCHCTL = "/bin/launchctl";
 // zenity and kdialog are run only from these folders, for the same reason.
 const PROGRAM_FOLDERS = ["/usr/bin", "/bin"];
+// What a window needs from the owner's desktop session; nothing else is passed on.
+const DESKTOP_ENV = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS"];
 const WINDOW_MS = 120_000;
 // The window gives up by itself after 120 s; a program still open after 125 s is stuck.
 const STUCK_AFTER_MS = 125_000;
@@ -56,7 +59,7 @@ function noWindow(): SignInWindow {
 
 // Starts one window program and turns how it ends into an answer. The typed
 // text leaves here only as the answer: it is never logged or kept.
-function runWindow(argv: string[], script: string, stuckAfterMs: number, read: (exit: Exit) => WindowAnswer, env: Env = process.env): SignInWindow {
+function runWindow(argv: string[], script: string, stuckAfterMs: number, read: (exit: Exit) => WindowAnswer, env: Env): SignInWindow {
   const startedAt = Date.now();
   let program: Bun.Subprocess<Blob, "pipe", "pipe">;
   try {
@@ -91,7 +94,7 @@ function readOsascript(exit: Exit): WindowAnswer {
 // are arguments (checked on macOS 14.4).
 export function macWindow(opts: { port: number; asker: string }, osascript = OSASCRIPT, stuckAfterMs = STUCK_AFTER_MS): SignInWindow {
   const argv = [osascript, "-", windowText(opts), windowTitle(opts.port)];
-  return runWindow(argv, APPLESCRIPT, stuckAfterMs, readOsascript);
+  return runWindow(argv, APPLESCRIPT, stuckAfterMs, readOsascript, smallEnv());
 }
 
 // Whether desk runs in the owner's screen session. A desk started from an SSH
@@ -99,7 +102,7 @@ export function macWindow(opts: { port: number; asker: string }, osascript = OSA
 // can't reach the screen even when the owner sits at it.
 export function inScreenSession(launchctl = LAUNCHCTL): boolean {
   try {
-    const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore" });
+    const manager = Bun.spawnSync([launchctl, "managername"], { stdin: "ignore", stderr: "ignore", env: smallEnv() });
     return manager.stdout.toString().trim() === "Aqua";
   } catch {
     return false;
@@ -142,18 +145,19 @@ function readEntryWindow(exit: Exit): WindowAnswer {
 export function linuxWindow(opts: { port: number; asker: string }, env: Env = process.env, folders = PROGRAM_FOLDERS, kdialogMs = WINDOW_MS): SignInWindow {
   if (!hasDisplay(env)) return noWindow();
   const title = windowTitle(opts.port);
+  const windowEnv = smallEnv(DESKTOP_ENV, env);
   const zenity = findProgram("zenity", folders);
   if (zenity !== undefined) {
     const argv = [zenity, "--entry", "--no-markup", "--title", title, "--text", windowText(opts), "--ok-label", "Sign in", "--cancel-label", "Don't sign in", "--timeout", "120"];
     // With DISPLAY also set, zenity may open through XWayland, where any X11
     // client in the session can type into the window. Wayland allows no such thing.
-    const zenityEnv = env.WAYLAND_DISPLAY ? { ...env, GDK_BACKEND: "wayland" } : env;
+    const zenityEnv = env.WAYLAND_DISPLAY ? { ...windowEnv, GDK_BACKEND: "wayland" } : windowEnv;
     return runWindow(argv, "", STUCK_AFTER_MS, readEntryWindow, zenityEnv);
   }
   const kdialog = findProgram("kdialog", folders);
   if (kdialog === undefined) return noWindow();
   // kdialog has no timeout of its own, so desk ends it when the time is up.
-  return runWindow([kdialog, "--title", title, "--inputbox", windowText(opts), ""], "", kdialogMs, readEntryWindow, env);
+  return runWindow([kdialog, "--title", title, "--inputbox", windowText(opts), ""], "", kdialogMs, readEntryWindow, windowEnv);
 }
 
 let screenSession: boolean | undefined;

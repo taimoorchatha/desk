@@ -49,6 +49,20 @@ const GUARD_RAILS = [
   "src/http/signin.ts",
   "src/http/signin-dialog.ts",
   "src/http/client-process.ts",
+  // These also spawn outside the sandbox or decide its paths (audit B-10).
+  "src/checkpoints/git.ts",
+  "src/cli/remote.ts",
+  "src/cli/doctor.ts",
+  "src/tools/paths.ts",
+  "test/sandbox",
+  // What a release is built and shipped from: `desk remote add` ships dist/ (A1-18).
+  ".github",
+  "scripts",
+  "install.sh",
+  ".npmrc",
+  ".gitattributes",
+  ".gitignore",
+  "dist",
 ];
 
 // Toolchain folders in home that commands may read.
@@ -76,9 +90,19 @@ export function protectedPaths(): string[] {
   return bothEnds([...guardRails, ...rules]);
 }
 
+// macOS volumes ignore letter case, so `DIST/x` is `dist/x` once `dist` exists,
+// and realpath can't correct the case of a folder that doesn't exist yet (B-8).
+// APFS folds like Unicode, not like ASCII: `bun\uFB01g.toml` opens as bunfig.toml.
+// Upper then lower, because lowercasing alone leaves the ligatures and ſ alone.
+function foldCase(path: string): string {
+  if (process.platform !== "darwin") return path;
+  return path.normalize("NFD").toLowerCase().toUpperCase().toLowerCase();
+}
+
 function isUnderAny(path: string, roots: string[]): boolean {
-  const candidates = [path, realish(path)];
-  return candidates.some((candidate) => roots.some((root) => isInside(root, candidate)));
+  const candidates = [path, realish(path)].map(foldCase);
+  const foldedRoots = roots.map(foldCase);
+  return candidates.some((candidate) => foldedRoots.some((root) => isInside(root, candidate)));
 }
 
 // `hidden` can be passed in by a caller that checks many paths at once.

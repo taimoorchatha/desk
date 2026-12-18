@@ -9,6 +9,7 @@ import type { Server } from "bun";
 import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { processTable } from "../sandbox/processes.ts";
+import { smallEnv } from "../sandbox/small-env.ts";
 
 export type Peer = { ok: true; asker: string } | { ok: false; reason: "other-user" | "desk-child" | "not-found" };
 
@@ -48,8 +49,8 @@ export function clientEnds(lsofOutput: string, clientPort: number, deskPort: num
   return ends;
 }
 
-async function macHolders(clientPort: number, deskPort: number): Promise<Holder[]> {
-  const lsof = Bun.spawn([LSOF, "-nP", `-iTCP@127.0.0.1:${clientPort}`, "-sTCP:ESTABLISHED", "-Fpun"], { stdout: "pipe", stderr: "ignore" });
+export async function macHolders(clientPort: number, deskPort: number, lsofPath = LSOF): Promise<Holder[]> {
+  const lsof = Bun.spawn([lsofPath, "-nP", `-iTCP@127.0.0.1:${clientPort}`, "-sTCP:ESTABLISHED", "-Fpun"], { stdout: "pipe", stderr: "ignore", env: smallEnv() });
   const output = await new Response(lsof.stdout).text();
   return clientEnds(output, clientPort, deskPort).map((end) => ({ ...end, program: macProgram(end.pid) }));
 }
