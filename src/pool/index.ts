@@ -11,8 +11,6 @@ import { createSampler, type Sample, type SamplerDeps } from "./sampler.ts";
 import { cpuPercent, strainOf, SWAP_WINDOW_SAMPLES } from "./strain.ts";
 import { commandWatch, type Watch } from "./watch.ts";
 
-// Less than this is a command waiting on something, not using a core.
-const MIN_CORES_TO_SHOW = 0.1;
 const RECENT_ROLLUP_MS = 2 * 60_000;
 
 export function poolFrame(sample: Sample, recent: Sample[], watch: Watch, metrics?: Metrics): PoolState {
@@ -23,9 +21,13 @@ export function poolFrame(sample: Sample, recent: Sample[], watch: Watch, metric
     loopP99Ms: newest(LOOP_SERIES, "p99"),
     inputDelayP95Ms: newest(INPUT_DELAY_SERIES, "p95"),
   });
-  // Rounded up, so a chat that uses part of a core says 1
+  // To a tenth, not rounded up: a chat's branches are summed on the page, and only that sum
+  // is rounded up (pool.md, "The chat's mark"), so two branches at 0.2 each don't say 2.
   const cores: Record<string, number> = {};
-  for (const [thread, used] of watch.coresByThread()) if (used >= MIN_CORES_TO_SHOW) cores[thread] = Math.ceil(used);
+  for (const [thread, used] of watch.coresByThread()) {
+    const tenths = Math.round(used * 10) / 10;
+    if (tenths > 0) cores[thread] = tenths;
+  }
   const { memory } = sample;
   return {
     type: "pool.state",

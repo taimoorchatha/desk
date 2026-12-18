@@ -10,23 +10,31 @@ const roomy = { cores: 2, memoryBytes: 6e9, capacityCores: 6, capacityBytes: 12e
 
 // A world of processes the test edits: each has a parent, a session and the CPU ms it has used.
 function world() {
-  const procs = new Map<number, { parent: number; session: number; cpuMs: number; bytes: number }>();
+  const procs = new Map<number, { parent: number; session: number; cpuMs: number; childMs: number; bytes: number }>();
   const clock = { at: 0 };
+  const killed: number[] = [];
   const deps: WatchDeps = {
     table: () => [...procs].map(([pid, p]) => [pid, p.parent]),
     sessionOf: (pid) => procs.get(pid)?.session ?? -1,
-    usage: (pid) => (procs.has(pid) ? { cpuMs: procs.get(pid)!.cpuMs, footprintBytes: procs.get(pid)!.bytes } : undefined),
+    usage: (pid) => (procs.has(pid) ? { cpuMs: procs.get(pid)!.cpuMs, childCpuMs: procs.get(pid)!.childMs, footprintBytes: procs.get(pid)!.bytes } : undefined),
+    kill: (pid) => killed.push(pid),
     memory: () => calm,
     budget: () => roomy,
     now: () => clock.at,
   };
-  const add = (pid: number, parent: number, session: number, bytes = 100) => procs.set(pid, { parent, session, cpuMs: 0, bytes });
+  const add = (pid: number, parent: number, session: number, bytes = 100) => procs.set(pid, { parent, session, cpuMs: 0, childMs: 0, bytes });
   // Moves time on by 2 s; each process in `burn` used that many cores of it.
   function pass(burn: Record<number, number>) {
     clock.at += 2000;
     for (const [pid, cores] of Object.entries(burn)) procs.get(Number(pid))!.cpuMs += cores * 2000;
   }
-  return { procs, deps, add, pass };
+  // The process ended and its parent reaped it: its whole CPU moves into the parent's child time.
+  function reap(pid: number) {
+    const gone = procs.get(pid)!;
+    procs.get(gone.parent)!.childMs += gone.cpuMs + gone.childMs;
+    procs.delete(pid);
+  }
+  return { procs, deps, add, pass, reap, killed };
 }
 
 test("a command's cores are its processes' CPU over the sample, children and session mates included", () => {
@@ -72,17 +80,42 @@ test("a setsid child whose parent exits before any sample saw it is never counte
 });
 
 test("CPU already counted is not counted again, and a vanished process adds nothing", () => {
-  const { procs, deps, add, pass } = world();
+  const { deps, add, pass, reap } = world();
   const watch = createWatch(deps);
   add(10, 1, 10);
   add(11, 10, 10);
   watch.track({ pid: 10, thread: "t1", workspace: "/ws", stop: noStop });
   pass({ 10: 1, 11: 1 });
   watch.sample();
-  procs.delete(11);
+  reap(11);
   pass({ 10: 0.5 });
   watch.sample();
   expect(watch.commandsCores()).toBeCloseTo(0.5);
+});
+
+test("a job that starts and is reaped between two samples still counts, through its parent's child time", () => {
+  const { procs, deps, add, pass } = world();
+  const watch = createWatch(deps);
+  add(10, 1, 10);
+  watch.track({ pid: 10, thread: "t1", workspace: "/ws", stop: noStop });
+  pass({ 10: 0.1 });
+  procs.get(10)!.childMs += 3 * 2000; // 3 cores' worth of short compiles, all over before the sample
+  watch.sample();
+  expect(watch.commandsCores()).toBeCloseTo(3.1);
+});
+
+test("a job seen alive and then reaped counts only the CPU it used after the sample that saw it", () => {
+  const { deps, add, pass, reap } = world();
+  const watch = createWatch(deps);
+  add(10, 1, 10);
+  add(11, 10, 10);
+  watch.track({ pid: 10, thread: "t1", workspace: "/ws", stop: noStop });
+  pass({ 11: 1 });
+  watch.sample();
+  pass({ 11: 1 }); // another 2 s of CPU, then it exits
+  reap(11);
+  watch.sample();
+  expect(watch.commandsCores()).toBeCloseTo(1);
 });
 
 test("each chat's cores are the mean of its commands' last samples, summed", () => {
@@ -97,6 +130,23 @@ test("each chat's cores are the mean of its commands' last samples, summed", () 
   pass({ 10: 0, 30: 1 });
   watch.sample();
   expect(watch.coresByThread().get("chat-a")).toBeCloseTo(2);
+});
+
+test("a stop also kills the setsid child the watch counted after its parent left, which killTree can't reach", () => {
+  const { procs, deps, add, pass, killed } = world();
+  const watch = createWatch(deps);
+  const stops: string[] = [];
+  add(10, 1, 10);
+  watch.track({ pid: 10, thread: "t1", workspace: "/ws", stop: (message) => stops.push(message) });
+  add(20, 10, 20, 100); // a daemon seen through its live parent
+  watch.sample();
+  procs.delete(10); // the shell exits
+  procs.get(20)!.parent = 1;
+  procs.get(20)!.bytes = 13e9; // more than all commands may use (12 GB)
+  pass({});
+  watch.sample();
+  expect(stops).toHaveLength(1);
+  expect(killed).toEqual([20]);
 });
 
 test("ending the last command stops the timer, and an idle watch has none", async () => {
@@ -134,4 +184,12 @@ test.skipIf(process.platform !== "darwin")("on this Mac, two busy background job
   expect(processTable().length).toBeGreaterThan(0);
   expect(usageOf(process.pid)!.footprintBytes).toBeGreaterThan(0);
   expect(sessionOf(process.pid)).toBeGreaterThan(0);
+});
+
+test.skipIf(process.platform !== "darwin")("on this Mac, jobs a shell has run and reaped show in its child CPU time", async () => {
+  const busy = `perl -e 'use Time::HiRes qw(time); $e = time + 0.3; 1 while time < $e'`;
+  const child = spawn("/bin/sh", ["-c", `${busy}; ${busy}; ${busy}; sleep 30`], { detached: true, stdio: "ignore" });
+  children.push(child);
+  await Bun.sleep(1800);
+  expect(usageOf(child.pid!)!.childCpuMs).toBeGreaterThan(600);
 });

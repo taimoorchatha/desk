@@ -19,7 +19,8 @@ function watchWith(...cores: [string, number][]) {
   const watch = createWatch({
     table: () => cores.map((_, i) => [10 + i, 1]),
     sessionOf: (pid) => pid,
-    usage: (pid) => ({ cpuMs: cores[pid - 10]![1] * at, footprintBytes: 0 }),
+    usage: (pid) => ({ cpuMs: cores[pid - 10]![1] * at, childCpuMs: 0, footprintBytes: 0 }),
+    kill: () => {},
     memory: () => memory,
     budget: () => ({ cores: 2, memoryBytes: 4 * GB, capacityCores: 6, capacityBytes: 12 * GB }),
     now: () => at,
@@ -30,7 +31,7 @@ function watchWith(...cores: [string, number][]) {
   return watch;
 }
 
-test("the frame says desk's share, the machine's CPU, memory used, and each chat's cores rounded up", () => {
+test("the frame says desk's share, the machine's CPU, memory used, and each chat's cores to a tenth", () => {
   const frame = poolFrame(sample, [sample], watchWith(["chat-a", 1.2], ["chat-b", 0.01]));
   expect(frame).toEqual({
     type: "pool.state",
@@ -40,7 +41,7 @@ test("the frame says desk's share, the machine's CPU, memory used, and each chat
     totalPercent: 50,
     memoryPercent: 75,
     commands: 2,
-    cores: { "chat-a": 2 }, // chat-b used less than a tenth of a core
+    cores: { "chat-a": 1.2 }, // chat-b used less than a tenth of a core
   });
 });
 

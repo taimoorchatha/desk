@@ -5,13 +5,19 @@ import type { ChatHeaderProps, ThreadMarkProps } from "../../slots.tsx";
 import { type Store, useStore } from "../../store.ts";
 import "./pool.css";
 
-// The server counts cores by the thread a command ran in; a chat is its first thread and its branches.
+// Less than this is a command waiting on something, not using a core.
+const MIN_CORES_TO_SHOW = 0.1;
+
+// The server counts cores by the thread a command ran in, to a tenth; a chat is its first thread
+// and its branches. They are summed first and rounded up once, so part of a core says 1.
 function coresOfChat(store: Store, thread: string): number {
   const { pool, threads } = store.get();
   if (!pool) return 0;
   const chatOf = (id: string) => threads.get(id)?.chat ?? id;
   const chat = chatOf(thread);
-  return Object.entries(pool.cores).reduce((sum, [id, cores]) => (chatOf(id) === chat ? sum + cores : sum), 0);
+  const tenths = Object.entries(pool.cores).reduce((sum, [id, cores]) => (chatOf(id) === chat ? sum + Math.round(cores * 10) : sum), 0);
+  const used = tenths / 10;
+  return used < MIN_CORES_TO_SHOW ? 0 : Math.ceil(used);
 }
 
 function useChatCores(thread: string): number {

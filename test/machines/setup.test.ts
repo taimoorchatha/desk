@@ -187,6 +187,22 @@ test("the trust card shows the probed key", async () => {
   expect(card.fingerprint).toEqual({ type: "ED25519", sha256: "SHA256:shown", yours: "your own ssh hasn't seen this host" });
 });
 
+test("while the host key is being probed the trust step is running, with no key to answer", async () => {
+  const box = fakeBox();
+  let finishProbe = () => {};
+  box.deps.probe = () => new Promise((resolve) => (finishProbe = () => resolve(KEY)));
+  const setup = await startSetup("add", known, box.deps);
+  const answered = setup.answer("config", "run");
+  await Bun.sleep(10);
+
+  expect(view(setup, "host-key")).toMatchObject({ state: "running", fingerprint: undefined });
+  expect(await setup.answer("host-key", "trust", "SHA256:shown")).toBe("a step is running");
+
+  finishProbe();
+  await answered;
+  expect(view(setup, "host-key")).toMatchObject({ state: "waiting", fingerprint: { sha256: "SHA256:shown" } });
+});
+
 test("the output tail keeps the last 200 lines", async () => {
   const lines = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`);
   const { setup } = await pastTheKey({ true: { stdout: lines.join("\n") + "\n" } });

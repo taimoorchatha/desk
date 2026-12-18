@@ -248,8 +248,9 @@ Each command gets `agents/<call id>/`:
 - **What it reads.**
   - CF's libproc process table, `processTable()` from `src/sandbox/processes.ts`, at 1.6 ms a scan, finds each command's processes by its session, as `killLeftovers` does.
   - The watch keeps them as a set per command. At every sample it adds any process whose parent is in the set and drops those that are gone, so a child that calls `setsid` later still counts while its parent lives.
-  - `proc_pid_rusage` from `libproc.h` gives each process's `ri_user_time`, `ri_system_time` and `ri_phys_footprint`.
-  - Summing them gives the command's cores over the last 2 s and its memory.
+  - `proc_pid_rusage` (flavor `RUSAGE_INFO_V1`) from `libproc.h` gives each process's `ri_user_time`, `ri_system_time`, `ri_child_user_time`, `ri_child_system_time` and `ri_phys_footprint`.
+  - The child times are the CPU of the children a process has already reaped. They count jobs that start and end between two samples, which a build such as `make -j4` over small files does all the time: reading only live processes put 3.6 cores at 0.1 to 0.3. A member that has left, with its parent still in the set, has its last-seen CPU taken off, because its total now shows in the parent's child time.
+  - Summing the changes gives the command's cores over the last 2 s and its memory.
 - **The memory stop.**
   - It applies to a command at `memoryStopFactor` (2) times its memory budget when memory pressure is warn or critical, or when swap grew by more than 1 GB in the last minute.
   - It also applies to any command over the whole capacity memory.
@@ -312,7 +313,7 @@ Hot machines are common, not rare. While this spec was written, the 8-core Intel
 
 ## What you see
 
-All of this is one UI package, `src/web/packages/pool/`. It is fed by a `pool.state` live frame, which is never stored, sent at most every 2 s and only on change. The frame holds the strain and its reason, slots in use and in total, who is waiting, each chat's cores, and the CPU of desk and of the rest.
+All of this is one UI package, `src/web/packages/pool/`. It is fed by a `pool.state` live frame, which is never stored, sent at most every 2 s and only on change. The frame holds the strain and its reason, slots in use and in total, who is waiting, each thread's cores to a tenth (the page sums a chat's branches, then rounds up), and the CPU of desk and of the rest.
 
 ### The meter
 

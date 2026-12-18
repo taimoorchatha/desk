@@ -43,11 +43,21 @@ function chatWithBranch() {
 test("a chat's mark and header add up its branches' cores, and say nothing when none are used", () => {
   const store = chatWithBranch();
   expect(html(store, <CoresMark thread="t1" />)).toBe("");
-  store.apply({ ...calm, cores: { t1: 1, t2: 2 } });
+  store.apply({ ...calm, cores: { t1: 1, t2: 1.5 } });
   expect(html(store, <CoresMark thread="t1" />)).toContain("3 cores");
   expect(html(store, <CoresHeader thread="t2" />)).toContain("using 3 cores");
   store.apply({ ...calm, cores: { t1: 1 } });
   expect(html(store, <CoresMark thread="t1" />)).toContain(">1 core<");
+});
+
+test("two branches at 0.2 cores each say 1 core, since the chat's sum is rounded up once", () => {
+  const store = chatWithBranch();
+  store.apply({ ...calm, cores: { t1: 0.2, t2: 0.2 } });
+  expect(html(store, <CoresMark thread="t1" />)).toContain(">1 core<");
+  store.apply({ ...calm, cores: { t1: 0.1 } });
+  expect(html(store, <CoresMark thread="t1" />)).toContain(">1 core<");
+  store.apply({ ...calm, cores: {} });
+  expect(html(store, <CoresMark thread="t1" />)).toBe("");
 });
 
 test("the pool package is one of the built-ins, so it can be turned off like any other", () => {

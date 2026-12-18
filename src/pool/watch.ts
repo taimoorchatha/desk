@@ -6,7 +6,7 @@ import { processTable } from "../sandbox/processes.ts";
 import { defaultBudget, type Budget } from "./budget.ts";
 import { memoryStopMessage } from "./memory-stop.ts";
 import { probe, type Memory } from "./probe/index.ts";
-import { sessionOf, usageOf, type Usage } from "./procs.ts";
+import { killProcess, sessionOf, usageOf, type Usage } from "./procs.ts";
 
 const SAMPLE_EVERY_MS = 2000;
 // "Cores used" is the mean of the last 10 s, so a mark doesn't flicker with each sample.
@@ -17,11 +17,15 @@ export type WatchDeps = {
   table(): number[][]; // live processes as [pid, parent pid]
   sessionOf(pid: number): number;
   usage(pid: number): Usage | undefined;
+  kill(pid: number): void; // SIGKILL
   memory(): Memory;
   budget(): Budget;
   now(): number;
   everyMs?: number;
 };
+
+// usedMs is the process's own CPU plus that of the children it has reaped, as of the last sample.
+type Member = { parent: number; usedMs: number };
 
 type Command = {
   pid: number; // the session leader: the process desk spawned
@@ -29,7 +33,7 @@ type Command = {
   workspace: string;
   stop(message: string): void; // ends the command, as Stop does
   isStopped: boolean;
-  members: Map<number, number>; // each process in the set, with the CPU ms it had used at the last sample
+  members: Map<number, Member>; // each process in the set at the last sample
   sampledAt: number;
   recent: number[]; // cores used over each of the last samples, newest last
   footprintBytes: number;
@@ -68,17 +72,25 @@ export function createWatch(deps: WatchDeps) {
         }
       }
 
-      const members = new Map<number, number>();
+      const members = new Map<number, Member>();
       let cpuMs = 0;
       let footprintBytes = 0;
       for (const pid of found) {
         const usage = deps.usage(pid);
         if (!usage) continue;
         // A process seen for the first time started within the last sample, so all its CPU is new.
-        cpuMs += Math.max(usage.cpuMs - (command.members.get(pid) ?? 0), 0);
+        const usedMs = usage.cpuMs + usage.childCpuMs;
+        cpuMs += Math.max(usedMs - (command.members.get(pid)?.usedMs ?? 0), 0);
         footprintBytes += usage.footprintBytes;
-        members.set(pid, usage.cpuMs);
+        members.set(pid, { parent: parentOf.get(pid)!, usedMs });
       }
+      // A job that ended and was reaped by a parent still in the set is now inside
+      // that parent's child time, so what the sample counted of it is taken off.
+      for (const [pid, gone] of command.members) {
+        if (members.has(pid) || !members.has(gone.parent)) continue;
+        cpuMs -= gone.usedMs;
+      }
+      cpuMs = Math.max(cpuMs, 0);
       const wallMs = Math.max(at - command.sampledAt, 1);
       command.recent = [...command.recent, cpuMs / wallMs].slice(-RECENT_SAMPLES);
       Object.assign(command, { members, sampledAt: at, footprintBytes });
@@ -87,6 +99,9 @@ export function createWatch(deps: WatchDeps) {
       if (message && !command.isStopped) {
         command.isStopped = true;
         command.stop(message);
+        // The command's own stop reaches only its session and its shell's descendants;
+        // these were all alive in this scan, orphaned ones included.
+        for (const pid of members.keys()) deps.kill(pid);
       }
     }
   }
@@ -129,4 +144,4 @@ export type Watch = ReturnType<typeof createWatch>;
 let budget: Budget | undefined;
 const machineBudget = () => (budget ??= defaultBudget(probe.cores().logical, probe.memory().totalBytes));
 
-export const commandWatch = createWatch({ table: processTable, sessionOf, usage: usageOf, memory: probe.memory, budget: machineBudget, now: Date.now });
+export const commandWatch = createWatch({ table: processTable, sessionOf, usage: usageOf, kill: killProcess, memory: probe.memory, budget: machineBudget, now: Date.now });

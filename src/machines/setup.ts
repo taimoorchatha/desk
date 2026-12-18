@@ -264,6 +264,9 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
   };
 
   async function probeKey(step: Step) {
+    // The probe is a real ssh and can outlast an answer's wait; until then the
+    // step is running, not a question the owner could answer.
+    states.set(step.id, { state: "running" });
     try {
       probed = await deps.probe();
       states.delete(step.id);
