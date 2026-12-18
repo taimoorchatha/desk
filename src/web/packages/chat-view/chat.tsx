@@ -6,7 +6,8 @@ import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
-import { TabThreadContext, useLive, useRunning, useThreadLabel, useView, useWorkspace, type Store } from "../../store.ts";
+import { TabThreadContext, useLive, useRunning, useView, useWorkspace, type Store } from "../../store.ts";
+import { useBranchLabel } from "../../branch-labels.ts";
 import "./chat.css";
 import { Composer } from "./composer.tsx";
 
@@ -127,8 +128,8 @@ type DividerProps = { store: Store; thread: string; root: string; parent: string
 
 // Titles are the owner's or the model's words, so they show as text.
 function BranchDivider({ store, thread, root, parent }: DividerProps) {
-  const title = useThreadLabel(store, thread);
-  const parentTitle = useThreadLabel(store, parent);
+  const title = useBranchLabel(store, thread);
+  const parentTitle = useBranchLabel(store, parent);
   return (
     <div className="branch-divider" role="separator">
       ⑂ Branch "{title}" starts here · from <a href={`#t-${parent}`}>{parent === root ? "main" : parentTitle}</a>

@@ -74,3 +74,14 @@ export function useTabLabel(store: Store, thread: string): { shown: string; full
   const full = useSyncExternalStore(subscribe, snapshot, snapshot);
   return full === undefined ? undefined : { shown: middleOut(full), full };
 }
+
+// The same name the tab and the tree use, for the divider where a branch starts.
+export function useBranchLabel(store: Store, thread: string): string {
+  const chat = store.get().threads.get(thread)?.chat ?? thread;
+  const subscribe = (fn: () => void) => {
+    const unsubscribes = [store.subscribe(`thread:${thread}`, fn), store.subscribe(`chat:${chat}`, fn)];
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
+  };
+  const snapshot = () => branchLabel(store, thread);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}

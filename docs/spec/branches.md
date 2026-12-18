@@ -10,7 +10,7 @@ This spec lets you:
 - **Ask `/btw <question>`:** a tangent that sees the conversation so far and answers in a side panel. It never adds anything to the main thread's history, and you can dismiss it or turn it into a branch.
 - **Start `/subtask <task>`:** a branch with tools that works in the background. You choose when its result goes back to the main chat.
 
-Status: spec only, nothing built; reviewed once (see "Review log" at the end). Package letters run from **TA** to **TE** (BA is M5a's). Golden paths run from **G220** to **G234**. G170 was the requested start, but G170 to G179 belong to workspace-change.md, G180 to G193 to signin.md and G194 to G207 to hosted.md.
+Status: built (TA to TD merged; TE ran G220 to G234 on the fake model, see "As built, from TE's run"); reviewed once (see "Review log" at the end). Package letters run from **TA** to **TE** (BA is M5a's). Golden paths run from **G220** to **G234**. G170 was the requested start, but G170 to G179 belong to workspace-change.md, G180 to G193 to signin.md and G194 to G207 to hosted.md.
 
 Read first:
 - `docs/principles.md`, `CLAUDE.md` (the invariants);
@@ -314,7 +314,7 @@ Under each message, on hover or focus, beside Copy and Redact:
   Branch from here
   (•) Keep files as they are now
   ( ) Rewind files to this point          3 files: src/a.ts, src/b.ts, notes.txt
-      Files change for main and any other chat in ~/ws-a. You can undo it from main.
+      Files change for main and any other chat in ~/ws-a.
                                                       [Cancel]  [Branch]
   ```
 
@@ -657,6 +657,32 @@ Scratch setup: `~/ws-a` holding `notes.txt` with "v1".
 | G232 | Start a reply in a branch and a `/btw`, then `kill -9` desk and start it again. | The branch's execution shows cut and continues as M2 resumes do. The side question answers again. Main is untouched, and nothing runs twice. |
 | G233 | (With WA merged.) Branch main, then move main to `~/ws-b`. From another chat: "list the chats you can reach". | The branch still works in `~/ws-a`, its header says so, and `pwd` there prints `~/ws-a`. `list_chats` shows "<chat> › <branch>" entries and no btw topics. |
 | G234 | Narrow a pane to 600 px and use `/btw`, then Alt+B. | The panel is a bottom sheet over the messages and the tree popover fills the pane width. Every key above still works. |
+
+## As built, from TE's run
+
+TE ran G220 to G234 on 2026-12-17 on its own dev desk with the fake model and a scratch preload that scripts tool calls (owner decision 7: no real-model spend), driving the page in Chrome. `docs/uat/runs.md` has one line per flow. The real-model run (cache reads on a branch's first request and on a `/btw`, and the model choosing its own tools) is still to do in EY.
+
+**Bugs the run found, each fixed with a test:**
+- **The sidebar row of a branched chat lost its title.** `.sidebar button` (width 100%) beat the branch mark's own rule, and the running-status link did the same. The mark is sized to its text and the status sits on its own line under the title (`branches.css`).
+- **The divider said `Branch "New thread" starts here`** for a branch with no message yet, while its tab and the tree said "Retry: …" or "New branch". It now uses the same label (`useBranchLabel`).
+- **An inherited step read "Working…" for good.** A branch inherits a step but, by `forkPrefix` rule 4, not its execution's start or end, and the timeline read "running" from a missing end. Only an execution whose start the view holds can be running.
+- **The parent's rewind notice didn't name the branch.** It now reads `Files rewound for branch "<title>"; 1 file was restored: …`.
+- **A `/btw` question couldn't be redacted** (no tab of its own, no action in the panel). The panel now shows the message actions under each of your questions, without the branch buttons.
+- **`list_chats` gave bare branch titles.** It now reads "<chat title> › <branch title>", in `list_chats` only, and the chat's part shows only where the chat itself is listed (or is the caller). Elsewhere, the sender title, claim refusals and `read_message` keep the bare branch title. The chat's part is cut at 40 characters, apart from the branch's own name.
+
+**Where the build differs from this spec, and the build is kept:**
+- **No undo on the rewind notice.** The spec said "with M3's undo"; M3's UI has no undo button, only the rewind of the step. The route can find a `checkpoint.restored` (`findCheckpoint`), so a button is a small later package. The Branch form no longer says "You can undo it" until one exists.
+- **The panel doesn't show a refused tool step.** G228's "refused step" lives in the log (`tool.ended` with status error and the refusal text); the panel shows the question and the answer.
+- **`c` copies the topic's answer text.** Not the whole topic as Markdown.
+- **The tree popover is at most 440 px wide** (`min(440px, 100% - 24px)`), not the whole pane's width, in a narrow pane.
+- **Esc from the tree goes to the side panel's follow-up box** when a panel is open, otherwise to the composer.
+- **The tab label keeps both ends of a long one** ("Suggest three cat n…Make them dog names."); the full label is in its tooltip and accessible name.
+- **A Retry branch's tab reads "Retry: <24 characters>"** and is renamed by the first message sent in it.
+- **A rewind refused during a subtask names the full folder path**, not `~/ws-a`.
+- **An unsent Edit draft lives in `sessionStorage` (EN's store).** The redaction dialog clears it in the tab that redacts; a draft in another open tab stays until that tab closes (plan, section 3, item 17).
+- **The first "Branch from here" after a file write can take seconds** on a busy machine: the form's file list (`/checkpoints/:id/changes`) stages and diffs the folder, and once it ran past Bun's 10 s request timeout under a loaded Mac ("Failed to fetch" under the message). Not changed. The cost is not paid once per folder: `changedSince` stages everything and diffs through several sandboxed git calls on every call, and `GET /api/threads/:id/checkpoints/:id/changes` measured 198 to 258 ms each time on a quiet desk, so every Branch click and every Rewind confirm pays it. The cut came from Bun's default 10 s `idleTimeout`, which `serve.ts` (a guard-rail file) doesn't set. **Open bug for the owner:** raise the timeout in `serve.ts`, or make the route answer sooner.
+
+**Left alone:** `test/web/branches-scroll.test.tsx` ("the next thread's switcher is scrolled back…") fails on main at 74b0d9e and on this branch alike; stepping the switcher kept the parting point in place in Chrome. It belongs to TB.
 
 ## Done means
 

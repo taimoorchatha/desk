@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { branchOf } from "../../../branches/view.ts";
 import { Markdown, StreamingMarkdown } from "../../markdown.tsx";
-import { useLive, useThread, type Store } from "../../store.ts";
+import { Slot } from "../../slots.tsx";
+import { TabThreadContext, useLive, useThread, type Store } from "../../store.ts";
 import { failureOf, stateOf, turnsOf, usageLine, type Topic } from "./topics.ts";
 
 // An event's time is a clock string that starts with its milliseconds.
@@ -35,6 +36,11 @@ export function TopicView({ store, topic }: { store: Store; topic: Topic }) {
         <div key={turn.id} className="tangent-turn">
           <strong>{turn.who === "you" ? "You" : "desk"}</strong>
           {turn.who === "you" ? <span className="tangent-asked">{turn.text}</span> : <Markdown text={turn.text} />}
+          {turn.who === "you" && (
+            <TabThreadContext.Provider value={topic.thread.id}>
+              <Slot name="event.action" props={{ event: own.find((event) => event.id === turn.id)!, events: own }} />
+            </TabThreadContext.Provider>
+          )}
         </div>
       ))}
       {state === "answering" && live?.text && <StreamingMarkdown text={live.text} />}

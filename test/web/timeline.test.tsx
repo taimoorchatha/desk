@@ -66,6 +66,15 @@ test("the line says Working while the reply runs", () => {
   expect(render(threeSteps("completed", false))).toContain("Working… (3 steps)");
 });
 
+// UAT run TE (G226): a branch forked at a finished reply holds its steps but not
+// the execution's start or end, and its inherited step read "Working…" for good.
+test("a step inherited without its execution's start or end reads Ran, not Working", () => {
+  const events = threeSteps("completed", false).filter((e) => e.type !== "execution.started");
+  const html = render(events);
+  expect(html).toContain("Ran 3 steps");
+  expect(html).not.toContain("Working…");
+});
+
 test("the usage line format", () => {
   expect(formatUsage({ input: 2000, cacheRead: 8100, cacheWrite: 2200, output: 950 })).toBe("12.3k in · 8.1k cached · 950 out");
   expect(formatUsage({ input: 12, cacheRead: 0, cacheWrite: 0, output: 3 })).toBe("12 in · 0 cached · 3 out");

@@ -201,6 +201,8 @@ The tool is `parallel: false`, so it runs alone in its batch. After each batch, 
 - **Rewinding to before the step that moved** restores files only. To move back, use "Move back" on the timeline's notice, which is a new owner change.
 - **CK commit 2** (the first snapshot in the background at thread creation): when it has merged, a move starts the same background snapshot for the new folder.
 
+- **A branch starts in its parent's folder at the fork point** (`thread.created.workspace`), and a move later moves only the thread it was made in (`docs/spec/branches.md`; G233 checks it: after main moves, the branch's header and `pwd` still say the old folder).
+
 ## A running reply
 
 - **The owner can't move a running chat.** The route answers 409, the picker is disabled with "Stop the reply to change folders", and `/workspace` shows the server's text and keeps what was typed. No queued move: a move between two steps the model didn't ask for would act on paths it believes are elsewhere.

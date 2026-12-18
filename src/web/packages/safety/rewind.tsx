@@ -5,6 +5,7 @@
 // as files are being restored.
 import { useContext, useState } from "react";
 import type { EventData } from "../../../types.ts";
+import { useBranchLabel } from "../../branch-labels.ts";
 import { deskFetch } from "../../api.ts";
 import { definePackage, type MessageRendererProps } from "../../slots.tsx";
 import { TabThreadContext, threadLabel, type Store } from "../../store.ts";
@@ -94,11 +95,14 @@ function RewindAction({ event, store }: MessageRendererProps) {
 }
 
 // File names come from the workspace, so they show as plain text.
-function Rewound({ event }: MessageRendererProps) {
-  const { files } = event.data as EventData["checkpoint.restored"];
+function Rewound({ event, store }: MessageRendererProps) {
+  const { files, forBranch } = event.data as EventData["checkpoint.restored"];
+  // Without this, a branch's rewind reads in its parent as files changing for no reason.
+  const branchTitle = useBranchLabel(store, forBranch ?? event.thread);
+  const forWhom = forBranch ? ` for branch "${branchTitle}"` : "";
   const count = files.length === 1 ? "1 file was" : `${files.length} files were`;
   const names = files.length > 0 ? `: ${files.join(", ")}` : "";
-  return <div className="msg notice">Files rewound; {count} restored{names}.</div>;
+  return <div className="msg notice">Files rewound{forWhom}; {count} restored{names}.</div>;
 }
 
 export const rewind = definePackage({

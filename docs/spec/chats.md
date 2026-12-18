@@ -70,6 +70,8 @@ The owner's words: "a core feature is that chats should be able to chat with oth
   - **Relays count.** A message sent from a peer-started execution also needs the boundary check against the chat where the chain began. So A, then B in A's boundary, then C in another boundary needs A to C approved as well as B to C.
 - **Mute.** A chat's header has "Mute messages from other chats" (`peers.muted {on}`, written only by the owner's route). A muted chat refuses messages: "chat B isn't taking messages".
 
+Branches are chats to peers; a `/btw` topic isn't (`docs/spec/branches.md`). As built, `list_chats` shows a branch as "<chat title> › <branch title>", and the seam treats a `kind: "btw"` thread as no chat at all.
+
 ### The tools
 
 - **`list_chats({query?})`:** id, title and workspace of the chats this chat can reach: its own boundary plus the targets it's paired with. No status, no last-active time, no content. `list_chats({all: true})` asks the owner first (Allow once only), because titles summarise private work.

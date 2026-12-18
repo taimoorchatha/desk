@@ -3,7 +3,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
-import { browserOn, event, feed, forked } from "./branches-kit.tsx";
+import { createStore } from "../../src/web/store.ts";
+import { browserOn, created, event, feed, forked } from "./branches-kit.tsx";
 
 browserOn("#t-t2");
 
@@ -15,6 +16,22 @@ test("a branch shows its parent's messages once, then the divider, then its own"
   expect(html.indexOf("Rex is a fine name")).toBeLessThan(html.indexOf("starts here"));
   expect(html.indexOf("starts here")).toBeLessThan(html.indexOf("Shorter ones"));
   expect(html).toContain("from <a href=\"#t-t1\">main</a>");
+});
+
+// UAT run TE (G222): a branch with no message yet read "New thread" in the
+// divider while its tab and the tree called it "New branch".
+test("the divider names a branch the way its tab does before a message names it", () => {
+  const store = createStore();
+  const branch = { chat: "t1", from: "t1", after: "a1", through: "e5", how: "after" };
+  feed(store, [
+    event("t1", "thread.created", created),
+    event("t1", "msg.user", { text: "Pick a pet name", clientId: "c1" }, "q1"),
+    event("t1", "msg.assistant", { executionId: "x1", model: "m", content: [{ type: "text", text: "Rex", citations: null }], stopReason: "end_turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } }, "a1"),
+    event("t2", "thread.created", { ...created, branch }),
+  ]);
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("Branch &quot;New branch&quot; starts here");
+  expect(html).not.toContain("Branch &quot;New thread&quot;");
 });
 
 test("a title with markup shows as text", () => {

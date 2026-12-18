@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { closePanel, showPanel } from "../../src/web/packages/tangents/state.ts";
 import { createStore } from "../../src/web/store.ts";
-import { browserOn, event, feed, mainChat, mount, topicAnswered, topicStarted } from "./tangents-kit.tsx";
+import { browserOn, event, feed, mainChat, mount, panelOf, topicAnswered, topicStarted } from "./tangents-kit.tsx";
 
 browserOn("#t-t1");
 afterEach(() => closePanel("t1"));
@@ -51,5 +51,21 @@ test("a stopped or failed answer says so in plain words", async () => {
   expect(page.textContent).toContain("Stopped");
   await act(async () => showPanel("t1", { topic: "b2" }));
   expect(page.textContent).toContain("The answer failed: rate limited");
+  await done();
+});
+
+// UAT run TE (G229): the spec lets a side question be redacted like any
+// message, but the panel showed it with no way to do so.
+test("the panel's question can be redacted, and offers no branch actions", async () => {
+  const store = createStore();
+  mainChat(store);
+  topicStarted(store, "b1", "btw", "what is the key sk-test-1?");
+  topicAnswered(store, "b1", "No idea");
+  showPanel("t1", { topic: "b1" });
+  const { page, done } = await mount(store);
+  const side = panelOf(page).textContent as string;
+  expect(side).toContain("Redact");
+  expect(side).not.toContain("Edit in new branch");
+  expect(side).not.toContain("Retry in new branch");
   await done();
 });

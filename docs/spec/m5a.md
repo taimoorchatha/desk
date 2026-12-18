@@ -391,6 +391,10 @@ Keeping these in the run's own thread means the parent's request path never load
 - **Effort is separate.** Claude Code's `/effort ultracode` keeps the current effort (only `claude --effort ultracode` also sets `xhigh`). desk does the same: you set effort with the picker.
 - **No periodic reminder** in M5a: the API example re-sends a one-line refresher every few turns, but desk has no per-message hook to append it as an event. The standing consent lives in the tool's description instead.
 
+## Branches
+
+Branches (`docs/spec/branches.md`) continue the same conversation; subagents, subchats and workflow agents are new conversations, so none of them is a branch, and a skill's `context: fork` means "a child with a fresh context", not a branch. `agent {resume}` from a branch must refuse a child made before the fork, with "That agent belongs to another branch of this chat; start a new one": BE builds that check, since nothing in `src/` refuses it yet (`agent` isn't built).
+
 ## Chats talking to chats
 
 Moved to `docs/spec/chats.md`: it's P0 and ships in v0.1 as packages AB and AC. M5a adds three things. Children and workflow agents never get the peer tools (the child tool rule), the origin-keyed token pool uses the root budget, and BF, BG and BI carry the follow-ups listed there.

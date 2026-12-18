@@ -49,7 +49,11 @@ export function BranchActions({ event }: EventActionProps) {
   const [choice, setChoice] = useState<Choice | null>(null);
   const isReply = event.type === "msg.assistant";
   const isOwnersMessage = event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
-  if (!isReply && !isOwnersMessage) return null;
+  // The server refuses a branch from a side question's own thread, not from a
+  // branch that inherited its messages, so the tab decides, not the event's thread.
+  // The side question's panel shows this message's other actions.
+  const isSideQuestion = store.get().threads.get(tab)?.kind === "btw";
+  if (isSideQuestion || (!isReply && !isOwnersMessage)) return null;
 
   // The server rewinds only if the files it would change are still the ones
   // shown; otherwise it answers 412 with the list as it is now.
@@ -126,7 +130,7 @@ type FormProps = { choice: Choice; busy: boolean; onChange: (choice: Choice) => 
 function FilesForm({ choice, busy, onChange, onCancel, onSubmit, onKeyDown }: FormProps) {
   const count = choice.files.length === 1 ? "1 file" : `${choice.files.length} files`;
   return (
-    <form className="confirm" onSubmit={onSubmit} onKeyDown={onKeyDown}>
+    <form className="confirm branch-files" onSubmit={onSubmit} onKeyDown={onKeyDown}>
       {choice.stale && <p className="error">Files changed since this list was shown. Check it again, then branch.</p>}
       <label>
         <input type="radio" name="files" checked={!choice.rewind} autoFocus onChange={() => onChange({ ...choice, rewind: false })} /> Keep files as they are now
@@ -135,7 +139,7 @@ function FilesForm({ choice, busy, onChange, onCancel, onSubmit, onKeyDown }: Fo
         <input type="radio" name="files" checked={choice.rewind} onChange={() => onChange({ ...choice, rewind: true })} /> Rewind files to this point
         <span> {count}: {choice.files.join(", ")}</span>
       </label>
-      {choice.rewind && <p>Files change for this chat and any other chat in the folder. You can undo it from this chat.</p>}
+      {choice.rewind && <p>Files change for this chat and any other chat in the folder.</p>}
       <div className="confirm-actions">
         <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" disabled={busy}>Branch</button>

@@ -9,6 +9,7 @@ import type { AppendInput, ChatInfo, EventData, PeerPair, PeerPending, PeerSend,
 import { answerText, waitingMessages } from "./release.ts";
 
 const TITLE_LENGTH = 80;
+const ROOT_TITLE_LENGTH = 40;
 
 // The fields of peer events that hold another chat's words, for redaction.
 export const peerRedactFields: Record<string, string[]> = { "peer.pending": ["text", "sender.title"] };
@@ -30,7 +31,8 @@ export type PeerSeamDeps = {
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
 // sideQuestion: a /btw thread, which is no chat to other chats (branches.md).
-type Chat = ChatInfo & { takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean };
+// root: the chat a branch was made from.
+type Chat = ChatInfo & { takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined };
 
 // Titles are the owner's or a sender's words, shown beside ids: one plain
 // line, so a title can't pose as desk's text or a quote's end.
@@ -59,7 +61,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     const takesMessages = (data.tools ?? []).some((tool) => tool.name === "read_message");
     const moved = events.some((event) => event.type === "thread.workspace_changed");
     const sideQuestion = data.kind === "btw";
-    return { id, title: cleanTitle(title), workspace, takesMessages, muted, createdIn, moved, sideQuestion };
+    const root = data.branch && data.branch.chat !== id ? data.branch.chat : undefined;
+    return { id, title: cleanTitle(title), workspace, takesMessages, muted, createdIn, moved, sideQuestion, root };
   }
 
   // v0.1 has one provider and no workspace trust.
@@ -135,7 +138,17 @@ export function createPeerSeam(deps: PeerSeamDeps) {
         const limits = deps.limits();
         const reachable = (target: Chat) => refusal(chain, target, target.id, limits) === undefined && mayReach(chain.thread, here, target);
         const shown = chats.filter((target) => target.id !== chain.thread && (all || reachable(target)));
-        return shown.map(({ id, title, workspace }) => ({ id, title, workspace }));
+        // A branch is a chat of its own, so list_chats says whose branch it is.
+        // The root's title is a chat's title like any other: it shows only where
+        // the root itself shows, and is cut apart from the branch's own name.
+        const shownIds = new Set([chain.thread, ...shown.map((target) => target.id)]);
+        function label(target: Chat): string {
+          const root = chats.find((candidate) => candidate.id === target.root);
+          if (!root || !shownIds.has(root.id)) return target.title;
+          const rootPart = root.title.length > ROOT_TITLE_LENGTH ? `${root.title.slice(0, ROOT_TITLE_LENGTH).trimEnd()}…` : root.title;
+          return `${rootPart} › ${target.title}`;
+        }
+        return shown.map((target) => ({ id: target.id, title: label(target), workspace: target.workspace }));
       },
       // Nothing to approve for a side question either: no card for a message that can't go.
       pairsToApprove(id: string) {

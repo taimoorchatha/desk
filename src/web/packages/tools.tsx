@@ -43,7 +43,9 @@ function Timeline({ event, events, index }: MessageRendererProps) {
     return { started: data, startedEvent, ended: endedEvent?.data as EventData["tool.ended"] | undefined, endedEvent };
   });
   const executionId = steps[0]!.started.executionId;
-  const isRunning = index ? !index.endedByExecution.has(executionId) : !events.some((e) => isEndOfExecution(e, executionId));
+  // A branch inherits a step but not its execution's start or end, so only an execution this view saw start can be running.
+  const isOpen = (e: StoredEvent) => e.type === "execution.started" && (e.data as EventData["execution.started"]).executionId === executionId;
+  const isRunning = index ? index.startedOpen.some(isOpen) : events.some(isOpen) && !events.some((e) => isEndOfExecution(e, executionId));
   const count = steps.length === 1 ? "1 step" : `${steps.length} steps`;
   // Failed and aborted steps stay in view while the line is folded.
   const shown = open ? steps : steps.filter((step) => step.ended && step.ended.status !== "completed");

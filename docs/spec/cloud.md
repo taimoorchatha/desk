@@ -301,7 +301,7 @@ The laptop pairs with each machine and keeps a full copy of every shared thread.
 
 #### FP: forks, takeover and copies (3 commits)
 
-- **Commit 1: "Continue here".** A new thread on this machine whose parent is the source event, with the workspace from the last bundle. It works with the source home asleep, and an outbox entry can turn into one.
+- **Commit 1: "Continue here".** (It writes `thread.created.branch` with `how: "after"`, as built in `docs/spec/branches.md`, not a parent field of its own.) A new thread on this machine whose parent is the source event, with the workspace from the last bundle. It works with the source home asleep, and an outbox entry can turn into one.
 - **Commit 2: forced takeover.** "Take over from cloud-1" (an explicit owner action, with a warning) moves the thread to epoch n+1 here without the old home. `thread.moved {epoch: n+1, from, upTo}` records the old home's last event it includes, so "after the takeover" means after `upTo` on every copy, never a clock time. When the old home reconnects and sees a newer epoch, it stops at once. Its events after `upTo` become a fork thread with an id every machine computes the same way, `hash(thread, staleEpoch, origin)`. Nothing is merged and nothing is lost. Both threads show a banner naming the other: "cloud-1 kept working after you took this over: see its fork".
 - **Commit 3: copies.** Two different event ids at one `(origin, originSeq)` mean a copied machine (exe.dev's `cp`, an AWS snapshot, a restored disk). The link is quarantined, the card says "cloud-1 looks like a copy", and `desk remote rekey <machine>` gives the copy a new identity.
 - **Tests (simulator):** takeover then reconnect gives the same fork id on every copy; a cloned database is quarantined before any of its events are accepted.
@@ -594,7 +594,7 @@ Two commits. The owner sees no change, and every existing log keeps working as i
   - No package owns these in any wave, so it can start now, on `owner/fa2-machine-key`.
   - O3's branch also edits `serve.ts`; whichever merges second rebases.
 - **Golden path G155:** copy `~/.desk/desk.db` (without `node/`) into a new `DESK_HOME` and start desk there. It prints that it took a new identity, an old thread replies, and the new events carry the new origin.
-- `docs/spec/branches.md` doesn't exist. Forks (M6) make a new thread whose `parent` points into another, and FA1 orders events within one thread only, so forks aren't affected.
+- (`docs/spec/branches.md` exists now: see FP.) Forks (M6) make a new thread whose `parent` points into another, and FA1 orders events within one thread only, so forks aren't affected.
 
 ### Increment 2: desk on your other machine, through a tunnel
 

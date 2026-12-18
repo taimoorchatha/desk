@@ -62,3 +62,15 @@ test("with no later steps, or no file differing, it branches at once", async () 
   expect(page.textContent).not.toContain("Keep files");
   await done();
 });
+
+// UAT run TE (G225): the form promised an undo, but the rewound notice has no button.
+test("the form doesn't promise an undo, and its own class keeps the radios small", async () => {
+  answerWith((url) => (url.endsWith("/changes") ? Response.json({ files: ["a.txt"] }) : Response.json({ thread: "t3" })));
+  const { page, done } = await mount(forked("dog names", laterStep));
+  await click(page, "Branch from here");
+  await act(async () => propsOf(page, rewindRadio).onChange());
+  expect(page.textContent).toContain("Files change for this chat and any other chat in the folder.");
+  expect(page.textContent).not.toContain("undo");
+  expect(propsOf(page, (node) => node.tagName === "form").className).toContain("branch-files");
+  await done();
+});

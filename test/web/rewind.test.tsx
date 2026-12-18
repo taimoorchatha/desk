@@ -144,3 +144,16 @@ test("a rewind shows how many files it restored, and which", () => {
   const html = renderToStaticMarkup(<App store={store} />);
   expect(html).toContain("Files rewound; 2 files were restored: notes2.txt, README.md.");
 });
+
+// UAT run TE (G225): the rewind that starts a branch changes files in the
+// parent, which showed no sign of why.
+test("a rewind made to start a branch names the branch", () => {
+  const { store, checkpoint } = wroteFile();
+  const created = { title: "New thread", model: "m", effort: "medium", system: "s", branch: { chat: "t1", from: "t1", after: "e4", through: "e4", how: "after" } };
+  store.apply({ type: "event", event: { ...event("thread.created", created), thread: "t2" } });
+  store.apply({ type: "event", event: { ...event("msg.user", { text: "Try fish", clientId: "c2" }), thread: "t2" } });
+  const restored = { checkpointEventId: checkpoint.id, files: ["notes2.txt"], commitBefore: "def", forBranch: "t2" };
+  store.apply({ type: "event", event: event("checkpoint.restored", restored) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("Files rewound for branch &quot;Try fish&quot;; 1 file was restored: notes2.txt.");
+});
