@@ -26,6 +26,7 @@ const docs = [
   { id: "workspace-change", title: "Workspace change", file: "docs/spec/workspace-change.md" },
   { id: "branches", title: "Fork, tree and /btw", file: "docs/spec/branches.md" },
   { id: "placement", title: "Chat placement", file: "docs/spec/placement.md" },
+  { id: "pool", title: "Pool: many agents, one machine, and servers", file: "docs/spec/pool.md" },
   { id: "hosted", title: "desk from a URL", file: "docs/spec/hosted.md" },
   { id: "new-thread", title: "New thread: one click, a dropdown, defaults", file: "docs/spec/new-thread.md" },
   { id: "tonight", title: "Tonight's build plan (2026-12-16)", file: "docs/spec/tonight.md" },
