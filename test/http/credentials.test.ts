@@ -42,7 +42,7 @@ test("a bad key is refused with the API's reason", async () => {
 test("a good key switches the running model and returns only the status", async () => {
   const res = await post("/api/credentials", { provider: "anthropic", apiKey: ` ${GOOD_KEY}\n` });
   expect(res.status).toBe(200);
-  expect(JSON.parse(res.text)).toEqual({ llm: "anthropic", provider: "anthropic", keySource: "file" });
+  expect(JSON.parse(res.text)).toMatchObject({ llm: "anthropic", provider: "anthropic", keySource: "file", endpoints: [] });
   expect((await connection.llm.listModels())[0]!.id).toBe("claude-opus-5-5");
 });
 
@@ -66,7 +66,7 @@ test("the key never appears in a response body, /api/log or the console", async 
   expect(JSON.stringify(logged)).not.toContain("sk-ant");
 });
 
-test("only an anthropic key with no spaces is accepted", async () => {
+test("a key with no spaces, for a provider that is set up, is accepted", async () => {
   expect((await post("/api/credentials", { provider: "openai", apiKey: GOOD_KEY })).status).toBe(400);
   expect((await post("/api/credentials", { provider: "anthropic", apiKey: "" })).status).toBe(400);
   expect((await post("/api/credentials", { provider: "anthropic", apiKey: "two words" })).status).toBe(400);

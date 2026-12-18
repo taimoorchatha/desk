@@ -1,10 +1,12 @@
-# Providers: OpenAI and open models next, then every way to reach a model
+# Providers: OpenAI and open models in v0.1, then every way to reach a model
 
-Status: **planned 2026-12-17** at the owner's request ("can we support codex and other open source models?"). It is built right after release v0.1, not in it, as packages OA to OH. The research used official vendor docs only, read on 2026-12-17; the sources close the first half.
+Status: **planned 2026-12-17** at the owner's request ("can we support codex and other open source models?"). **The owner moved it into v0.1 on 2026-12-17:** the first half is built as packages OA to OH, as part of v0.1 and not after it (`docs/spec/v0.1-plan.md`, "Providers"). The second half (every other route) still comes after v0.1. The research used official vendor docs only, read on 2026-12-17; the sources close the first half.
 
-This file has two halves. The first is the spec for desk's second model provider. The second keeps the earlier plan (2026-12-15) for every other route: Bedrock, Kiro, ChatGPT sign-in, Gemini and agent backends. The first half replaces four things in it: row 4, the rule on reasoning across providers, the capability flags and the credentials layout.
+This file has two halves. The first is the spec for desk's second model provider, built in v0.1. The second keeps the earlier plan (2026-12-15) for every other route: Bedrock, Kiro, ChatGPT sign-in, Gemini and agent backends. The first half replaces four things in it: row 4, the rule on reasoning across providers, the capability flags and the credentials layout.
 
 ## What the owner gets
+
+In v0.1, since the owner's decision of 2026-12-17:
 
 - **OpenAI's models with an API key:** GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna and the rest, with desk's tools, effort and prompt caching.
 - **Open models:** gpt-oss, Qwen, Llama, Mistral and others. They run on this machine through Ollama, LM Studio, llama.cpp or vLLM with no key, or hosted on OpenRouter, Groq or Together with one.
@@ -110,6 +112,12 @@ The builder's `takesEffortMessages(model)` reads a Claude-only list today. It be
 - **The key never reaches the browser,** the event log, a prompt, a log line or doctor's output, as the release spec already requires for the Anthropic key. `/api/status` gains `endpoints: [{id, name, kind, baseUrl, hasKey, keySource, reachable, error}]`. An error's text has the key replaced with `[key]` before it's shown or stored.
 - **Saving one key must keep the others.** Today `connection.ts` writes only `{anthropic}` when saving and deletes the whole file on Forget, so a second key would be wiped. OD makes both read the file, change one provider's entry and write it back, through the connection's existing one-at-a-time queue.
 - **The fake model is listed only when no provider works,** and the connect screen opens only then.
+
+**As built (OD, 2026-12-17).**
+- **`src/llm/endpoints.ts`** holds the address rules, the endpoint schema (`settings.json` runs every `baseUrl` through it, so a PUT and a hand-edited file give the same normalized address; a bad one makes the whole file a `problem`, as any bad field does) and `probeEndpoint`. `localhost.` with a trailing dot is normalized too. An endpoint object drops unknown fields, so a pasted `apiKey` never reaches the versioned settings.
+- **`connection.keyFor(address)`** normalizes first and withholds a key where `keyMayTravel` says no, so a hand-edited `credentials.json` can't send one over plain http to another machine either. `saveEndpointKey` refuses with "A key goes only over https or to this machine."
+- **Routes:** `POST /api/credentials {provider, apiKey}` takes `anthropic` or an endpoint's id, tries the key with `GET <baseUrl>/models` (`redirect: "error"`, 3 s) and keeps it only if the server accepts it. `POST /api/credentials/check {provider?}` checks one endpoint. `DELETE /api/credentials?provider=<id>` forgets one endpoint's key; with no provider it forgets Anthropic's as before.
+- **`connection.status().endpoints`** is `{id, name, kind, baseUrl, hasKey, keySource, reachable, error, warning}`. `warning` is the unencrypted-http note. `reachable` and `error` are null until a check has run, because nothing is probed on the request path.
 
 ### 7. What the pickers show
 
@@ -327,7 +335,7 @@ Hosted:
 
 # Every way to reach a model (the plan of 2026-12-15, updated)
 
-Comes after release v0.1, as its own milestone. It is based on provider research with skeptic-checked terms (2026-12-15). The principle: every route is a package, of one of two kinds, and only routes the vendor allows.
+Comes after release v0.1, as its own milestone, except row 4 (`openai-compatible`), which the owner moved into v0.1 on 2026-12-17. It is based on provider research with skeptic-checked terms (2026-12-15). The principle: every route is a package, of one of two kinds, and only routes the vendor allows.
 
 ## Two kinds of package
 
@@ -369,7 +377,7 @@ type AuthMethod =
 
 ## Packages, in order
 
-`openai-compatible` (row 4) is built first, at the owner's request of 2026-12-17. The rest keep their order.
+`openai-compatible` (row 4) is built first, in v0.1, at the owner's request of 2026-12-17. The rest keep their order, after v0.1.
 
 | # | Package | Kind | Auth | Notes |
 |---|---|---|---|---|

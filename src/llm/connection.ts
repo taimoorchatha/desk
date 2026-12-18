@@ -8,47 +8,91 @@ import { z } from "zod";
 import type { Llm } from "../types.ts";
 import { createAnthropicLlm } from "./anthropic.ts";
 import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
+import { fetchModelServer } from "../http/local-fetch.ts";
+import { readSettings } from "../settings/file.ts";
+import { type Endpoint, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
 
 export type KeySource = "env" | "file" | "ant-profile";
-export type ConnectionStatus = { llm: LlmMode; provider: "anthropic" | null; keySource: KeySource | null };
+type AnthropicStatus = { llm: LlmMode; provider: "anthropic" | null; keySource: KeySource | null };
+// What the browser may know of an endpoint: whether a key is held, never the key.
+// reachable and error are null until the endpoint has been checked.
+export type EndpointStatus = Endpoint & {
+  hasKey: boolean;
+  keySource: "env" | "file" | null;
+  reachable: boolean | null;
+  error: string | null;
+  warning: string | null;
+};
+export type ConnectionStatus = AnthropicStatus & { endpoints: EndpointStatus[] };
 export type Connection = ReturnType<typeof createConnection>;
 
 type ConnectionOpts = {
-  home: string; // DESK_HOME, which keeps the saved key
+  home: string; // DESK_HOME, which keeps the saved keys
+  settingsFile?: string; // where the endpoints are; DESK_HOME's settings.json when left out
   env: Record<string, string | undefined>;
   forceFake: boolean;
   fetch?: ClientOptions["fetch"]; // tests answer for the API
   timeoutMs?: number;
 };
 
-const savedFile = z.object({ anthropic: z.object({ apiKey: z.string().min(1) }).optional() });
+// What each provider keeps in credentials.json:
+// { "anthropic": { "apiKey": ... }, "keys": { "<endpoint address>": { "apiKey": ... } } }
+const keyEntry = z.object({ apiKey: z.string().min(1) });
+
+// The one address OPENAI_API_KEY is for; an endpoint moved elsewhere never gets it.
+export const OPENAI_ADDRESS = "https://api.openai.com/v1";
 
 function credentialsPath(home: string): string {
   return join(home, "credentials.json");
 }
 
-function readSavedKey(home: string): string | undefined {
+// Kept as a plain object so a save or forget touches one provider's entry and
+// leaves every other entry, and any key this desk doesn't know, as it was.
+type SavedFile = Record<string, unknown>;
+
+function readSavedFile(home: string): { saved: SavedFile; problem?: string } {
   const path = credentialsPath(home);
-  if (!existsSync(path)) return undefined;
+  if (!existsSync(path)) return { saved: {} };
   try {
-    const parsed = savedFile.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    if (parsed.success) return parsed.data.anthropic?.apiKey;
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const isObject = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+    if (isObject) return { saved: parsed as SavedFile };
   } catch {}
-  // Only the path: the parse error could quote the file, key and all.
-  console.warn(`desk: ignoring ${path}, which isn't the JSON desk writes`);
-  return undefined;
+  // Only the path: the parse error could quote the file, keys and all.
+  return { saved: {}, problem: `desk: ignoring ${path}, which isn't the JSON desk writes` };
 }
 
-// The file is made owner-only before the key goes in, and renamed into place,
-// so the key is never readable by others and a crash never leaves half of it.
-function saveKey(home: string, apiKey: string): void {
+function readSavedKey(home: string): string | undefined {
+  const { saved, problem } = readSavedFile(home);
+  if (problem) console.warn(problem);
+  const entry = keyEntry.safeParse(saved.anthropic);
+  return entry.success ? entry.data.apiKey : undefined;
+}
+
+// Raw, not parsed as a whole: one entry desk doesn't understand must not hide,
+// rewrite or delete its neighbours. An entry is checked only when it is used.
+function savedEndpointKeys(saved: SavedFile): Record<string, unknown> {
+  const keys = saved.keys;
+  const isObject = typeof keys === "object" && keys !== null && !Array.isArray(keys);
+  return isObject ? { ...(keys as Record<string, unknown>) } : {};
+}
+
+// The file is made owner-only before any key goes in, and renamed into place,
+// so a key is never readable by others and a crash never leaves half of one.
+function writeSavedFile(home: string, saved: SavedFile): void {
   const path = credentialsPath(home);
   const temp = `${path}.tmp`;
   writeFileSync(temp, "", { mode: 0o600 });
   // writeFileSync's mode only applies when it creates the file.
   chmodSync(temp, 0o600);
-  writeFileSync(temp, `${JSON.stringify({ anthropic: { apiKey } }, null, 2)}\n`);
+  writeFileSync(temp, `${JSON.stringify(saved, null, 2)}\n`);
   renameSync(temp, path);
+}
+
+// What is left once one entry goes. An empty file is deleted rather than kept.
+function writeOrRemoveSavedFile(home: string, saved: SavedFile): void {
+  if (Object.keys(saved).length > 0) return writeSavedFile(home, saved);
+  rmSync(credentialsPath(home), { force: true });
 }
 
 type Credential = { name: string; source: KeySource; client: Anthropic };
@@ -78,7 +122,7 @@ function apiReason(err: unknown): string {
 
 export function createConnection(opts: ConnectionOpts) {
   let current: Llm = createCannedLlm();
-  let status: ConnectionStatus = { llm: "fake", provider: null, keySource: null };
+  let status: AnthropicStatus = { llm: "fake", provider: null, keySource: null };
 
   // What the reply loop holds: each call goes to whichever model is current.
   const llm: Llm = {
@@ -130,28 +174,120 @@ export function createConnection(opts: ConnectionOpts) {
     } catch (err) {
       return apiReason(err);
     }
-    saveKey(opts.home, apiKey);
+    writeSavedFile(opts.home, { ...readSavedFile(opts.home).saved, anthropic: { apiKey } });
     current = candidate;
     status = { llm: "anthropic", provider: "anthropic", keySource: "file" };
     return null;
   }
 
-  // "Disconnect saved key": the file goes, and the order runs again without it,
-  // so desk lands on the environment, the ant profile or the fake. Undo is
-  // pasting the key again; no copy is kept.
+  // "Disconnect saved key": the Anthropic entry goes, the other providers' keys
+  // stay, and the order runs again without it, so desk lands on the environment,
+  // the ant profile or the fake. Undo is pasting the key again; no copy is kept.
   async function forgetKeyNow(): Promise<string> {
-    const path = credentialsPath(opts.home);
-    rmSync(path, { force: true });
-    // A crash in the middle of saveKey can leave the key in the temp file.
-    rmSync(`${path}.tmp`, { force: true });
+    const { saved, problem } = readSavedFile(opts.home);
+    // A file desk can't read holds nothing worth keeping, and may hold a key.
+    if (problem) rmSync(credentialsPath(opts.home), { force: true });
+    else {
+      const { anthropic: _forgotten, ...others } = saved;
+      writeOrRemoveSavedFile(opts.home, others);
+    }
+    // A crash in the middle of a write can leave a key in the temp file.
+    rmSync(`${credentialsPath(opts.home)}.tmp`, { force: true });
     return connectNow();
+  }
+
+  // The key to send to an endpoint: the one saved for exactly this address,
+  // else OPENAI_API_KEY for OpenAI's own address. The saved one wins because the
+  // owner pasted it and the server accepted it; a stale key in the environment
+  // must not take its place. The address is normalized before the lookup. A key
+  // never goes over plain http to another machine, and an endpoint moved to
+  // another address has no key.
+  function keyFor(address: string): { apiKey: string; source: "env" | "file" } | undefined {
+    const checked = normalizeAddress(address);
+    if ("error" in checked || !keyMayTravel(checked.address)) return undefined;
+    const fromFile = keyEntry.safeParse(savedEndpointKeys(readSavedFile(opts.home).saved)[checked.address]);
+    if (fromFile.success) return { apiKey: fromFile.data.apiKey, source: "file" };
+    const fromEnv = opts.env.OPENAI_API_KEY;
+    if (checked.address === OPENAI_ADDRESS && fromEnv) return { apiKey: fromEnv, source: "env" };
+    return undefined;
+  }
+
+  // Returns why the key can't be kept for this address, or null once it is saved.
+  async function saveEndpointKeyNow(address: string, apiKey: string): Promise<string | null> {
+    const checked = normalizeAddress(address);
+    if ("error" in checked) return checked.error;
+    if (!keyMayTravel(checked.address)) return KEY_REFUSAL;
+    const { saved } = readSavedFile(opts.home);
+    writeSavedFile(opts.home, { ...saved, keys: { ...savedEndpointKeys(saved), [checked.address]: { apiKey } } });
+    return null;
+  }
+
+  async function forgetEndpointKeyNow(address: string): Promise<void> {
+    const { saved } = readSavedFile(opts.home);
+    const remaining = savedEndpointKeys(saved);
+    const checked = normalizeAddress(address);
+    // The address as given too, so a key written by hand can still be forgotten.
+    delete remaining[address];
+    if ("address" in checked) delete remaining[checked.address];
+    lastChecks.clear();
+    const { keys: _old, ...rest } = saved;
+    const hasKeysLeft = Object.keys(remaining).length > 0;
+    writeOrRemoveSavedFile(opts.home, hasKeysLeft ? { ...rest, keys: remaining } : rest);
+  }
+
+  const lastChecks = new Map<string, Reachability>();
+  const checkKey = (endpoint: Endpoint) => `${endpoint.id} ${endpoint.baseUrl}`;
+
+  // Read each time, so a save, a hand edit or a restored version applies at once.
+  function endpointList(): Endpoint[] {
+    return readSettings(opts.settingsFile ?? join(opts.home, "settings.json")).settings.endpoints ?? [];
+  }
+  const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
+
+  function endpointStatuses(): EndpointStatus[] {
+    return endpointList().map((endpoint) => {
+      const key = keyFor(endpoint.baseUrl);
+      const checked = lastChecks.get(checkKey(endpoint));
+      const warning = unencryptedWarning(endpoint.baseUrl);
+      return { ...endpoint, hasKey: key !== undefined, keySource: key?.source ?? null, reachable: checked?.reachable ?? null, error: checked?.error ?? null, warning };
+    });
+  }
+
+  async function probe(endpoint: Endpoint, apiKey: string | undefined): Promise<Reachability> {
+    return probeEndpoint(endpoint, apiKey, opts.fetch ?? fetchModelServer, opts.timeoutMs ?? 3000);
+  }
+
+  async function checkEndpointNow(id: string): Promise<string> {
+    const endpoint = endpointNamed(id);
+    if (!endpoint) return "There is no provider with that id.";
+    const checked = await probe(endpoint, keyFor(endpoint.baseUrl)?.apiKey);
+    lastChecks.set(checkKey(endpoint), checked);
+    return checked.error ?? "ok";
+  }
+
+  // Tries a pasted key against the server before keeping it, as useKeyNow does.
+  // Returns why it can't be kept, or null once it is saved.
+  async function useEndpointKeyNow(id: string, apiKey: string): Promise<string | null> {
+    const endpoint = endpointNamed(id);
+    if (!endpoint) return "There is no provider with that id.";
+    if (!keyMayTravel(endpoint.baseUrl)) return KEY_REFUSAL;
+    const checked = await probe(endpoint, apiKey);
+    if (checked.error) return checked.error;
+    lastChecks.set(checkKey(endpoint), checked);
+    return saveEndpointKeyNow(endpoint.baseUrl, apiKey);
   }
 
   return {
     llm,
-    status: () => status,
+    status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses() }),
+    endpoint: endpointNamed,
+    checkEndpoint: (id: string) => oneAtATime(() => checkEndpointNow(id)),
+    useEndpointKey: (id: string, apiKey: string) => oneAtATime(() => useEndpointKeyNow(id, apiKey)),
     connect: () => oneAtATime(connectNow),
     useKey: (apiKey: string) => oneAtATime(() => useKeyNow(apiKey)),
     forgetKey: () => oneAtATime(forgetKeyNow),
+    keyFor,
+    saveEndpointKey: (address: string, apiKey: string) => oneAtATime(() => saveEndpointKeyNow(address, apiKey)),
+    forgetEndpointKey: (address: string) => oneAtATime(() => forgetEndpointKeyNow(address)),
   };
 }

@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { endpointsSchema } from "../llm/endpoints.ts";
 import type { Effort, ToolDef } from "../types.ts";
 
 const KEPT_VERSIONS = 50;
@@ -14,6 +15,8 @@ const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 // Loose, so keys added later (such as disabledTools) survive a write by an older desk.
 const defaultsSchema = z.looseObject({
   model: z.string().min(1).max(200).optional(),
+  // The endpoint a new thread starts on; absent means the first that lists the model.
+  provider: z.string().min(1).max(50).optional(),
   effort: effortLevel.optional(),
   efforts: z.record(z.string(), effortLevel).optional(),
   workspace: z.string().min(1).optional(),
@@ -29,6 +32,8 @@ export const settingsSchema = z.looseObject({
   defaults: defaultsSchema.optional(),
   disabledTools: names.optional(),
   disabledPackages: names.optional(),
+  // Model servers beyond Anthropic. Keys are not here: see credentials.json.
+  endpoints: endpointsSchema.optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
