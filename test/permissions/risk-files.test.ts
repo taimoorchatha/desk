@@ -16,7 +16,7 @@ function expectPasses(commands: string[], files = FILES) {
 }
 
 test("a change to a path checkpoints don't keep asks, and says which", () => {
-  expect(L7("rm -rf data")[0]?.reason).toBe("changes `data`, which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back");
+  expect(L7("rm -rf data")[0]?.reason).toBe("changes `data`, which checkpoints don't keep (a nested repo, .git, .env files, or a folder desk skips such as node_modules, build or dist), so rewind can't bring it back");
   expectFlagged(["mv data/a b", ": > data/db.sqlite", "echo x >| debug.log", "make &> debug.log", "truncate -s 0 data/x", "shred -u debug.log"]);
   expectFlagged(["dd if=/dev/zero of=data/x", "cp a.txt data/a.txt", "ln -sf a src/gen/b", "rm -rf .git/objects", "rm -r .git", "sudo rm vendor/lib/x"]);
   expectFlagged(["rm -rf ./data/", "rm /w/app/debug.log", "rm ../app/data/x", "rm ~/../../w/app/debug.log"]);

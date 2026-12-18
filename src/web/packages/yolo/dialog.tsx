@@ -30,7 +30,7 @@ export function YoloDialog({ mode, setting, onAccept, onCancel }: DialogProps) {
         <strong>Still true:</strong> commands run in the sandbox: they can't read most of your home folder or desk's data, or write outside this folder
         or to protected files. Your deny rules still refuse. Network stays off unless you chose YOLO + network. These still ask: moving the chat to
         another folder, messaging chats in other folders you haven't paired, work another chat asked for, and what the risk check flags (wide
-        deletes, changes to git-ignored files and git history, pushes, deploys, uploads, new packages).
+        deletes, changes to files checkpoints don't keep (nested repos, .git, .env files, folders like node_modules or build) and git history, pushes, deploys, uploads, new packages).
       </p>
       <p>
         <strong>It ends</strong> at {cap} tokens, when the disk runs low, or {minutes} minutes after you close this chat, unless you pin it.

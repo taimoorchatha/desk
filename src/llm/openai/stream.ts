@@ -52,8 +52,15 @@ function checkItemShapes(content: ResponsesItem[], name: string) {
   }
 }
 
+// About four characters to a token, rounded up so an estimate never counts less.
+const estimateTokens = (chars: number) => Math.ceil(chars / 4);
+
 // OpenAI counts cached and cache-written tokens inside input_tokens; desk keeps them apart.
-function usageOf(response: Response_): Usage {
+// A server that reports no counts at all would leave YOLO's spending cap
+// counting nothing, so the request's and the reply's sizes stand in for them.
+function usageOf(response: Response_, requestChars: number, content: ResponsesItem[]): Usage {
+  const isUnreported = response.usage?.input_tokens == null && response.usage?.output_tokens == null;
+  if (isUnreported) return { input: estimateTokens(requestChars), output: estimateTokens(JSON.stringify(content).length), cacheRead: 0, cacheWrite: 0 };
   const details = response.usage?.input_tokens_details;
   const cacheRead = details?.cached_tokens ?? 0;
   const cacheWrite = details?.cache_write_tokens ?? 0;
@@ -99,9 +106,10 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
     const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
     if (key) headers.authorization = `Bearer ${key}`;
 
+    const bodyText = JSON.stringify(body);
     let res: Response;
     try {
-      res = await send(`${checked.address}/responses`, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal });
+      res = await send(`${checked.address}/responses`, { method: "POST", headers, body: bodyText, redirect: "error", signal });
     } catch (err) {
       if (signal.aborted) throw err;
       throw connectionError(ctx);
@@ -139,7 +147,7 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
         const content = response.output?.length ? (response.output as ResponsesItem[]) : doneItems;
         checkItemShapes(content, endpoint.name);
         checkCallIds(content, callIds, endpoint.name);
-        const result: LlmResult = { provider: endpoint.id, model: response.model ?? req.model, content, stopReason: stopReasonOf(response, content, isIncomplete), usage: usageOf(response) };
+        const result: LlmResult = { provider: endpoint.id, model: response.model ?? req.model, content, stopReason: stopReasonOf(response, content, isIncomplete), usage: usageOf(response, bodyText.length, content) };
         if (response.input_transformations?.length) result.inputTransformations = response.input_transformations;
         return result;
       }

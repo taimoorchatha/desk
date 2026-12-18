@@ -379,10 +379,10 @@ function wideDelete(args: string[]): string | undefined {
   });
   // An argument the shell fills in may be a flag as well as a path: `F=-rf; rm $F x`.
   const unseen = args.find(isBuilt) ?? (isDeepOrForced ? loose : undefined);
-  if (unseen !== undefined) return `deletes \`${unseen}\`, a path desk can't pin down; git-ignored files aren't in checkpoints`;
+  if (unseen !== undefined) return `deletes \`${unseen}\`, a path desk can't pin down; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist`;
   // With no operand its paths come from elsewhere: `find . | xargs rm -f`.
   const isHanded = isDeepOrForced && operands.length === 0;
-  return isHanded ? "deletes paths another command hands it; git-ignored files aren't in checkpoints" : undefined;
+  return isHanded ? "deletes paths another command hands it; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist" : undefined;
 }
 
 function findDeletes(args: string[]): boolean {
@@ -434,7 +434,7 @@ function readsPipedCode(segment: Segment, programs: number[]): boolean {
 const RULES: Rule[] = [
   { id: "L1", programs: ["rm"], why: wideDelete },
   { id: "L2", programs: ["find"], why: (args) => (findDeletes(args) ? "deletes every file find matches" : undefined) },
-  { id: "L3", programs: ["git"], why: (args) => (cleansIgnored(args) ? "deletes git-ignored files, which checkpoints don't keep" : undefined) },
+  { id: "L3", programs: ["git"], why: (args) => (cleansIgnored(args) ? "deletes ignored files, among them .env files and folders desk skips (node_modules, build, dist), which checkpoints don't keep" : undefined) },
   { id: "L4", programs: ["git"], why: (args) => (dropsHistory(args) ? "removes git history; desk never snapshots the folder's own .git" : undefined) },
   { id: "L5", programs: ["source", "."], why: (args) => (isStdin(args[0] ?? "") ? "runs code it reads from a pipe" : undefined) },
   { id: "L6", programs: ["eval"], why: (args) => (args.some(isBuilt) ? "runs text built while it runs" : undefined) },

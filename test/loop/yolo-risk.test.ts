@@ -54,7 +54,7 @@ function start(turns: FakeTurn[], checkpoint: ReplyDeps["checkpoint"]) {
   replies.start("t1");
 }
 
-const wideDelete = (path: string) => `YOLO's risk check: deletes \`${path}\`, a path desk can't pin down; git-ignored files aren't in checkpoints.`;
+const wideDelete = (path: string) => `YOLO's risk check: deletes \`${path}\`, a path desk can't pin down; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist.`;
 const hasSandbox = sandboxAvailable() !== undefined;
 
 test.skipIf(skipWithoutSandbox(hasSandbox))("a flagged command shows the check's reason, and always allows that exact line from then on", async () => {

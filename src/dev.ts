@@ -83,8 +83,9 @@ const FAILED_API = { error: "desk failed to start after a code change; fix it an
 
 // Answers in desk's place while a broken edit keeps it from starting, so the
 // browser says so instead of showing a dead page. It holds no data and no
-// session, so it checks only what desk's guard checks first: Host, and Origin
-// for its socket, which tells an open page the start failed.
+// session, but it applies the same Host and Origin rules as desk's guard
+// (checkSignedOut in src/http/guard.ts), so no page or request that desk
+// would refuse gets an answer, or a socket, from here either.
 function serveFailure(port: number): Server<undefined> {
   // Never localhost, as in desk's guard: another user can serve that name on [::1].
   const host = `127.0.0.1:${port}`;
@@ -93,12 +94,14 @@ function serveFailure(port: number): Server<undefined> {
     port,
     fetch(req, server) {
       if (req.headers.get("host") !== host) return new Response("Misdirected request", { status: 421 });
-      const fromPage = req.headers.get("origin") === `http://${host}`;
-      const isLive = fromPage && new URL(req.url).pathname === "/api/live";
-      if (isLive && server.upgrade(req, { data: undefined })) return undefined;
-      if (new URL(req.url).pathname.startsWith("/api/")) {
-        return Response.json(FAILED_API, { status: 503 });
-      }
+      // WebSockets skip CORS, so an upgrade proves its origin like a POST.
+      const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+      const isSafeMethod = req.method === "GET" || req.method === "HEAD";
+      const needsOrigin = isUpgrade || !isSafeMethod;
+      if (needsOrigin && req.headers.get("origin") !== `http://${host}`) return new Response("Forbidden origin", { status: 403 });
+      const path = new URL(req.url).pathname;
+      if (isUpgrade && path === "/api/live" && server.upgrade(req, { data: undefined })) return undefined;
+      if (path.startsWith("/api/")) return Response.json(FAILED_API, { status: 503 });
       return new Response(FAILED_PAGE, { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
     },
     websocket: {

@@ -195,14 +195,14 @@ test("L1: rm with -r or -f asks when an operand leaves the folder, is the folder
   expectFlagged("L1", ["rm --recursive src/[ab]", "rm -rf `pwd`", "rm --force lib/?.js"]);
   expectPasses(["rm -rf dist", "rm -rf ./dist node_modules/.cache", "rm notes.txt", "rm -i ~/x", "rm -rf src/a.b"]);
   expect(riskOf("cd app && rm -rf old ../x")).toEqual([
-    { segment: "rm -rf old ../x", rule: "L1", reason: "deletes `../x`, a path desk can't pin down; git-ignored files aren't in checkpoints" },
+    { segment: "rm -rf old ../x", rule: "L1", reason: "deletes `../x`, a path desk can't pin down; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist" },
   ]);
 });
 
 test("L1: rm asks when desk can't see what it is given: a built argument, a brace, or operands from elsewhere", () => {
   expectFlagged("L1", ["F=-rf; rm $F build", 'rm "$TMP"', "rm -rf {~/x,nothing}", "rm -f lib/{a,b}.js"]);
   expectFlagged("L1", ["echo ~/x | xargs rm -rf", "find . -type f | xargs rm -f", "ls | xargs -n1 rm --force"]);
-  expect(riskOf("ls | xargs rm -f")[0]?.reason).toBe("deletes paths another command hands it; git-ignored files aren't in checkpoints");
+  expect(riskOf("ls | xargs rm -f")[0]?.reason).toBe("deletes paths another command hands it; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist");
   expectPasses(["ls old | xargs rm", "rm -- notes.txt", "git rm -r --cached docs"]);
 });
 

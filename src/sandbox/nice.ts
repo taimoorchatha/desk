@@ -6,5 +6,8 @@ export const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/s
 // Every command runs at lower priority, so agent work yields to desk and the
 // owner's apps (docs/spec/pool.md). It sits outside the sandbox's wrapper and
 // execs it at once; the command and all it starts inherit the priority.
-export const NICE = Bun.which("nice", { PATH: SYSTEM_PATH }) ?? "/usr/bin/nice";
+// Only the OS's own folders, not /usr/local, which a user-level installer can
+// write to: nice runs outside the sandbox, so a planted copy there would run
+// unsandboxed on every command.
+export const NICE = Bun.which("nice", { PATH: "/usr/bin:/bin" }) ?? "/usr/bin/nice";
 export const NICE_ARGS = ["-n", "10"];

@@ -10,7 +10,7 @@ import type { PermissionRule } from "../../src/types.ts";
 const WORKSPACE = "/nowhere/ws";
 const YOLO: Yolo = { mode: "yolo", alwaysAsk: [] };
 const NETWORK: Yolo = { mode: "yolo_network", alwaysAsk: [] };
-const WIDE_DELETE = "YOLO's risk check: deletes `~`, a path desk can't pin down; git-ignored files aren't in checkpoints.";
+const WIDE_DELETE = "YOLO's risk check: deletes `~`, a path desk can't pin down; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist.";
 const UPLOAD = "YOLO's risk check: sends data off this machine.";
 
 function run(command: string, yolo: Yolo, options: { owner?: PermissionRule[]; thread?: PermissionRule[]; network?: boolean } = {}) {
@@ -54,7 +54,7 @@ test("an owner's allow rule clears the command it names, matched on its own, nev
 test("an always answer on a flagged card allows that exact command line only", () => {
   const thread = [alwaysRule({ tool: "run_command", resource: "rm -rf ~" })];
   expect(run("rm -rf ~", YOLO, { thread }).effect).toBe("allow");
-  expect(run("rm -rf ~/x", YOLO, { thread }).reason).toBe("YOLO's risk check: deletes `~/x`, a path desk can't pin down; git-ignored files aren't in checkpoints.");
+  expect(run("rm -rf ~/x", YOLO, { thread }).reason).toBe("YOLO's risk check: deletes `~/x`, a path desk can't pin down; checkpoints don't keep nested repos, .git, .env files or folders desk skips such as node_modules, build or dist.");
 });
 
 test("with the step's unrecorded list, a change or a file-tool overwrite there asks, and a new file doesn't", () => {
@@ -73,7 +73,7 @@ test("with the step's unrecorded list, a change or a file-tool overwrite there a
   expect(write("data/db.sqlite", [alwaysRule({ tool: "write_file", resource: "data/db.sqlite" })]).effect).toBe("allow");
   // A command: L7 runs with the list, and not without it.
   const command = (line: string, given = yolo) => check([], [], "run_command", { command: line }, workspace, given);
-  expect(command("rm -rf data").reason).toBe("YOLO's risk check: changes `data`, which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back.");
+  expect(command("rm -rf data").reason).toBe("YOLO's risk check: changes `data`, which checkpoints don't keep (a nested repo, .git, .env files, or a folder desk skips such as node_modules, build or dist), so rewind can't bring it back.");
   expect(command(`rm ${workspace}/data/db.sqlite`).effect).toBe("ask");
   expect(command("rm -rf dist").effect).toBe("allow");
   expect(command("rm -rf data", YOLO).effect).toBe("allow");

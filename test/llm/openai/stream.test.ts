@@ -146,6 +146,25 @@ test("null in any field a completed reply is read for does not throw the reply a
   expect(result).toMatchObject({ model: "gpt-6-astra", content: [item], usage: { input: 5, output: 0 } });
 });
 
+// YOLO's spending cap sums these counts, so a server that sends none must not read as free.
+test("a reply with no usage counts as at least the request's and the reply's size", async () => {
+  const item = { type: "message", content: [{ type: "output_text", text: "ok" }] };
+  const reply = (usage: unknown) => ({ body: `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { output: [item], usage } })}\n\n` });
+
+  for (const usage of [undefined, null, {}, { input_tokens: null, output_tokens: null }]) {
+    const stream = streamFrom([reply(usage)]);
+    const { result } = await run(stream);
+    const sentChars = JSON.stringify(fake.received[0]!.body).length;
+    expect(result.usage.input).toBe(Math.ceil(sentChars / 4));
+    expect(result.usage.input).toBeGreaterThan(0);
+    expect(result.usage.output).toBe(Math.ceil(JSON.stringify([item]).length / 4));
+    expect(result.usage.cacheRead + result.usage.cacheWrite).toBe(0);
+  }
+  // A server that does report counts, zero included, is believed.
+  const { result } = await run(streamFrom([reply({ input_tokens: 0, output_tokens: 0 })]));
+  expect(result.usage).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
 test("an error answer is read for its first 5000 characters only, however long the body is", async () => {
   let sentMb = 0;
   const chunk = new TextEncoder().encode("x".repeat(1024 * 1024));

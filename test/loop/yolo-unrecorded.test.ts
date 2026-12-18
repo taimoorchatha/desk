@@ -59,7 +59,7 @@ async function idle() {
 
 // A workspace whose data/ is a nested repo, which checkpoints don't keep (a
 // workspace .gitignore no longer decides that: A1-11), and whose dist/ is a
-// folder a build makes again. The bare minimum git needs to call data/ a repo.
+// folder desk skips by name. The bare minimum git needs to call data/ a repo.
 function workspace(): string {
   const ws = realpathSync(mkdtempSync(join(fakeHome, "ws-")));
   for (const folder of ["data/.git/objects", "data/.git/refs", "dist"]) mkdirSync(join(ws, folder), { recursive: true });
@@ -78,17 +78,21 @@ function start(turns: FakeTurn[], extra: Partial<ReplyDeps>, mode: "yolo" | "def
   replies.start("t1");
 }
 
-const NOT_KEPT = "YOLO's risk check: changes `data`, which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back.";
+const NOT_KEPT = "YOLO's risk check: changes `data`, which checkpoints don't keep (a nested repo, .git, .env files, or a folder desk skips such as node_modules, build or dist), so rewind can't bring it back.";
 const hasSandbox = sandboxAvailable() !== undefined;
 const gitDeps = { storeRoot: join(fakeHome, "store") };
 
-test.skipIf(skipWithoutSandbox(hasSandbox))("a change inside a nested repo asks, one to a folder a build makes again runs", async () => {
+// A1-11: dist/ is skipped by name, so a file put there is in no checkpoint.
+test.skipIf(skipWithoutSandbox(hasSandbox))("a change inside a nested repo or a skipped folder asks", async () => {
   const deps = { checkpoint: (ws: string) => snapshot(ws, gitDeps), unrecorded: (ws: string) => unrecordedPaths(ws, gitDeps) };
   start([command("rm -rf dist"), command("cd data && rm db.sqlite"), { text: "done" }], deps);
-  const card = await asked(1);
+  const skipped = await asked(1);
+  expect(skipped.reason).toStartWith("YOLO's risk check: changes `dist`, which checkpoints don't keep");
+  replies.answer("t1", skipped.askId, "deny");
+  const card = await asked(2);
   expect(card).toMatchObject({ summary: "cd data && rm db.sqlite", asks: ["cd data && rm db.sqlite"] });
-  expect(card.reason).toBe("YOLO's risk check: changes `db.sqlite`, which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back.");
-  expect(log).toEqual(["rm -rf dist"]);
+  expect(card.reason).toStartWith("YOLO's risk check: changes `db.sqlite`, which checkpoints don't keep");
+  expect(log).toEqual([]);
   replies.answer("t1", card.askId, "deny");
   await idle();
 });

@@ -296,17 +296,20 @@ const MAX_UNRECORDED = 1000;
 
 // Workspace-relative paths checkpoints don't keep, for YOLO's risk check
 // (docs/spec/yolo.md, "What checkpoints don't record"): nested repos, which
-// git lists as their folder, and the workspace's own .git. The workspace's
-// .gitignore doesn't count (A1-11). The folders a build or an install makes
-// again are left out. Meant for right after a snapshot, when the index holds every
-// file git records, so whatever it still calls untracked is never recorded.
+// git lists as their folder, the workspace's own .git, and every folder
+// IGNORED_FOLDERS skips, wherever it is. Those folders count too because they
+// are skipped by name, so the model could put a file in a folder called
+// `build` to keep it out of checkpoints and then delete it with no ask (A1-11).
+// The workspace's own .gitignore doesn't count. Meant for right after a
+// snapshot, when the index holds every file git records, so whatever it still
+// calls untracked is never recorded.
 export function unrecordedPaths(workspace: string, deps: CheckpointDeps = {}): Promise<string[] | "too many"> {
   return oneAtATime(workspace, deps, async () => {
     const repo = await open(workspace, deps);
     // Without --exclude-standard this lists ignored files too.
     const listing = await git(repo, ["ls-files", "--others", "--directory", "--no-empty-directory", "-z"]);
     const entries = listing.split("\0").filter((entry) => entry !== "").map((entry) => entry.replace(/\/$/, ""));
-    const paths = [".git", ...entries.filter((entry) => !inSkippedFolder(entry))];
+    const paths = [".git", ...entries];
     return paths.length > MAX_UNRECORDED ? "too many" : paths;
   });
 }

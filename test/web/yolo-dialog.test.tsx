@@ -43,5 +43,7 @@ test("the dialog names what rewind can't undo as .env files and rebuildable fold
   const ui = await mount(thread().store, <YoloDialog mode="yolo" setting={setting} onAccept={() => {}} onCancel={() => {}} />);
   expect(ui.text()).toContain("Rewind undoes file changes step by step, but not .env files or folders a build or install makes again (like node_modules or target)");
   expect(ui.text()).not.toContain("but not git-ignored files");
+  expect(ui.text()).not.toContain("changes to git-ignored files");
+  expect(ui.text()).toContain("changes to files checkpoints don't keep (nested repos, .git, .env files, folders like node_modules or build)");
   await ui.unmount();
 });

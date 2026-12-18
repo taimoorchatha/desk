@@ -37,7 +37,7 @@ function gitInit(folder: string) {
   expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: folder, env }).exitCode).toBe(0);
 }
 
-test("nested repos and .git are listed; recorded files (even git-ignored ones) and rebuilt folders aren't", async () => {
+test("nested repos, .git and the folders desk skips are listed; recorded files (even git-ignored ones) aren't", async () => {
   const ws = workspaceWith(
     {
       ".gitignore": "data/\n*.log\nsrc/gen/\ndist/\n",
@@ -56,7 +56,15 @@ test("nested repos and .git are listed; recorded files (even git-ignored ones) a
   gitInit(join(ws, "nested"));
   await snapshot(ws, deps);
   const paths = await unrecordedPaths(ws, deps);
-  expect(Array.isArray(paths) ? paths.toSorted() : paths).toEqual([".git", "nested"]);
+  expect(Array.isArray(paths) ? paths.toSorted() : paths).toEqual([".git", "dist", "lib/node_modules", "nested", "node_modules"]);
+});
+
+// A1-11: a folder named like a build folder is skipped, so a file the model
+// puts there is never in a checkpoint, and YOLO must ask before it is changed.
+test("a skipped folder at any depth is listed, whole, not its files", async () => {
+  const ws = workspaceWith({ "keep.txt": "k", "a/k.txt": "k", "a/b/k.txt": "k", "a/b/build/secret.txt": "s", "a/b/build/deep/x": "x", "env/y": "y", "a/target/z": "z" });
+  await snapshot(ws, deps);
+  expect(await unrecordedPaths(ws, deps)).toEqual([".git", "a/b/build", "a/target", "env"]);
 });
 
 test("past 1,000 entries the list gives up", async () => {

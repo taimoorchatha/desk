@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
+import { NICE } from "../../src/sandbox/nice.ts";
 import { defaultPolicy, hiddenPaths, isHidden, isProtected, sandboxStatus, threadTempDir, workspaceProblem } from "../../src/sandbox/index.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-policy-")));
@@ -50,7 +51,7 @@ test("a hidden symlink is hidden at both ends", () => {
 });
 
 test("desk's guard rails, node_modules and .env files are protected; its other source is not", () => {
-  const guarded = ["src/sandbox/index.ts", "src/permissions/x.ts", "src/http/guard.ts", "src/http/link.ts", "src/dev.ts", "src/main.ts", "src/serve.ts", "src/config.ts", "node_modules/zod/index.js", ".git/config", "package.json", "bun.lock", ".githooks/pre-commit", "src/service/index.ts", "src/machines/ssh.ts", "src/machines/known-hosts.ts", "src/cli/open.ts", "src/http/setup.ts", "src/http/sessions.ts", "src/http/signin.ts", "src/http/signin-dialog.ts", "src/http/client-process.ts"];
+  const guarded = ["src/sandbox/index.ts", "src/permissions/x.ts", "src/http/guard.ts", "src/http/link.ts", "src/dev.ts", "src/main.ts", "src/serve.ts", "src/config.ts", "node_modules/zod/index.js", ".git/config", "package.json", "bun.lock", "bunfig.toml", ".githooks/pre-commit", "src/service/index.ts", "src/machines/ssh.ts", "src/machines/known-hosts.ts", "src/cli/open.ts", "src/http/setup.ts", "src/http/sessions.ts", "src/http/signin.ts", "src/http/signin-dialog.ts", "src/http/client-process.ts"];
   for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
   const editable = ["src/tools/search.ts", "src/new-file.ts", "src/web/app.tsx", "test/x.test.ts", "docs/x.md"];
   for (const path of editable) expect(isProtected(join(checkout, path))).toBe(false);
@@ -61,7 +62,7 @@ test("desk's guard rails, node_modules and .env files are protected; its other s
 });
 
 test("release files, and files that spawn or decide sandbox paths, are protected, built or not (B-10, A1-18)", () => {
-  const guarded = ["src/checkpoints/git.ts", "src/cli/remote.ts", "src/cli/doctor.ts", "src/tools/paths.ts", "test/sandbox/audit.test.ts", ".github/workflows/ci.yml", "scripts/build.ts", "install.sh", ".npmrc", ".gitattributes", ".gitignore", "dist/desk", "dist/SHASUMS256.txt"];
+  const guarded = ["src/pool/procs.ts", "src/pool/watch.ts", "src/pool/probe/macos.ts", "src/pool/probe/new.ts", "src/checkpoints/git.ts", "src/cli/remote.ts", "src/cli/doctor.ts", "src/tools/paths.ts", "test/sandbox/audit.test.ts", ".github/workflows/ci.yml", "scripts/build.ts", "install.sh", ".npmrc", ".gitattributes", ".gitignore", "dist/desk", "dist/SHASUMS256.txt"];
   for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
   expect(isProtected(join(checkout, "test/tools/paths.test.ts"))).toBe(false);
 });
@@ -99,11 +100,33 @@ test("a submodule's and a linked worktree's git control files are protected", ()
   expect(isProtected(join(ws, "repo", ".git/modules/s/index"))).toBe(false);
 });
 
+// nice runs outside the sandbox, so it must come from the OS's own folders.
+test("nice is found in /usr/bin or /bin, never /usr/local", () => {
+  expect(["/usr/bin/nice", "/bin/nice"]).toContain(NICE);
+});
+
+// APFS folds .git's children like any other name, so the git control rules must too.
+test.skipIf(process.platform !== "darwin")("git control files are protected under APFS's Unicode case folding", () => {
+  for (const path of [".git/hoo\u212As/x", ".git/hook\u017F/x", ".g\u0131t/config", ".git/con\uFB01g"]) {
+    expect(isProtected(join(ws, "repo", path))).toBe(true);
+  }
+});
+
 test("a HEAD can be written only where git keeps one", () => {
   const gitHeads = [".git/HEAD", ".git/logs/HEAD", ".git/worktrees/w/HEAD", ".git/modules/libs/s/HEAD", ".git/refs/remotes/origin/HEAD"];
   for (const path of gitHeads) expect(isProtected(join(ws, "repo", path))).toBe(false);
   const stray = ["HEAD", "pkg/head", ".git/refs/heads/x/HEAD", "sub/.GIT"];
   for (const path of stray) expect(isProtected(join(ws, "repo", path))).toBe(true);
+});
+
+test("a stray HEAD is protected on Linux too, where foldCase does nothing", () => {
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+  try {
+    for (const path of ["HEAD", "evil/HEAD", ".git/refs/heads/x/HEAD"]) expect(isProtected(join(ws, "repo", path))).toBe(true);
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  }
 });
 
 test("/, home and folders overlapping a hidden path can't be workspaces", () => {

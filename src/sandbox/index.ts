@@ -51,6 +51,10 @@ const GUARD_RAILS = [
   "src/http/client-process.ts",
   // These also spawn outside the sandbox or decide its paths (audit B-10).
   "src/checkpoints/git.ts",
+  // These kill processes (procs.ts, watch.ts) or call native code (probe/macos.ts) in desk's own process.
+  "src/pool/procs.ts",
+  "src/pool/watch.ts",
+  "src/pool/probe",
   "src/cli/remote.ts",
   "src/cli/doctor.ts",
   "src/tools/paths.ts",
@@ -116,6 +120,7 @@ const GIT_HEADS = [/\/\.git(\/worktrees\/[^/]+)?\/(logs\/)?(refs\/remotes\/[^/]+
 
 // A HEAD outside a git folder's own places could make its folder a repo.
 function isStrayHead(path: string): boolean {
+  // Lowercase only: foldCase does nothing off macOS, and no letter folds onto h, e, a or d.
   const isHead = basename(path).toLowerCase() === "head";
   return isHead && !GIT_HEADS.some((rule) => rule.test(path));
 }
@@ -135,7 +140,8 @@ export function isSecretEnvName(name: string): boolean {
 export function isProtected(path: string): boolean {
   const candidates = [path, realish(path)];
   const isEnvFile = candidates.some((candidate) => basename(candidate).toLowerCase().startsWith(".env"));
-  const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(candidate)));
+  // Folded like isUnderAny: `.git/hoo\u212As` (a Kelvin sign) opens as `.git/hooks` on macOS (B-8).
+  const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(foldCase(candidate))));
   const isStray = candidates.some(isStrayHead);
   return isEnvFile || isGitControl || isStray || isUnderAny(path, protectedPaths());
 }

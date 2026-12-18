@@ -17,7 +17,8 @@ export type Unrecorded = { workspace: string; home: string; paths: string[] | "t
 // the shell is in, `~-` the one before, `~bob` bob's home.
 const isUnpinned = (path: string) => /[$`{]/.test(path) || /^~[^/]/.test(path);
 const operandsOf = (args: string[]) => args.filter((arg) => !arg.startsWith("-"));
-const NOT_KEPT = "which checkpoints don't keep (git-ignored, a nested repo, or .git), so rewind can't bring it back";
+// A1-11: a workspace's .gitignore no longer decides what is kept.
+const NOT_KEPT = "which checkpoints don't keep (a nested repo, .git, .env files, or a folder desk skips such as node_modules, build or dist), so rewind can't bring it back";
 
 // The model chooses the line and L7 runs on desk's one event loop, so its
 // work on one line is capped, at about 10 ms; past a cap, a change asks. A
