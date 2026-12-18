@@ -4,13 +4,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Effort, ModelInfo } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
-import { useModels } from "../../models.ts";
+import { ModelOptions } from "../../model-options.tsx";
+import { modelValue, useModels } from "../../models.ts";
 import "./new-thread.css";
 
 const RECENT_KEY = "desk.recentFolders";
 const RECENT_LIMIT = 8;
 
-type Defaults = { model: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
+type Defaults = { model: string; provider?: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
 // An empty model or effort is left to the server; serverPicks offers that as a
 // choice when the default model isn't known or isn't listed.
 type Panel = { defaults: Defaults | null; folders: string[]; folder: string; model: string; effort: string; serverPicks: boolean; top: number };
@@ -29,10 +30,11 @@ async function loadDefaults(): Promise<Defaults | null> {
 }
 
 // The effort the server would pick: the model's own, else the default, else
-// high, and none for a model that takes no levels.
-function effortFor(model: string, defaults: Defaults | null, models: ModelInfo[]): string {
-  const levels = models.find((each) => each.id === model)?.efforts ?? [];
-  const wanted = defaults?.efforts?.[model] ?? defaults?.effort;
+// high, and none for a model that takes no levels. `value` is the select's.
+function effortFor(value: string, defaults: Defaults | null, models: ModelInfo[]): string {
+  const model = models.find((each) => modelValue(each) === value);
+  const levels = model?.efforts ?? [];
+  const wanted = (model && defaults?.efforts?.[model.id]) ?? defaults?.effort;
   if (wanted && levels.includes(wanted)) return wanted;
   if (levels.includes("high")) return "high";
   return "";
@@ -106,8 +108,9 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
     // On a narrow screen the panel floats, so it needs to know where the bar ends.
     const top = (splitRef.current?.getBoundingClientRect().bottom ?? 0) + 6;
     const defaults = await loadDefaults();
-    const listed = defaults !== null && models.some((each) => each.id === defaults.model);
-    const model = listed ? defaults.model : "";
+    const defaultValue = defaults ? modelValue({ id: defaults.model, provider: defaults.provider }) : "";
+    const listed = models.some((each) => modelValue(each) === defaultValue);
+    const model = listed ? defaultValue : "";
     const defaultFolder = defaults ? [defaults.workspace] : [];
     const folders = [...new Set([...defaultFolder, ...recentFolders()])];
     const effort = effortFor(model, defaults, models);
@@ -117,7 +120,10 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   function startChosen() {
     if (!panel) return;
     const folder = panel.folder.trim();
-    void start({ workspace: folder || undefined, model: panel.model || undefined, effort: panel.effort || undefined }, folder);
+    const chosen = models.find((each) => modelValue(each) === panel.model);
+    // Claude is what a new chat is without a provider, so only another one is named.
+    const provider = chosen?.provider === "anthropic" ? undefined : chosen?.provider;
+    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined }, folder);
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -138,7 +144,8 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
     }
   }
 
-  const levels = models.find((each) => each.id === panel?.model)?.efforts ?? [];
+  const chosenModel = models.find((each) => modelValue(each) === panel?.model);
+  const levels = chosenModel?.efforts ?? [];
 
   return (
     <div className="nt" ref={splitRef}>
@@ -172,11 +179,10 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
             Model
             <select value={panel.model} onChange={(e) => setPanel({ ...panel, model: e.target.value, effort: effortFor(e.target.value, panel.defaults, models) })}>
               {panel.serverPicks && <option value="">Default</option>}
-              {models.map((model) => (
-                <option key={model.id} value={model.id}>{model.name}</option>
-              ))}
+              <ModelOptions models={models} />
             </select>
           </label>
+          {chosenModel?.note && <p className="notice">{chosenModel.note}</p>}
           {levels.length > 0 && (
             <label>
               Effort

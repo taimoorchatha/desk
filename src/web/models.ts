@@ -2,33 +2,102 @@
 // connected. Kept in the core UI so the connect screen, the thread list and
 // the pickers share them without reaching into each other.
 import { useEffect, useSyncExternalStore } from "react";
+import type { EndpointStatus } from "../llm/connection.ts";
 import type { Effort, ModelInfo } from "../types.ts";
 import { deskFetch } from "./api.ts";
 
 export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
+// What /api/providers answers: the kinds Settings can add, and each provider
+// the owner has added, with its state. A key is never part of it, only hasKey.
+export type Preset = { kind: string; name: string; address: string | null; key: "required" | "optional" | "none"; untested: boolean };
+export type Providers = { presets: Preset[]; endpoints: EndpointStatus[] };
+
 let models: ModelInfo[] = [];
 let asked = false;
+let providers: Providers | null = null;
+let askedProviders = false;
 const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
 
-export async function refreshModels(): Promise<void> {
+// The fresh list, or null when it couldn't be had.
+export async function refreshModels(): Promise<ModelInfo[] | null> {
   asked = true;
   // Offline or refused, the list stays as it was; "Check again" asks anew.
   const res = await deskFetch("/api/models").catch(() => null);
-  if (!res?.ok) return;
+  if (!res?.ok) return null;
   const list = await res.json();
-  if (!Array.isArray(list)) return;
+  if (!Array.isArray(list)) return null;
   models = list;
   for (const listener of listeners) listener();
+  return list;
 }
 
 export function useModels(): ModelInfo[] {
   useEffect(() => {
     if (!asked) void refreshModels();
   }, []);
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  };
   return useSyncExternalStore(subscribe, () => models, () => models);
+}
+
+export async function refreshProviders(): Promise<void> {
+  askedProviders = true;
+  const res = await deskFetch("/api/providers").catch(() => null);
+  if (!res?.ok) return;
+  const answer = await res.json();
+  if (!Array.isArray(answer?.presets) || !Array.isArray(answer?.endpoints)) return;
+  providers = answer;
+  for (const listener of listeners) listener();
+}
+
+// null until the first answer, so a page can tell "none added" from "not known yet".
+export function useProviders(): Providers | null {
+  useEffect(() => {
+    if (!askedProviders) void refreshProviders();
+  }, []);
+  return useSyncExternalStore(subscribe, () => providers, () => providers);
+}
+
+const isClaude = (model: { provider?: string }) => (model.provider ?? "anthropic") === "anthropic";
+
+// What a select's option holds for a model. Claude's stay the bare id, as they
+// always were; another provider's lead with the endpoint id, because two
+// servers can list the same id.
+export function modelValue(model: { id: string; provider?: string }): string {
+  return isClaude(model) ? model.id : `${model.provider}/${model.id}`;
+}
+
+// An endpoint that was removed still has a name: its kind's, since its id is the kind and a number.
+export function providerName(id: string, providers: Providers | null): string {
+  if (id === "anthropic") return "Anthropic";
+  const added = providers?.endpoints.find((endpoint) => endpoint.id === id);
+  const ofKind = providers?.presets.find((preset) => preset.kind === id.replace(/-\d+$/, ""));
+  return added?.name ?? ofKind?.name ?? id;
+}
+
+// desk lists the fake model only when nothing else works, so a model from
+// another provider means a provider does.
+export const hasProviderModel = (list: ModelInfo[]) => list.some((model) => !isClaude(model));
+
+// Models grouped by provider in the order the list gives them, the pinned one first.
+export function groupByProvider(list: ModelInfo[], pinned?: string): { provider: string; models: ModelInfo[] }[] {
+  const groups = new Map<string, ModelInfo[]>();
+  for (const model of list) groups.set(model.provider ?? "anthropic", [...(groups.get(model.provider ?? "anthropic") ?? []), model]);
+  const all = [...groups].map(([provider, models]) => ({ provider, models }));
+  return [...all.filter((group) => group.provider === pinned), ...all.filter((group) => group.provider !== pinned)];
+}
+
+function contextSize(tokens: number): string {
+  return tokens >= 1_000_000 ? `${Math.round(tokens / 100_000) / 10}M context` : `${Math.round(tokens / 1000)}k context`;
+}
+
+// What the picker says a model can do. Claude's abilities are known, so it gets none.
+export function modelBadges(model: ModelInfo): string[] {
+  if (isClaude(model)) return [];
+  const toolBadge = { prompted: "weak at tools", none: "no tools", unknown: "tools unknown" }[model.tools as string];
+  const badges = [toolBadge, model.vision && "images", model.thinking && "thinking", model.contextWindow >= 1000 && contextSize(model.contextWindow)];
+  return badges.filter((badge): badge is string => typeof badge === "string");
 }

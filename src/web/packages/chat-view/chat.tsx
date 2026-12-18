@@ -4,7 +4,9 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type
 import { branchOf } from "../../../branches/view.ts";
 import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
+import { providerOf } from "../../../llm/providers.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
+import { providerName, useProviders } from "../../models.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
 import { TabThreadContext, useLive, useRunning, useView, useWorkspace, type Store } from "../../store.ts";
@@ -120,8 +122,33 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
         <div ref={bottom} />
       </div>
-      <Composer store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
+      <ComposerOrNotice store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </TabThreadContext.Provider>
+  );
+}
+
+type ComposerProps = Parameters<typeof Composer>[0];
+
+// A Claude chat, and a chat before its first event arrives, never ask for the
+// provider list; a chat on another provider takes no message while that
+// provider isn't set up, though everything it said stays readable.
+function ComposerOrNotice(props: ComposerProps) {
+  const created = props.events.find((event) => event.type === "thread.created");
+  const provider = created ? providerOf(created.data as EventData["thread.created"]) : "anthropic";
+  if (provider === "anthropic") return <Composer {...props} />;
+  return <ComposerOnProvider {...props} provider={provider} />;
+}
+
+function ComposerOnProvider({ provider, ...props }: ComposerProps & { provider: string }) {
+  const providers = useProviders();
+  const isGone = providers !== null && !providers.endpoints.some((endpoint) => endpoint.id === provider);
+  if (!isGone) return <Composer {...props} />;
+  return (
+    <div className="composer">
+      <p className="notice">
+        This chat's provider, {providerName(provider, providers)}, isn't set up, so it takes no messages. Add it under <a href="#settings">Model providers</a> in Settings to carry on.
+      </p>
+    </div>
   );
 }
 

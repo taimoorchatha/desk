@@ -1,11 +1,11 @@
 // The connect screen, a page at #connect: paste an Anthropic API key, sign in
 // with `ant auth login`, or carry on with the canned fake model. The key goes
 // to the server once and is never shown again; leaving the page makes the app
-// read the status afresh. While desk runs on the fake model, a banner says so,
+// read the status afresh. While desk has no Claude credentials, a banner says so,
 // and another says when the live connection to desk has been lost for 1 s.
 import { useEffect, useState, type FormEvent } from "react";
 import { postJson } from "../api.ts";
-import { refreshModels } from "../models.ts";
+import { hasProviderModel, refreshModels, useModels } from "../models.ts";
 import { definePackage, type StatusItemProps } from "../slots.tsx";
 import { useSignedOut } from "../socket.ts";
 import { useLostAt, useRestart, type Store } from "../store.ts";
@@ -68,6 +68,9 @@ export function ConnectScreen() {
       <p>
         Or <a href="#">try the fake model</a>: its replies are canned.
       </p>
+      <p>
+        Or use OpenAI or a model on this machine: <a href="#settings">Model providers</a> in Settings.
+      </p>
       <p className="notice">
         Claude Max, Ultra and Team plans include monthly API credits.{" "}
         <a href={CREDITS_URL} target="_blank" rel="noreferrer">How to claim them</a>
@@ -83,19 +86,35 @@ export function ConnectScreen() {
 const openedPlain = new WeakMap<Store, boolean>();
 
 // Opening desk with no working model shows the connect page first; a link
-// straight to a thread or page goes there instead.
+// straight to a thread or page goes there instead. A working provider other
+// than Claude, such as OpenAI or a local server, is a working model: it is
+// known only once the model list answers, so the page waits for that.
 function useConnectOnStart(store: Store, status: StatusItemProps["status"]) {
   if (!openedPlain.has(store)) openedPlain.set(store, location.hash === "");
   useEffect(() => {
     if (status === null || !openedPlain.get(store)) return;
     openedPlain.set(store, false);
-    if (status.llm === "fake") location.hash = "#connect";
+    if (status.llm !== "fake") return;
+    void refreshModels().then((list) => {
+      const someProviderWorks = list !== null && hasProviderModel(list);
+      if (!someProviderWorks) location.hash = "#connect";
+    });
   }, [store, status]);
 }
 
 function FakeModelBanner({ store, status, page }: StatusItemProps) {
   useConnectOnStart(store, status);
+  const someProviderWorks = hasProviderModel(useModels());
   if (status?.llm !== "fake" || page) return null;
+  // Claude chats are answered by the canned model whatever else works, so
+  // the note stays; a working provider only changes what it says.
+  if (someProviderWorks) {
+    return (
+      <div className="banner">
+        Claude isn't connected: Claude chats get canned replies. <a href="#connect">Connect a model</a>
+      </div>
+    );
+  }
   return (
     <div className="banner">
       Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.

@@ -2,6 +2,7 @@
 // and how each reply ended and what it cost.
 import { useState } from "react";
 import { replyText, replyThinking } from "../../llm/content.ts";
+import { wroteToolCallAsText } from "../../llm/text-calls.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { CopyButton, Markdown } from "../markdown.tsx";
 import "./chat.css";
@@ -34,6 +35,9 @@ function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineI
   });
 }
 
+// UI only: the model is never sent this, so its next request is unchanged.
+const TEXT_CALL_HINT = "This model wrote a tool call as text instead of calling the tool. It may be weak at tools.";
+
 function Reply({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   const [showThinking, setShowThinking] = useState(false);
@@ -57,6 +61,7 @@ function Reply({ event, events }: MessageRendererProps) {
         {text && <Markdown text={text} />}
         {text && <CopyButton text={text} />}
         {isRefusal && <div className="notice">The model declined to answer this.</div>}
+        {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
       </div>
       {text && <Slot name="event.action" props={{ event, events }} />}
     </>

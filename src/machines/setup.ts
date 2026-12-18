@@ -244,7 +244,9 @@ export async function startSetup(kind: SetupKind, known: Omit<Facts, "upload">, 
     doctor: async (step) => {
       const answer = await remote(boxWords(step)[0]!);
       const checks = parseJson(doctorShape, answer.stdout, "doctor --json");
-      const failing = checks.filter((check) => check.name !== "model" && !check.ok);
+      // Model lines (the credentials and each provider) are the owner's to fix in Settings.
+      const isModelLine = (name: string) => name === "model" || name.startsWith("provider ");
+      const failing = checks.filter((check) => !isModelLine(check.name) && !check.ok);
       if (failing.length > 0) throw new Error(`not ready: ${failing.map((check) => `${check.name}: ${check.detail}`).join("; ")}`);
       return "ok";
     },

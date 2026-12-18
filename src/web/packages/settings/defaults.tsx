@@ -6,11 +6,12 @@ import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { SHOWS_GUARD_RAILS } from "../../disabled-packages.ts";
-import { EFFORTS, useModels } from "../../models.ts";
+import { ModelOptions } from "../../model-options.tsx";
+import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds } from "../../slots.tsx";
 import "./defaults.css";
 
-type Defaults = { model?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string };
+type Defaults = { model?: string; provider?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string };
 type SettingsFile = { defaults?: Defaults; disabledTools?: string[]; disabledPackages?: string[] } & Record<string, unknown>;
 type Answer = { effective: { defaults: Required<Defaults> }; file: SettingsFile | null; problem: string | null; versions: string[]; tools: string[] };
 
@@ -74,6 +75,17 @@ export function NewThreadDefaults() {
     setDone(null);
   }
 
+  // The model and its provider are one choice: another provider's model is
+  // saved with it, and Claude's, which is what no provider means, without.
+  function changeModel(value: string) {
+    const chosen = models.find((model) => modelValue(model) === value);
+    const next: Defaults = { ...draft, model: chosen?.id, provider: chosen?.provider === "anthropic" ? undefined : chosen?.provider };
+    if (!next.model) delete next.model;
+    if (!next.provider) delete next.provider;
+    setDraft(next);
+    setDone(null);
+  }
+
   function changeEffortOf(model: string, value: string) {
     const efforts = { ...draft.efforts, [model]: value as Effort };
     if (value === "") delete efforts[model];
@@ -104,7 +116,8 @@ export function NewThreadDefaults() {
 
   // A package the file turns off isn't registered, so the file names it.
   const packageIds = [...new Set([...registeredIds(), ...(answer.file?.disabledPackages ?? [])])].filter((id) => !NOT_OFFERED.includes(id));
-  const modelListed = models.some((model) => model.id === draft.model);
+  const draftValue = draft.model ? modelValue({ id: draft.model, provider: draft.provider }) : "";
+  const modelListed = models.some((model) => modelValue(model) === draftValue);
   const withEfforts = models.filter((model) => model.efforts.length > 0);
 
   return (
@@ -115,10 +128,10 @@ export function NewThreadDefaults() {
       {error && <p className="error">{error}</p>}
       <label>
         Model{" "}
-        <select value={draft.model ?? ""} onChange={(e) => change("model", e.target.value)}>
+        <select value={draftValue} onChange={(e) => changeModel(e.target.value)}>
           <option value="">Desk's default</option>
-          {draft.model && !modelListed && <option value={draft.model}>{draft.model}</option>}
-          {models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+          {draft.model && !modelListed && <option value={draftValue}>{draft.model}</option>}
+          <ModelOptions models={models} />
         </select>
       </label>
       <label>
@@ -133,7 +146,7 @@ export function NewThreadDefaults() {
         // A level from a hand-edited file or an older model list: show it rather than let the select fall to its first option.
         const savedNotTaken = saved !== undefined && !model.efforts.includes(saved);
         return (
-          <label key={model.id}>
+          <label key={modelValue(model)}>
             Effort for {model.name}{" "}
             <select value={saved ?? ""} onChange={(e) => changeEffortOf(model.id, e.target.value)}>
               <option value="">Same as default</option>

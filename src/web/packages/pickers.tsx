@@ -2,10 +2,11 @@
 // from the thread's next reply, to this thread only: new threads follow
 // Settings. Also the timeline's note when a thread moves to another model.
 import { useState } from "react";
-import { threadSettings } from "../../loop/request.ts";
+import { threadProvider, threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";
 import { deskFetch } from "../api.ts";
-import { EFFORTS, useModels } from "../models.ts";
+import { ModelOptions } from "../model-options.tsx";
+import { EFFORTS, modelValue, useModels } from "../models.ts";
 import { definePackage, type ComposerActionProps, type MessageRendererProps } from "../slots.tsx";
 
 function Pickers({ thread, running, events }: ComposerActionProps) {
@@ -14,12 +15,15 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   // Before the replay reaches it, the thread has no settings to show.
   if (!events.some((event) => event.type === "thread.created")) return null;
   const now = threadSettings(events);
+  const pinned = threadProvider(events);
+  const nowValue = modelValue({ id: now.model, provider: pinned });
   // A model the list doesn't know, such as one that went away, still shows,
   // with every level: the API says if it refuses one.
-  const listed = models.find((model) => model.id === now.model);
-  const modelOptions = listed ? models : [{ id: now.model, name: now.model }, ...models];
-  const levelsOf = (id: string) => models.find((model) => model.id === id)?.efforts ?? EFFORTS;
-  const levels = levelsOf(now.model);
+  const listed = models.find((model) => modelValue(model) === nowValue);
+  const unlisted = { id: now.model, name: now.model, contextWindow: 0, efforts: EFFORTS, provider: pinned };
+  const modelOptions = listed ? models : [unlisted, ...models];
+  const levelsOf = (value: string) => models.find((model) => modelValue(model) === value)?.efforts ?? EFFORTS;
+  const levels = levelsOf(nowValue);
   const effortOptions = levels.includes(now.effort) ? levels : [now.effort, ...levels];
 
   async function change(choice: { model?: string; effort?: Effort }) {
@@ -34,23 +38,26 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
 
   // On a model that doesn't take the current effort, start at high, which
   // every model with effort takes.
-  function changeModel(model: string) {
-    const keepsEffort = levelsOf(model).includes(now.effort);
+  function changeModel(value: string) {
+    const model = models.find((each) => modelValue(each) === value)?.id ?? value;
+    const newLevels = levelsOf(value);
+    const keepsEffort = newLevels.includes(now.effort) || newLevels.length === 0;
     void change(keepsEffort ? { model } : { model, effort: "high" });
   }
 
   return (
     <span className="pickers">
-      <select aria-label="Model" value={now.model} disabled={running} onChange={(e) => changeModel(e.target.value)}>
-        {modelOptions.map((model) => (
-          <option key={model.id} value={model.id}>{model.name}</option>
-        ))}
+      <select aria-label="Model" value={nowValue} disabled={running} onChange={(e) => changeModel(e.target.value)}>
+        <ModelOptions models={modelOptions} pinned={pinned} />
       </select>
-      <select aria-label="Effort" value={now.effort} disabled={running} onChange={(e) => void change({ effort: e.target.value as Effort })}>
-        {effortOptions.map((level) => (
-          <option key={level} value={level}>{level}</option>
-        ))}
-      </select>
+      {levels.length > 0 && (
+        <select aria-label="Effort" value={now.effort} disabled={running} onChange={(e) => void change({ effort: e.target.value as Effort })}>
+          {effortOptions.map((level) => (
+            <option key={level} value={level}>{level}</option>
+          ))}
+        </select>
+      )}
+      {listed?.note && <span className="notice">{listed.note}</span>}
       {error && <span className="error">{error}</span>}
     </span>
   );

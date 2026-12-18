@@ -380,6 +380,17 @@ test("doctor is ready only when every check but the model is ok", async () => {
   expect(setup.view().output).toContain("not ready: sandbox: bwrap can't create a namespace");
 });
 
+test("a failing model provider doesn't stop doctor, because the owner fixes it in Settings", async () => {
+  const providers = JSON.stringify([
+    { name: "provider Ollama", ok: false, detail: "Can't reach Ollama" },
+    { name: "provider Ollama context", ok: false, detail: "qwen3:8b has 4096 tokens" },
+  ]);
+  const { setup } = await pastTheKey({ ...installBox, ".local/bin/desk": { stdout: providers } });
+  await setup.answer("login", "auto");
+  expect(setup.view().output).not.toContain("not ready");
+  expect(setup.view().current).toBe("open");
+});
+
 test("doctor text with escaped control characters is refused, and none reach the output", async () => {
   const hostile = JSON.stringify([{ name: "x\u001b]52;c;cHduZWQ=\u0007", ok: false, detail: "\u001b[2J\u001b]0;pwned\u0007" }]);
   const { setup } = await pastTheKey({ ...installBox, ".local/bin/desk": { stdout: hostile } });

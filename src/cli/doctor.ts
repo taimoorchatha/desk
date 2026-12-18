@@ -5,10 +5,15 @@ import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
-import type { Connection } from "../llm/connection.ts";
+import { fetchModelServer } from "../http/local-fetch.ts";
+import type { Connection, EndpointStatus } from "../llm/connection.ts";
+import { isLoopbackHost } from "../llm/endpoints.ts";
+import { PROFILES } from "../llm/openai/profiles.ts";
+import { cleanOutput } from "../machines/ssh.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
@@ -94,7 +99,79 @@ export async function checkCredentials(connection: Connection): Promise<Check> {
   if (connection.status().llm === "anthropic") return checkModel(connection.llm);
   // The SDK's words for "no key and no `ant` sign-in" are long and say neither.
   const plainReason = reason.replace(/(no working credentials: )?Could not resolve authentication method[^;]*/g, "not signed in");
+  // Someone who runs only a local model has no Claude credentials, and that isn't
+  // a failure. A key or sign-in that exists but is refused still is, providers or not.
+  const hasEndpoints = connection.status().endpoints.length > 0;
+  const noCredentialsAtAll = plainReason === "the ant profile: not signed in";
+  if (hasEndpoints && noCredentialsAtAll) return { name: "model", ok: true, detail: "no Claude credentials; chats use the model providers below" };
   return { name: "model", ok: false, detail: `no credentials work: ${plainReason}`, fix: modelFix() };
+}
+
+const FIX_PROVIDER = "check the provider in Settings, Model providers.";
+
+// reachable, has the key it needs (named by where it is kept, never shown), and
+// lists models. The first problem is the line, so each fix is one thing to do.
+async function checkEndpoint(connection: Connection, endpoint: EndpointStatus, models: { provider?: string }[]): Promise<Check> {
+  const name = `provider ${endpoint.name}`;
+  const needsKey = PROFILES[endpoint.kind].key === "required";
+  if (needsKey && !endpoint.hasKey) {
+    return { name, ok: false, detail: `no key for ${endpoint.baseUrl}`, fix: "paste the key in Settings, Model providers." };
+  }
+  const answer = await connection.checkEndpoint(endpoint.id);
+  if (answer !== "ok") return { name, ok: false, detail: answer, fix: FIX_PROVIDER };
+  const listed = models.filter((model) => model.provider === endpoint.id).length;
+  if (listed === 0) return { name, ok: false, detail: `${new URL(endpoint.baseUrl).host} answers, but lists no models`, fix: FIX_PROVIDER };
+  const key = endpoint.hasKey ? `, key held in ${endpoint.keySource === "env" ? "the environment" : "credentials.json"}` : "";
+  return { name, ok: true, detail: `${new URL(endpoint.baseUrl).host} answers${key}, ${listed} models` };
+}
+
+const MIN_OLLAMA_CONTEXT = 64_000;
+const runningModels = z.looseObject({ models: z.array(z.looseObject({ name: z.string(), context_length: z.number().optional() })) });
+
+// A model loaded with little context may have the system prompt and the tool
+// list cut off without a word (providers.md, decision 7), so this is a failure.
+async function checkOllamaContext(endpoint: EndpointStatus, fetchIt: typeof fetchModelServer): Promise<Check> {
+  const name = `provider ${endpoint.name} context`;
+  try {
+    const res = await fetchIt(`${endpoint.baseUrl.replace(/\/v1$/, "")}/api/ps`, { redirect: "error", signal: AbortSignal.timeout(3000) });
+    const loaded = runningModels.parse(await res.json()).models;
+    const known = loaded.filter((model) => model.context_length !== undefined);
+    const small = known.filter((model) => model.context_length! < MIN_OLLAMA_CONTEXT);
+    if (small.length > 0) {
+      const detail = small.map((model) => `${model.name} has ${model.context_length} tokens`).join(", ");
+      return { name, ok: false, detail, fix: "set OLLAMA_CONTEXT_LENGTH=64000 (or more) and restart Ollama." };
+    }
+    if (known.length === 0) return { name, ok: true, detail: "no model is loaded, so its context can't be read yet" };
+    return { name, ok: true, detail: `each loaded model has ${MIN_OLLAMA_CONTEXT} tokens or more` };
+  } catch {
+    return { name, ok: true, detail: "Ollama didn't say how much context is loaded" };
+  }
+}
+
+// L-4 (docs/security/audit.md): on Linux the sandbox shares the network with a
+// command that has network on, so it can reach a model server on this machine.
+export function checkLocalServerExposure(endpoints: EndpointStatus[], platform = process.platform): Check | null {
+  const local = endpoints.filter((endpoint) => isLoopbackHost(new URL(endpoint.baseUrl).hostname));
+  if (platform !== "linux" || local.length === 0) return null;
+  const hosts = local.map((endpoint) => new URL(endpoint.baseUrl).host).join(", ");
+  const detail = `a command run with the network on can reach ${hosts}; Ollama has no sign-in, so it could pull, delete or run models (L-4 in SECURITY.md)`;
+  return { name: "local model servers", ok: true, detail };
+}
+
+// One line per endpoint, which doctor reads from settings.json as the browser does.
+export async function checkEndpoints(connection: Connection, fetchIt = fetchModelServer, platform = process.platform): Promise<Check[]> {
+  const endpoints = connection.status().endpoints;
+  if (endpoints.length === 0) return [];
+  // A failing Claude list must not hide a working endpoint's models.
+  const models = await connection.llm.listModels().catch(() => []);
+  const checks: Check[] = [];
+  for (const endpoint of endpoints) {
+    const check = await checkEndpoint(connection, endpoint, models);
+    checks.push(check);
+    if (check.ok && endpoint.kind === "ollama") checks.push(await checkOllamaContext(endpoint, fetchIt));
+  }
+  const exposure = checkLocalServerExposure(endpoints, platform);
+  return exposure ? [...checks, exposure] : checks;
 }
 
 // A compiled desk runs the Bun built into it, so there is nothing on the
@@ -241,10 +318,23 @@ export function checkDiskSpace(home: string, minFreeGb = 1): Check {
 }
 
 // A null connection means DESK_LLM=fake.
+// What a model server or a model name says reaches the terminal, and `desk remote`
+// reads this output as JSON, so every line is cleaned the way a remote's output is.
 export async function doctor(settings: { connection: Connection | null; home: string; port: number }): Promise<Check[]> {
+  const checks = await runChecks(settings);
+  return checks.map((check) => ({
+    ...check,
+    name: cleanOutput(check.name),
+    detail: cleanOutput(check.detail),
+    ...(check.fix === undefined ? {} : { fix: cleanOutput(check.fix) }),
+  }));
+}
+
+async function runChecks(settings: { connection: Connection | null; home: string; port: number }): Promise<Check[]> {
   return [
     await checkSandbox(),
     settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
+    ...(settings.connection ? await checkEndpoints(settings.connection) : []),
     await checkPort(settings.port, settings.home),
     checkService(),
     checkDataFolder(settings.home),
