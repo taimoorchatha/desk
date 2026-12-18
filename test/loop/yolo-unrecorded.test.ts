@@ -57,11 +57,13 @@ async function idle() {
   while (replies.isRunning("t1")) await Bun.sleep(1);
 }
 
-// A workspace whose data/ and dist/ are git-ignored.
+// A workspace whose data/ is a nested repo, which checkpoints don't keep (a
+// workspace .gitignore no longer decides that: A1-11), and whose dist/ is a
+// folder a build makes again. The bare minimum git needs to call data/ a repo.
 function workspace(): string {
   const ws = realpathSync(mkdtempSync(join(fakeHome, "ws-")));
-  writeFileSync(join(ws, ".gitignore"), "data/\ndist/\n");
-  for (const folder of ["data", "dist"]) mkdirSync(join(ws, folder));
+  for (const folder of ["data/.git/objects", "data/.git/refs", "dist"]) mkdirSync(join(ws, folder), { recursive: true });
+  writeFileSync(join(ws, "data", ".git", "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(ws, "data", "db.sqlite"), "rows");
   writeFileSync(join(ws, "dist", "app.js"), "built");
   return ws;
@@ -80,7 +82,7 @@ const NOT_KEPT = "YOLO's risk check: changes `data`, which checkpoints don't kee
 const hasSandbox = sandboxAvailable() !== undefined;
 const gitDeps = { storeRoot: join(fakeHome, "store") };
 
-test.skipIf(skipWithoutSandbox(hasSandbox))("a change to an ignored folder asks, one to a folder a build makes again runs", async () => {
+test.skipIf(skipWithoutSandbox(hasSandbox))("a change inside a nested repo asks, one to a folder a build makes again runs", async () => {
   const deps = { checkpoint: (ws: string) => snapshot(ws, gitDeps), unrecorded: (ws: string) => unrecordedPaths(ws, gitDeps) };
   start([command("rm -rf dist"), command("cd data && rm db.sqlite"), { text: "done" }], deps);
   const card = await asked(1);

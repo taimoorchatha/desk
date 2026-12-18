@@ -36,7 +36,7 @@ export function YoloDialog({ mode, setting, onAccept, onCancel }: DialogProps) {
         <strong>It ends</strong> at {cap} tokens, when the disk runs low, or {minutes} minutes after you close this chat, unless you pin it.
       </p>
       <p>
-        <strong>Rewind undoes file changes step by step,</strong> but not git-ignored files (like <code>node_modules</code> or build output), not
+        <strong>Rewind undoes file changes step by step,</strong> but not <code>.env</code> files or folders a build or install makes again (like <code>node_modules</code> or <code>target</code>), not
         this folder's own git history, and nothing sent over the network.
       </p>
       <p>

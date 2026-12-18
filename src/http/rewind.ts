@@ -3,6 +3,7 @@
 // writes into the workspace, outside any tool call and its permission check.
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { IncompleteRewind } from "../checkpoints/git.ts";
 import { branchView } from "../branches/view.ts";
 import { workspaceProblem } from "../sandbox/index.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
@@ -59,17 +60,43 @@ export function holdFolder(deps: HttpDeps, thread: string, folder: string): stri
   return new Response(`Stop the replies in this chat's branches that work in ${folder} first.`, { status: 409 });
 }
 
+// The rewind's record and its note, stored together; the request builder
+// places the note after the next user message.
+const storeRewind = (deps: HttpDeps, thread: string, restored: EventData["checkpoint.restored"], note: EventData["msg.system"]) =>
+  deps.db.transaction(() => [
+    appendEvent(deps.db, deps.node, deps.clock, { thread, type: "checkpoint.restored", data: restored }),
+    appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: note }),
+  ]).immediate();
+
+// A rewind that stopped part-way has still changed files, so it is recorded
+// like any other, with what it restored and what it left, and can be undone.
+// Fixed desk text with no path, as every operator note is.
+function recordIncompleteRewind(deps: HttpDeps, about: RewindAbout, folder: string, commitBefore: string, partial: IncompleteRewind) {
+  if (partial.restored.length === 0 && !partial.mayHaveChanged) return;
+  const { thread, checkpointEventId } = about;
+  const restored: EventData["checkpoint.restored"] = { checkpointEventId, files: partial.restored, commitBefore, workspace: folder, leftInPlace: partial.leftInPlace };
+  const text = `The owner tried to rewind workspace files and it stopped part-way. Files restored: ${partial.restored.length}; files that may still differ from the checkpoint: ${partial.leftInPlace.length}. Re-read files before editing them.`;
+  for (const event of storeRewind(deps, thread, restored, { text })) deps.bus.publish({ type: "event", event });
+}
+
+// Where a rewind is recorded, should it stop part-way. A fork's names no
+// branch: it is never made when the rewind fails.
+type RewindAbout = { thread: string; checkpointEventId: string };
+
 // The files as they are now are recorded first, so the rewind loses nothing:
 // not the last step's writes, which no checkpoint holds, nor the owner's
-// own edits. Either way no file has changed on a 409: snapshot only records,
-// and restore refuses as a whole, before changing anything, when files are
-// in its way.
-export async function restoreFiles(deps: HttpDeps, folder: string, commit: string): Promise<{ files: string[]; commitBefore: string } | Response> {
+// own edits. Either way no file has changed on a 409 that says "nothing was
+// changed": snapshot only records, and restore refuses as a whole, before
+// changing anything, when files are in its way. A rewind that stops
+// part-way is recorded, and also answers 409.
+export async function restoreFiles(deps: HttpDeps, folder: string, commit: string, about: RewindAbout): Promise<{ files: string[]; commitBefore: string } | Response> {
+  let commitBefore: string | undefined;
   try {
-    const commitBefore = await deps.checkpoints.snapshot(folder);
+    commitBefore = await deps.checkpoints.snapshot(folder);
     const files = await deps.checkpoints.restore(folder, commit);
     return { files, commitBefore };
   } catch (err) {
+    if (err instanceof IncompleteRewind && commitBefore !== undefined) recordIncompleteRewind(deps, about, folder, commitBefore, err);
     return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
   }
 }
@@ -77,11 +104,6 @@ export async function restoreFiles(deps: HttpDeps, folder: string, commit: strin
 export function createRewindRoutes(deps: HttpDeps) {
   const { db } = deps;
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
-
-  const storeRewind = db.transaction((thread: string, restored: EventData["checkpoint.restored"], note: EventData["msg.system"]) => [
-    appendEvent(db, deps.node, deps.clock, { thread, type: "checkpoint.restored", data: restored }),
-    appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: note }),
-  ]);
 
   // A point this thread's files can be rewound to: a checkpoint before a
   // step, or the files as they were just before a rewind, so that rewind can
@@ -150,7 +172,7 @@ export function createRewindRoutes(deps: HttpDeps) {
   // The note and the file list are stored together; the request builder
   // places them after the next user message.
   async function rewind(thread: string, checkpointEventId: string, checkpoint: Checkpoint) {
-    const result = await restoreFiles(deps, checkpoint.workspace, checkpoint.commit);
+    const result = await restoreFiles(deps, checkpoint.workspace, checkpoint.commit, { thread, checkpointEventId });
     if (result instanceof Response) return result;
     const { files, commitBefore } = result;
     const restored = files.length === 1 ? "1 file was restored" : `${files.length} files were restored`;
@@ -159,7 +181,7 @@ export function createRewindRoutes(deps: HttpDeps) {
     const stillHere = checkpoint.current ? "" : " This chat still works in its current folder.";
     const text = `The owner rewound ${where} ${checkpoint.label}; ${restored}.${stillHere} Re-read files before editing them.`;
     // The folder is recorded, so undoing this rewind restores the same one.
-    const events = storeRewind.immediate(thread, { checkpointEventId, files, commitBefore, workspace: checkpoint.workspace }, { text });
+    const events = storeRewind(deps, thread, { checkpointEventId, files, commitBefore, workspace: checkpoint.workspace }, { text });
     for (const event of events) deps.bus.publish({ type: "event", event });
     return Response.json({ files });
   }

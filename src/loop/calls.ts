@@ -21,7 +21,8 @@ export type CallDeps = {
   // The thread's events, from the reply loop's cache.
   eventsOf: (thread: string) => StoredEvent[];
   readEnvFiles: (workspace: string) => boolean;
-  checkpoint?: (workspace: string) => Promise<string>;
+  // The second argument is snapshot's own: it names files it couldn't read.
+  checkpoint?: (workspace: string, deps?: { skipped: (paths: string[]) => void }) => Promise<string>;
   // What a snapshot doesn't keep, listed for YOLO's risk check in a chat in YOLO.
   unrecorded?: (workspace: string) => Promise<Unrecorded>;
 };
@@ -86,18 +87,31 @@ export function createCalls(deps: CallDeps) {
     endCalls(thread, reply, [data]);
   }
 
+  // One command can leave thousands of unreadable files, or make git print a
+  // page of errors, and every step stores these again in its event.
+  const MAX_SKIPPED_NAMED = 5;
+  const MAX_REASON = 500;
+
   // Records the workspace before a step that may change it, so the owner can
   // rewind to there. A failed snapshot is reported and the step still runs:
   // the owner asked for the work, and rewind is the fallback, not the gate.
   async function checkpoint(thread: string, reply: CallLedger, stepNumber: number, workspace: string): Promise<string | undefined> {
     if (!deps.checkpoint || workspace === "") return;
+    let skipped: string[] = [];
     try {
-      const commit = await deps.checkpoint(workspace);
+      const commit = await deps.checkpoint(workspace, { skipped: (paths) => (skipped = paths) });
       // The folder is named, since the thread may work in another one later.
-      deps.append({ thread, type: "checkpoint.created", data: { executionId: reply.executionId, step: stepNumber, commit, workspace } });
+      const data: EventData["checkpoint.created"] = { executionId: reply.executionId, step: stepNumber, commit, workspace };
+      if (skipped.length > 0) data.skipped = skipped.slice(0, MAX_SKIPPED_NAMED);
+      if (skipped.length > MAX_SKIPPED_NAMED) data.skippedCount = skipped.length;
+      deps.append({ thread, type: "checkpoint.created", data });
       return commit;
     } catch (err) {
       console.error(`desk: no checkpoint before step ${stepNumber} of thread ${thread}`, err);
+      // The owner would otherwise find out only when a rewind has nothing to go back to.
+      const message = err instanceof Error ? err.message : String(err);
+      const reason = message.length > MAX_REASON ? `${message.slice(0, MAX_REASON)}…` : message;
+      deps.append({ thread, type: "checkpoint.failed", data: { executionId: reply.executionId, step: stepNumber, workspace, reason } });
     }
   }
 

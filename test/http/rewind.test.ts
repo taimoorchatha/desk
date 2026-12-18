@@ -1,9 +1,10 @@
 // The changes and rewind routes, on real checkpoints in a temp store.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { snapshot } from "../../src/checkpoints/git.ts";
+import { restore, snapshot } from "../../src/checkpoints/git.ts";
+import { sandboxedSpawn } from "../../src/sandbox/index.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { startDesk } from "./server.ts";
 
@@ -102,4 +103,52 @@ test("a rewind whose confirmed files are out of date changes nothing and returns
   expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
   expect(existsSync(join(ws, "later.txt"))).toBe(true);
   expect(threadEvents(desk.db, thread).some((event) => event.type === "checkpoint.restored")).toBe(false);
+});
+
+// A1-10: git can stop part-way. Files had already changed, so the chat must say which.
+test.skipIf(process.getuid?.() === 0)("a rewind that stops part-way is recorded with what it restored and what it left", async () => {
+  mkdirSync(join(ws, "sub"));
+  writeFileSync(join(ws, "h.txt"), "before\n");
+  writeFileSync(join(ws, "sub", "f.txt"), "before\n");
+  const commit = await snapshot(ws, { storeRoot: desk.storeRoot });
+  const data = { executionId: "e1", step: 3, commit };
+  const checkpoint = appendEvent(desk.db, "node-test", desk.deps.clock, { thread, type: "checkpoint.created", data });
+  writeFileSync(join(ws, "h.txt"), "after\n");
+  writeFileSync(join(ws, "sub", "f.txt"), "after\n");
+  chmodSync(join(ws, "sub"), 0o555);
+  try {
+    const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files: ["h.txt", "sub/f.txt"] });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("left 1 as they are, among them sub/f.txt");
+  } finally {
+    chmodSync(join(ws, "sub"), 0o755);
+  }
+  const [restored, note] = threadEvents(desk.db, thread).slice(-2);
+  expect(restored!.data).toEqual({ checkpointEventId: checkpoint.id, files: ["h.txt"], commitBefore: expect.any(String), workspace: ws, leftInPlace: ["sub/f.txt"] });
+  expect(note!.data).toEqual({ text: "The owner tried to rewind workspace files and it stopped part-way. Files restored: 1; files that may still differ from the checkpoint: 1. Re-read files before editing them." });
+  expect(readFileSync(join(ws, "h.txt"), "utf8")).toBe("before\n");
+}, 30_000);
+
+// A1-10: a failure after read-tree has restored and deleted files must still be recorded.
+test("a rewind whose final check fails is recorded, with commitBefore to undo it", async () => {
+  const checkpoint = await checkpointThenChange();
+  writeFileSync(join(ws, "new.txt"), "new\n");
+  const files = ["a.txt", "new.txt"];
+  // After read-tree has run, every git call fails, as when an odd file name breaks one.
+  let readTreeDone = false;
+  desk.deps.checkpoints.restore = (workspace, commit) =>
+    restore(workspace, commit, {
+      storeRoot: desk.storeRoot,
+      spawn: (argv, policy, options) => {
+        if (readTreeDone) return sandboxedSpawn(["/usr/bin/false"], policy, options);
+        const child = sandboxedSpawn(argv, policy, options);
+        if (argv.includes("read-tree")) child.once("close", () => (readTreeDone = true));
+        return child;
+      },
+    });
+  const res = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files });
+  expect(res.status).toBe(409);
+  const stored = threadEvents(desk.db, thread).find((event) => event.type === "checkpoint.restored");
+  expect(stored?.data).toEqual({ checkpointEventId: checkpoint.id, files: [], commitBefore: expect.any(String), workspace: ws, leftInPlace: files });
+  expect(existsSync(join(ws, "new.txt"))).toBe(false);
 });

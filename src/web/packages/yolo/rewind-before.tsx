@@ -7,7 +7,7 @@ import { useStore } from "../../store.ts";
 import { checkpointChanges, folderOf, OtherFolder } from "./changed-files.tsx";
 
 const CANT_UNDO = [
-  "git-ignored files, and node_modules, dist, build and .venv",
+  ".env files, and folders a build or install makes again, such as node_modules, dist, build, target and venv",
   "this folder's own .git: commits, branches and stashes",
   "git repositories nested inside this folder",
   "anything outside this folder, such as a daemon that escaped on macOS",

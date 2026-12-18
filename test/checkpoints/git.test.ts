@@ -417,7 +417,7 @@ test("git jobs on one workspace run one at a time, in order; a snapshot during a
   expect(await changes).toEqual([]);
 
   const order = log.map((entry) => entry.split(" ")[0]);
-  expect(order).toEqual([...Array(8).fill("first"), ...Array(6).fill("second"), ...Array(6).fill("changes")]);
+  expect(order).toEqual([...Array(8).fill("first"), ...Array(6).fill("second"), ...Array(8).fill("changes")]);
   expect(countCommits(ws)).toBe(1);
 });
 

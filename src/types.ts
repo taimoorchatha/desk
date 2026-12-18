@@ -117,11 +117,18 @@ export type EventData = {
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.
   "perm.rule": { rule: PermissionRule };
   // M3: a snapshot of the workspace taken before a step's tools ran. workspace
-  // is the folder it is of; absent (older events), thread.created's.
-  "checkpoint.created": { executionId: string; step: number; commit: string; workspace?: string };
+  // is the folder it is of; absent (older events), thread.created's. skipped:
+  // files desk couldn't read, which the snapshot left out (audit A1-12), the
+  // first few by name; skippedCount is how many in all, set when that is more.
+  "checkpoint.created": { executionId: string; step: number; commit: string; workspace?: string; skipped?: string[]; skippedCount?: number };
+  // A step that may change files ran with no snapshot before it, so a rewind
+  // can't undo it. reason is git's or the system's own words, shown as text.
+  "checkpoint.failed": { executionId: string; step: number; workspace: string; reason: string };
   // commitBefore records the files just before the rewind, so it can be undone.
   // forBranch: the branch this rewind was for (docs/spec/branches.md).
-  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string; workspace?: string; forBranch?: string };
+  // files: only those now as the checkpoint had them. leftInPlace: files the
+  // rewind couldn't restore (audit A1-9, A1-10); set when it stopped part-way.
+  "checkpoint.restored": { checkpointEventId: string; files: string[]; commitBefore: string; workspace?: string; forBranch?: string; leftInPlace?: string[] };
   // M3: blanks another event's data everywhere it is shown or sent (secrets leak).
   "event.redacted": { target: string; reason: string };
   // Exactly one per tool.started. `output` is what the model sees, already capped.

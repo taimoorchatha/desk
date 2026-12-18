@@ -52,7 +52,7 @@ test("the confirm lists the files and what rewind can't undo; Cancel changes not
   const ui = await noticeNumber(thread(on("yolo"), checkpoint("first")), 0);
   await ui.click("Rewind files to before YOLO");
   expect(ui.text()).toContain("src/a.tsnotes.md");
-  expect(ui.text()).toContain("git-ignored files, and node_modules, dist, build and .venv");
+  expect(ui.text()).toContain(".env files, and folders a build or install makes again, such as node_modules, dist, build, target and venv");
   expect(ui.text()).toContain("anything sent over the network");
   await ui.click("Cancel");
   expect(desk.posted).toEqual([]);

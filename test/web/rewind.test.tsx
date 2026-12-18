@@ -86,6 +86,7 @@ test("rewinding lists the changed files, then posts the checkpoint, and the comp
     await act(async () => propsOf(dom.container, button("Rewind files to before this step")).onClick());
     expect(dom.container.textContent).toContain("notes2.txt");
     expect(dom.container.textContent).toContain("README.md");
+    expect(dom.container.textContent).toContain("A rewind never touches nested git repos");
     expect(requests).toContainEqual({ url: `/api/threads/t1/checkpoints/${checkpoint.id}/changes` });
 
     let rewinding: Promise<void> = Promise.resolve();
@@ -156,4 +157,12 @@ test("a rewind made to start a branch names the branch", () => {
   store.apply({ type: "event", event: event("checkpoint.restored", restored) });
   const html = renderToStaticMarkup(<App store={store} />);
   expect(html).toContain("Files rewound for branch &quot;Try fish&quot;; 1 file was restored: notes2.txt.");
+});
+
+test("a rewind that stopped part-way names the files it left", () => {
+  const { store, checkpoint } = wroteFile();
+  const restored = { checkpointEventId: checkpoint.id, files: ["a.txt"], commitBefore: "def", leftInPlace: ["sub/f.txt"] };
+  store.apply({ type: "event", event: event("checkpoint.restored", restored) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("1 file was restored: a.txt. The rewind stopped part-way; sub/f.txt may still differ from the checkpoint.");
 });

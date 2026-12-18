@@ -7,14 +7,15 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative } from "node:path";
 import { sandboxedSpawn } from "../sandbox/index.ts";
 import type { SandboxPolicy } from "../types.ts";
 
 // sandboxedSpawn's signature, so a test can watch or wrap the calls.
 export type SpawnFn = typeof sandboxedSpawn;
 
-export type CheckpointDeps = { spawn?: SpawnFn; storeRoot?: string };
+// skipped: told the files a snapshot couldn't read, which it left out.
+export type CheckpointDeps = { spawn?: SpawnFn; storeRoot?: string; skipped?: (paths: string[]) => void };
 
 type Repo = { workspace: string; shadow: string; spawn: SpawnFn };
 
@@ -23,10 +24,22 @@ type Repo = { workspace: string; shadow: string; spawn: SpawnFn };
 // drivers (commands), and line-ending, $Id$ and encoding rewrites, which need
 // no config and would make a restore differ from what was recorded.
 const ATTRIBUTES = "* -filter -diff -merge -text -eol -ident -working-tree-encoding\n";
-// A workspace .gitignore outranks info/exclude and could un-ignore these, so
-// stageAll also leaves them out with pathspecs, which nothing can override.
-const IGNORED_FOLDERS = ["node_modules", "dist", "build", ".venv"];
+// Only these folders are skipped: what an install or a build makes again, and
+// caches, which can hold tens of thousands of files and would be hashed and
+// stored on every step. The workspace's own .gitignore, which the
+// model can write, never decides what a checkpoint or a rewind covers
+// (docs/security/audit.md A1-11): git is told to read this list alone, and
+// to add ignored files too. Pathspecs repeat the list for `git add`, where
+// no exclude file can be named.
+const IGNORED_FOLDERS = [
+  "node_modules", "dist", "build", "target", ".next", ".nuxt", ".gradle", ".cache",
+  ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".mypy_cache", ".tox",
+];
 const EXCLUDES = IGNORED_FOLDERS.map((folder) => `${folder}/\n`).join("");
+// The sandbox refuses every write to a .env* file, which checkpoint git runs
+// under, so a restore could never put one back and every rewind that had to
+// would fail. Files only: a folder named .env is a virtualenv and stays.
+const isEnvFile = (path: string) => basename(path).toLowerCase().startsWith(".env");
 
 export function defaultStoreRoot(): string {
   return join(homedir(), ".desk-checkpoints");
@@ -150,12 +163,15 @@ async function open(workspace: string, deps: CheckpointDeps): Promise<Repo> {
 // records a gitlink, or fails outright when it has no commit yet. git lists
 // an untracked nested repo as its folder with a trailing slash. The pathspecs
 // go through a file because the workspace decides how many there are, and
-// enough of them would overflow the argument list.
-async function stageAll(repo: Repo): Promise<void> {
+// enough of them would overflow the argument list. A file desk can't read is
+// left out, not fatal: one of them used to stop every checkpoint of the folder
+// (A1-12). Returns those files.
+async function stageAll(repo: Repo): Promise<string[]> {
   const pathspecFile = join(repo.shadow, "desk-pathspecs");
   // One listing for both kinds, told apart by -t's tags: "C" for a recorded
   // file that changed, "?" for an untracked one.
-  const listing = await git(repo, ["ls-files", "-t", "--modified", "--others", "--exclude-standard", "-z"]);
+  const excludes = `--exclude-from=${join(repo.shadow, "info", "exclude")}`;
+  const listing = await git(repo, ["ls-files", "-t", "--modified", "--others", excludes, "-z"]);
   const entries = listing.split("\0").filter((entry) => entry !== "");
   const modified = entries.filter((entry) => entry.startsWith("C ")).map((entry) => entry.slice(2));
   let untracked = entries.filter((entry) => entry.startsWith("? ")).map((entry) => entry.slice(2));
@@ -168,21 +184,57 @@ async function stageAll(repo: Repo): Promise<void> {
     writeFileSync(pathspecFile, nowNested.map((path) => `:(literal)${path}`).join("\0"));
     const fromFile = [`--pathspec-from-file=${pathspecFile}`, "--pathspec-file-nul"];
     await git(repo, ["rm", "--cached", "-r", "--force", "--quiet", "--ignore-unmatch", ...fromFile]);
-    untracked = (await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0");
+    untracked = (await git(repo, ["ls-files", "--others", excludes, "-z"])).split("\0");
   }
 
   const nestedRepos = untracked.filter((path) => path.endsWith("/"));
   const skipIgnored = IGNORED_FOLDERS.map((folder) => `:(exclude,glob)**/${folder}/**`);
   const skipNested = nestedRepos.map((path) => `:(exclude,literal)${path}`);
-  const pathspecs = [".", ...skipIgnored, ...skipNested];
+  const skipEnv = ":(exclude,glob,icase)**/.env*";
+  const pathspecs = [".", ...skipIgnored, skipEnv, ...skipNested];
   writeFileSync(pathspecFile, pathspecs.join("\0"));
-  await git(repo, ["add", "--all", `--pathspec-from-file=${pathspecFile}`, "--pathspec-file-nul"]);
+  const added = await runGit(repo, ["add", "--all", "--force", "--ignore-errors", `--pathspec-from-file=${pathspecFile}`, "--pathspec-file-nul"]);
+  if (added.code === 0) return [];
+  // Which files git left out is read from git's index and the folder, never
+  // from its words: a file name can hold a line break or an error's own text.
+  const unstaged = await git(repo, ["ls-files", "-t", "--modified", "--others", excludes, "-z"]);
+  const paths = unstaged.split("\0").filter((entry) => entry !== "").map((entry) => entry.slice(2));
+  const unreadable = paths.filter((path) => !path.endsWith("/") && !inSkippedFolder(path) && !isEnvFile(path));
+  if (unreadable.length === 0) throw new Error(`git add failed: ${added.stderr.trim()}`);
+  return unreadable;
 }
 
-async function changed(repo: Repo, commit: string): Promise<string[]> {
-  await stageAll(repo);
+const inSkippedFolder = (path: string) => path.split("/").some((part) => IGNORED_FOLDERS.includes(part));
+
+// Checkpoints made before A1-11 were all called "checkpoint", and the
+// workspace's .gitignore decided what they held.
+const CHECKPOINT_MESSAGE = "checkpoint (records git-ignored files)";
+
+const splitNul = (text: string) => text.split("\0").filter((entry) => entry !== "");
+
+// A checkpoint made before A1-11 never recorded what the workspace's .gitignore
+// hid, so those files look created since and a rewind to it would delete them.
+// For such a checkpoint they are treated as unrecorded, as they were then.
+async function forgetHiddenByGitignore(repo: Repo, commit: string) {
+  const ignored = splitNul(await git(repo, ["ls-files", "--cached", "--ignored", "--exclude-standard", "-z"]));
+  if (ignored.length === 0) return;
+  const message = (await git(repo, ["show", "--no-patch", "--format=%s", commit])).trim();
+  if (message === CHECKPOINT_MESSAGE) return;
+  const createdSince = new Set(splitNul(await git(repo, ["diff", "--cached", "--name-only", "--diff-filter=A", "--no-renames", "-z", commit, "--"])));
+  const hidden = ignored.filter((path) => createdSince.has(path));
+  if (hidden.length === 0) return;
+  const pathspecFile = join(repo.shadow, "desk-pathspecs");
+  writeFileSync(pathspecFile, hidden.map((path) => `:(literal)${path}`).join("\0"));
+  await git(repo, ["rm", "--cached", "--quiet", `--pathspec-from-file=${pathspecFile}`, "--pathspec-file-nul"]);
+}
+
+// files: what differs from the commit. unreadable: files stageAll left out,
+// whose index entries are therefore old, not what the folder holds.
+async function changed(repo: Repo, commit: string): Promise<{ files: string[]; unreadable: string[] }> {
+  const unreadable = await stageAll(repo);
+  await forgetHiddenByGitignore(repo, commit);
   const out = await git(repo, ["diff", "--cached", "--name-only", "--no-renames", "-z", commit, "--"]);
-  return out.split("\0").filter((path) => path !== "");
+  return { files: splitNul(out), unreadable };
 }
 
 // The commit HEAD's branch points to, read from its ref file, or undefined
@@ -221,11 +273,12 @@ export function snapshot(workspace: string, deps: CheckpointDeps = {}): Promise<
 
 async function commitAll(workspace: string, deps: CheckpointDeps): Promise<string> {
   const repo = await open(workspace, deps);
-  await stageAll(repo);
+  const unreadable = await stageAll(repo);
+  if (unreadable.length > 0) deps.skipped?.(unreadable);
   const last = await headCommit(repo);
   const allowEmpty = last === undefined ? ["--allow-empty"] : [];
   // -uno: with nothing to commit, git skips listing untracked files for its message.
-  const args = ["commit", "--quiet", "--no-verify", "--untracked-files=no", ...allowEmpty, "--message", "checkpoint"];
+  const args = ["commit", "--quiet", "--no-verify", "--untracked-files=no", ...allowEmpty, "--message", CHECKPOINT_MESSAGE];
   const result = await runGit(repo, args);
   // git says "no changes added to commit" instead when a recorded file differs
   // from the index but nothing is staged: written after `add` by another
@@ -242,10 +295,10 @@ async function commitAll(workspace: string, deps: CheckpointDeps): Promise<strin
 const MAX_UNRECORDED = 1000;
 
 // Workspace-relative paths checkpoints don't keep, for YOLO's risk check
-// (docs/spec/yolo.md, "What checkpoints don't record"): git-ignored files and
-// folders (a folder with nothing recorded in it as one entry), nested repos,
-// and the workspace's own .git. The folders a build or an install makes again
-// are left out. Meant for right after a snapshot, when the index holds every
+// (docs/spec/yolo.md, "What checkpoints don't record"): nested repos, which
+// git lists as their folder, and the workspace's own .git. The workspace's
+// .gitignore doesn't count (A1-11). The folders a build or an install makes
+// again are left out. Meant for right after a snapshot, when the index holds every
 // file git records, so whatever it still calls untracked is never recorded.
 export function unrecordedPaths(workspace: string, deps: CheckpointDeps = {}): Promise<string[] | "too many"> {
   return oneAtATime(workspace, deps, async () => {
@@ -253,15 +306,14 @@ export function unrecordedPaths(workspace: string, deps: CheckpointDeps = {}): P
     // Without --exclude-standard this lists ignored files too.
     const listing = await git(repo, ["ls-files", "--others", "--directory", "--no-empty-directory", "-z"]);
     const entries = listing.split("\0").filter((entry) => entry !== "").map((entry) => entry.replace(/\/$/, ""));
-    const isRebuilt = (entry: string) => entry.split("/").some((part) => IGNORED_FOLDERS.includes(part));
-    const paths = [".git", ...entries.filter((entry) => !isRebuilt(entry))];
+    const paths = [".git", ...entries.filter((entry) => !inSkippedFolder(entry))];
     return paths.length > MAX_UNRECORDED ? "too many" : paths;
   });
 }
 
 // Workspace-relative paths that differ from the checkpoint: edited, created or deleted.
 export function changedSince(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
-  return oneAtATime(workspace, deps, async () => changed(await open(workspace, deps), commit));
+  return oneAtATime(workspace, deps, async () => (await changed(await open(workspace, deps), commit)).files);
 }
 
 function ancestors(path: string): string[] {
@@ -293,21 +345,34 @@ async function blockedByUnrecorded(repo: Repo, staged: string, commit: string): 
   });
 }
 
+// What a rewind did when it couldn't finish: the files now as the checkpoint
+// had them, and the files still differing from it.
+// mayHaveChanged: files may have changed even though none is confirmed restored.
+export class IncompleteRewind extends Error {
+  constructor(message: string, readonly restored: string[], readonly leftInPlace: string[], readonly mayHaveChanged = restored.length > 0) {
+    super(message);
+  }
+}
+
 // Puts every recorded file back as it was at the checkpoint and deletes files
-// created since. Files git never recorded (ignored ones, nested repos, the
-// workspace's own .git) are left alone. Returns the paths it changed.
+// created since. Files git never recorded (nested repos, the workspace's own
+// .git, desk's skipped folders) are left alone. Returns the paths it changed.
 //
 // read-tree replaces whatever stands where it writes a file: the one-tree
 // --reset form always, and from git 2.34 the two-tree form too when that is an
-// ignored file, which a workspace .gitignore decides. So restore refuses
-// itself, before changing anything, when an unrecorded file is in the way.
+// ignored file. So restore refuses itself, before changing anything, when an
+// unrecorded file is in the way.
+//
+// Afterwards the workspace is compared with the checkpoint again, whatever
+// git said (A1-9, A1-10): a file read-tree couldn't write, or one a still
+// running command wrote again, is named, never reported as restored.
 export function restore(workspace: string, commit: string, deps: CheckpointDeps = {}): Promise<string[]> {
   return oneAtATime(workspace, deps, () => restoreFiles(workspace, commit, deps));
 }
 
 async function restoreFiles(workspace: string, commit: string, deps: CheckpointDeps): Promise<string[]> {
   const repo = await open(workspace, deps);
-  const files = await changed(repo, commit);
+  const { files } = await changed(repo, commit);
   const staged = (await git(repo, ["write-tree"])).trim();
   const blocked = await blockedByUnrecorded(repo, staged, commit);
   if (blocked.length > 0) {
@@ -315,6 +380,23 @@ async function restoreFiles(workspace: string, commit: string, deps: CheckpointD
     throw new Error(`can't rewind, nothing was changed: ${reason} ${blocked.join(", ")}`);
   }
   // The two-tree form also refuses, as a whole, to overwrite untracked files.
-  await git(repo, ["read-tree", "-m", "-u", staged, commit]);
-  return files;
+  const read = await runGit(repo, ["read-tree", "-m", "-u", staged, commit]);
+  // read-tree has run, so whatever fails from here on is still a rewind that
+  // changed files, and is reported as one (A1-10).
+  let after: Awaited<ReturnType<typeof changed>>;
+  try {
+    after = await changed(repo, commit);
+  } catch (err) {
+    const message = `The rewind ran, but desk couldn't check what it restored: ${err instanceof Error ? err.message : err}`;
+    throw new IncompleteRewind(message, [], files, files.length > 0);
+  }
+  // A file stageAll couldn't read keeps its index entry, which after read-tree
+  // is the checkpoint's, so it would look restored whatever it holds (A1-9).
+  const unconfirmed = after.unreadable.filter((path) => files.includes(path));
+  const leftInPlace = [...new Set([...after.files, ...unconfirmed])];
+  if (leftInPlace.length === 0) return files;
+  const stillDiffering = new Set(leftInPlace);
+  const restored = files.filter((path) => !stillDiffering.has(path));
+  const why = read.code === 0 ? "git left them as they were" : read.stderr.trim();
+  throw new IncompleteRewind(`The rewind restored ${restored.length} files and left ${leftInPlace.length} as they are, among them ${leftInPlace.slice(0, 5).join(", ")}: ${why}`, restored, leftInPlace);
 }

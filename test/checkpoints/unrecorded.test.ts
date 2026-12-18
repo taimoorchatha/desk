@@ -37,7 +37,7 @@ function gitInit(folder: string) {
   expect(Bun.spawnSync(["git", "init", "--quiet"], { cwd: folder, env }).exitCode).toBe(0);
 }
 
-test("ignored files and folders, nested repos and .git are listed; recorded files and rebuilt folders aren't", async () => {
+test("nested repos and .git are listed; recorded files (even git-ignored ones) and rebuilt folders aren't", async () => {
   const ws = workspaceWith(
     {
       ".gitignore": "data/\n*.log\nsrc/gen/\ndist/\n",
@@ -56,15 +56,19 @@ test("ignored files and folders, nested repos and .git are listed; recorded file
   gitInit(join(ws, "nested"));
   await snapshot(ws, deps);
   const paths = await unrecordedPaths(ws, deps);
-  expect(Array.isArray(paths) ? paths.toSorted() : paths).toEqual([".git", "data", "debug.log", "nested", "src/gen"]);
+  expect(Array.isArray(paths) ? paths.toSorted() : paths).toEqual([".git", "nested"]);
 });
 
 test("past 1,000 entries the list gives up", async () => {
-  const files: Record<string, string> = { ".gitignore": "*.tmp\n", "keep.txt": "k" };
-  for (let index = 0; index < 1000; index++) files[`f${index}.tmp`] = "t";
+  // The bare minimum git needs to call a folder a repo, so 1,000 cost no git runs.
+  const files: Record<string, string> = { "keep.txt": "k" };
+  for (let index = 0; index < 1000; index++) files[`repo${index}/.git/HEAD`] = "ref: refs/heads/main\n";
   const ws = workspaceWith(files);
+  for (let index = 0; index < 1000; index++) {
+    for (const folder of ["objects", "refs"]) mkdirSync(join(ws, `repo${index}/.git/${folder}`));
+  }
   await snapshot(ws, deps);
   expect(await unrecordedPaths(ws, deps)).toBe("too many");
-  rmSync(join(ws, "f0.tmp"));
+  rmSync(join(ws, "repo0"), { recursive: true });
   expect(await unrecordedPaths(ws, deps)).toHaveLength(1000);
 });

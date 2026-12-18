@@ -72,8 +72,11 @@ function RewindAction({ event, store }: MessageRendererProps) {
     }
   }
 
+  const { skipped = [], skippedCount = skipped.length } = event.data as EventData["checkpoint.created"];
+  const more = skippedCount > skipped.length ? ` and ${skippedCount - skipped.length} more` : "";
   return (
     <div className="msg safety-action">
+      {skipped.length > 0 && <p className="notice">desk couldn't read {skipped.join(", ")}{more}, so this checkpoint doesn't hold {skippedCount === 1 ? "it" : "them"}.</p>}
       {files === null && <button onClick={() => void confirm()}>Rewind files to before this step</button>}
       {files !== null && (
         <div className="confirm">
@@ -83,6 +86,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
           <ul>
             {files.map((file) => <li key={file}><code>{file}</code></li>)}
           </ul>
+          <p>A rewind never touches nested git repos, the folder's own .git, .env files, or folders a build or install makes again (node_modules, dist, build, target, .next, .nuxt, .gradle, .cache, .venv, venv, env, __pycache__, .pytest_cache, .mypy_cache, .tox).</p>
           <div className="confirm-actions">
             {files.length > 0 && <button disabled={busy} onClick={() => void rewind(files)}>Rewind</button>}
             <button disabled={busy} onClick={() => setFiles(null)}>Cancel</button>
@@ -96,13 +100,20 @@ function RewindAction({ event, store }: MessageRendererProps) {
 
 // File names come from the workspace, so they show as plain text.
 function Rewound({ event, store }: MessageRendererProps) {
-  const { files, forBranch } = event.data as EventData["checkpoint.restored"];
+  const { files, forBranch, leftInPlace = [] } = event.data as EventData["checkpoint.restored"];
   // Without this, a branch's rewind reads in its parent as files changing for no reason.
   const branchTitle = useBranchLabel(store, forBranch ?? event.thread);
   const forWhom = forBranch ? ` for branch "${branchTitle}"` : "";
   const count = files.length === 1 ? "1 file was" : `${files.length} files were`;
   const names = files.length > 0 ? `: ${files.join(", ")}` : "";
-  return <div className="msg notice">Files rewound{forWhom}; {count} restored{names}.</div>;
+  const left = leftInPlace.length > 0 ? ` The rewind stopped part-way; ${leftInPlace.join(", ")} may still differ from the checkpoint.` : "";
+  return <div className="msg notice">Files rewound{forWhom}; {count} restored{names}.{left}</div>;
+}
+
+// File names and git's words come from the workspace, so they show as plain text.
+function NoCheckpoint({ event }: MessageRendererProps) {
+  const { step, reason } = event.data as EventData["checkpoint.failed"];
+  return <div className="msg notice">desk couldn't snapshot the files before step {step}, so this step can't be rewound: {reason}</div>;
 }
 
 export const rewind = definePackage({
@@ -111,6 +122,7 @@ export const rewind = definePackage({
     "message.renderer": [
       { type: "checkpoint.created", render: RewindAction },
       { type: "checkpoint.restored", render: Rewound },
+      { type: "checkpoint.failed", render: NoCheckpoint },
     ],
   },
 });

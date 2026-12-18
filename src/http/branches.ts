@@ -165,7 +165,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     try {
       const changed = await deps.checkpoints.changedSince(folder, commit);
       if (!sameFiles(changed, confirmed)) return Response.json({ files: changed }, { status: 412 });
-      const result = await restoreFiles(deps, folder, commit);
+      const result = await restoreFiles(deps, folder, commit, { thread: from, checkpointEventId: checkpoint.id });
       if (result instanceof Response) return result;
       const restored = { checkpointEventId: checkpoint.id, ...result, workspace: folder, forBranch: branch };
       for (const event of storeRewindFork.immediate(from, restored, branch, created)) deps.bus.publish({ type: "event", event });

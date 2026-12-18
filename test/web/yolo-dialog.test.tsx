@@ -36,3 +36,12 @@ test("the dialog says what the owner's settings say, and adds the network paragr
   expect(network.text()).toContain("Pushes, deploys and installs can't be rewound.");
   await network.unmount();
 });
+
+// Rewind records git-ignored files since A1-11, so the dialog can't say it doesn't.
+test("the dialog names what rewind can't undo as .env files and rebuildable folders", async () => {
+  const setting = { available: true, capTokens: 500_000, offAfterClosedMinutes: 3 };
+  const ui = await mount(thread().store, <YoloDialog mode="yolo" setting={setting} onAccept={() => {}} onCancel={() => {}} />);
+  expect(ui.text()).toContain("Rewind undoes file changes step by step, but not .env files or folders a build or install makes again (like node_modules or target)");
+  expect(ui.text()).not.toContain("but not git-ignored files");
+  await ui.unmount();
+});

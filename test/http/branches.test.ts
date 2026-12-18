@@ -1,7 +1,7 @@
 // The fork route (docs/spec/branches.md, "The routes"): each status, what
 // each kind of fork writes, and that a retried POST makes one branch.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as view from "../../src/branches/view.ts";
@@ -167,6 +167,25 @@ test("rewinding files for a branch restores them in the parent, which is told", 
   expect(ofType(root, "msg.system").map((event) => event.data)).toEqual([{ text: note }]);
   // Its history and the files agree now, so the branch has no note.
   expect(ofType(made.json.thread, "msg.system")).toEqual([]);
+});
+
+// A1-10: the fork answers 409 and makes no branch, so the parent's record can't name one.
+test.skipIf(process.getuid?.() === 0)("a fork whose rewind stops part-way records it without naming a branch", async () => {
+  const ws = createdOf(root).workspace!;
+  mkdirSync(join(ws, "sub"));
+  writeFileSync(join(ws, "sub", "f.txt"), "before\n");
+  await laterStepChangedAFile();
+  writeFileSync(join(ws, "sub", "f.txt"), "after\n");
+  chmodSync(join(ws, "sub"), 0o555);
+  try {
+    const made = await fork(root, { at: reply.id, how: "after", files: "rewind", checkpointFiles: ["a.txt", "sub/f.txt"] });
+    expect(made.status).toBe(409);
+  } finally {
+    chmodSync(join(ws, "sub"), 0o755);
+  }
+  const [restored] = ofType(root, "checkpoint.restored");
+  expect(restored!.data).toMatchObject({ files: ["a.txt"], leftInPlace: ["sub/f.txt"] });
+  expect(restored!.data).not.toHaveProperty("forBranch");
 });
 
 test("a fork looks only at its own folder's files, not those of a folder the parent moved to later", async () => {

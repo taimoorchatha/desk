@@ -15,7 +15,7 @@ import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
 import { toApiTools } from "../../src/tools/registry.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
-import type { ToolDef } from "../../src/types.ts";
+import type { EventData, ToolDef } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
 
 const savedHome = process.env.HOME;
@@ -48,7 +48,7 @@ beforeEach(() => {
   log = [];
 });
 
-async function run(turns: FakeTurn[], checkpoint: (workspace: string) => Promise<string>) {
+async function run(turns: FakeTurn[], checkpoint: (workspace: string, snapDeps?: { skipped: (paths: string[]) => void }) => Promise<string>) {
   const data = { title: "T", model: "m", effort: "medium", system: "s", workspace, tools: toApiTools(tools) };
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
   const ownerRules = () => [{ tool: "*", effect: "allow" as const }];
@@ -77,6 +77,23 @@ test("a failed snapshot is reported, and the step still runs", async () => {
   await run([call("change"), { text: "done" }], () => Promise.reject(new Error("no git")));
   expect(log).toEqual(["run change"]);
   expect(threadEvents(db, "t1").some((event) => event.type === "checkpoint.created")).toBe(false);
+});
+
+// A1-12: the owner used to learn that a step had no checkpoint only when a rewind found nothing.
+test("a step with no snapshot says so in the chat, and a snapshot that skipped unreadable files names them", async () => {
+  await run([call("change"), { text: "done" }], () => Promise.reject(new Error("git add failed: disk full")));
+  const failed = threadEvents(db, "t1").filter((event) => event.type === "checkpoint.failed");
+  expect(failed.map((event) => event.data)).toEqual([{ executionId: expect.any(String), step: 1, workspace, reason: "git add failed: disk full" }]);
+
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  const unreadable = async (_folder: string, snapDeps?: { skipped: (paths: string[]) => void }) => {
+    snapDeps?.skipped(["secret.key"]);
+    return "commit-1";
+  };
+  await run([call("change"), { text: "done" }], unreadable);
+  const created = threadEvents(db, "t1").filter((event) => event.type === "checkpoint.created");
+  expect(created.map((event) => event.data)).toEqual([{ executionId: expect.any(String), step: 1, commit: "commit-1", workspace, skipped: ["secret.key"] }]);
 });
 
 const ask = { name: "ask_chat", input: { chat: "t2", question: "q" } };
@@ -141,4 +158,22 @@ test("a new thread's workspace is snapshotted in the background, so its first wr
   } finally {
     desk.stop();
   }
+});
+
+// One model command can leave thousands of unreadable files or make git print pages of errors.
+test("a snapshot's event keeps a few skipped names with the total, and a long reason is cut", async () => {
+  const many = Array.from({ length: 20_000 }, (_, index) => `f${index}.key`);
+  const unreadable = async (_folder: string, snapDeps?: { skipped: (paths: string[]) => void }) => {
+    snapDeps?.skipped(many);
+    return "commit-1";
+  };
+  await run([call("change"), { text: "done" }], unreadable);
+  const created = threadEvents(db, "t1").find((event) => event.type === "checkpoint.created")!.data as EventData["checkpoint.created"];
+  expect([created.skipped, created.skippedCount]).toEqual([many.slice(0, 5), 20_000]);
+
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  await run([call("change"), { text: "done" }], () => Promise.reject(new Error("e".repeat(100_000))));
+  const failed = threadEvents(db, "t1").find((event) => event.type === "checkpoint.failed")!.data as EventData["checkpoint.failed"];
+  expect(failed.reason).toBe(`${"e".repeat(500)}…`);
 });
