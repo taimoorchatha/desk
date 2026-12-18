@@ -4,11 +4,12 @@
 import { definePackage } from "../../slots.tsx";
 import { CoresHeader, CoresMark } from "./cores.tsx";
 import { PoolMeter } from "./meter.tsx";
+import { PoolNotice } from "./notice.tsx";
 
 export const pool = definePackage({
   id: "pool",
   slots: {
-    status: { render: PoolMeter },
+    status: [{ render: PoolMeter }, { render: PoolNotice }],
     "thread.mark": { render: CoresMark },
     "chat.header": { render: CoresHeader },
   },

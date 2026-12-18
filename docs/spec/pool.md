@@ -12,7 +12,32 @@ The honest limits:
 - **Some tools get no jobs variable from desk.** Jest, Vitest, Gradle and `bun test --parallel` read none. GNU make and Maven have one, but it would turn their one-job-at-a-time default parallel. They follow the budget only if the model passes their flag. desk tells the model the flags, and the result says when a command went over.
 - **Docker escapes the caps.** `docker build` runs inside Docker's own daemon, outside desk's caps.
 
-Status: spec only, nothing built. It is to be built right after v0.1, not in it. Package letters run from **QA** to **QT**, skipping QQ. Golden paths run from **G320** to **G350**. G313 to G319 are left free after G300 to G312, which providers.md's update reserves on a branch not yet merged.
+Status: **part of this spec is in v0.1, and part of that is built.** On 2026-12-17 the owner moved the usage cut into v0.1 (below). Everything else is built right after v0.1. Package letters run from **QA** to **QT**, skipping QQ. Golden paths run from **G320** to **G350**. G313 to G319 are left free after G300 to G312, which providers.md's update reserves on a branch not yet merged.
+
+## In v0.1: the usage cut
+
+The owner (2026-12-17) moved into v0.1 the part that shows what the machine is doing and what desk uses, with no queue: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1. `docs/spec/v0.1-plan.md`, "Pool usage cut", has the rows and the wave. State on main at 05fc70f (2026-12-18):
+
+| Package | In v0.1 | State |
+|---|---|---|
+| QF1, QF2 | the probe and the 2 s sampler | built |
+| QG1 | the macOS sampling of each command's processes, and the memory stop | built |
+| QE1 | `nice -n 10` on every agent command (a guard-rail edit; the owner approved it) | built |
+| QI1 | the `pool.state` frame, the meter and the chat's mark | built |
+| QJ1, QJ2 | `metrics.db`, the rollups and the loop monitor; the page's observers and the guarded route | built |
+| QI2 | the notice | to build, cut: See chats only |
+| QK1 | Activity | to build, cut: Now and Chats only |
+| QK2 | the hour's graphs and the usage projection | to build |
+| QL | the rate-limit counter and prices | to build |
+
+What the cut leaves out, and so what v0.1 does and doesn't do:
+- **Nothing waits.** No classifier (QA), slots or line (QC), budgets as limits (QB) or `run_command` changes (QD). Every command still starts at once, with no jobs variables and no usage line in its result, and with no `cores` argument.
+- **The memory stop uses fixed defaults.** `src/pool/budget.ts` sizes 2 cores and the same share of 75% of memory to the machine. Nothing in `permissions.json` changes it, and Guard rails has no row for it.
+- **The meter shows commands, not slots.** It says calm, busy or strained with the reason, desk's share of CPU, and each chat's cores, but has no "of N slots", no "waiting" and no "paused by you".
+- **The notice (QI2, cut)** shows once per strained spell with See chats. Pause new builds and Lower slots wait for QC.
+- **Activity (QK1, cut)** has Now and Chats. Slots and the line and Services wait for QC and QA. Processes a command left running are not listed, since QG2 is after v0.1. Rate limits (QL) and the hour's graphs (QK2) come with their packages.
+- **macOS only for the watch** (QG1). Linux has the probe, the metrics and `nice`, and no hard caps (QE2, QE3).
+- **`bun:ffi` in `src/pool/probe/` and `watch.ts`** is built, with open question 11 still waiting for the owner's yes on CLAUDE.md's rule.
 
 Read first: `docs/principles.md` and `CLAUDE.md`. Then these specs:
 - `docs/spec/isolation.md`: the measured budgets, and "What desk does not adopt";
@@ -343,7 +368,7 @@ Pause and lower live in memory and end at restart. While paused, the meter says 
 
 ### Activity
 
-Activity is a `page` at `#/activity`, with a palette command and the meter as ways in.
+Activity is a `page` at `#activity`, as the app's hash router takes `#name`, with a palette command and the meter as ways in.
 - **Now.** The meter's words, and the machine: performance and efficiency cores, memory, swap, free disk, power, heat, desk's share against the rest, and why the slot count is what it is.
 - **Chats.** Each running chat, with its state read from reply.ts (thinking, running a command, waiting for you, waiting for a slot), and its commands with their class, cores, memory and time. On macOS, processes a command left running are listed under it. Each chat also shows today's tokens and cost, per subtask and per model.
 - **Slots and the line.** Who holds what, who waits, for how long and why, and promoted commands with "Treat as heavy". Budget requests made in YOLO chats are listed here too.
@@ -535,7 +560,7 @@ None of these files is edited here. Each change is made when its package is buil
 | cloud.md, the exe provider row | It names standalone VMs, their per-unit-hour price and `pause` and `resume` (exe.dev docs, 2026-12-17) | They add cores per VM; the shared pool doesn't |
 | cloud.md, Increment 2's unit (`src/service`, a guard rail) | `Delegate=yes` | Hard caps on Linux |
 | cloud.md, sync and backup | `metrics.db` is neither synced nor backed up | Local only |
-| v0.1-plan.md, "Not in v0.1" | Adds pool.md, to be built right after v0.1 | The plan has no row for it |
+| v0.1-plan.md | Rows for the usage cut, and the rest of pool.md in "Not in v0.1" (done 2026-12-18) | The plan had no row for it |
 | `src/permissions/limits.ts` (a guard rail) | `Limits` gains `resources` and `pool` (QB1) | Settled rule 3: caps live there |
 | `src/permissions/guard-rails.ts` (a guard rail) | `limitRails` gains the loosened and tightened rows for `resources` and `pool` (QB2) | Guard rails shows what the owner loosened |
 | `src/sandbox/index.ts` (a guard rail) | `sandboxedSpawn` takes `{nice, cgroup}`, runs `nice` and `/bin/sh` by absolute paths, and decides `inPidNamespace` from the sandbox in use (QE1, QE3); `src/sandbox/cgroup.ts` is new (QE2) | Priority and caps, without a PATH lookup or a stray group signal |
@@ -562,7 +587,8 @@ None of these files is edited here. Each change is made when its package is buil
 Each commit holds at most 150 lines of code and 150 of tests, with tests and typecheck green. The sizes are estimates, to re-plan before each wave.
 - **Where the code lives.** Everything is in `src/pool/` and `src/web/packages/pool/`, registered through one list, plus `src/store/metrics.ts`.
 - **Other files** are edited only where named.
-- **Guard-rail edits** (QB1, QB2, QE1, QE2 and QE3) are made on `owner/` branches with the owner's yes.
+- **Guard-rail edits** (QB1, QB2, QE1, QE2 and QE3) are made on `owner/` branches with the owner's yes. QE1 is done: the owner approved it on 2026-12-17.
+- **Built, 2026-12-18:** QE1, QF1, QF2, QG1, QI1, QJ1 and QJ2 ("In v0.1: the usage cut"). The rest of those packages' tests and the commit sizes below are estimates from before they were built.
 
 **One machine, first:**
 - **QA: the classifier** (1 commit). `src/pool/classify.ts`, about 120 lines of code and 140 of tests.
@@ -617,6 +643,8 @@ Each commit holds at most 150 lines of code and 150 of tests, with tests and typ
 
 ## Build order
 
+QF1, QF2, QG1, QE1, QI1, QJ1 and QJ2 are built, in v0.1. QI2 (cut), QK1, QK2 and QL are v0.1's wave v01u3. Waves 1 to 3 below are what is left after v0.1, in the same order, minus those packages.
+
 | Wave | Packages | Needs |
 |---|---|---|
 | 1, right after v0.1 | QA, QB1 (owner), QF1 and QM in parallel; then QC; then QD1 and QE1 (owner) | CF's process table (landed) |
@@ -627,7 +655,14 @@ Each commit holds at most 150 lines of code and 150 of tests, with tests and typ
 
 ## Golden paths
 
-Added to `docs/uat/golden-path.md` as each package lands. The scratch folder `~/ws-q` holds `burn.js N S`, which keeps N cores busy for S seconds, and `eat.js G`, which holds G GB. Its `package.json` runs `node burn.js 2 20` as `test`.
+Added to `docs/uat/golden-path.md` as each package lands. None is there yet. **In v0.1** (macOS): G329, G339 and G341 as written, and G333, G336, G337, G338 and G340 as cut. The cut changes these rows, because it has no slots, no line, no budgets as limits and no Pause:
+- **G333** has no 4 GB budget to set. Nothing in `permissions.json` changes the budget, so it runs on the fixed default, which is 4 GB on an 8-core, 16 GB Mac. The rule and the 8 GB and 12 GB thresholds are the same.
+- **G336** has no slot count. The amber state reads "busy" with the reason and each chat's cores, not "busy · 3 of 3 slots". Calm and strained are as written.
+- **G337** has no Pause new builds or Resume: the notice shows once with See chats, and does not come back in the same spell. There is no "paused by you".
+- **G338** has no "waiting". Chat A shows "2 cores", and chat B shows its own cores, since its command started at once.
+- **G340** has Now and Chats, with each chat's state and cores, and has no slots, line or Services.
+
+Their wording below is the full spec's, so XB writes the cut's wording into `golden-path.md`. The others are after v0.1. The scratch folder `~/ws-q` holds `burn.js N S`, which keeps N cores busy for S seconds, and `eat.js G`, which holds G GB. Its `package.json` runs `node burn.js 2 20` as `test`.
 
 | Id | Pkg | Do | Expect |
 |---|---|---|---|
@@ -664,6 +699,8 @@ Added to `docs/uat/golden-path.md` as each package lands. The scratch folder `~/
 | G350 | QP | With a `pool` section, allow `npm test` with network on, Always. Keep the slots full for 30 s, then ask a chat to run `npm test` with network. | It waits for a slot here and runs here. box-1 runs nothing for it, and no box network ask appears. |
 
 ## Done means
+
+**For v0.1,** the usage cut: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1 are merged one at a time with `bun test` and `bun run typecheck` green, and G329, G339 and G341, and G333, G336, G337, G338 and G340 as cut, pass on this Mac and are logged in `docs/uat/runs.md`. **After v0.1,** the full spec:
 
 - QA to QM are merged one at a time, with `bun test` and `bun run typecheck` green after each, and every commit within 150 lines of code and 150 of tests. The owner has applied QB1, QB2 and QE1 to QE3 on `owner/` branches.
 - G320 to G342 pass in Chrome on the installed binary: on macOS, except G330 to G332, which pass on a Linux box. All are logged in `docs/uat/runs.md`.
