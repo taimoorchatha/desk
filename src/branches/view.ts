@@ -14,7 +14,7 @@ import type { BranchPoint, EventData, StoredEvent } from "../types.ts";
 // its own thread. A package whose events a branch should inherit adds its
 // types to this one list, as packages add their text fields to redactFields.
 export const INHERITED = [
-  "thread.model_changed", "thread.effort_changed", "thread.workspace_changed",
+  "thread.model_changed", "thread.effort_changed", "thread.workspace_changed", "thread.model_facts",
   "msg.user", "msg.assistant", "tool.started", "tool.ended", "msg.system",
   "execution.started", "execution.ended",
   "perm.asked", "perm.answered", "perm.rule",

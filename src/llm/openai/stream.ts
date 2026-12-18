@@ -7,14 +7,13 @@ import type { Llm, LlmResult, ResponsesItem, Usage } from "../../types.ts";
 import { type Endpoint, keyMayTravel, normalizeAddress } from "../endpoints.ts";
 import { LlmError } from "../error.ts";
 import { connectionError, type ErrorContext, failedEventError, httpError } from "./errors.ts";
-import { type ModelFacts, type RequestProfile, toResponsesBody } from "./request.ts";
+import { type RequestProfile, toResponsesBody } from "./request.ts";
 import { readSse, readTextUpTo } from "./sse.ts";
 
 export type ResponsesOptions = {
   endpoint: Endpoint;
   profile: RequestProfile;
   apiKey: () => string | undefined; // asked before every request, so a changed key applies at once
-  facts: (model: string) => ModelFacts;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
 };
 
@@ -102,7 +101,8 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
     if ("error" in checked) throw new LlmError(`The address of ${endpoint.name} isn't valid: ${checked.error}`, { retryable: false });
     const key = keyMayTravel(checked.address) ? opts.apiKey() : undefined;
     const ctx: ErrorContext = { endpoint, model: req.model, apiKey: key };
-    const { body, callIds } = toResponsesBody(req, opts.profile, opts.facts(req.model));
+    // The facts the chat's log pinned; none pinned, none sent.
+    const { body, callIds } = toResponsesBody(req, opts.profile, req.facts ?? { efforts: [] });
     const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
     if (key) headers.authorization = `Bearer ${key}`;
 

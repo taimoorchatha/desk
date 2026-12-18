@@ -146,6 +146,10 @@ export type EventData = {
   // while it is idle; the system prompt and tools stay as pinned at thread.created.
   "thread.effort_changed": { effort: Effort };
   "thread.model_changed": { model: string };
+  // A chat on an endpoint: what its server's list said of the model, read
+  // before the chat's first request to that model and kept, so a later change
+  // to the list never changes the chat's requests (invariant 3).
+  "thread.model_facts": { model: string } & ModelFacts;
   "msg.assistant": {
     executionId: string;
     // The endpoint that produced it (absent = "anthropic"). A chat is pinned to one
@@ -364,6 +368,10 @@ export type ModelInfo = {
   note?: string;
 };
 
+// What a request to a model on an endpoint is shaped by: the effort levels it
+// takes, and its output limit if known.
+export type ModelFacts = { efforts: Effort[]; maxOutput?: number };
+
 // A per-message effort change (beta): a system message with no content that sets
 // the effort from where it sits, so the cached prefix before it still holds.
 export type EffortMessage = { role: "system"; content: []; output_config: { effort: Effort } };
@@ -387,6 +395,7 @@ export type LlmRequest = {
   messages: (Anthropic.MessageParam | EffortMessage | AssistantTurn)[];
   tools: Anthropic.Tool[]; // pinned when the thread was created; empty for M1 threads
   maxTokens: number;
+  facts?: ModelFacts; // a chat on an endpoint: its thread.model_facts for this model
 };
 
 export type LlmEvent =
@@ -405,6 +414,8 @@ export type LlmResult = {
 export interface Llm {
   listModels(): Promise<ModelInfo[]>;
   stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult>;
+  // An Llm that serves endpoints reads a model's facts here, for the log to keep.
+  modelFacts?(provider: string, model: string): Promise<ModelFacts>;
 }
 
 // ---------- Live wire protocol (WebSocket /api/live) ----------

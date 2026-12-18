@@ -2,12 +2,10 @@
 // decision 4). Pure: the same request gives the same bytes, and it works item
 // by item, so request N's input stays a prefix of request N+1's.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Effort, EffortMessage, LlmRequest, ResponsesItem } from "../../types.ts";
+import type { EffortMessage, LlmRequest, ModelFacts, ResponsesItem } from "../../types.ts";
 
 // The few places servers differ in what they accept (profiles.ts holds them).
 export type RequestProfile = { systemRole: "developer" | "system"; sendsStore: boolean; sendsInclude: boolean };
-// From the model list: the effort levels it takes, and its output limit if known.
-export type ModelFacts = { efforts: Effort[]; maxOutput?: number };
 
 type Turn = LlmRequest["messages"][number];
 

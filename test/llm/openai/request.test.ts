@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { type ModelFacts, type RequestProfile, toResponsesBody } from "../../../src/llm/openai/request.ts";
+import { type RequestProfile, toResponsesBody } from "../../../src/llm/openai/request.ts";
 import { buildRequest, conversationOrder } from "../../../src/loop/request.ts";
 import { createClock } from "../../../src/node/clock.ts";
 import { migrate, openDb } from "../../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../../src/store/events.ts";
 import { redact } from "../../../src/store/redact.ts";
-import type { LlmRequest, ReplyContent } from "../../../src/types.ts";
+import type { LlmRequest, ModelFacts, ReplyContent } from "../../../src/types.ts";
 
 const openai: RequestProfile = { systemRole: "developer", sendsStore: true, sendsInclude: true };
 const astra: ModelFacts = { efforts: ["low", "medium", "high"], maxOutput: 8000 };

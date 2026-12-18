@@ -37,7 +37,7 @@ function openaiChat() {
   const clock = createClock();
   const endpoint = { id: "ollama", name: "Ollama", kind: "ollama" as const, baseUrl: fake.baseUrl };
   const profile = { systemRole: "system" as const, sendsStore: true, sendsInclude: false };
-  const stream = createResponsesStream({ endpoint, profile, apiKey: () => undefined, facts: () => ({ efforts: [] }) });
+  const stream = createResponsesStream({ endpoint, profile, apiKey: () => undefined });
   const llm: Llm = { listModels: createCannedLlm().listModels, stream };
   const allowAll = () => [{ tool: "*", effect: "allow" as const }];
   const replies = createReplies({ db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, ownerRules: allowAll, tools: [readFile], limits: () => DEFAULT_LIMITS });

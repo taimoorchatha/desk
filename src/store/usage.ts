@@ -5,15 +5,37 @@
 // clock stamp, so a rebuild puts every reply on the day it was made.
 import type { Database } from "bun:sqlite";
 import type { DeskEvent, EventData, Usage } from "../types.ts";
+import { ANTHROPIC_PRICES } from "../llm/anthropic-prices.ts";
+import { OPENAI_PRICES } from "../llm/openai/prices.ts";
 import { isLongPrompt, priceOf } from "../llm/prices.ts";
 import type { Migration } from "./db.ts";
+
+// Each priced model's long-context line, as a CASE over the provider and model columns
+// that matches them as priceOf does: an Anthropic chat, or an endpoint whose kind is
+// openai ("openai", "openai-2"), and the model's name with or without a date on the end.
+function longAboveSql(): string {
+  const providers = [
+    { matches: "provider = 'anthropic'", list: ANTHROPIC_PRICES },
+    { matches: "(provider = 'openai' OR (provider GLOB 'openai-[0-9]*' AND substr(provider, 8) NOT GLOB '*[^0-9]*'))", list: OPENAI_PRICES },
+  ];
+  const lines: string[] = [];
+  for (const { matches, list } of providers) {
+    for (const [model, price] of Object.entries(list.prices)) {
+      if (!price.long) continue;
+      const name = model.replaceAll("'", "''");
+      lines.push(`WHEN ${matches} AND (model = '${name}' OR model GLOB '${name}-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]') THEN ${price.long.above}`);
+    }
+  }
+  if (lines.length === 0) return "NULL";
+  return `(CASE ${lines.join(" ")} END)`;
+}
 
 // Existing replies are folded in, so a desk from before this table still shows its month.
 // The day index is what lets Activity read the month without scanning older rows:
 // the primary key starts with the thread, so it can't answer a question about a day.
 // "long" is 1 for a reply whose prompt was over its model's long-context line, which is
-// priced higher (src/llm/prices.ts). The lines are copied into long_above below; a test
-// compares this fold with a rebuild, so a price list that changes one shows up there.
+// priced higher (src/llm/prices.ts). longAboveSql writes the lines in; a test compares
+// this fold with a rebuild, so the two can't drift apart unnoticed.
 export const usageMigration: Migration = {
   id: "core-009-usage-daily",
   sql: `
@@ -32,7 +54,7 @@ export const usageMigration: Migration = {
     CREATE INDEX usage_daily_day ON usage_daily (day);
     INSERT INTO usage_daily
       SELECT thread, day, provider, model,
-        COALESCE(input + cache_read + cache_write > long_above, 0) AS long,
+        COALESCE(input + cache_read + cache_write > ${longAboveSql()}, 0) AS long,
         SUM(input), SUM(output), SUM(cache_read), SUM(cache_write)
       FROM (
         SELECT thread,
@@ -42,11 +64,7 @@ export const usageMigration: Migration = {
           COALESCE(json_extract(raw, '$.data.usage.input'), 0) AS input,
           COALESCE(json_extract(raw, '$.data.usage.output'), 0) AS output,
           COALESCE(json_extract(raw, '$.data.usage.cacheRead'), 0) AS cache_read,
-          COALESCE(json_extract(raw, '$.data.usage.cacheWrite'), 0) AS cache_write,
-          CASE
-            WHEN json_extract(raw, '$.data.model') LIKE 'claude-haiku-5-5%' AND COALESCE(json_extract(raw, '$.data.provider'), 'anthropic') = 'anthropic' THEN 100000
-            WHEN COALESCE(json_extract(raw, '$.data.provider'), 'anthropic') LIKE 'openai%' THEN 272000
-          END AS long_above
+          COALESCE(json_extract(raw, '$.data.usage.cacheWrite'), 0) AS cache_write
         FROM events WHERE type = 'msg.assistant'
       )
       GROUP BY thread, day, provider, model, long;

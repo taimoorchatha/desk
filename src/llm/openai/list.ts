@@ -79,22 +79,20 @@ const ollamaShow = z.looseObject({
 // advises 64k at least for agents (providers.md, decision 7).
 const OLLAMA_CONTEXT_NOTE = "Ollama may load this with little context. Set OLLAMA_CONTEXT_LENGTH to 64000 or more.";
 
-async function fromOllama(endpoint: Endpoint, id: string, opts: ListOptions): Promise<ModelInfo> {
-  try {
-    const body = JSON.stringify({ model: id });
-    const shown = ollamaShow.parse(await getJson(`${nativeRoot(endpoint)}/api/show`, endpoint, opts, { method: "POST", body }));
-    const capabilities = shown.capabilities ?? [];
-    const contextKey = Object.keys(shown.model_info ?? {}).find((key) => key.endsWith(".context_length"));
-    const contextWindow = contextKey ? Number(shown.model_info![contextKey]) : 0;
-    const hasTools = capabilities.includes("tools");
-    const info: ModelInfo = { id, name: id, contextWindow: contextWindow || 0, efforts: effortsIn(shown.thinking?.values), tools: hasTools ? "native" : "none" };
-    info.vision = capabilities.includes("vision");
-    info.thinking = capabilities.includes("thinking");
-    if (hasTools) info.note = OLLAMA_CONTEXT_NOTE;
-    return info;
-  } catch {
-    return unknownModel(id);
-  }
+// What Ollama says about one model. Throws when it can't say, so a failed
+// answer is never taken for a model with no effort.
+export async function showOllamaModel(endpoint: Endpoint, id: string, opts: ListOptions): Promise<ModelInfo> {
+  const body = JSON.stringify({ model: id });
+  const shown = ollamaShow.parse(await getJson(`${nativeRoot(endpoint)}/api/show`, endpoint, opts, { method: "POST", body }));
+  const capabilities = shown.capabilities ?? [];
+  const contextKey = Object.keys(shown.model_info ?? {}).find((key) => key.endsWith(".context_length"));
+  const contextWindow = contextKey ? Number(shown.model_info![contextKey]) : 0;
+  const hasTools = capabilities.includes("tools");
+  const info: ModelInfo = { id, name: id, contextWindow: contextWindow || 0, efforts: effortsIn(shown.thinking?.values), tools: hasTools ? "native" : "none" };
+  info.vision = capabilities.includes("vision");
+  info.thinking = capabilities.includes("thinking");
+  if (hasTools) info.note = OLLAMA_CONTEXT_NOTE;
+  return info;
 }
 
 const lmStudioList = z.looseObject({
@@ -141,6 +139,7 @@ export async function listModels(endpoint: Endpoint, opts: ListOptions): Promise
   if (source === "openrouter") return withProvider(fromOpenRouter(json));
   const ids = idList.parse(json).data.map((model) => model.id);
   if (source === "openai") return withProvider(ids.flatMap((id) => openAiModelInfo(id) ?? []));
-  if (source === "ollama") return withProvider(await Promise.all(ids.map((id) => fromOllama(endpoint, id, opts))));
+  // One model Ollama can't describe stays in the pickers, as unknown.
+  if (source === "ollama") return withProvider(await Promise.all(ids.map((id) => showOllamaModel(endpoint, id, opts).catch(() => unknownModel(id)))));
   return withProvider(ids.map(unknownModel));
 }

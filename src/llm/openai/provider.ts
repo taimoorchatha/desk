@@ -2,13 +2,12 @@
 // their model lists, and the routing of a request by the chat's provider
 // (docs/spec/providers.md, decisions 6 and 7). The endpoints are read each
 // time, so a save, a hand edit or a restored settings version applies at once.
-import type { Llm, LlmEvent, LlmRequest, LlmResult, ModelInfo } from "../../types.ts";
+import type { Llm, LlmEvent, LlmRequest, LlmResult, ModelFacts, ModelInfo } from "../../types.ts";
 import type { Endpoint } from "../endpoints.ts";
 import { LlmError } from "../error.ts";
-import { listModels } from "./list.ts";
+import { listModels, showOllamaModel } from "./list.ts";
 import { openAiModelInfo } from "./models.ts";
 import { PROFILES } from "./profiles.ts";
-import type { ModelFacts } from "./request.ts";
 import { createResponsesStream } from "./stream.ts";
 
 export type ProviderOptions = {
@@ -22,6 +21,11 @@ export type ProviderOptions = {
 // doesn't make every new chat wait for its timeout.
 const FAILURE_MEMORY_MS = 30_000;
 
+// A model the list doesn't name takes no effort and has no known limit.
+function factsOf(known: ModelInfo | undefined): ModelFacts {
+  return { efforts: known?.efforts ?? [], maxOutput: known?.maxOutput };
+}
+
 export function createOpenAiProvider(opts: ProviderOptions) {
   const timeoutMs = opts.timeoutMs ?? 3000;
   // Kept until the owner clicks Refresh or the endpoint's address, kind or key changes.
@@ -29,16 +33,17 @@ export function createOpenAiProvider(opts: ProviderOptions) {
   const streams = new Map<string, Llm["stream"]>();
   const endpointKey = (endpoint: Endpoint) => `${endpoint.id} ${endpoint.kind} ${endpoint.baseUrl}`;
   const hasKey = (endpoint: Endpoint) => opts.keyFor(endpoint.baseUrl) !== undefined;
-
+  const listKey = (endpoint: Endpoint) => `${endpointKey(endpoint)} ${hasKey(endpoint)}`;
+  const readOptions = (endpoint: Endpoint) => ({ apiKey: opts.keyFor(endpoint.baseUrl)?.apiKey, fetch: opts.fetch, timeoutMs });
   async function modelsOf(endpoint: Endpoint): Promise<ModelInfo[]> {
     // Without the key it needs, a server would only refuse the question.
     if (PROFILES[endpoint.kind].key === "required" && !hasKey(endpoint)) return [];
-    const key = `${endpointKey(endpoint)} ${hasKey(endpoint)}`;
+    const key = listKey(endpoint);
     const kept = lists.get(key);
     const isFailureRemembered = kept?.failedAt !== undefined && Date.now() - kept.failedAt < FAILURE_MEMORY_MS;
     if (kept && (kept.failedAt === undefined || isFailureRemembered)) return kept.models;
     try {
-      const models = await listModels(endpoint, { apiKey: opts.keyFor(endpoint.baseUrl)?.apiKey, fetch: opts.fetch, timeoutMs });
+      const models = await listModels(endpoint, readOptions(endpoint));
       lists.set(key, { models });
       return models;
     } catch {
@@ -47,27 +52,21 @@ export function createOpenAiProvider(opts: ProviderOptions) {
     }
   }
 
-  // What the request mapping needs from the model list. The same events must
-  // give the same bytes (invariant 3), and a list changes with a Refresh, a
-  // failed read or a restart. So the first answer for each model is kept for as
-  // long as desk runs, and the first request waits for the list to give it.
-  // OpenAI's comes from its table, so it never waits.
-  const pinnedFacts = new Map<string, ModelFacts>();
-  async function pinFacts(endpoint: Endpoint, model: string): Promise<void> {
-    const key = `${endpointKey(endpoint)} ${model}`;
-    if (pinnedFacts.has(key)) return;
-    const known = endpoint.kind === "openai" ? openAiModelInfo(model) : (await modelsOf(endpoint)).find((info) => info.id === model);
-    if (pinnedFacts.has(key)) return;
-    pinnedFacts.set(key, { efforts: known?.efforts ?? [], maxOutput: known?.maxOutput });
+  // The chat's endpoint, if it is set up and has the key it needs.
+  function usableEndpoint(provider: string | undefined): Endpoint {
+    const endpoint = opts.endpoints().find((candidate) => candidate.id === provider);
+    if (!endpoint) throw new LlmError(`This chat's provider, ${provider}, isn't set up.`, { retryable: false });
+    const needsKey = PROFILES[endpoint.kind].key === "required" && !hasKey(endpoint);
+    if (needsKey) throw new LlmError(`${endpoint.name} needs a key for this address. Add it in Settings, Model providers.`, { retryable: false });
+    return endpoint;
   }
-  const factsFor = (endpoint: Endpoint, model: string): ModelFacts => pinnedFacts.get(`${endpointKey(endpoint)} ${model}`) ?? { efforts: [] };
 
   function streamFor(endpoint: Endpoint): Llm["stream"] {
     const key = endpointKey(endpoint);
     const kept = streams.get(key);
     if (kept) return kept;
     const apiKey = () => opts.keyFor(endpoint.baseUrl)?.apiKey;
-    const created = createResponsesStream({ endpoint, profile: PROFILES[endpoint.kind], apiKey, facts: (model) => factsFor(endpoint, model), fetch: opts.fetch });
+    const created = createResponsesStream({ endpoint, profile: PROFILES[endpoint.kind], apiKey, fetch: opts.fetch });
     streams.set(key, created);
     return created;
   }
@@ -78,13 +77,32 @@ export function createOpenAiProvider(opts: ProviderOptions) {
       return (await Promise.all(opts.endpoints().map(modelsOf))).flat();
     },
     refresh: () => lists.clear(),
+    // What a request to this model is shaped by. The reply loop pins the answer
+    // in the chat's log (thread.model_facts), so the list is read once per chat
+    // and model. Facts that couldn't be read pin nothing: an empty answer kept
+    // for good would drop the model's effort from every request.
+    async modelFacts(provider: string, model: string): Promise<ModelFacts> {
+      const endpoint = usableEndpoint(provider);
+      // OpenAI's come from its table, so they never wait or fail.
+      if (endpoint.kind === "openai") return factsOf(openAiModelInfo(model));
+      // A list of ids says nothing a request uses, so it isn't worth waiting or failing for.
+      if (PROFILES[endpoint.kind].models === "ids") return { efforts: [] };
+      const unread = new LlmError(`desk couldn't read what ${endpoint.name} says about ${model}, which this chat's first request to it needs.`, { retryable: true });
+      // Ollama is asked about this one model, as its list keeps a failed answer as "unknown".
+      if (PROFILES[endpoint.kind].models === "ollama") {
+        const shown = await showOllamaModel(endpoint, model, readOptions(endpoint)).catch(() => undefined);
+        if (!shown) throw unread;
+        return factsOf(shown);
+      }
+      const known = (await modelsOf(endpoint)).find((info) => info.id === model);
+      if (known) return factsOf(known);
+      // A list that was read without the model is read again next time, in case the model has arrived.
+      const wasRead = lists.get(listKey(endpoint))?.failedAt === undefined;
+      if (wasRead) lists.delete(listKey(endpoint));
+      throw unread;
+    },
     async stream(req: LlmRequest, onEvent: (event: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult> {
-      const endpoint = opts.endpoints().find((candidate) => candidate.id === req.provider);
-      if (!endpoint) throw new LlmError(`This chat's provider, ${req.provider}, isn't set up.`, { retryable: false });
-      const needsKey = PROFILES[endpoint.kind].key === "required" && !hasKey(endpoint);
-      if (needsKey) throw new LlmError(`${endpoint.name} needs a key for this address. Add it in Settings, Model providers.`, { retryable: false });
-      await pinFacts(endpoint, req.model);
-      return streamFor(endpoint)(req, onEvent, signal);
+      return streamFor(usableEndpoint(req.provider))(req, onEvent, signal);
     },
   };
 }

@@ -3,8 +3,8 @@
 // prompt cache keeps hitting on everything said before.
 import type Anthropic from "@anthropic-ai/sdk";
 import { replyCalls, withoutThinking } from "../llm/content.ts";
-import { providerOf, takesEffortMessages } from "../llm/providers.ts";
-import type { Effort, EventData, LlmRequest, ReplyContent, StoredEvent } from "../types.ts";
+import { ANTHROPIC, providerOf, takesEffortMessages } from "../llm/providers.ts";
+import type { Effort, EventData, LlmRequest, ModelFacts, ReplyContent, StoredEvent } from "../types.ts";
 import { isBefore, threadOrder } from "./order.ts";
 
 // The conversation items (msg.user, msg.assistant, tool.ended) in the order the
@@ -173,6 +173,14 @@ export function threadProvider(logEvents: StoredEvent[]): string {
   return providerOf(created.data as EventData["thread.created"]);
 }
 
+// The facts a chat on an endpoint pinned for this model, the first if two were.
+function pinnedFacts(events: StoredEvent[], model: string): ModelFacts | undefined {
+  const pin = events.find((event) => event.type === "thread.model_facts" && (event.data as EventData["thread.model_facts"]).model === model);
+  if (!pin) return undefined;
+  const { efforts, maxOutput } = pin.data as EventData["thread.model_facts"];
+  return { efforts, maxOutput };
+}
+
 export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
   const events = threadOrder(logEvents);
   const created = events.find((event) => event.type === "thread.created");
@@ -228,6 +236,8 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
     messages.push({ role, content: blocks } as LlmRequest["messages"][number]);
   }
   placeEffortChanges();
+  // Only a chat on an endpoint reads them.
+  const facts = providerOf(thread) === ANTHROPIC ? undefined : pinnedFacts(events, settings.model);
 
   return {
     // Absent for an Anthropic chat, so its request keeps the bytes it always had.
@@ -240,5 +250,6 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
     messages,
     tools: thread.tools ?? [],
     maxTokens: opts.maxTokens,
+    ...(facts === undefined ? {} : { facts }),
   };
 }

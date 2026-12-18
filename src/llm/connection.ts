@@ -147,6 +147,10 @@ export function createConnection(opts: ConnectionOpts) {
       if (opts.forceFake) throw new LlmError(`This chat's provider, ${req.provider}, isn't set up.`, { retryable: false });
       return openai.stream(req, onEvent, signal);
     },
+    async modelFacts(provider, model) {
+      if (opts.forceFake) throw new LlmError(`This chat's provider, ${provider}, isn't set up.`, { retryable: false });
+      return openai.modelFacts(provider, model);
+    },
   };
 
   // Connecting, pasting a key and disconnecting each read or change the saved

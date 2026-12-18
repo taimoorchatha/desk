@@ -16,7 +16,7 @@ function streamFrom(replies: FakeReply[], extra: Partial<ResponsesOptions> = {})
   started.push(fake);
   const endpoint: Endpoint = { id: "ollama", name: "Ollama", kind: "ollama", baseUrl: fake.baseUrl };
   const profile = { systemRole: "system" as const, sendsStore: true, sendsInclude: false };
-  return createResponsesStream({ endpoint, profile, apiKey: () => undefined, facts: () => ({ efforts: [] }), ...extra });
+  return createResponsesStream({ endpoint, profile, apiKey: () => undefined, ...extra });
 }
 const run = (stream: ReturnType<typeof streamFrom>, req = request, signal = new AbortController().signal) => {
   const events: LlmEvent[] = [];

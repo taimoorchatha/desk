@@ -102,3 +102,19 @@ test("a reply over the model's long-context line is kept apart, and a rebuild an
   migrate(db, coreMigrations);
   expect(read()).toBe(expected);
 });
+
+test("the backfill marks a long prompt only where the live fold does: a priced model, by provider kind and dated name", () => {
+  reply("t1", "gpt-4o", 1_000, 1, "openai", 300_000);
+  reply("t1", "gpt-6.2-sol", 1_000, 1, "openai-2", 300_000);
+  reply("t1", "gpt-6.2-sol", 1_000, 1, "ollama", 300_000);
+  reply("t1", "claude-haiku-5-5-20261001", 1_000, 1, undefined, 149_000);
+  reply("t1", "claude-haiku-5-5-preview", 1_000, 1, undefined, 149_000);
+  const read = () => usageThisMonth(db, localDay(today)).map((row) => [row.provider, row.model, row.isLong]).sort().join(" ");
+  const live = read();
+  expect(live).toBe("anthropic,claude-haiku-5-5-20261001,true anthropic,claude-haiku-5-5-preview,false ollama,gpt-6.2-sol,false openai,gpt-4o,false openai-2,gpt-6.2-sol,true");
+
+  db.run("DROP TABLE usage_daily");
+  db.run("DELETE FROM migrations WHERE id = 'core-009-usage-daily'");
+  migrate(db, coreMigrations);
+  expect(read()).toBe(live);
+});

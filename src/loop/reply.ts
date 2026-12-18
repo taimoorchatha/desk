@@ -11,6 +11,7 @@ import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { replyCalls } from "../llm/content.ts";
+import { ANTHROPIC } from "../llm/providers.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
@@ -136,8 +137,19 @@ export function createReplies(deps: ReplyDeps) {
   // Returns how the execution ends, or undefined when the model needs another step.
   async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number, sideQuestion: boolean): Promise<Ended | undefined> {
     const { executionId } = reply;
-    const events = cache.viewOf(thread);
-    const request = buildRequest(events, { maxTokens: deps.maxTokens });
+    let events = cache.viewOf(thread);
+    let request = buildRequest(events, { maxTokens: deps.maxTokens });
+    // A chat on an endpoint pins its model's facts in the log before its first
+    // request to that model, so a later change to the server's list, a Refresh
+    // or a restart never changes the bytes of its requests (invariant 3).
+    const { provider } = request;
+    const isOnEndpoint = provider !== undefined && provider !== ANTHROPIC;
+    if (isOnEndpoint && request.facts === undefined && deps.llm.modelFacts) {
+      const facts = await deps.llm.modelFacts(provider, request.model);
+      append({ thread, type: "thread.model_facts", data: { model: request.model, ...facts } });
+      events = cache.viewOf(thread);
+      request = buildRequest(events, { maxTokens: deps.maxTokens });
+    }
     // The reply answers what the model saw, not messages that arrive while it streams.
     const parent = conversationOrder(events).at(-1)?.id;
 

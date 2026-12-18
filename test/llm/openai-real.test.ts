@@ -43,8 +43,8 @@ const readFile: ToolDef = {
 
 function chatOn(model: string) {
   const endpoint = { id: "openai", name: "OpenAI", kind: "openai" as const, baseUrl: OPENAI_ADDRESS };
-  const stream = createResponsesStream({ endpoint, profile: PROFILES.openai, apiKey: () => apiKey, facts: () => ({ efforts: ["low", "medium", "high"] }) });
-  const llm: Llm = { listModels: createCannedLlm().listModels, stream };
+  const stream = createResponsesStream({ endpoint, profile: PROFILES.openai, apiKey: () => apiKey });
+  const llm: Llm = { listModels: createCannedLlm().listModels, stream, modelFacts: async () => ({ efforts: ["low", "medium", "high"] }) };
   const db = openDb(":memory:");
   migrate(db, coreMigrations);
   const clock = createClock();
