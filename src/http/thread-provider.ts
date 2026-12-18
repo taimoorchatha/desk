@@ -28,16 +28,27 @@ export async function listModelsQuickly(models: () => Promise<ModelInfo[]>): Pro
 export type Start = { provider?: string; model: string };
 type Wanted = { provider?: string; model?: string };
 
+const named = (id: string | undefined) => (id === undefined || id === ANTHROPIC ? undefined : id);
+const LIST_DIDNT_ANSWER = { problem: "The model list didn't answer; try again." };
+
+// With no list, desk can't tell which provider carries a model, and guessing
+// Anthropic would send the owner's first message to the wrong server. So a
+// chat starts only on a pair the owner saved (the defaults), or a model with
+// the provider they named; anything else waits for the list.
+function startWithoutList(wanted: Wanted, defaults: { provider?: string; model: string }): Start | { problem: string } {
+  const isDefaultProvider = (id: string | undefined) => providerOf({ provider: id }) === providerOf(defaults);
+  if (wanted.provider !== undefined && wanted.model) return { provider: named(wanted.provider), model: wanted.model };
+  if (wanted.provider !== undefined) return isDefaultProvider(wanted.provider) ? { provider: named(wanted.provider), model: defaults.model } : LIST_DIDNT_ANSWER;
+  if (wanted.model === undefined || wanted.model === defaults.model) return { provider: named(defaults.provider), model: wanted.model ?? defaults.model };
+  return LIST_DIDNT_ANSWER;
+}
+
 // provider is left out for Anthropic, which a thread.created without one means.
-// With no list, a model or provider the owner named is kept as it is; the
-// provider is then only the one named. The default provider needs the list
-// to say whether it carries the default model.
 export function chooseStart(listed: ModelInfo[] | undefined, wanted: Wanted, defaults: { provider?: string; model: string }): Start | { problem: string } {
+  if (!listed) return startWithoutList(wanted, defaults);
   const isExplicit = wanted.provider !== undefined;
   const provider = wanted.provider ?? (wanted.model ? undefined : defaults.provider);
   const model = wanted.model ?? defaults.model;
-  const named = (id: string | undefined) => (id === undefined || id === ANTHROPIC ? undefined : id);
-  if (!listed) return { provider: named(isExplicit ? provider : undefined), model };
 
   const ofProvider = provider ? listed.filter((info) => providerOf(info) === provider) : listed;
   if (isExplicit && ofProvider.length === 0) return { problem: `${provider} lists no models. Is it set up?` };

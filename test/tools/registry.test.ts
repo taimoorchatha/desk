@@ -48,8 +48,35 @@ test("a normal result is completed", async () => {
   expect(await runTool([ok], { name: "ok", input: { n: 1 } }, ctx)).toEqual({ status: "completed", output: "fine" });
 });
 
-test("an unknown tool is an error", async () => {
-  expect(await runTool([ok], { name: "nope", input: {} }, ctx)).toEqual({ status: "error", output: "There is no tool named nope." });
+test("an unknown tool is an error that lists the tools the model can use, sorted", async () => {
+  const tools = [fakeTool("b", fine), fakeTool("a", fine)];
+  const result = await runTool(tools, { name: "nope", input: {} }, ctx);
+  expect(result).toEqual({ status: "error", output: "There is no tool named nope. The tools you can use: a, b." });
+  const none = await runTool([], { name: "nope", input: {} }, ctx);
+  expect(none.output).toBe("There is no tool named nope. The tools you can use: none.");
+});
+
+test("arguments that aren't a JSON object are quoted back, cut at 200 characters, and the tool never runs", async () => {
+  let ran = false;
+  const tool = fakeTool("t", async () => {
+    ran = true;
+    return { output: "" };
+  });
+  const raw = `{"n": ${"9".repeat(300)}`;
+  const result = await runTool([tool], { name: "t", input: raw }, ctx);
+  expect(result).toEqual({ status: "error", output: `The arguments for t weren't a JSON object: ${raw.slice(0, 200)}` });
+  expect(result.output.length).toBeLessThan(260);
+  for (const input of ["[1]", "", null, 5]) {
+    expect((await runTool([tool], { name: "t", input }, ctx)).output).toStartWith("The arguments for t weren't a JSON object");
+  }
+  expect(ran).toBe(false);
+});
+
+test("the quoted arguments are cut without splitting an emoji", async () => {
+  const tool = fakeTool("t", async () => ({ output: "" }));
+  const raw = `{"n": "${"a".repeat(192)}\u{1F680}tail`;
+  const result = await runTool([tool], { name: "t", input: raw }, ctx);
+  expect(result.output.isWellFormed()).toBe(true);
 });
 
 test("a parse error is an error and the tool never runs", async () => {

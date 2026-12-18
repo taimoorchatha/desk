@@ -45,10 +45,26 @@ test("with no provider named, the model's provider is found, and Anthropic's is 
   expect("provider" in (await newThread({ provider: "anthropic" })).created!).toBe(false);
 });
 
-test("a body with a model and an effort and no provider waits for no list", async () => {
+test("the default model with an effort, on an Anthropic default, waits for no list", async () => {
   desk.deps.models = () => new Promise<ModelInfo[]>(() => {});
 
-  expect((await newThread({ model: "llama", effort: "low" })).status).toBe(200);
+  expect((await newThread({ model: "claude-a", effort: "low" })).status).toBe(200);
+});
+
+test("a slow list never pins a chat to Anthropic with another provider's model", async () => {
+  writeSettings(desk.deps.settingsFile!, { defaults: { provider: "ollama", model: "llama" } });
+  desk.deps.models = async () => {
+    throw new Error("slow");
+  };
+
+  expect((await newThread()).created).toMatchObject({ provider: "ollama", model: "llama" });
+  expect((await newThread({ model: "qwen3", effort: "low" })).text).toBe("The model list didn't answer; try again.");
+  expect((await newThread({ provider: "openai" })).status).toBe(400);
+  expect((await newThread({ provider: "openai", model: "gpt-6-astra" })).created).toMatchObject({ provider: "openai", model: "gpt-6-astra" });
+});
+
+test("the panel's body, a model only an endpoint lists with an effort, finds that endpoint", async () => {
+  expect((await newThread({ model: "llama", effort: "medium" })).created).toMatchObject({ provider: "ollama", model: "llama", effort: "medium" });
 });
 
 test("the default provider's first model starts a bare thread, and a provider that is down doesn't stop one", async () => {

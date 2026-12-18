@@ -69,9 +69,11 @@ export function createThreadRoutes(deps: HttpDeps) {
     const checked = checkFolder(body.workspace ?? defaults.workspace);
     if ("problem" in checked) return badRequest(checked.problem);
     const workspace = checked.folder;
-    // Only a choice the body leaves open waits for the model list. A provider
-    // the body names is checked against it.
-    const isSettled = body.model && body.effort && body.provider === undefined;
+    // Only a choice that names no other provider skips the list: the default
+    // model on a default provider that is Anthropic. Any other model may be an
+    // endpoint's, and its chat must not be pinned to Anthropic by a guess.
+    const isDefaultOnAnthropic = body.model === defaults.model && providerOf({ provider: defaults.provider }) === ANTHROPIC;
+    const isSettled = body.model && body.effort && body.provider === undefined && isDefaultOnAnthropic;
     const listed = isSettled ? undefined : await listModelsQuickly(deps.models);
     const start = chooseStart(listed, body, defaults);
     if ("problem" in start) return badRequest(start.problem);

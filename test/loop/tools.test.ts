@@ -94,7 +94,7 @@ test("an unknown tool and bad input end as errors the model can read", async () 
 
   expect(dataOf("tool.started")[0]).toMatchObject({ name: "nope", title: "nope", kind: "other" });
   const [unknown, invalid] = dataOf("tool.ended");
-  expect(unknown).toMatchObject({ status: "error", output: "There is no tool named nope." });
+  expect(unknown).toMatchObject({ status: "error", output: expect.stringMatching(/^There is no tool named nope\. The tools you can use: .*read_file/) });
   expect(invalid).toMatchObject({ status: "error", output: expect.stringContaining("Invalid input for read_file") });
   expect(dataOf("msg.assistant")).toHaveLength(2);
 });

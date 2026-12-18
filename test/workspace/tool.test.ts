@@ -192,6 +192,6 @@ test("an older thread, made before the tool existed, can't call it", async () =>
   desk.script("a", move(b));
   desk.say("a", "work over there");
   await desk.allIdle("a");
-  expect(desk.events("a", "tool.ended")[0].output).toBe("There is no tool named change_workspace.");
+  expect(desk.events("a", "tool.ended")[0].output).toStartWith("There is no tool named change_workspace. The tools you can use: ");
   expect(desk.events("a", "perm.asked")).toEqual([]);
 });

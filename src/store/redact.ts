@@ -132,10 +132,20 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
     }
   }
 
+  // The tool runner quotes back arguments that weren't a JSON object (registry.ts
+  // notAnObjectMessage), so such a call's result copies its input and goes with it.
+  const quotedCalls = new Set<string>();
+  for (const event of events) {
+    const started = event.data as Started;
+    const input = started.input as unknown;
+    const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
+    if (event.type === "tool.started" && redactedCalls.has(started.callId) && !isObject) quotedCalls.add(started.callId);
+  }
   for (const event of events) {
     const ended = event.data as Ended;
     const isItsResult = event.type === "tool.ended" && redactedCalls.has(ended.callId);
-    if (isItsResult) rewrites.set(event.id, withoutDisplay(ended));
+    if (!isItsResult) continue;
+    rewrites.set(event.id, quotedCalls.has(ended.callId) ? redactedResult(ended) : withoutDisplay(ended));
   }
 
   // The approval card shows the ask, and an "always" answer copied its

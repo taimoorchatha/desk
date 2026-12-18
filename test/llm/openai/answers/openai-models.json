@@ -1,0 +1,1 @@
+{"object":"list","data":[{"id":"gpt-6.3-astra","object":"model","owned_by":"system"},{"id":"text-embedding-3-small","object":"model","owned_by":"system"},{"id":"gpt-7-nova","object":"model","owned_by":"system"},{"id":"whisper-1","object":"model","owned_by":"openai"}]}

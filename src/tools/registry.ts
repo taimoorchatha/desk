@@ -79,13 +79,32 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// A small model that names a tool desk doesn't have usually just needs the list.
+function unknownToolMessage(defs: ToolDef[], name: string): string {
+  const names = defs.map((def) => def.name).sort();
+  const usable = names.length > 0 ? names.join(", ") : "none";
+  return `There is no tool named ${name}. The tools you can use: ${usable}.`;
+}
+
+// OpenAI-style servers send arguments as text; one that isn't a JSON object
+// reaches here as the raw string (docs/spec/providers.md, decision 8).
+// toWellFormed: a cut through an emoji would leave half a character that strict
+// JSON decoders refuse, in this and every later request.
+function notAnObjectMessage(toolName: string, input: unknown): string {
+  const sent = typeof input === "string" ? input : JSON.stringify(input) ?? String(input);
+  return `The arguments for ${toolName} weren't a JSON object: ${sent.slice(0, 200).toWellFormed()}`;
+}
+
 export async function runTool(
   defs: ToolDef[],
   call: { name: string; input: unknown },
   ctx: ToolCtx,
 ): Promise<{ status: "completed" | "error"; output: string; display?: ToolDisplay }> {
   const def = defs.find((candidate) => candidate.name === call.name);
-  if (!def) return { status: "error", output: `There is no tool named ${call.name}.` };
+  if (!def) return { status: "error", output: capText(unknownToolMessage(defs, call.name)) };
+
+  const isJsonObject = typeof call.input === "object" && call.input !== null && !Array.isArray(call.input);
+  if (!isJsonObject) return { status: "error", output: capText(notAnObjectMessage(def.name, call.input)) };
 
   let input: unknown;
   try {

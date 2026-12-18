@@ -35,11 +35,11 @@ function retryAfter(headers: Headers): number | undefined {
   return isSeconds ? seconds * 1000 : undefined;
 }
 
-// A non-2xx answer, with its body read as far as the first 5000 characters.
+// A non-2xx answer; the caller reads no more than the first 5000 characters of its body.
 export function httpError(status: number, bodyText: string, headers: Headers, ctx: ErrorContext): LlmError {
   let body: { error?: { message?: unknown; code?: unknown } | string } = {};
   try {
-    body = JSON.parse(bodyText.slice(0, 5000));
+    body = JSON.parse(bodyText);
   } catch {}
   const error = typeof body.error === "string" ? { message: body.error, code: undefined } : (body.error ?? {});
   const reason = reasonFrom(error.message, ctx);

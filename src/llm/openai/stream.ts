@@ -8,7 +8,7 @@ import { type Endpoint, keyMayTravel, normalizeAddress } from "../endpoints.ts";
 import { LlmError } from "../error.ts";
 import { connectionError, type ErrorContext, failedEventError, httpError } from "./errors.ts";
 import { type ModelFacts, type RequestProfile, toResponsesBody } from "./request.ts";
-import { readSse } from "./sse.ts";
+import { readSse, readTextUpTo } from "./sse.ts";
 
 export type ResponsesOptions = {
   endpoint: Endpoint;
@@ -18,17 +18,39 @@ export type ResponsesOptions = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
 };
 
-const count = z.number().optional();
+// Every field is nullish, because servers send null for what they leave out
+// (OpenAI's own SDK types usage as optional). A field that fails here would
+// throw away a valid reply.
+// Only this much of an error answer is used, so only this much is read.
+const ERROR_BODY_CHARS = 5000;
+
+const count = z.number().nullish();
 const responseSchema = z.looseObject({
-  model: z.string().optional(),
-  output: z.array(z.looseObject({ type: z.string() })).optional(),
-  usage: z.looseObject({ input_tokens: count, output_tokens: count, input_tokens_details: z.looseObject({ cached_tokens: count, cache_write_tokens: count }).optional() }).optional(),
-  incomplete_details: z.looseObject({ reason: z.string().optional() }).nullish(),
-  input_transformations: z.array(z.unknown()).optional(),
-  error: z.looseObject({ code: z.unknown(), message: z.unknown() }).nullish(),
+  model: z.string().nullish(),
+  output: z.array(z.looseObject({ type: z.string() })).nullish(),
+  usage: z.looseObject({ input_tokens: count, output_tokens: count, input_tokens_details: z.looseObject({ cached_tokens: count, cache_write_tokens: count }).nullish() }).nullish(),
+  incomplete_details: z.looseObject({ reason: z.string().nullish() }).nullish(),
+  input_transformations: z.array(z.unknown()).nullish(),
 });
-const eventSchema = z.looseObject({ type: z.string(), delta: z.string().optional(), item: z.looseObject({ type: z.string() }).optional(), response: responseSchema.optional() });
+const eventSchema = z.looseObject({ type: z.string(), delta: z.string().nullish(), item: z.looseObject({ type: z.string() }).nullish(), response: responseSchema.nullish() });
 type Response_ = z.infer<typeof responseSchema>;
+
+// The fields of each item type that content.ts reads. A server that gets one
+// wrong would otherwise store a reply that throws for every reader, at the next
+// start-up included. call_id is checked, with its own words, by checkCallIds.
+const textParts = z.array(z.looseObject({ text: z.string() })).nullish();
+const readableItems = new Map<string, z.ZodType>([
+  ["message", z.looseObject({ content: z.array(z.looseObject({ type: z.string(), text: z.string().nullish(), refusal: z.string().nullish() })) })],
+  ["function_call", z.looseObject({ name: z.string(), arguments: z.string() })],
+  ["reasoning", z.looseObject({ summary: textParts, content: textParts })],
+]);
+
+function checkItemShapes(content: ResponsesItem[], name: string) {
+  for (const item of content) {
+    const isReadable = readableItems.get(item.type)?.safeParse(item).success ?? true;
+    if (!isReadable) throw new LlmError(`${name} sent a ${item.type} item that desk can't read, so the reply was not stored.`, { retryable: false });
+  }
+}
 
 // OpenAI counts cached and cache-written tokens inside input_tokens; desk keeps them apart.
 function usageOf(response: Response_): Usage {
@@ -84,7 +106,7 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
       if (signal.aborted) throw err;
       throw connectionError(ctx);
     }
-    if (!res.ok) throw httpError(res.status, await res.text(), res.headers, ctx);
+    if (!res.ok) throw httpError(res.status, (await readTextUpTo(res.body, ERROR_BODY_CHARS)).text, res.headers, ctx);
     if (!res.body) throw new LlmError(`${endpoint.name} sent no reply.`, { retryable: true });
 
     const doneItems: ResponsesItem[] = [];
@@ -96,15 +118,18 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
         } catch {
           continue;
         }
+        // A failure is read from the raw event before the schema, so that an odd
+        // shape never hides the server's reason or turns into "ended early".
+        const raw = json as { type?: unknown; error?: object; response?: { error?: object } | null } | null;
+        if (raw?.type === "error") throw failedEventError(raw.error ?? raw, ctx);
+        if (raw?.type === "response.failed") throw failedEventError(raw.response?.error ?? {}, ctx);
+
         const parsed = eventSchema.safeParse(json);
         // An unknown or odd event is ignored; one desk reads must hold what it needs.
         if (!parsed.success) continue;
         const event = parsed.data;
         if (event.type === "response.output_text.delta" && event.delta) onEvent({ type: "text", delta: event.delta });
         if (event.type === "response.output_item.done" && event.item) doneItems.push(event.item);
-        // The error's fields sit on the event, or under `error` on some servers.
-        if (event.type === "error") throw failedEventError((json as { error?: object }).error ?? (json as object), ctx);
-        if (event.type === "response.failed") throw failedEventError(event.response?.error ?? {}, ctx);
 
         const isCompleted = event.type === "response.completed";
         const isIncomplete = event.type === "response.incomplete";
@@ -112,6 +137,7 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
         const response = event.response ?? {};
         // The stored reply is the final response's output; a server that sends it empty gets the finished items.
         const content = response.output?.length ? (response.output as ResponsesItem[]) : doneItems;
+        checkItemShapes(content, endpoint.name);
         checkCallIds(content, callIds, endpoint.name);
         const result: LlmResult = { provider: endpoint.id, model: response.model ?? req.model, content, stopReason: stopReasonOf(response, content, isIncomplete), usage: usageOf(response) };
         if (response.input_transformations?.length) result.inputTransformations = response.input_transformations;

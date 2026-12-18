@@ -122,6 +122,20 @@ test("redacting only an assistant turn also drops the display of each call it ma
   expect(secretInLog()).toBe(false);
 });
 
+// The runner quotes back arguments that weren't a JSON object, so the result
+// copies the input and has to go with the call.
+test("redacting a call whose arguments weren't an object also blanks the result that quoted them", () => {
+  const raw = `{"content": "KEY=${SECRET}`;
+  const content = [{ type: "tool_use", id: "a", name: "write_file", input: raw, caller: { type: "direct" } }];
+  append("msg.assistant", { executionId: "e1", model: "m", content, stopReason: "tool_use", usage });
+  const start = append("tool.started", { executionId: "e1", callId: "a", name: "write_file", input: raw, title: "write", kind: "edit" });
+  const end = append("tool.ended", { executionId: "e1", callId: "a", status: "error", output: `The arguments for write_file weren't a JSON object: ${raw}`, ms: 1 });
+  redact(db, "node-a", clock, start, "leak");
+
+  expect(dataOf(end)).toEqual({ executionId: "e1", callId: "a", status: "error", output: "[redacted]", ms: 1 });
+  expect(secretInLog()).toBe(false);
+});
+
 // The approval card shows the ask's summary, and "Always for this thread"
 // copied the command into a rule, so both hold the secret too.
 test("redacting a tool call blanks its ask and the rules an answer copied from it", () => {

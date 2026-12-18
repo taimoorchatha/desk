@@ -57,3 +57,22 @@ export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator
   // The "\r" that waited for a "\n" that never came was a line end.
   if (buffer.endsWith("\r")) yield* lineEvents(buffer.slice(0, -1));
 }
+
+// The first `maxChars` of a body, and whether more was cut off. The rest is
+// never read: cancelling stops the server's send, so an endless body costs nothing.
+export async function readTextUpTo(body: ReadableStream<Uint8Array> | null, maxChars: number): Promise<{ text: string; isCut: boolean }> {
+  if (!body) return { text: "", isCut: false };
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length <= maxChars) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return { text: text.slice(0, maxChars), isCut: text.length > maxChars };
+}

@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { Connection } from "../llm/connection.ts";
 import type { Guard } from "./guard.ts";
+import { createProviderRoutes } from "./providers.ts";
 import { readBody, withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
@@ -52,6 +53,7 @@ export function createCredentialRoutes(deps: { guard: Guard; connection: Connect
   }
 
   return {
+    ...createProviderRoutes(deps),
     "/api/credentials": {
       POST: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await postKey(req))),
       DELETE: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await deleteKey(req))),

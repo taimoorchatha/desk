@@ -19,12 +19,13 @@ export function recordedOutput(name: string): unknown[] {
 
 export function startFakeServer(replies: FakeReply[], port = 0) {
   const received: Received[] = [];
+  const listed: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
     async fetch(req) {
       const path = new URL(req.url).pathname;
-      if (req.method === "GET") return Response.json({ data: [{ id: "fake-model" }] });
+      if (req.method === "GET") return listed.push(path), Response.json({ data: [{ id: "fake-model" }] });
       received.push({ path, hasAuthorization: req.headers.has("authorization"), body: await req.json() });
       const reply = replies[(received.length - 1) % replies.length]!;
       const isStream = reply.body.startsWith("event:") || reply.body === "";
@@ -32,7 +33,7 @@ export function startFakeServer(replies: FakeReply[], port = 0) {
       return new Response(reply.body, { status: reply.status ?? 200, headers: { "content-type": type, ...reply.headers } });
     },
   });
-  return { baseUrl: `http://127.0.0.1:${server.port}/v1`, received, stop: () => server.stop(true) };
+  return { baseUrl: `http://127.0.0.1:${server.port}/v1`, received, listed, stop: () => server.stop(true) };
 }
 
 if (import.meta.main) {

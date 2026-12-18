@@ -105,3 +105,58 @@ test("a server that isn't running is a retryable Can't reach, and Stop is not an
   stopped.abort();
   expect(await run(streamFrom([recorded("text-reply")]), request, stopped.signal).catch((err) => err.name)).toBe("AbortError");
 });
+
+test("an item desk can't read is refused before anything is stored, whatever else the reply holds", async () => {
+  const withOutput = (output: unknown[]) => ({ body: `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { model: "m", output } })}\n\n` });
+  const oneObject = [{ type: "message", role: "assistant", content: { type: "output_text", text: "4" } }];
+  const noArguments = [{ type: "function_call", call_id: "call_1", name: "x", arguments: { a: 1 } }];
+  const badSummary = [{ type: "reasoning", summary: [{ type: "summary_text" }] }];
+  const badPart = [{ type: "message", content: [{ type: "output_text", text: 4 }] }];
+
+  for (const output of [oneObject, noArguments, badSummary, badPart]) {
+    const error = (await run(streamFrom([withOutput(output)])).catch((err) => err)) as LlmError;
+    expect(error).toMatchObject({ retryable: false });
+    expect(error.message).toContain("Ollama sent a");
+    expect(error.message).toContain("can't read");
+  }
+  const odd = [{ type: "web_search_call", id: "w" }, { type: "message", content: [{ type: "output_text", text: null }] }, { type: "reasoning", summary: null }];
+  expect((await run(streamFrom([withOutput(odd)]))).result.content).toEqual(odd);
+});
+
+test("a failure with usage null, or an error with no code, still shows the server's reason and is not retried", async () => {
+  const event = (type: string, response: object) => ({ body: `event: ${type}\ndata: ${JSON.stringify({ type, response })}\n\n` });
+  const caught = async (reply: FakeReply) => (await run(streamFrom([reply])).catch((err) => err)) as LlmError;
+
+  const nullUsage = event("response.failed", { error: { code: "invalid_prompt", message: "Your prompt was flagged." }, incomplete_details: null, output: [], usage: null });
+  const noCode = event("response.failed", { error: { message: "Bad thing." } });
+  const errorEvent = { body: 'event: error\ndata: {"type":"error","message":"Plain error."}\n\n' };
+
+  expect(await caught(nullUsage)).toMatchObject({ retryable: false, message: "Ollama reported an error: Your prompt was flagged." });
+  expect(await caught(noCode)).toMatchObject({ retryable: false, message: "Ollama reported an error: Bad thing." });
+  expect(await caught(errorEvent)).toMatchObject({ retryable: false, message: "Ollama reported an error: Plain error." });
+});
+
+test("null in any field a completed reply is read for does not throw the reply away", async () => {
+  const completed = { type: "response.completed", response: { model: null, output: null, usage: { input_tokens: 5, output_tokens: null, input_tokens_details: null }, input_transformations: null } };
+  const item = { type: "message", content: [{ type: "output_text", text: "ok" }] };
+  const body = `event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", item })}\n\nevent: response.completed\ndata: ${JSON.stringify(completed)}\n\n`;
+
+  const { result } = await run(streamFrom([{ body }]));
+
+  expect(result).toMatchObject({ model: "gpt-6-astra", content: [item], usage: { input: 5, output: 0 } });
+});
+
+test("an error answer is read for its first 5000 characters only, however long the body is", async () => {
+  let sentMb = 0;
+  const chunk = new TextEncoder().encode("x".repeat(1024 * 1024));
+  const endless = new ReadableStream({ pull: (controller) => (sentMb++, controller.enqueue(chunk)) });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(endless, { status: 500 }) });
+  const endpoint: Endpoint = { id: "other", name: "Other", kind: "other", baseUrl: `http://127.0.0.1:${server.port}/v1` };
+  const stream = streamFrom([], { endpoint });
+
+  const error = (await run(stream).catch((err) => err)) as LlmError;
+  server.stop(true);
+
+  expect(error).toMatchObject({ retryable: true, message: "Other answered 500." });
+  expect(sentMb).toBeLessThan(20);
+});

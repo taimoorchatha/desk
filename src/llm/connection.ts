@@ -10,7 +10,10 @@ import { createAnthropicLlm } from "./anthropic.ts";
 import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
 import { readSettings } from "../settings/file.ts";
-import { type Endpoint, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
+import { LlmError } from "./error.ts";
+import { createOpenAiProvider } from "./openai/provider.ts";
+import { PROFILES } from "./openai/profiles.ts";
+import { type Endpoint, type EndpointKind, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
 
 export type KeySource = "env" | "file" | "ant-profile";
 type AnthropicStatus = { llm: LlmMode; provider: "anthropic" | null; keySource: KeySource | null };
@@ -124,10 +127,26 @@ export function createConnection(opts: ConnectionOpts) {
   let current: Llm = createCannedLlm();
   let status: AnthropicStatus = { llm: "fake", provider: null, keySource: null };
 
-  // What the reply loop holds: each call goes to whichever model is current.
+  // What the reply loop holds: a chat on Anthropic goes to whichever model is
+  // current; a chat on an endpoint goes to that endpoint's adapter. Under
+  // DESK_LLM=fake no endpoint is ever asked, so a fake reply can't land in a
+  // chat pinned to a real provider.
   const llm: Llm = {
-    listModels: () => current.listModels(),
-    stream: (req, onEvent, signal) => current.stream(req, onEvent, signal),
+    async listModels() {
+      const fromEndpoints = opts.forceFake ? [] : await openai.listModels();
+      const hasClaude = status.llm === "anthropic";
+      // A failing Claude list only matters when no endpoint has models to show.
+      const claude = hasClaude ? await current.listModels().catch((err) => (fromEndpoints.length > 0 ? [] : Promise.reject(err))) : [];
+      const merged = [...claude, ...fromEndpoints];
+      // The fake is listed only when no provider works.
+      return merged.length > 0 ? merged : current.listModels();
+    },
+    async stream(req, onEvent, signal) {
+      const isAnthropic = req.provider === undefined || req.provider === "anthropic";
+      if (isAnthropic) return current.stream(req, onEvent, signal);
+      if (opts.forceFake) throw new LlmError(`This chat's provider, ${req.provider}, isn't set up.`, { retryable: false });
+      return openai.stream(req, onEvent, signal);
+    },
   };
 
   // Connecting, pasting a key and disconnecting each read or change the saved
@@ -243,6 +262,7 @@ export function createConnection(opts: ConnectionOpts) {
     return readSettings(opts.settingsFile ?? join(opts.home, "settings.json")).settings.endpoints ?? [];
   }
   const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
+  const openai = createOpenAiProvider({ endpoints: endpointList, keyFor, fetch: (opts.fetch ?? fetchModelServer) as (url: string, init: RequestInit) => Promise<Response>, timeoutMs: opts.timeoutMs });
 
   function endpointStatuses(): EndpointStatus[] {
     return endpointList().map((endpoint) => {
@@ -277,10 +297,23 @@ export function createConnection(opts: ConnectionOpts) {
     return saveEndpointKeyNow(endpoint.baseUrl, apiKey);
   }
 
+  // Ollama and LM Studio on their usual ports, that the owner hasn't added yet.
+  // Asked only when Settings or the connect screen does, and never under DESK_LLM=fake.
+  async function findLocalServers(): Promise<{ kind: EndpointKind; name: string; baseUrl: string }[]> {
+    if (opts.forceFake) return [];
+    const added = new Set(endpointList().map((endpoint) => endpoint.baseUrl));
+    const usual = (["ollama", "lmstudio"] as const).map((kind) => ({ kind, name: PROFILES[kind].name, baseUrl: PROFILES[kind].address! }));
+    const answers = await Promise.all(usual.map(async (server) => ({ server, checked: await probe({ ...server, id: server.kind }, undefined) })));
+    const running = answers.filter(({ checked }) => checked.reachable && checked.error === null);
+    return running.map(({ server }) => server).filter((server) => !added.has(server.baseUrl));
+  }
+
   return {
     llm,
+    findLocalServers,
     status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses() }),
     endpoint: endpointNamed,
+    refreshModels: () => openai.refresh(),
     checkEndpoint: (id: string) => oneAtATime(() => checkEndpointNow(id)),
     useEndpointKey: (id: string, apiKey: string) => oneAtATime(() => useEndpointKeyNow(id, apiKey)),
     connect: () => oneAtATime(connectNow),
