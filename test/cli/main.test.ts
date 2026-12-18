@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../../package.json";
 import { parseArgs } from "../../src/cli/args.ts";
-import { freePort, runDesk, signIn, startDesk, tempHome } from "./run.ts";
+import { freePort, leash, runDesk, signIn, startDesk, tempHome } from "./run.ts";
 
 const { base, env } = tempHome();
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -83,7 +83,7 @@ test("in service mode desk never prints a live sign-in link, and desk link still
   const port = freePort();
   const mainPath = join(import.meta.dir, "../../src/main.ts");
   const serviceEnv = { ...env, DESK_HOME: join(base, "service"), DESK_SERVICE: "1" };
-  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: serviceEnv, stdout: "pipe" });
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, mainPath, "--port", String(port)], { env: serviceEnv, stdout: "pipe" });
   try {
     let printed = "";
     for await (const chunk of proc.stdout) {

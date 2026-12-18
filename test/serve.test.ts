@@ -8,7 +8,7 @@ import { guardMigrations } from "../src/http/guard.ts";
 import { createClock } from "../src/node/clock.ts";
 import { migrate, openDb } from "../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../src/store/events.ts";
-import { freePort, runDesk, signIn, startDesk, tempHome } from "./cli/run.ts";
+import { freePort, leash, runDesk, signIn, startDesk, tempHome } from "./cli/run.ts";
 import { sendRequestLine } from "./http/server.ts";
 
 const mainPath = join(import.meta.dir, "../src/main.ts");
@@ -83,7 +83,7 @@ test("the port answers while the model check waits, and says desk is starting", 
   const port = freePort();
   const { DESK_LLM, ...realModel } = env;
   const slowEnv = { ...realModel, DESK_HOME: join(base, "slow"), ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${silentApi.port}` };
-  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
   try {
     let answer: Response | null = null;
     while (answer === null && proc.exitCode === null) {
@@ -108,7 +108,7 @@ test("the drain signal doesn't kill a desk that is still waiting on its model ch
   const port = freePort();
   const { DESK_LLM, ...realModel } = env;
   const slowEnv = { ...realModel, DESK_HOME: join(base, "slow-signal"), ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${silentApi.port}` };
-  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
   const starting = () => fetch(`http://127.0.0.1:${port}/setup?code=x`).then((answer) => answer.status === 503, () => false);
   try {
     while (!(await starting()) && proc.exitCode === null) await Bun.sleep(20);
@@ -130,7 +130,7 @@ test("a second desk on the same data refuses to start while the first waits on i
   const port = freePort();
   const { DESK_LLM, ...realModel } = env;
   const slowEnv = { ...realModel, DESK_HOME: join(base, "slow-twin"), ANTHROPIC_API_KEY: "sk-test", ANTHROPIC_BASE_URL: `http://127.0.0.1:${silentApi.port}` };
-  const first = Bun.spawn([process.execPath, "--no-env-file", mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
+  const first = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, mainPath, "--port", String(port)], { env: slowEnv, stdout: "ignore" });
   try {
     let answer: Response | null = null;
     while (answer === null && first.exitCode === null) {
@@ -222,7 +222,7 @@ async function startDeskAndChild(name: string, extra: Record<string, string> = {
   const port = freePort();
   const errors = join(base, `${name}.err`);
   const deskEnv = { ...env, DESK_HOME: join(base, name), DESK_PORT: String(port), ...extra };
-  const proc = Bun.spawn([process.execPath, "--no-env-file", script], { env: deskEnv, stdout: "pipe", stderr: Bun.file(errors) });
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, script], { env: deskEnv, stdout: "pipe", stderr: Bun.file(errors) });
   let printed = "";
   const decoder = new TextDecoder();
   for await (const chunk of proc.stdout) {

@@ -6,6 +6,8 @@ import { isPortFree, openTunnel, type Tunnel } from "../../src/machines/tunnel.t
 import { freePort } from "../cli/run.ts";
 import { makeFakeBox } from "./fake-box.ts";
 
+const leash = join(import.meta.dir, "../leash.ts");
+
 const savedHome = process.env.HOME;
 let home: string;
 beforeAll(() => {
@@ -128,7 +130,7 @@ async function startDesk() {
   const harness = join(home, "..", "harness.ts");
   const tunnelPath = join(import.meta.dir, "../../src/machines/tunnel.ts");
   const start = `openTunnel({ id: "m-0123456789ab", dest: "alice@box", port: ${port} }, { home: ${JSON.stringify(home)}, ssh: ${JSON.stringify(fake.path)} })`;
-  writeFileSync(harness, `import { openTunnel } from ${JSON.stringify(tunnelPath)};\nawait ${start}.firstTry;\nconsole.log("up");\nsetInterval(() => {}, 1000);\n`);
+  writeFileSync(harness, `import ${JSON.stringify(leash)};\nimport { openTunnel } from ${JSON.stringify(tunnelPath)};\nawait ${start}.firstTry;\nconsole.log("up");\nsetInterval(() => {}, 1000);\n`);
   const desk = Bun.spawn([process.execPath, "--no-env-file", harness], { env: { PATH: process.env.PATH!, HOME: process.env.HOME! }, stdout: "pipe" });
   for await (const chunk of desk.stdout) {
     if (new TextDecoder().decode(chunk).includes("up")) break;
@@ -147,21 +149,26 @@ test("when desk is killed with nothing open through the tunnel, the pipe closes 
 
 test("a killed desk's tunnel that a connection holds open is waited for, not given up on", async () => {
   const desk = await startDesk();
-  const tab = new AbortController();
-  const held = await fetch(`http://127.0.0.1:${port}/hold`, { signal: tab.signal });
+  const held = await fetch(`http://127.0.0.1:${port}/hold`);
   expect(held.status).toBe(200);
+  // The tab reads its socket until the test closes it. A response that nothing
+  // reads or refers to is garbage, and collecting it closes the socket, which
+  // would end the hold whenever the collector happens to run.
+  const tab = held.body!.getReader();
   desk.kill("SIGKILL");
   await desk.exited;
 
   // The old ssh keeps the port for as long as the tab is open.
   tunnel = open();
   expect(await tunnel.firstTry).toBe(false);
-  await Bun.sleep(300);
   expect(tunnel.state()).toBe("port-taken");
   expect(tunnel.why()).toBe(`port ${port} is still held by the tunnel of a desk that was killed; it frees when what is open through it closes`);
+  // Time for a few retries, 20 ms apart and doubling: none may start an ssh while the tab is open.
+  await Bun.sleep(300);
+  expect(tunnel.state()).toBe("port-taken");
   expect(tunnelRuns()).toHaveLength(1);
 
-  tab.abort();
+  await tab.cancel();
   await until(() => tunnel!.state() === "up");
   expect(tunnel.why()).toBeNull();
   expect(tunnelRuns()).toHaveLength(2);

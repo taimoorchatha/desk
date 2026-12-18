@@ -86,8 +86,12 @@ export function openTunnel(machine: { id: string; dest: string; port: number }, 
 
   // One ssh, from its start to its exit.
   async function attempt(logFile: string): Promise<Ended> {
+    // Asked before the port is probed: an old ssh frees its port before its pid
+    // goes, so one that ends between the two checks reads as held, and is
+    // tried again. Asked after, it would read as a stranger's port, which is final.
+    const wasOldTunnelRunning = isOldTunnelRunning();
     if (!(await isPortFree(machine.port))) {
-      if (!isOldTunnelRunning()) return "port-taken";
+      if (!wasOldTunnelRunning) return "port-taken";
       why = `port ${machine.port} is still held by the tunnel of a desk that was killed; it frees when what is open through it closes`;
       return "port-held";
     }

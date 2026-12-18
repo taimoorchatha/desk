@@ -223,8 +223,9 @@ test("a scenario that throws leaves no desk running and no workspace", async () 
 // Starts the bench CLI and sends it SIGTERM as soon as its desk exists, while
 // that desk is still loading. Returns the desk's pid.
 async function termBenchOnceDeskStarts(args: string[], whileRunning = () => {}): Promise<number> {
-  const options = { env: { ...process.env }, stdout: "ignore", stderr: "ignore" } as const;
-  const bench = Bun.spawn(["bun", join(import.meta.dir, "../../bench/isolation/run.ts"), ...args], options);
+  // The desk gets no leash of its own, so it stops only if the bench's exit handler stops it.
+  const options = { env: { ...process.env, DESK_NO_LEASH: "1" }, stdout: "ignore", stderr: "ignore" } as const;
+  const bench = Bun.spawn(["bun", "--preload", join(import.meta.dir, "../leash.ts"), join(import.meta.dir, "../../bench/isolation/run.ts"), ...args], options);
   let desks: number[] = [];
   try {
     while (desks.length === 0) {

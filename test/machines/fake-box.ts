@@ -88,6 +88,8 @@ if (import.meta.main) {
     };
     const fetch = (req: Request) => (new URL(req.url).pathname === "/hold" ? hold(req) : new Response("Unauthorized", { status: 401 }));
     if (!scenario.silent) Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, fetch });
+    // A killed desk's tunnel must outlive it, so no leash: a cap far above any test.
+    setTimeout(() => process.exit(0), 120_000);
     await Bun.stdin.text();
     while (held > 0) await Bun.sleep(20);
     process.exit(0);

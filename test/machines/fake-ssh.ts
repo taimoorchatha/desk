@@ -42,7 +42,8 @@ if (import.meta.main) {
   if (scenario.log && logFile) appendFileSync(logFile, scenario.log);
   if (scenario.hang) {
     if (scenario.ignoreTerm) process.on("SIGTERM", () => {});
-    setInterval(() => {}, 1000);
+    // Ends on its own, so a run killed before its cleanup leaves no ssh behind.
+    setTimeout(() => process.exit(0), 120_000);
   } else {
     await Bun.write(Bun.stdout, scenario.stdout ?? "");
     await Bun.write(Bun.stderr, scenario.stderr ?? "");

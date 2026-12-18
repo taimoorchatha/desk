@@ -37,7 +37,8 @@ function call(def: ToolDef, input: unknown, seen = new Map<string, Seen>()) {
   return runTool([def], { name: def.name, input }, ctx);
 }
 
-const SWAPPER = 'my $t = shift; while (1) { rename "d", "dr"; symlink $t, "d"; unlink "d"; rename "dr", "d"; }';
+// Ends when the test runner does, or after two minutes, so a killed run leaves no spinning perl.
+const SWAPPER = 'my $t = shift; my $p = getppid(); my $end = time + 120; while (getppid() == $p && time < $end) { rename "d", "dr"; symlink $t, "d"; unlink "d"; rename "dr", "d"; }';
 
 test("the file tools never follow a folder swapped for a symlink", async () => {
   writeFileSync(join(ws, "d", "id"), "inside\n");

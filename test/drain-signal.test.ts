@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { leash } from "./cli/run.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-signal-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -29,7 +30,7 @@ async function startMain(name: string, extraEnv: Record<string, string>) {
     DESK_PORT: String(port),
     ...extraEnv,
   };
-  const desk = Bun.spawn(["bun", "--no-env-file", mainPath], { env, stdout: "ignore", stderr: "inherit" });
+  const desk = Bun.spawn(["bun", "--no-env-file", "--preload", leash, mainPath], { env, stdout: "ignore", stderr: "inherit" });
   const status = `http://127.0.0.1:${port}/api/status`;
   for (let tries = 0; tries < 200; tries++) {
     const answered = await fetch(status).then(() => true, () => false);

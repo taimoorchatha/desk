@@ -176,6 +176,9 @@ export async function buildDesk(opts: DeskOptions = {}) {
 }
 
 if (import.meta.main) {
+  // Ends this desk when the bench that started it is killed, which skips its cleanup.
+  // A test of the bench's own exit handler sets DESK_NO_LEASH, or the leash would hide a broken handler.
+  if (!process.env.DESK_NO_LEASH) await import("../../test/leash.ts");
   const { values } = parseArgs({ options: { src: { type: "string" }, sync: { type: "string" } } });
   const isSync = values.sync === undefined || values.sync === "full" || values.sync === "normal";
   if (!isSync) throw new Error(`--sync must be full or normal, got "${values.sync}"`);

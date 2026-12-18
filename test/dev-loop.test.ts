@@ -9,16 +9,21 @@ import { join } from "node:path";
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-devloop-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const devPath = join(import.meta.dir, "../src/dev.ts");
+// Each fixture desk and the harness import this, so none outlives the test run.
+const LEASH = `import ${JSON.stringify(join(import.meta.dir, "leash.ts"))};`;
 
 const GOOD_ENTRY = `
+${LEASH}
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.DESK_TEST_LOG!, "start\\n");
 process.on("SIGUSR2", () => { appendFileSync(process.env.DESK_TEST_LOG!, "drain\\n"); process.exit(0); });
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
 `;
-const BROKEN_ENTRY = `throw new Error("a broken edit");\n`;
-// Binds the port, then never answers, and ignores SIGTERM as a hung desk would.
+const BROKEN_ENTRY = `${LEASH}\nthrow new Error("a broken edit");\n`;
+// Binds the port, then never answers, and ignores SIGTERM as a hung desk would;
+// its busy loop starves every timer, so only the leash's worker can end it.
 const HUNG_ENTRY = `
+${LEASH}
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.DESK_TEST_LOG!, "hung\\n");
 process.on("SIGTERM", () => process.exit(0));
@@ -27,6 +32,7 @@ setTimeout(() => { while (true) {} }, 0);
 `;
 // Serves long enough to pass the start-up check, then crashes.
 const CRASH_ENTRY = `
+${LEASH}
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.DESK_TEST_LOG!, "crashing\\n");
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: () => new Response("ok") });
@@ -34,8 +40,10 @@ setTimeout(() => { throw new Error("a late crash"); }, 1000);
 `;
 
 let dev: Subprocess | undefined;
+// SIGKILL, because dev.ts may be stopped by a hung desk that ignores SIGTERM; its
+// fixture desk then ends within a second, by the leash.
 afterEach(async () => {
-  dev?.kill();
+  dev?.kill("SIGKILL");
   await dev?.exited;
 });
 
@@ -54,7 +62,7 @@ function startDev(name: string) {
   writeFileSync(join(root, "home", ".env"), "");
   writeFileSync(join(src, "main.ts"), GOOD_ENTRY);
   const harness = join(root, "harness.ts");
-  writeFileSync(harness, `import { runDev } from ${JSON.stringify(devPath)};\nrunDev(process.argv[2], process.argv[3]);\n`);
+  writeFileSync(harness, `${LEASH}\nimport { runDev } from ${JSON.stringify(devPath)};\nrunDev(process.argv[2], process.argv[3]);\n`);
   const log = join(root, "log");
   writeFileSync(log, "");
   const port = freePort();

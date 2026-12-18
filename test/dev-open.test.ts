@@ -10,8 +10,11 @@ import { openSignedInTab } from "../src/dev.ts";
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-devopen-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const devPath = join(import.meta.dir, "../src/dev.ts");
+// The harness and the desk it starts import this, so neither outlives the test run.
+const LEASH = `import ${JSON.stringify(join(import.meta.dir, "leash.ts"))};`;
 
 const ENTRY = `
+${LEASH}
 import { appendFileSync } from "node:fs";
 appendFileSync(process.env.DESK_TEST_LOG!, "start\\n");
 process.on("SIGUSR2", () => process.exit(0));
@@ -19,6 +22,7 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.DESK_PORT), fetch: (
 `;
 // A harness whose opener only logs, so the owner's browser stays shut.
 const HARNESS = (devImport: string) => `
+${LEASH}
 import { appendFileSync } from "node:fs";
 import { runDev } from ${JSON.stringify(devImport)};
 runDev(process.argv[2], process.argv[3], async (home) => appendFileSync(process.env.DESK_TEST_LOG!, "open " + home + "\\n"));
@@ -26,7 +30,7 @@ runDev(process.argv[2], process.argv[3], async (home) => appendFileSync(process.
 
 let dev: Subprocess | undefined;
 afterEach(async () => {
-  dev?.kill();
+  dev?.kill("SIGKILL");
   await dev?.exited;
 });
 

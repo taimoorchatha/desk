@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const mainPath = join(import.meta.dir, "../../src/main.ts");
+// Passed as `--preload`, so a desk a test leaves running ends with the test run.
+export const leash = join(import.meta.dir, "../leash.ts");
 
 // Short, because a unix socket path in DESK_HOME must fit in about 100 bytes.
 export function tempHome(): { base: string; env: Record<string, string> } {
@@ -35,7 +37,7 @@ export function runDesk(args: string[], env: Record<string, string>) {
 
 // Starts desk serving and waits for the setup link it prints.
 export async function startDesk(args: string[], env: Record<string, string>) {
-  const proc = Bun.spawn([process.execPath, "--no-env-file", mainPath, ...args], { env, stdout: "pipe", stderr: "inherit" });
+  const proc = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, mainPath, ...args], { env, stdout: "pipe", stderr: "inherit" });
   let printed = "";
   const decoder = new TextDecoder();
   for await (const chunk of proc.stdout) {
