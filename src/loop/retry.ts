@@ -2,6 +2,7 @@
 // Only passing trouble is retried: overload, rate limits, timeouts and dropped
 // connections. Anything about the request itself would fail the same way again.
 import { AnthropicError, APIConnectionError, APIError, APIUserAbortError, CredentialsError } from "@anthropic-ai/sdk";
+import { LlmError } from "../llm/error.ts";
 
 export const RETRY_DELAYS_MS = [1000, 4000, 15000];
 
@@ -9,6 +10,8 @@ export const RETRY_DELAYS_MS = [1000, 4000, 15000];
 const RETRYABLE_TYPES = new Set(["overloaded_error", "api_error", "rate_limit_error", "timeout_error"]);
 
 export function isRetryable(err: unknown): boolean {
+  // Another provider's adapter says for itself (src/llm/error.ts).
+  if (err instanceof LlmError) return err.retryable;
   if (err instanceof APIUserAbortError) return false;
   if (err instanceof APIConnectionError) return true;
   if (err instanceof APIError) {
@@ -25,6 +28,7 @@ export function isRetryable(err: unknown): boolean {
 
 // The server's retry-after header, in seconds, wins over our own schedule.
 export function retryAfterMs(err: unknown): number | undefined {
+  if (err instanceof LlmError) return err.retryAfterMs;
   if (!(err instanceof APIError)) return undefined;
   const header = err.headers?.get("retry-after");
   const seconds = Number(header);

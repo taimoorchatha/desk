@@ -81,7 +81,7 @@ export type Reachability = { reachable: boolean; error: string | null };
 
 // A key must never reach the owner's screen, a log or the settings, even inside
 // a server's own error text.
-function scrubKey(text: string, apiKey: string | undefined): string {
+export function scrubKey(text: string, apiKey: string | undefined): string {
   return apiKey ? text.split(apiKey).join("[key]") : text;
 }
 

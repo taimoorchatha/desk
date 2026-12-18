@@ -3,7 +3,7 @@
 // prompt cache keeps hitting on everything said before.
 import type Anthropic from "@anthropic-ai/sdk";
 import { replyCalls, withoutThinking } from "../llm/content.ts";
-import { takesEffortMessages } from "../llm/models.ts";
+import { providerOf, takesEffortMessages } from "../llm/providers.ts";
 import type { Effort, EventData, LlmRequest, ReplyContent, StoredEvent } from "../types.ts";
 import { isBefore, threadOrder } from "./order.ts";
 
@@ -166,6 +166,13 @@ export function threadSettings(logEvents: StoredEvent[]): { model: string; effor
   return { model, effort };
 }
 
+// The provider the thread is pinned to, from its thread.created.
+export function threadProvider(logEvents: StoredEvent[]): string {
+  const created = threadOrder(logEvents).find((event) => event.type === "thread.created");
+  if (!created) throw new Error("thread has no thread.created event");
+  return providerOf(created.data as EventData["thread.created"]);
+}
+
 export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
   const events = threadOrder(logEvents);
   const created = events.find((event) => event.type === "thread.created");
@@ -182,7 +189,7 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
   // keeps the top-level effort and so the cache. Changes are made only while
   // the thread is idle, so each one lands after everything already sent. A
   // model without effort messages gets the newest effort at the top instead.
-  const usesEffortMessages = takesEffortMessages(settings.model);
+  const usesEffortMessages = takesEffortMessages(providerOf(thread), settings.model);
   const effortChanges = usesEffortMessages ? events.filter((event) => event.type === "thread.effort_changed") : [];
   let nextChange = 0;
   // With no item given, places every change left.
@@ -223,6 +230,8 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
   placeEffortChanges();
 
   return {
+    // Absent for an Anthropic chat, so its request keeps the bytes it always had.
+    ...(thread.provider === undefined ? {} : { provider: thread.provider }),
     // Earlier replies' thinking goes back unchanged on a new model too: the API
     // drops the blocks that model can't read.
     model: settings.model,

@@ -3,6 +3,7 @@
 // left for its own thread. It writes nothing but peer.pending into another
 // thread: no owner message, no permission event, no change to its tools.
 import type { Database } from "bun:sqlite";
+import { providerOf } from "../llm/providers.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { eventsOfTypes, threadEvents } from "../store/events.ts";
 import type { AppendInput, ChatInfo, EventData, PeerPair, PeerPending, PeerSend, PeerSender, PeerStart, StoredEvent, ThreadsSeam } from "../types.ts";
@@ -32,7 +33,7 @@ export type PeerSeamDeps = {
 // workspace is where the chat works now; moved, whether it ever changed folder.
 // sideQuestion: a /btw thread, which is no chat to other chats (branches.md).
 // root: the chat a branch was made from.
-type Chat = ChatInfo & { takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined };
+type Chat = ChatInfo & { provider: string; takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined };
 
 // Titles are the owner's or a sender's words, shown beside ids: one plain
 // line, so a title can't pose as desk's text or a quote's end.
@@ -62,13 +63,13 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     const moved = events.some((event) => event.type === "thread.workspace_changed");
     const sideQuestion = data.kind === "btw";
     const root = data.branch && data.branch.chat !== id ? data.branch.chat : undefined;
-    return { id, title: cleanTitle(title), workspace, takesMessages, muted, createdIn, moved, sideQuestion, root };
+    return { id, title: cleanTitle(title), workspace, provider: providerOf(data), takesMessages, muted, createdIn, moved, sideQuestion, root };
   }
 
-  // v0.1 has one provider and no workspace trust.
+  // v0.1 has no workspace trust.
   function senderOf(thread: string): PeerSender {
     const sender = chat(thread)!;
-    return { title: sender.title, workspace: sender.workspace, provider: "anthropic", trusted: false };
+    return { title: sender.title, workspace: sender.workspace, provider: sender.provider, trusted: false };
   }
 
   function refusal(chain: PeerChain, target: Chat | undefined, id: string, limits: Limits["peers"]): string | undefined {

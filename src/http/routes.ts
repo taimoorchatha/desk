@@ -6,7 +6,7 @@ import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
-import { threadSettings } from "../loop/request.ts";
+import { threadProvider, threadSettings } from "../loop/request.ts";
 import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import type { Metrics } from "../store/metrics.ts";
@@ -21,6 +21,7 @@ import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
 import { createSettingsRoutes } from "./settings.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
+import { listModelsQuickly, modelRefusal } from "./thread-provider.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
 import { createWorkspaceRoutes } from "./workspace.ts";
 import { createYoloRoutes } from "./yolo.ts";
@@ -207,11 +208,19 @@ export function createRoutes(deps: HttpDeps) {
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
     const body = await readBody(req, settingsBody);
     if (typeof body === "string") return badRequest(body);
+    // Read before the idle check: nothing may await between the check and the append.
+    const listed = body.model === undefined ? undefined : await listModelsQuickly(deps.models);
     if (deps.replies.isRunning(thread)) return new Response("Wait for the reply to end before changing its model or effort", { status: 409 });
 
     // A branch's model and effort include the changes it inherited.
-    const now = threadSettings(branchView((id) => threadEvents(db, id), thread));
+    const view = branchView((id) => threadEvents(db, id), thread);
+    const now = threadSettings(view);
     const changesModel = body.model !== undefined && body.model !== now.model;
+    // A chat keeps its provider: only the model changes, and only within it.
+    if (changesModel) {
+      const refused = modelRefusal(listed, threadProvider(view), body.model!);
+      if (refused) return new Response(refused, { status: 409 });
+    }
     const changesEffort = body.effort !== undefined && body.effort !== now.effort;
     if (changesModel) append(thread, "thread.model_changed", { model: body.model });
     if (changesEffort) append(thread, "thread.effort_changed", { effort: body.effort });

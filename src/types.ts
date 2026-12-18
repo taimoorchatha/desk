@@ -48,6 +48,9 @@ export type EventData = {
     tools?: Anthropic.Tool[];
     branch?: BranchPoint;
     kind?: "chat" | "btw";
+    // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
+    // Absent means "anthropic", so every older chat stays as it was.
+    provider?: string;
   };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };
@@ -138,13 +141,16 @@ export type EventData = {
   "thread.model_changed": { model: string };
   "msg.assistant": {
     executionId: string;
-    // Which provider package produced it (absent = "anthropic"). Reasoning blocks
-    // are only ever sent back to the provider that made them.
+    // The endpoint that produced it (absent = "anthropic"). A chat is pinned to one
+    // provider, so a reply goes back only to the provider that made it.
     provider?: string;
     model: string;
     content: ReplyContent; // exactly as the API returned it
     stopReason: string | null;
     usage: Usage;
+    // What the server changed in the request before using it, when it lists any,
+    // so a cache problem shows after the fact (docs/spec/providers.md, decision 9).
+    inputTransformations?: unknown[];
   };
   // Written by a desk that drained this execution at a restart it planned,
   // so the next desk can tell that from a crash.
@@ -333,7 +339,23 @@ export type SandboxPolicy = {
 // ---------- Models ----------
 
 // efforts: the levels the model takes, from the model list; empty if it takes none.
-export type ModelInfo = { id: string; name: string; contextWindow: number; efforts: Effort[] };
+// The rest is for models beyond Claude (docs/spec/providers.md, decision 7), and
+// absent means unknown: provider is the endpoint id ("anthropic" when absent);
+// tools says how well it calls tools; maxOutput is its most output tokens per
+// reply; note is one line the picker shows.
+export type ToolSupport = "native" | "prompted" | "none" | "unknown";
+export type ModelInfo = {
+  id: string;
+  name: string;
+  contextWindow: number;
+  efforts: Effort[];
+  provider?: string;
+  tools?: ToolSupport;
+  vision?: boolean;
+  thinking?: boolean;
+  maxOutput?: number;
+  note?: string;
+};
 
 // A per-message effort change (beta): a system message with no content that sets
 // the effort from where it sits, so the cached prefix before it still holds.
@@ -351,6 +373,7 @@ export type ReplyContent = (Anthropic.ContentBlock | ResponsesItem)[];
 export type AssistantTurn = { role: "assistant"; content: ReplyContent };
 
 export type LlmRequest = {
+  provider?: string; // the chat's endpoint; absent means "anthropic"
   model: string;
   effort: Effort; // top-level; effort messages override it from where they sit
   system: string;
@@ -364,10 +387,12 @@ export type LlmEvent =
   | { type: "status"; text: string }; // e.g. "rate limited; retrying in 15s"
 
 export type LlmResult = {
+  provider?: string; // stored on msg.assistant as it is
   model: string;
   content: ReplyContent;
   stopReason: string | null;
   usage: Usage;
+  inputTransformations?: unknown[];
 };
 
 export interface Llm {

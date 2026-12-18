@@ -132,3 +132,15 @@ test("waiting messages are withdrawn, and a waiting question is answered as not 
   });
   expect(askers).toEqual(["b"]);
 });
+
+test("a question answered as not read says which provider the moved chat runs on", () => {
+  db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  append("a", "thread.created", { title: "A", model: "m", effort: "medium", system: "s", workspace: "/w1", provider: "ollama" });
+  append("b", "thread.created", { title: "B", model: "m", effort: "medium", system: "s", workspace: "/w1" });
+  waiting("m-ask", "ask");
+
+  const { writes } = moveWrites(db, "a", "/w2", { by: "owner" });
+  const answer = writes.find((write) => write.type === "peer.pending")!.data as PeerPending;
+  expect(answer.sender.provider).toBe("ollama");
+});

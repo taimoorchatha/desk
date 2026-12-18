@@ -19,9 +19,9 @@ beforeEach(() => {
   woken = [];
 });
 
-function chat(id: string, opts: { title?: string; workspace?: string; pinned?: boolean } = {}) {
+function chat(id: string, opts: { title?: string; workspace?: string; pinned?: boolean; provider?: string } = {}) {
   const tools = opts.pinned === false ? [] : [readMessage];
-  const data = { title: opts.title ?? id.toUpperCase(), model: "m", effort: "medium", system: "s", workspace: opts.workspace ?? "/w", tools };
+  const data = { title: opts.title ?? id.toUpperCase(), model: "m", effort: "medium", system: "s", workspace: opts.workspace ?? "/w", tools, provider: opts.provider };
   appendEvent(db, "node-a", clock, { thread: id, type: "thread.created", data });
 }
 
@@ -53,6 +53,15 @@ test("a message is stored in the target as peer.pending, and the target is woken
     originWorkspace: "/w",
   });
   expect(woken).toEqual(["b"]);
+});
+
+test("a message says which provider the sending chat runs on", () => {
+  chat("a", { provider: "ollama" });
+  chat("b");
+  send("b");
+
+  const pending = threadEvents(db, "b").find((event) => event.type === "peer.pending")!.data as { sender: { provider: string } };
+  expect(pending.sender.provider).toBe("ollama");
 });
 
 test("a send to itself, an unknown chat, a muted chat or one made before chats could talk is refused", () => {

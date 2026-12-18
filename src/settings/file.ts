@@ -38,7 +38,7 @@ export const settingsSchema = z.looseObject({
 
 export type Settings = z.infer<typeof settingsSchema>;
 export type BuiltinDefaults = { title: string; model: string; effort: Effort; system: string; workspace: string };
-export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort> };
+export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort>; provider?: string };
 
 // A broken file gives no settings and says why; it never throws.
 export function readSettings(file: string): { settings: Settings; problem?: string } {
@@ -59,6 +59,7 @@ export function effectiveDefaults(settings: Settings, builtin: BuiltinDefaults):
   return {
     title: file.title ?? builtin.title,
     model: file.model ?? builtin.model,
+    provider: file.provider,
     effort: file.effort ?? builtin.effort,
     efforts: file.efforts ?? {},
     workspace: file.workspace ?? builtin.workspace,

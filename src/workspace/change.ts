@@ -6,6 +6,7 @@
 // See docs/spec/workspace-change.md, "What one change writes".
 import type { Database } from "bun:sqlite";
 import { branchView } from "../branches/view.ts";
+import { providerOf } from "../llm/providers.ts";
 import { latestClaims } from "../peers/claim-state.ts";
 import { waitingMessages } from "../peers/release.ts";
 import { cleanTitle } from "../peers/seam.ts";
@@ -56,6 +57,7 @@ export function moveWrites(db: Database, thread: string, to: string, move: Move)
   // Messages waiting here were allowed to reach the old folder; read in the
   // new one, an answer could carry its files to a chat the owner never
   // allowed. So each is withdrawn, and a question is answered as not read.
+  const created = events.find((event) => event.type === "thread.created")!.data as EventData["thread.created"];
   let title = "";
   for (const event of events) {
     const namesIt = event.type === "thread.created" || event.type === "thread.renamed";
@@ -68,7 +70,7 @@ export function moveWrites(db: Database, thread: string, to: string, move: Move)
     const text =
       `Answer from chat "${title}" (${thread}): not read. The chat moved to another workspace before reading this question, ` +
       "so it went unanswered. Ask again if it still matters.";
-    const sender = { title, workspace: to, provider: "anthropic", trusted: false };
+    const sender = { title, workspace: to, provider: providerOf(created), trusted: false };
     const { origin, originThread, hops } = waiting;
     const answer: PeerPending = { message: crypto.randomUUID(), kind: "answer", from: { thread }, inReplyTo: waiting.message, sender, text, origin, originThread, hops };
     if (waiting.originWorkspace) answer.originWorkspace = waiting.originWorkspace;

@@ -1,19 +1,18 @@
 // Listing threads, starting new ones, naming one from its first message, and
 // the owner renaming one.
 import { z } from "zod";
+import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { effortFor } from "../settings/file.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
-import type { EventData, ModelInfo } from "../types.ts";
+import type { EventData } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults, newThreadTools } from "./settings.ts";
+import { chooseStart, listModelsQuickly } from "./thread-provider.ts";
 
 type Server = { upgrade?: unknown };
 
-// A bare new thread waits this long for the model list, then keeps the
-// default; the real list goes over the network, like chooseLlm's at start-up.
-const MODEL_LIST_WAIT_MS = 1500;
 // As long as a title the peers seam shows (TITLE_LENGTH in src/peers/seam.ts).
 const AUTO_TITLE_LENGTH = 80;
 
@@ -22,6 +21,7 @@ const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 const newThreadBody = z.object({
   title: z.string().min(1).max(200).optional(),
   model: z.string().min(1).optional(),
+  provider: z.string().min(1).max(50).optional(),
   effort: effortLevel.optional(),
   workspace: z.string().min(1).optional(),
 });
@@ -61,32 +61,6 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json(threads);
   }
 
-  // The model list, or undefined if listing fails or is slow, so the network
-  // never stops or stalls a thread being created.
-  async function listedModels(): Promise<ModelInfo[] | undefined> {
-    let timer: Timer | undefined;
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), MODEL_LIST_WAIT_MS);
-    });
-    try {
-      const listed = await Promise.race([deps.models(), timedOut]);
-      return listed === "timeout" ? undefined : listed;
-    } catch {
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  // The default, unless desk can't use it (as on the fake model): then the
-  // first listed model. With no list the default stays.
-  function usableDefaultModel(model: string, listed: ModelInfo[] | undefined): string {
-    const first = listed?.[0];
-    const isListed = listed?.some((info) => info.id === model) ?? false;
-    if (isListed || !first) return model;
-    return first.id;
-  }
-
   // The owner's settings give what the body leaves out.
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
@@ -95,10 +69,14 @@ export function createThreadRoutes(deps: HttpDeps) {
     const checked = checkFolder(body.workspace ?? defaults.workspace);
     if ("problem" in checked) return badRequest(checked.problem);
     const workspace = checked.folder;
-    // Only a choice the body leaves open waits for the model list.
-    const listed = body.model && body.effort ? undefined : await listedModels();
-    const model = body.model ?? usableDefaultModel(defaults.model, listed);
-    const levels = listed?.find((info) => info.id === model)?.efforts;
+    // Only a choice the body leaves open waits for the model list. A provider
+    // the body names is checked against it.
+    const isSettled = body.model && body.effort && body.provider === undefined;
+    const listed = isSettled ? undefined : await listModelsQuickly(deps.models);
+    const start = chooseStart(listed, body, defaults);
+    if ("problem" in start) return badRequest(start.problem);
+    const { model } = start;
+    const levels = listed?.find((info) => info.id === model && providerOf(info) === (start.provider ?? ANTHROPIC))?.efforts;
     const thread = Bun.randomUUIDv7();
     const data: EventData["thread.created"] = {
       title: body.title ?? defaults.title,
@@ -109,6 +87,7 @@ export function createThreadRoutes(deps: HttpDeps) {
       // Pinned for the thread's life: changing tools mid-thread would change its history.
       tools: toApiTools(newThreadTools(deps)),
     };
+    if (start.provider) data.provider = start.provider;
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });
     deps.bus.publish({ type: "event", event });
     // The first snapshot of a big workspace takes minutes. Taken now, in the
