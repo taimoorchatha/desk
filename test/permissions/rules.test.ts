@@ -149,3 +149,81 @@ test("the owner's file: missing means none, a valid one loads, a broken one thro
   writeFileSync(file, JSON.stringify({ Rules: [{ tool: "run_command", effect: "deny" }] }));
   expect(() => loadRules(file)).toThrow("is not a valid rules file");
 });
+
+// B-11: the glob became a regex whose stars backtrack, so a long command
+// that nearly matched could stall desk.
+test("a 100k-character text is matched in well under 50 ms, matching or not, with and without ignoreCase", () => {
+  const on = (match: string, resource: string, ignoreCase = false) => decide([{ tool: "*", match, effect: "allow" }], { tool: "t", resource, ignoreCase });
+  const long = `${"a".repeat(100_000)}`;
+  const start = performance.now();
+  expect(on("*a*a*a*a*a*a*a*b", long)).toBe("ask");
+  expect(on("*a*a*a*a*a*a*a*a", long)).toBe("allow");
+  expect(on("a*a*a*a*a*a*a*b*", `${long}b`)).toBe("allow");
+  expect(on("*A*A*A*A*A*A*A*B", long, true)).toBe("ask");
+  expect(performance.now() - start).toBeLessThan(50);
+});
+
+// Folding the case of every character on every comparison took 64 ms on 100k.
+test("a leading-star glob on a 1M-character text is fast, with and without ignoreCase", () => {
+  const on = (match: string, resource: string, ignoreCase = false) => decide([{ tool: "*", match, effect: "allow" }], { tool: "t", resource, ignoreCase });
+  const spaced = "sudo secret ".repeat(100_000);
+  const start = performance.now();
+  expect(on("*curl*", spaced)).toBe("ask");
+  expect(on("*SECRETS*", spaced, true)).toBe("ask");
+  expect(on("*SECRET*", spaced, true)).toBe("allow");
+  expect(performance.now() - start).toBeLessThan(100);
+});
+
+// Searching each run from where the one before ended must leave the closing
+// run its own text, and an escaped star or backslash stays literal.
+test("star matching: the closing run can't reuse text an earlier run took", () => {
+  const on = (match: string, resource: string) => decide([{ tool: "*", match, effect: "allow" }], { tool: "t", resource });
+  expect(on("a*a", "a")).toBe("ask");
+  expect(on("ab*bc", "abc")).toBe("ask");
+  expect(on("ab*bc", "abbc")).toBe("allow");
+  expect(on("*ab*ab", "xabab")).toBe("allow");
+  expect(on("*ab*ab", "xab")).toBe("ask");
+  expect(on("a\\\\*b", "a\\xb")).toBe("allow");
+  expect(on("a\\*b", "a*b")).toBe("allow");
+  expect(on("a\\*b", "axb")).toBe("ask");
+});
+
+// B-11, the other half: before a rule is tried, partsOf copies the words
+// after every wrapper program, so 20,000 `sudo`s made 20,000 near-full copies.
+test("a 100k-character wrapper chain is decided in well under a second, and asks", () => {
+  const chain = `${"sudo ".repeat(20_000)}x`;
+  const curlDeny: PermissionRule[] = [{ tool: "run_command", match: "*curl*", effect: "deny" }];
+  const start = performance.now();
+  expect(decideWithThread([], [], { tool: "run_command", resource: chain })).toBe("ask");
+  expect(decideWithThread(curlDeny, [], { tool: "run_command", resource: chain })).toBe("ask");
+  expect(check(curlDeny, [], "run_command", { command: chain }, ws).effect).toBe("ask");
+  expect(performance.now() - start).toBeLessThan(1000);
+});
+
+test("a chain too long to take apart asks even in YOLO, but a deny on a part still refuses", () => {
+  const chain = `${"sudo ".repeat(100)}x`;
+  const yolo = { mode: "yolo" as const, alwaysAsk: [] };
+  expect(decideWithThread([], [], { tool: "run_command", resource: chain }, yolo)).toBe("ask");
+  expect(decideWithThread([], [], { tool: "run_command", resource: `${"sudo ".repeat(10)}x` }, yolo)).toBe("allow");
+  const xDeny: PermissionRule[] = [{ tool: "run_command", match: "*x", effect: "deny" }];
+  expect(decideWithThread(xDeny, [], { tool: "run_command", resource: chain }, yolo)).toBe("deny");
+  // The first programs are still expanded, so a program a few wrappers in is seen.
+  const curlDeny: PermissionRule[] = [{ tool: "run_command", match: "curl*", effect: "deny" }];
+  expect(decideWithThread(curlDeny, [], { tool: "run_command", resource: `${"sudo ".repeat(5)}curl x ${"sudo ".repeat(100)}` })).toBe("deny");
+});
+
+test("star matching: runs, empty runs, edges and newlines", () => {
+  const on = (match: string, resource: string, ignoreCase = false) => decide([{ tool: "*", match, effect: "allow" }], { tool: "t", resource, ignoreCase });
+  expect(on("*", "")).toBe("allow");
+  expect(on("**", "x")).toBe("allow");
+  expect(on("a*b*c", "abc")).toBe("allow");
+  expect(on("a*b*c", "a-b-b-c")).toBe("allow");
+  expect(on("a*b*c", "a-b-b")).toBe("ask");
+  expect(on("a*ab", "aab")).toBe("allow");
+  expect(on("*ab", "aaab")).toBe("allow");
+  expect(on("ab*", "a")).toBe("ask");
+  expect(on("a*b", "a\nb")).toBe("allow");
+  expect(on("a", "")).toBe("ask");
+  expect(on("RM *", "rm -rf x")).toBe("ask");
+  expect(on("RM *", "rm -rf x", true)).toBe("allow");
+});

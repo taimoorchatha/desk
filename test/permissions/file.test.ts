@@ -177,3 +177,12 @@ test("nothing but the owner's routes writes or restores permissions.json", async
   expect(callers).toContain("src/http/env-files.ts");
   expect(callers).toContain("src/http/peers.ts");
 });
+
+// B-12: existsSync follows a link, so a link to a missing file read as "no
+// rules" and every deny stopped applying.
+test("a permissions.json link whose target is gone fails closed, not as no rules", () => {
+  symlinkSync(join(home, "gone.json"), file);
+  expect(() => loadRules(file)).toThrow("link to a file that is not there");
+  expect(() => loadPeerMode(file, "/w1")).toThrow("link to a file that is not there");
+  expect(() => writePermissions(file, (owner) => owner)).toThrow("link to a file that is not there");
+});

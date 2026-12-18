@@ -5,7 +5,7 @@
 // here turns YOLO on (docs/spec/yolo.md). Rules change only through
 // the owner: by editing the file (a path no command or tool may write), or by
 // answering an ask in the UI. No tool can add or change a rule.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,40 +40,76 @@ export const BUILTIN_RULES: PermissionRule[] = [
 // `ignoreCase` is set for a path on a filesystem that ignores letter case.
 export type PermissionCall = { tool: string; resource: string; ignoreCase?: boolean };
 
-// Each rule is tried on every part of a command line (partsOf), so a glob is
-// compiled once: building them anew made one long line take 100 ms to check.
-// Kept small, since an "always" answer's glob is a whole command line.
-const compiledGlobs = new Map<string, RegExp>();
-
-function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
-  const key = `${ignoreCase}:${glob}`;
-  let regex = compiledGlobs.get(key);
-  if (regex === undefined) {
-    regex = globRegex(glob, ignoreCase);
-    if (compiledGlobs.size >= 256) compiledGlobs.clear();
-    compiledGlobs.set(key, regex);
-  }
-  return regex.test(text);
-}
-
 // A `*` matches any run of characters, slashes included. `\*` matches a
 // star and `\\` a backslash, so a rule can name a resource exactly (see
-// alwaysRule). Everything else is literal.
-function globRegex(glob: string, ignoreCase: boolean): RegExp {
-  const literal = (char: string) => char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  let pattern = "";
+// alwaysRule). Everything else is literal. A star is null in the list.
+function globPieces(glob: string): (string | null)[] {
+  const pieces: (string | null)[] = [];
   for (let i = 0; i < glob.length; i++) {
     const char = glob[i]!;
     const next = glob[i + 1];
     const isEscape = char === "\\" && (next === "*" || next === "\\");
     if (isEscape) {
-      pattern += literal(next);
+      pieces.push(next);
       i++;
       continue;
     }
-    pattern += char === "*" ? ".*" : literal(char);
+    pieces.push(char === "*" ? null : char);
   }
-  return new RegExp(`^${pattern}$`, ignoreCase ? "si" : "s");
+  return pieces;
+}
+
+// Letter case as a regex's "i" flag folds it, so no match result changed
+// when the regex went away. Always one code unit out for one in, so a folded
+// text keeps its positions.
+function foldCase(char: string): string {
+  const code = char.charCodeAt(0);
+  if (code < 128) return code >= 97 && code <= 122 ? String.fromCharCode(code - 32) : char;
+  const upper = char.toUpperCase();
+  const changesLength = upper.length !== 1;
+  const leavesAscii = upper.charCodeAt(0) < 128;
+  return changesLength || leavesAscii ? char : upper;
+}
+
+function foldText(text: string): string {
+  // Plain ASCII, nearly every command, folds in one native call.
+  if (/^[\x00-\x7f]*$/.test(text)) return text.toUpperCase();
+  const folded: string[] = new Array(text.length);
+  for (let at = 0; at < text.length; at++) folded[at] = foldCase(text[at]!);
+  return folded.join("");
+}
+
+// The literal text between the stars: "a*b*c" is ["a", "b", "c"].
+function globRuns(glob: string): string[] {
+  const runs = [""];
+  for (const piece of globPieces(glob)) {
+    if (piece === null) runs.push("");
+    else runs[runs.length - 1] += piece;
+  }
+  return runs;
+}
+
+// The first run must open the text, the last must close it, and the runs
+// between must appear in order, each at its first place after the one before.
+// Taking each first is enough, since an earlier match only leaves more text
+// for the runs after it. Built-in string search does the work, so a long
+// command takes the time of a few searches, never a regex's backtracking.
+function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
+  const runs = globRuns(ignoreCase ? foldText(glob) : glob);
+  const line = ignoreCase ? foldText(text) : text;
+  if (runs.length === 1) return line === runs[0];
+  const first = runs[0]!;
+  const last = runs[runs.length - 1]!;
+  const lastStart = line.length - last.length;
+  if (lastStart < first.length) return false;
+  if (!line.startsWith(first) || !line.endsWith(last)) return false;
+  let from = first.length;
+  for (const run of runs.slice(1, -1)) {
+    const at = line.indexOf(run, from);
+    if (at === -1 || at + run.length > lastStart) return false;
+    from = at + run.length;
+  }
+  return true;
 }
 
 // With no matching rule a call waits for the owner.
@@ -156,12 +192,23 @@ function yoloRows(yolo: Yolo): PermissionRule[] {
 // `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
 // split plainly (plainCommands), since a shell runs the lines before one it
 // can't parse. More parts can only add asks and denies.
-function partsOf(command: string): string[] {
+//
+// Each program in a command gets a copy of the words after it, so a line of
+// 20,000 `sudo`s would build 20,000 near-full copies (B-11). Past
+// MAX_PROGRAMS programs in one command only the first are expanded and
+// `tooMuch` is set, so decideWithThread asks.
+const MAX_PROGRAMS = 32;
+type Parts = { parts: string[]; tooMuch: boolean };
+
+function partsOf(command: string): Parts {
   const reading = readCommand(command);
   const parts = new Set([command]);
+  let tooMuch = false;
   const addPlainly = (words: string[]) => {
     parts.add(words.join(" "));
-    for (const at of programsOf(words)) {
+    const programs = programsOf(words);
+    if (programs.length > MAX_PROGRAMS) tooMuch = true;
+    for (const at of programs.slice(0, MAX_PROGRAMS)) {
       const word = words[at]!;
       const rest = words.slice(at + 1);
       parts.add([word.slice(word.lastIndexOf("/") + 1), ...rest].join(" "));
@@ -177,7 +224,7 @@ function partsOf(command: string): string[] {
       for (const words of plainCommands(text)) addPlainly(words);
     }
   }
-  return [...parts];
+  return { parts: [...parts], tooMuch };
 }
 
 // Text desk can't read, split as plainly as can be: at every newline,
@@ -216,12 +263,15 @@ function plainWords(piece: string): string[] {
 export function decideWithThread(owner: PermissionRule[], thread: PermissionRule[], call: PermissionCall, yolo: Yolo = NO_YOLO): PermissionEffect {
   const base = [...BUILTIN_RULES, ...owner];
   // run_command's "network" resource reads as the one part "network".
-  const parts = call.tool === "run_command" ? partsOf(call.resource) : [call.resource];
+  const { parts, tooMuch } = call.tool === "run_command" ? partsOf(call.resource) : { parts: [call.resource], tooMuch: false };
   const effectsOn = (rules: PermissionRule[]) => parts.map((resource) => decide(rules, { ...call, resource }));
   if (effectsOn(base).includes("deny")) return "deny";
   // An "always" answer names the exact line it was given for, so it holds
   // even where one command of that line would ask on its own.
   if (decide(thread, call) === "allow") return "allow";
+  // A line too long to take apart is one desk can't read, so it asks, even
+  // under YOLO; a deny on any part it did build has already refused it.
+  if (tooMuch) return "ask";
   return effectsOn([...base, ...yoloRows(yolo)]).includes("ask") ? "ask" : "allow";
 }
 
@@ -414,6 +464,10 @@ export function devCheckoutProblem(workspace: string, isAllowed = false): string
 }
 
 function readOwnerFile(file: string): z.infer<typeof rulesFile> {
+  // existsSync follows a link, so a link to a file that is gone would read
+  // as "no rules", dropping every deny. It fails closed instead.
+  const isDanglingLink = lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true && !existsSync(file);
+  if (isDanglingLink) throw new Error(`${file} is a link to a file that is not there, so desk can't read your rules: restore the target or remove the link`);
   if (!existsSync(file)) return { rules: [] };
   let json: unknown;
   try {
