@@ -73,5 +73,5 @@ What you can do now: run `git config --global safe.bareRepository explicit` (it 
 ## Outside the sandbox
 
 - **The browser's two secrets and the sign-in window's limits** are under "Signing in" above.
-- **desk sets no Content-Security-Policy yet.** Answers from desk's routes carry `X-Frame-Options: DENY`, `nosniff` and `no-store`; the page itself (`/`, which holds no data) is served without them, so it checks for a frame and refuses to run inside one. That way a page on another local port can't show desk under a click of its own.
+- **desk sets no Content-Security-Policy yet.** Most answers from desk's routes carry `X-Frame-Options: DENY`, `nosniff` and `no-store`; a few (the peers settings, unknown paths and the live socket's refusals) don't yet, which is audit A1-14. The page itself (`/`, which holds no data) is served without them, so it checks for a frame and refuses to run inside one. That way a page on another local port can't show desk under a click of its own.
 - **With `DESK_UNSANDBOXED=1`,** commands run without a sandbox. `desk doctor` fails, `/api/status` reports it, and the browser shows a banner.
