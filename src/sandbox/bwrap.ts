@@ -6,17 +6,16 @@ import { basename, dirname, join } from "node:path";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { isSecretEnvName } from "./index.ts";
+import { SYSTEM_PATH } from "./nice.ts";
 
 export const BWRAP_MISSING =
   "desk runs commands inside bubblewrap (bwrap), which isn't installed. Install it with " +
   "`sudo apt install bubblewrap` (Debian, Ubuntu) or `sudo dnf install bubblewrap` (Fedora), " +
   "or start desk with DESK_UNSANDBOXED=1 to run commands without a sandbox.";
 
-// bwrap is looked up once, in system folders only. Found by bare name, it
-// would come from the command's PATH, resolved against the workspace, where
-// a planted `bwrap` would run the command unsandboxed. When there is none,
+// bwrap is looked up once, in system folders only (see nice.ts). A planted
+// `bwrap` would run the command unsandboxed. When there is none,
 // sandboxAvailable finds nothing at the fallback path.
-const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 export const BWRAP = Bun.which("bwrap", { PATH: SYSTEM_PATH }) ?? "/usr/bin/bwrap";
 
 // Path-based unix sockets ignore network namespaces, so the folders that hold

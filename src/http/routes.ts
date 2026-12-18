@@ -9,12 +9,14 @@ import { config } from "../config.ts";
 import { threadSettings } from "../loop/request.ts";
 import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
+import type { Metrics } from "../store/metrics.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
+import { createMetricsRoutes } from "./metrics.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
 import { createSettingsRoutes } from "./settings.ts";
@@ -61,6 +63,8 @@ export type HttpDeps = {
   settingsFile?: string;
   // The owner's yolo section; unset means read from $DESK_HOME/permissions.json.
   yoloSetting?: () => YoloSetting;
+  // metrics.db; unset means the page's numbers have nowhere to go, and the route isn't served.
+  metrics?: Metrics;
 };
 
 const LOG_LIMIT = 500;
@@ -264,5 +268,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createGuardRailRoutes(deps),
     ...createYoloRoutes(deps),
     ...createSearchRoutes(deps),
+    ...createMetricsRoutes(deps),
   };
 }
