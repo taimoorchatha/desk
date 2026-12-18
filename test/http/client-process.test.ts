@@ -1,5 +1,5 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askerName, checkPeer, clientEnds, type Holder, judge, linuxHolders, linuxParent, selfTestPeerCheck } from "../../src/http/client-process.ts";
@@ -137,7 +137,10 @@ test.skipIf(!onLinux)("on Linux the check reads /proc and starts no process", as
 // A copy of the parts of /proc the Linux lookup reads, so its parsing is
 // tested on any machine. desk is pid 100 and listens on 4242 (0x1092).
 const proc = realpathSync(mkdtempSync(join(tmpdir(), "desk-proc-")));
-afterAll(() => rmSync(proc, { recursive: true, force: true }));
+afterAll(() => {
+  chmodSync(join(proc, "701", "fd"), 0o700);
+  rmSync(proc, { recursive: true, force: true });
+});
 const me = process.getuid!();
 const V4 = "0100007F";
 const MAPPED = "0000000000000000FFFF00000100007F";
@@ -165,6 +168,8 @@ writeFileSync(
     row(`${V4}:C353`, `${V4}:1F90`, me, 904), // from 50003 to some other server
     row(`${V4}:C354`, `${V4}:1092`, me, 905, "06"), // from 50004, not established
     row(`${V4}:C356`, `${V4}:1092`, me, 907), // from 50006, held by two programs
+    row(`${V4}:C357`, `${V4}:1092`, me, 908), // 50007: sshd's per-login process, no readable exe
+    row(`${V4}:C358`, `${V4}:1092`, me, 909), // 50008: the same, fd folder unreadable too
     "",
   ].join("\n"),
 );
@@ -176,6 +181,14 @@ addProcess(300, 1, "/opt/google/chrome/chrome (deleted)", [901, 907]);
 addProcess(301, 300, "/opt/google/chrome/chrome (deleted)", [901]);
 addProcess(400, 1, "/usr/lib/firefox/firefox", [906]);
 addProcess(500, 1, "/usr/bin/ssh", [904, 905, 907]);
+// A process that isn't dumpable (sshd's per-login process) shows neither exe
+// nor, on a real box, its fd folder. Both fixtures keep a readable comm.
+for (const [pid, inode] of [[700, 908], [701, 909]] as const) {
+  addProcess(pid, 1, "/usr/sbin/sshd", [inode]);
+  unlinkSync(join(proc, String(pid), "exe"));
+  writeFileSync(join(proc, String(pid), "comm"), "sshd\n");
+}
+chmodSync(join(proc, "701", "fd"), 0o000);
 // What an exited process, or another user's, looks like: nothing to read.
 mkdirSync(join(proc, "600"));
 mkdirSync(join(proc, "self"));
@@ -218,4 +231,17 @@ test("Linux: only an established connection to desk's port counts", () => {
 test("Linux: a socket held by two programs is refused as not found", () => {
   expect(byPid(linuxHolders(50006, 4242, proc)).map((holder) => holder.pid)).toEqual([300, 500]);
   expect(judged(50006)).toEqual({ ok: false, reason: "not-found" });
+});
+
+// G188 over `ssh -L`: sshd's per-login process can't be inspected, so the
+// check refuses it. Naming it from comm would be unverified, and on a real
+// box its fd folder is unreadable too, so it is never even found.
+test("Linux: a holder with no readable exe has no program and is not named from the kernel", () => {
+  expect(linuxHolders(50007, 4242, proc)).toEqual([{ pid: 700, uid: me, program: undefined }]);
+  expect(judged(50007)).toEqual({ ok: false, reason: "not-found" });
+});
+
+test.skipIf(me === 0)("Linux: a holder whose fd folder can't be read is not found at all", () => {
+  expect(linuxHolders(50008, 4242, proc)).toEqual([]);
+  expect(judged(50008)).toEqual({ ok: false, reason: "not-found" });
 });
