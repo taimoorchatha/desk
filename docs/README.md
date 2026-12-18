@@ -9,7 +9,7 @@
 | M2 spec: harness | [`spec/m2.md`](spec/m2.md) |
 | M3 spec: safety | [`spec/m3.md`](spec/m3.md) |
 | Release v0.1 spec: something shareable | [`spec/release-v0.1.md`](spec/release-v0.1.md) |
-| Providers and agent backends (incl. Kiro at work) | [`spec/providers.md`](spec/providers.md) |
+| Providers: OpenAI and open models next, then Bedrock, Kiro and agent backends | [`spec/providers.md`](spec/providers.md) |
 | UI packages: slots and sharing | [`spec/ui-packages.md`](spec/ui-packages.md) |
 | Golden-path UAT flows | [`uat/golden-path.md`](uat/golden-path.md) |
 | UAT run log | [`uat/runs.md`](uat/runs.md) |
