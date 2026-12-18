@@ -3,19 +3,20 @@
 // message blanks every place that quotes it.
 import { useSyncExternalStore } from "react";
 import { branchOf } from "../branches/view.ts";
+import { replyText } from "../llm/content.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { DEFAULT_TITLE, threadLabel, type Store } from "./store.ts";
 
 const SNIPPET_LENGTH = 24;
 
 function snippet(event: StoredEvent): string {
-  const text = event.type === "msg.user" ? (event.data as EventData["msg.user"]).text : replyText(event);
+  const text = event.type === "msg.user" ? (event.data as EventData["msg.user"]).text : textOfReply(event);
   return text.length > SNIPPET_LENGTH ? `${text.slice(0, SNIPPET_LENGTH)}…` : text;
 }
 
-function replyText(event: StoredEvent): string {
+function textOfReply(event: StoredEvent): string {
   const { content } = event.data as EventData["msg.assistant"];
-  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(" ");
+  return replyText(content, " ");
 }
 
 // The item a branch forked after, as its parent's view holds it.

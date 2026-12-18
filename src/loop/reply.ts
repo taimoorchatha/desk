@@ -10,6 +10,7 @@ import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
+import { replyCalls } from "../llm/content.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
@@ -18,8 +19,7 @@ import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
 import { appendEvent } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
-import type { AppendInput, EventData, Llm, PeerStart, PermissionRule } from "../types.ts";
-import type { ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
+import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
 import { createWorkspaceContexts } from "../workspace/context.ts";
 import { type YoloEnd, yoloEndAfterStep } from "../yolo/cap.ts";
 import { createAsks } from "./asks.ts";
@@ -145,7 +145,7 @@ export function createReplies(deps: ReplyDeps) {
 
     // The answer and its tool.started events go in one transaction, so no crash
     // can leave a tool_use the log doesn't know was started.
-    const calls = result.content.filter((block) => block.type === "tool_use");
+    const calls = replyCalls(result.content);
     const stepEvents: AppendInput[] = [{ thread, type: "msg.assistant", parent, data: { executionId, ...result } }];
     for (const call of calls) {
       const data = { executionId, callId: call.id, name: call.name, input: call.input, ...describe(call, defs) };

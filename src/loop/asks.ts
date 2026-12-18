@@ -1,8 +1,8 @@
 // The owner's side of a tool call: whether it may run, waiting for the owner
 // when the rules say to ask, and taking the owner's answer. Every write goes
 // through the reply loop's single writer, which it is given.
-import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
+import type { ToolCall } from "../llm/content.ts";
 import { alwaysRule, check, devCheckoutProblem, type PeerMode, threadRules, type Yolo, YOLO_DEFAULTS, type YoloSetting } from "../permissions/rules.ts";
 import { sandboxStatus } from "../sandbox/index.ts";
 import { eventsOfTypes, threadMode } from "../store/events.ts";
@@ -103,7 +103,7 @@ export function createAsks(deps: AskDeps) {
   // watching; under YOLO rewind is the undo, so there it asks. A call that
   // asks anyway, for the network or by the owner's own rule, says so too:
   // otherwise its card would get a change nothing can undo approved unseen.
-  async function mayRun(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, workspace: string, about: { unrewindable: boolean; unrecorded?: () => Promise<Yolo["unrecorded"]> }): Promise<boolean> {
+  async function mayRun(thread: string, reply: AskingReply, call: ToolCall, workspace: string, about: { unrewindable: boolean; unrecorded?: () => Promise<Yolo["unrecorded"]> }): Promise<boolean> {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
@@ -159,7 +159,7 @@ export function createAsks(deps: AskDeps) {
 
   // Asks the owner about a call and waits. In peer mode the ask names the
   // chat that caused it and can only be allowed once.
-  async function askOwner(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, request: OwnerAsk & { asks?: string[] }, peer: Asked["peer"]) {
+  async function askOwner(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk & { asks?: string[] }, peer: Asked["peer"]) {
     const askId = crypto.randomUUID();
     const owner = waitForAnswer(askId, reply.controller.signal);
     const data: Asked = { executionId: reply.executionId, callId: call.id, askId, asks: [], ...request };
@@ -172,7 +172,7 @@ export function createAsks(deps: AskDeps) {
   }
 
   // A tool's own ask; a refusal is the tool's to report.
-  async function askForTool(thread: string, reply: AskingReply, call: Anthropic.ToolUseBlock, request: OwnerAsk): Promise<boolean> {
+  async function askForTool(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk): Promise<boolean> {
     if (reply.stopped) return false;
     const peer = reply.peer ? causedBy(deps.eventsOf(thread), reply.peer) : undefined;
     const decision = await askOwner(thread, reply, call, request, peer);

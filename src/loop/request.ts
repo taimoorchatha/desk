@@ -2,8 +2,9 @@
 // same bytes, and appending an exchange only adds to the end, so the provider's
 // prompt cache keeps hitting on everything said before.
 import type Anthropic from "@anthropic-ai/sdk";
+import { replyCalls, withoutThinking } from "../llm/content.ts";
 import { takesEffortMessages } from "../llm/models.ts";
-import type { Effort, EventData, LlmRequest, StoredEvent } from "../types.ts";
+import type { Effort, EventData, LlmRequest, ReplyContent, StoredEvent } from "../types.ts";
 import { isBefore, threadOrder } from "./order.ts";
 
 // The conversation items (msg.user, msg.assistant, tool.ended) in the order the
@@ -69,8 +70,8 @@ export function conversationOrder(logEvents: StoredEvent[]): StoredEvent[] {
   function resultsOf(item: StoredEvent): StoredEvent[] {
     if (item.type !== "msg.assistant") return [];
     const results: StoredEvent[] = [];
-    for (const block of (item.data as EventData["msg.assistant"]).content) {
-      const result = block.type === "tool_use" ? firstResults.get(block.id) : undefined;
+    for (const call of replyCalls((item.data as EventData["msg.assistant"]).content)) {
+      const result = firstResults.get(call.id);
       if (result) results.push(result);
     }
     return results;
@@ -104,7 +105,7 @@ function positionOf(targetId: string, events: StoredEvent[], order: StoredEvent[
   const { callId } = target.data as EventData["tool.started"];
   return order.findIndex((item) => {
     if (item.type !== "msg.assistant") return false;
-    return (item.data as EventData["msg.assistant"]).content.some((block) => block.type === "tool_use" && block.id === callId);
+    return replyCalls((item.data as EventData["msg.assistant"]).content).some((call) => call.id === callId);
   });
 }
 
@@ -127,10 +128,9 @@ function repliesWithStaleThinking(events: StoredEvent[], order: StoredEvent[]): 
   return stale;
 }
 
-function replyBlocks(item: StoredEvent, dropThinking: boolean): Anthropic.ContentBlockParam[] {
+function replyBlocks(item: StoredEvent, dropThinking: boolean): ReplyContent {
   const content = (item.data as EventData["msg.assistant"]).content;
-  if (!dropThinking) return [...content];
-  return content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking");
+  return dropThinking ? withoutThinking(content) : [...content];
 }
 
 // Operator notes: a msg.system, and the file list of a checkpoint.restored.
@@ -208,7 +208,8 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
       nextNote++;
     }
     // The API rejects an empty assistant turn.
-    const blocks = isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item), ...noteBlocks(dueNotes)];
+    // A pinned chat's replies are all Claude blocks or all Responses items, passed on as stored.
+    const blocks = (isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item), ...noteBlocks(dueNotes)]) as Anthropic.ContentBlockParam[];
     if (blocks.length === 0) continue;
 
     const role = isReply ? "assistant" : "user";
@@ -217,7 +218,7 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
       (previous.content as Anthropic.ContentBlockParam[]).push(...blocks);
       continue;
     }
-    messages.push({ role, content: blocks });
+    messages.push({ role, content: blocks } as LlmRequest["messages"][number]);
   }
   placeEffortChanges();
 

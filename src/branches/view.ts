@@ -3,6 +3,7 @@
 // gives the request builder the view in place of a thread's raw events, and
 // the builder doesn't change (docs/spec/branches.md). Pure, with no Bun
 // APIs, so the browser can use it too.
+import { replyCalls } from "../llm/content.ts";
 import { isBefore } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
 import type { BranchPoint, EventData, StoredEvent } from "../types.ts";
@@ -26,7 +27,7 @@ type Fields = { callId?: string; askId?: string; executionId?: string; target?: 
 
 function toolCalls(reply: StoredEvent): string[] {
   const { content } = reply.data as EventData["msg.assistant"];
-  return content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []));
+  return replyCalls(content).map((call) => call.id);
 }
 
 // The conversation items up to `after`, with its own results, which follow

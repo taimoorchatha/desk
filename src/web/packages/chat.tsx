@@ -1,6 +1,7 @@
 // How the conversation's own events show in a chat: user messages, replies,
 // and how each reply ended and what it cost.
 import { useState } from "react";
+import { replyText, replyThinking } from "../../llm/content.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { CopyButton, Markdown } from "../markdown.tsx";
 import "./chat.css";
@@ -36,12 +37,10 @@ function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineI
 function Reply({ event, events }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   const [showThinking, setShowThinking] = useState(false);
-  const textBlocks = data.content.filter((block) => block.type === "text");
-  const text = textBlocks.map((block) => block.text).join("\n\n");
+  const text = replyText(data.content, "\n\n");
   // Thinking stays hidden unless the owner opens it, and then shows as plain
   // text: it is the model's working, not a formatted answer.
-  const thinkingBlocks = data.content.filter((block) => block.type === "thinking");
-  const thinking = thinkingBlocks.map((block) => block.thinking).join("\n\n");
+  const thinking = replyThinking(data.content, "\n\n");
   const isRefusal = data.stopReason === "refusal";
   // A tool step with only thinking draws no row: the timeline folds a run into
   // one line, and a row here would land below that line, apart from its step.

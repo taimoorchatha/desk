@@ -3,6 +3,7 @@
 import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { branchOf } from "../../../branches/view.ts";
 import { switchPoints, type Group } from "../../../branches/tree.ts";
+import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { EventActionProps } from "../../slots.tsx";
@@ -35,7 +36,7 @@ function isUnsentEdit(state: ClientState, thread: string): boolean {
 function isDrawn(item: StoredEvent): boolean {
   if (item.type === "msg.user") return !(item.data as EventData["msg.user"]).from;
   if (item.type !== "msg.assistant") return false;
-  return (item.data as EventData["msg.assistant"]).content.some((block) => block.type === "text" && block.text !== "");
+  return replyText((item.data as EventData["msg.assistant"]).content) !== "";
 }
 
 // The threads that count as alternatives for the chat of `tab`: archived branches,

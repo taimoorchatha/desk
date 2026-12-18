@@ -1,14 +1,13 @@
 // How a step's tool calls are grouped to run, how each shows in the timeline,
 // and how each gets its one result. Running state stays in reply.ts: these
 // take what they need from it.
-import type Anthropic from "@anthropic-ai/sdk";
+import type { ToolCall } from "../llm/content.ts";
 import { runTool } from "../tools/registry.ts";
 import type { AppendInput, EventData, OwnerAsk, PeerStart, StoredEvent, ToolCtx, ToolDef, ToolKind } from "../types.ts";
 import type { createAsks } from "./asks.ts";
 
 const MAX_PARALLEL = 8;
 
-type ToolCall = Anthropic.ToolUseBlock;
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 // What the single writer needs: after a restart only the log has it.

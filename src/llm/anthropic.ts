@@ -42,7 +42,8 @@ export function createAnthropicLlm(client: Anthropic = new Anthropic({ maxRetrie
           model: req.model,
           max_tokens: req.maxTokens,
           system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
-          messages: req.messages,
+          // An Anthropic chat never holds Responses items.
+          messages: req.messages as Anthropic.MessageParam[],
           // Pinned when the thread was created, so they never change mid-thread.
           tools: req.tools,
           thinking: { type: "adaptive" },

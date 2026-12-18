@@ -6,6 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem } from "../branches/view.ts";
+import { replyText } from "../llm/content.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
@@ -342,7 +343,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     const branch = branchOf(eventsOfTypes(db, ["thread.created"], subtask));
     if (branch?.how !== "subtask") return new Response("Only a subtask's result can be sent back.", { status: 409 });
     if (deps.replies.isRunning(subtask)) return new Response("Wait for the subtask to finish before sending its result.", { status: 409 });
-    const textOf = (reply: EventData["msg.assistant"]) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+    const textOf = (reply: EventData["msg.assistant"]) => replyText(reply.content);
     const replies = eventsOfTypes(db, ["msg.assistant"], subtask).map((event) => event.data as EventData["msg.assistant"]);
     const last = replies.findLast((reply) => textOf(reply) !== "");
     if (!last) return new Response("The subtask hasn't replied with any text yet.", { status: 409 });

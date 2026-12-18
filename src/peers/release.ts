@@ -1,5 +1,6 @@
 // When a message from another chat goes in. Pure functions of one thread's
 // events, so the reply loop decides from the log alone.
+import { replyText } from "../llm/content.ts";
 import type { EventData, PeerPending, PeerStart, StoredEvent } from "../types.ts";
 
 // Messages stored for this thread that are neither released nor withdrawn,
@@ -78,6 +79,6 @@ export function answerText(events: StoredEvent[], question: string, chat: { id: 
   const shownTokens = tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
   const shownSteps = steps === 1 ? "1 step" : `${steps} steps`;
   const status = `Answer from ${who}: ${outcomeOf(ended)}, ${shownSteps}, ${shownTokens} tokens`;
-  const text = (last?.content ?? []).flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+  const text = replyText(last?.content ?? []);
   return `${status}\n\n${text === "" ? `(${who} finished without text)` : text}`;
 }

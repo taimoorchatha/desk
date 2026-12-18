@@ -1,6 +1,7 @@
 // A chat's tangents: its side questions (/btw) and the subtasks started from
 // it. Both are threads that fork the chat, found from the thread list.
 import { branchOf } from "../../../branches/view.ts";
+import { replyText } from "../../../llm/content.ts";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { Store } from "../../store.ts";
 
@@ -59,8 +60,7 @@ export function turnsOf(own: StoredEvent[]): Turn[] {
       if (!data.from) turns.push({ id: event.id, who: "you", text: data.text });
     }
     if (event.type !== "msg.assistant") continue;
-    const content = (event.data as EventData["msg.assistant"]).content;
-    const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
+    const text = replyText((event.data as EventData["msg.assistant"]).content, "\n\n");
     if (text) turns.push({ id: event.id, who: "desk", text });
   }
   return turns;
@@ -101,7 +101,7 @@ export function pendingAsks(own: StoredEvent[]): StoredEvent[] {
 function isResultSent(store: Store, topic: Topic): boolean {
   const { threads, events } = store.get();
   const own = events.get(topic.thread.id) ?? [];
-  const hasText = (event: StoredEvent) => event.type === "msg.assistant" && (event.data as EventData["msg.assistant"]).content.some((block) => block.type === "text" && block.text !== "");
+  const hasText = (event: StoredEvent) => event.type === "msg.assistant" && replyText((event.data as EventData["msg.assistant"]).content) !== "";
   const lastWithText = own.findLast(hasText);
   if (!lastWithText) return false;
   const call = `result-${(lastWithText.data as EventData["msg.assistant"]).executionId}`;

@@ -2,6 +2,7 @@
 // forked after. Derived from the topics' own threads, so it is still there
 // after a reload.
 import { branchOf } from "../../../branches/view.ts";
+import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { threadLabel, type ClientState, type Store } from "../../store.ts";
@@ -15,7 +16,7 @@ export type Chip = { label: string; topic?: string; branch?: string };
 function isDrawn(item: StoredEvent): boolean {
   if (item.type === "msg.user") return !(item.data as EventData["msg.user"]).from;
   if (item.type !== "msg.assistant") return false;
-  return (item.data as EventData["msg.assistant"]).content.some((block) => block.type === "text" && block.text !== "");
+  return replyText((item.data as EventData["msg.assistant"]).content) !== "";
 }
 
 // Where the chip is drawn: its item, or when that draws nothing, the next

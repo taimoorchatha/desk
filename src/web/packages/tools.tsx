@@ -2,6 +2,7 @@
 // opens to show each step. How a step shows comes from the tool.renderer slot,
 // keyed by tool name, with ToolStep as the default.
 import { Fragment, useState } from "react";
+import { replyText } from "../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../types.ts";
 import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
@@ -12,7 +13,7 @@ function continuesRun(event: StoredEvent): boolean {
   if (event.type === "tool.ended") return true;
   if (event.type !== "msg.assistant") return false;
   const data = event.data as EventData["msg.assistant"];
-  const hasText = data.content.some((block) => block.type === "text" && block.text !== "");
+  const hasText = replyText(data.content) !== "";
   return !hasText && data.stopReason !== "refusal";
 }
 

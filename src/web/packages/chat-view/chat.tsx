@@ -2,6 +2,7 @@
 // being written, and the composer.
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { branchOf } from "../../../branches/view.ts";
+import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
@@ -73,7 +74,7 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
       atBottom.current = true;
       setHasNew(false);
     }
-    const newestReply = arrived.findLast((event) => replyText(event) !== "");
+    const newestReply = arrived.findLast((event) => textOfReply(event) !== "");
     if (wasLoaded && newestReply) setAnnouncedId(newestReply.id);
     onGrow();
   }, [events.length, onGrow]);
@@ -94,7 +95,7 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   const isEmpty = events.length > 0 && !running && !hasMessages;
   // Read from the current events, so a redacted reply leaves the hidden copy too.
   const announcedAt = announcedId === null ? undefined : index.position.get(announcedId);
-  const announced = announcedAt === undefined ? "" : replyText(shown[announcedAt]!);
+  const announced = announcedAt === undefined ? "" : textOfReply(shown[announcedAt]!);
 
   // The first event stored in this thread; for a branch, what comes before it was inherited.
   const ownStart = shown.find((event) => event.thread === thread)?.id;
@@ -156,10 +157,9 @@ function isOwnersMessage(event: StoredEvent): boolean {
 }
 
 // A tool step without words has no text, so it isn't a finished reply.
-function replyText(event: StoredEvent): string {
+function textOfReply(event: StoredEvent): string {
   if (event.type !== "msg.assistant") return "";
-  const content = (event.data as EventData["msg.assistant"]).content;
-  return content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n");
+  return replyText((event.data as EventData["msg.assistant"]).content, "\n\n");
 }
 
 // A row renders again only when its own props change, so the chat around it

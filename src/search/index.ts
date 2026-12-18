@@ -6,6 +6,7 @@
 // pre-migration backup of desk.db (VACUUM INTO) never gets a copy of the words
 // that a later redaction would have to chase.
 import type { Database } from "bun:sqlite";
+import { replyText } from "../llm/content.ts";
 import { eventsAfter, threadEvents } from "../store/events.ts";
 import { REDACTED } from "../store/redact.ts";
 import type { EventData, StoredEvent } from "../types.ts";
@@ -35,8 +36,7 @@ function textOf(event: StoredEvent): string {
   }
   if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text;
   if (event.type === "msg.assistant") {
-    const blocks = (event.data as EventData["msg.assistant"]).content;
-    return blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+    return replyText((event.data as EventData["msg.assistant"]).content, "\n");
   }
   return "";
 }

@@ -2,8 +2,8 @@
 // 4): a secret that leaked into a thread must leave the log, the UI and every
 // later request. Each redacted event keeps the fields the API pairing needs, so
 // the conversation stays valid; only the fields that carry text are blanked.
-import type Anthropic from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
+import { redactedContent, replyCalls, withoutCallInput } from "../llm/content.ts";
 import { peerRedactFields } from "../peers/seam.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { appendEvent, threadEvents } from "./events.ts";
@@ -37,26 +37,8 @@ function redactedStart(data: Started): Started {
   return { executionId, callId, name, input: {}, title: REDACTED, kind };
 }
 
-// The turn that made a tool call, with that call's input blanked. Its thinking
-// planned the call, so it likely quotes the input too: it is left out, because
-// its signature forbids editing it and an earlier turn may omit its thinking.
-function withoutCallInput(content: Anthropic.ContentBlock[], callId: string): Anthropic.ContentBlock[] {
-  const kept: Anthropic.ContentBlock[] = [];
-  for (const block of content) {
-    if (block.type === "thinking" || block.type === "redacted_thinking") continue;
-    const isThisCall = block.type === "tool_use" && block.id === callId;
-    kept.push(isThisCall ? ({ ...block, input: {} } as Anthropic.ContentBlock) : block);
-  }
-  return kept;
-}
-
-// Only text and tool_use blocks are kept; thinking and anything else is left out.
 function redactedReply(data: Reply): Reply {
-  const content: Anthropic.ContentBlock[] = [];
-  for (const block of data.content) {
-    if (block.type === "text") content.push({ type: "text", text: REDACTED, citations: null });
-    if (block.type === "tool_use") content.push({ ...block, input: {} } as Anthropic.ContentBlock);
-  }
+  const content = redactedContent(data.content, REDACTED);
   const { executionId, provider, model, stopReason, usage } = data;
   const redacted: Reply = { executionId, model, content, stopReason, usage };
   if (provider !== undefined) redacted.provider = provider;
@@ -77,7 +59,7 @@ function ruleMatchFor(resource: string): string {
 }
 
 function callIdsOf(reply: Reply): Set<string> {
-  return new Set(reply.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : [])));
+  return new Set(replyCalls(reply.content).map((call) => call.id));
 }
 
 // A result's display copies its call's input (a command, a file's new text), so

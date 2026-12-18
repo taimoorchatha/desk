@@ -142,7 +142,7 @@ export type EventData = {
     // are only ever sent back to the provider that made them.
     provider?: string;
     model: string;
-    content: Anthropic.ContentBlock[]; // exactly as the API returned it
+    content: ReplyContent; // exactly as the API returned it
     stopReason: string | null;
     usage: Usage;
   };
@@ -339,11 +339,22 @@ export type ModelInfo = { id: string; name: string; contextWindow: number; effor
 // the effort from where it sits, so the cached prefix before it still holds.
 export type EffortMessage = { role: "system"; content: []; output_config: { effort: Effort } };
 
+// One output item of an OpenAI Responses reply, stored exactly as the server sent
+// it. desk reads message, function_call and reasoning (src/llm/content.ts); any
+// other type is kept untouched.
+export type ResponsesItem = { type: string; [field: string]: unknown };
+
+// A reply's content in the shape of the provider that made it.
+export type ReplyContent = (Anthropic.ContentBlock | ResponsesItem)[];
+
+// An assistant turn as the builder passes it on: the stored reply, unchanged.
+export type AssistantTurn = { role: "assistant"; content: ReplyContent };
+
 export type LlmRequest = {
   model: string;
   effort: Effort; // top-level; effort messages override it from where they sit
   system: string;
-  messages: (Anthropic.MessageParam | EffortMessage)[];
+  messages: (Anthropic.MessageParam | EffortMessage | AssistantTurn)[];
   tools: Anthropic.Tool[]; // pinned when the thread was created; empty for M1 threads
   maxTokens: number;
 };
@@ -354,7 +365,7 @@ export type LlmEvent =
 
 export type LlmResult = {
   model: string;
-  content: Anthropic.ContentBlock[];
+  content: ReplyContent;
   stopReason: string | null;
   usage: Usage;
 };
