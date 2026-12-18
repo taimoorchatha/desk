@@ -5,6 +5,7 @@ import { readdirSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { config } from "../config.ts";
+import { commandWatch } from "../pool/watch.ts";
 import { defaultPolicy, isSecretEnvName, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
 import { linkedPolicy, swappedFolder } from "./paths.ts";
@@ -147,15 +148,27 @@ export const runCommandTool: ToolDef<RunInput> = {
       throw new Error("/bin/sh did not start");
     }
 
-    let stoppedBy: "timeout" | "abort" | undefined;
+    let stoppedBy: "timeout" | "abort" | "memory" | undefined;
+    let memoryMessage = "";
     const stop = (reason: "timeout" | "abort") => {
       stoppedBy = reason;
       killTree(pid);
     };
+    // The watch stops a command that is eating the machine's memory, with its own words.
+    const endWatch = commandWatch.track({
+      pid,
+      thread: ctx.thread,
+      workspace: ctx.workspace,
+      stop(message) {
+        memoryMessage = message;
+        stoppedBy = "memory";
+        killTree(pid);
+      },
+    });
     const onAbort = () => stop("abort");
     const timer = setTimeout(() => stop("timeout"), timeoutS * 1000);
     ctx.signal.addEventListener("abort", onAbort);
-    const { code, signal } = await exited;
+    const { code, signal } = await exited.finally(endWatch);
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", onAbort);
     // A background process can hold the pipes open after the shell exits.
@@ -165,6 +178,7 @@ export const runCommandTool: ToolDef<RunInput> = {
     let summary = code === null ? `Killed by ${signal}.` : `Exit code ${code}.`;
     if (stoppedBy === "timeout") summary = `Timed out after ${timeoutS} s and was killed.`;
     if (stoppedBy === "abort") summary = "Stopped by the user and killed.";
+    if (stoppedBy === "memory") summary = memoryMessage;
     const out = captured(stdout);
     const err = captured(stderr);
     const sections = [summary];

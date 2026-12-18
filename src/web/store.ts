@@ -5,7 +5,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { branchOf, forkPrefix, joinView } from "../branches/view.ts";
 import { rewritesFor } from "../store/redact.ts";
-import type { ClientFrame, EventData, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
+import type { ClientFrame, EventData, PoolState, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
 
 export type LiveReply = { executionId: string; text: string; status?: string };
 
@@ -26,6 +26,8 @@ export type ClientState = {
   // When the connection was first lost since it was last live. A socket that
   // opens but drops before syncing keeps it, and it outlives any component.
   lostAt: number | null;
+  // How the machine is doing, as the server last said; null until it does. Live only.
+  pool: PoolState | null;
 };
 
 export type Connection = "connecting" | "live" | "lost";
@@ -41,7 +43,7 @@ export const DEFAULT_TITLE = "New thread";
 export const TYPING_EVERY_MS = 3000;
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null };
   const listeners = new Map<string, Set<() => void>>();
   // How to reach the server: set by the live socket while it's open.
   let send: ((frame: ClientFrame) => void) | null = null;
@@ -220,6 +222,10 @@ export function createStore() {
       state = { ...state, restart: frame.type === "dev.restarting" ? "restarting" : "failed" };
       return notify(["restart"]);
     }
+    if (frame.type === "pool.state") {
+      state = { ...state, pool: frame };
+      return notify(["pool"]);
+    }
     notify(applyLive(frame));
   }
 
@@ -356,6 +362,11 @@ export function threadLabel(state: ClientState, id: string): string | undefined 
 export function useRestart(store: Store): ClientState["restart"] {
   const snapshot = () => store.get().restart;
   return useSyncExternalStore((fn) => store.subscribe("restart", fn), snapshot, snapshot);
+}
+
+export function usePool(store: Store): PoolState | null {
+  const snapshot = () => store.get().pool;
+  return useSyncExternalStore((fn) => store.subscribe("pool", fn), snapshot, snapshot);
 }
 
 export function useLostAt(store: Store): number | null {

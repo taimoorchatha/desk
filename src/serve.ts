@@ -25,6 +25,8 @@ import { createPeerRoutes } from "./http/peers.ts";
 import { createConnection } from "./llm/connection.ts";
 import { createReplies } from "./loop/reply.ts";
 import { createMachines, thisRelease } from "./machines/index.ts";
+import { startPool } from "./pool/index.ts";
+import { startMetrics } from "./pool/loop-monitor.ts";
 import { createTyping } from "./peers/typing.ts";
 import { loadPeerMode, loadRules, loadYoloSetting } from "./permissions/rules.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
@@ -109,6 +111,20 @@ if (machine.newIdentity) console.log(`desk: this database was copied from anothe
 const clock = createClock(Date.now, newestAt(db) ?? undefined);
 const bus = createBus();
 
+// metrics.db holds only numbers about how desk is doing, so a desk that can't
+// open it still starts, and its pool.state frames go out without the history.
+let metrics: ReturnType<typeof startMetrics> | undefined;
+try {
+  metrics = startMetrics(config.home);
+} catch (err) {
+  console.warn(`desk: metrics are off, metrics.db could not be opened: ${(err as Error).message}`);
+}
+const pool = startPool({ home: config.home, bus, metrics: metrics?.metrics });
+process.on("exit", () => {
+  pool.stop();
+  metrics?.stop();
+});
+
 // The reply loop holds the connection's model object, which the model check
 // below points at the right model, so all of this is built before the check.
 const connection = createConnection({ home: config.home, env: process.env, forceFake: config.forceFakeLlm });
@@ -126,8 +142,8 @@ const replies = createReplies(replyDeps);
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
-const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults, yoloSetting };
-const live = createLive({ ...deps, typing });
+const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults, yoloSetting, metrics: metrics?.metrics };
+const live = createLive({ ...deps, typing, poolFrame: pool.frame });
 // Desks on the owner's other machines, reached through SSH tunnels (cloud.md,
 // Increment 2, approved by the owner). Only the owner's answers run a step.
 const machines = createMachines({ db, node, clock, home: config.home, laptopPort: config.port, version, release: thisRelease() });

@@ -414,11 +414,15 @@ export interface Llm {
 // YOLO turns off in a chat no tab shows (docs/spec/yolo.md).
 export type ClientFrame = { type: "hello"; after: number } | { type: "typing"; thread: string } | { type: "open"; threads: string[] };
 
+export type PoolState = Extract<ServerFrame, { type: "pool.state" }>;
+
 export type ServerFrame =
   | { type: "event"; event: StoredEvent } // durable, replayed then live
   | { type: "synced"; cursor: number } // replay finished; live from here
   | { type: "live.text"; thread: string; executionId: string; delta: string }
   | { type: "live.snapshot"; thread: string; executionId: string; text: string }
   | { type: "live.status"; thread: string; executionId: string; text: string }
+  // How the machine is doing, never stored: sent when it changes, at most every 2 s (docs/spec/pool.md)
+  | { type: "pool.state"; strain: "calm" | "busy" | "strained"; reason: string; deskPercent: number; totalPercent: number; memoryPercent: number; commands: number; cores: Record<string, number> }
   | { type: "dev.restarting" } // dev mode: desk is draining to restart after a code change
   | { type: "dev.failed" }; // dev mode: desk failed to start after a code change

@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app.tsx";
 import { unregisterDisabledPackages } from "./disabled-packages.ts";
 import { isFramed } from "./framed.ts";
+import { startPageMetrics } from "./page-metrics.ts";
 import { takeSessionTokenFromUrl } from "./session.ts";
 import { connectLive } from "./socket.ts";
 import { createStore } from "./store.ts";
@@ -24,6 +25,7 @@ async function start() {
   // Before the socket, the settings fetch or the first render makes a request,
   // so each carries the token a sign-in link brought, once desk accepted it.
   await takeSessionTokenFromUrl();
+  startPageMetrics();
   connectLive(`ws://${location.host}/api/live`, store);
   // Importing App registered every package; the ones the owner turned off leave first.
   await unregisterDisabledPackages();

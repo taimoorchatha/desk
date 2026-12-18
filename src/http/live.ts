@@ -26,6 +26,8 @@ export type LiveDeps = {
   replies: Replies;
   guard: Guard;
   typing?: Typing;
+  // The newest pool.state frame, which a socket is given as it goes live
+  poolFrame?: () => ServerFrame | undefined;
   highWaterMark?: number;
   now?: () => number;
   after?: (ms: number, run: () => void) => () => void; // returns its cancel
@@ -148,6 +150,8 @@ export function createLive(deps: LiveDeps) {
     ws.data.replay = null;
     send(ws, { type: "synced", cursor });
     for (const snapshot of deps.replies.snapshots()) send(ws, snapshot);
+    const pool = deps.poolFrame?.();
+    if (pool) send(ws, pool);
     // A dropped frame above has already closed the socket and run its close handler.
     if (ws.readyState !== OPEN) return;
     liveSockets.add(ws);
