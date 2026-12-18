@@ -74,7 +74,10 @@ const storeRewind = (deps: HttpDeps, thread: string, restored: EventData["checkp
 function recordIncompleteRewind(deps: HttpDeps, about: RewindAbout, folder: string, commitBefore: string, partial: IncompleteRewind) {
   if (partial.restored.length === 0 && !partial.mayHaveChanged) return;
   const { thread, checkpointEventId } = about;
-  const restored: EventData["checkpoint.restored"] = { checkpointEventId, files: partial.restored, commitBefore, workspace: folder, leftInPlace: partial.leftInPlace };
+  // Stored as plain lines like a whole rewind's: the request builder sends `files` to the model.
+  const files = partial.restored.map(storableName);
+  const leftInPlace = partial.leftInPlace.map(storableName);
+  const restored: EventData["checkpoint.restored"] = { checkpointEventId, files, commitBefore, workspace: folder, leftInPlace };
   const text = `The owner tried to rewind workspace files and it stopped part-way. Files restored: ${partial.restored.length}; files that may still differ from the checkpoint: ${partial.leftInPlace.length}. Re-read files before editing them.`;
   for (const event of storeRewind(deps, thread, restored, { text })) deps.bus.publish({ type: "event", event });
 }
