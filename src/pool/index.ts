@@ -59,11 +59,22 @@ export function startPool(deps: { home: string; bus: Bus; metrics?: Metrics; wat
   sampler.tick();
   sampler.start();
 
-  return {
+  const started = {
     frame: () => frame,
+    latest: sampler.latest,
+    // The last hour, oldest first
+    history: sampler.history,
     stop() {
       sampler.stop();
       rollups?.stop();
+      if (running === started) running = undefined;
     },
   };
+  running = started;
+  return started;
 }
+
+// Where the routes find the running pool: serve.ts is a guard-rail file that
+// hands each route its dependencies, and Activity needs the pool without it.
+let running: ReturnType<typeof startPool> | undefined;
+export const runningPool = () => running;

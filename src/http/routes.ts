@@ -16,6 +16,7 @@ import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
+import { createActivityRoutes } from "./activity.ts";
 import { createMetricsRoutes } from "./metrics.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
@@ -278,5 +279,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createYoloRoutes(deps),
     ...createSearchRoutes(deps),
     ...createMetricsRoutes(deps),
+    ...createActivityRoutes(deps),
   };
 }

@@ -135,6 +135,12 @@ export function createWatch(deps: WatchDeps) {
       for (const command of commands) byThread.set(command.thread, (byThread.get(command.thread) ?? 0) + meanCores(command));
       return byThread;
     },
+    // The memory each chat's commands hold now, as of the last sample
+    footprintByThread(): Map<string, number> {
+      const byThread = new Map<string, number>();
+      for (const command of commands) byThread.set(command.thread, (byThread.get(command.thread) ?? 0) + command.footprintBytes);
+      return byThread;
+    },
   };
 }
 

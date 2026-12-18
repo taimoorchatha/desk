@@ -1,6 +1,7 @@
-/* The meter: one line at the right above the main area. The words say the same as the colour. */
-.pool-meter { text-align: right; font-size: 12px; padding: 2px var(--gap); border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); }
+/* The meter: one line at the right above the main area, a link to Activity. The words say the same as the colour. */
+.pool-meter { display: block; text-decoration: none; text-align: right; font-size: 12px; padding: 2px var(--gap); border-bottom: 1px solid var(--border); background: var(--bg); color: var(--muted); }
 .pool-meter[data-strain="busy"] { background: var(--warn-bg); color: var(--text); }
 .pool-meter[data-strain="strained"] { background: var(--danger); color: var(--bg); font-weight: 600; }
+.pool-meter:hover { text-decoration: underline; }
 /* Under a chat's title: what its commands are using. */
 .pool-cores { font-size: 12px; color: var(--muted); padding: 2px var(--gap); }

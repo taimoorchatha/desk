@@ -3,6 +3,7 @@
 // connections. Anything about the request itself would fail the same way again.
 import { AnthropicError, APIConnectionError, APIError, APIUserAbortError, CredentialsError } from "@anthropic-ai/sdk";
 import { LlmError } from "../llm/error.ts";
+import type { RateLimitStatus } from "../pool/rate-limits.ts";
 
 export const RETRY_DELAYS_MS = [1000, 4000, 15000];
 
@@ -24,6 +25,15 @@ export function isRetryable(err: unknown): boolean {
   const isSdkError = err instanceof AnthropicError;
   const isMissingCredentials = err instanceof CredentialsError;
   return isSdkError && !isMissingCredentials;
+}
+
+// Whether a failure is the server saying "slow down" or "overloaded", which Activity counts.
+export function rateLimitStatus(err: unknown): RateLimitStatus | undefined {
+  const status = err instanceof LlmError || err instanceof APIError ? err.status : undefined;
+  if (status === 429 || status === 529) return status;
+  if (!(err instanceof APIError) || status !== undefined) return undefined;
+  if (err.type === "rate_limit_error") return 429;
+  return err.type === "overloaded_error" ? 529 : undefined;
 }
 
 // The server's retry-after header, in seconds, wins over our own schedule.

@@ -2,8 +2,9 @@
 // bus as they arrive, and a call that failed for a passing reason is retried,
 // showing each wait.
 import type { Bus } from "../bus.ts";
+import { noteRateLimit } from "../pool/rate-limits.ts";
 import type { Llm, LlmEvent, LlmRequest, LlmResult } from "../types.ts";
-import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "./retry.ts";
+import { isRetryable, RETRY_DELAYS_MS, rateLimitStatus, retryAfterMs, waitToRetry } from "./retry.ts";
 
 // drainStarted is aborted by the drain, to cut a retry wait short.
 export type StreamDeps = {
@@ -71,6 +72,8 @@ export async function streamWithRetries(
         throw err;
       }
       const waitMs = retryAfterMs(err) ?? delays[attempt]!;
+      const limited = rateLimitStatus(err);
+      if (limited) noteRateLimit(request.model, limited);
       const reason = err instanceof Error ? err.message : String(err);
       clearTimeout(reply.flushTimer);
       reply.flushTimer = undefined;

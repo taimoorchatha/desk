@@ -24,10 +24,10 @@ export function PoolMeter({ store }: StatusItemProps) {
   const pool = usePool(store);
   const agents = useAgentsRunning(store);
   if (!pool) return null;
-  const detail = `The machine's CPU is ${pool.totalPercent}% busy`;
+  const detail = `The machine's CPU is ${pool.totalPercent}% busy. Open Activity.`;
   return (
-    <div className="pool-meter" data-strain={pool.strain} title={detail}>
+    <a className="pool-meter" href="#activity" data-strain={pool.strain} title={detail}>
       {meterText(pool, agents)}
-    </div>
+    </a>
   );
 }

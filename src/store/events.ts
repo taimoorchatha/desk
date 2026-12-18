@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { AppendInput, DeskEvent, EventData, PeerStart, PermMode, PermState, StoredEvent, ThreadSummary, Usage } from "../types.ts";
 import type { Migration } from "./db.ts";
+import { projectUsage, usageMigration } from "./usage.ts";
 
 export const coreMigrations: Migration[] = [
   {
@@ -97,6 +98,7 @@ export const coreMigrations: Migration[] = [
       CREATE INDEX threads_chat ON threads (chat);
     `,
   },
+  usageMigration,
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -144,6 +146,7 @@ function projectMode(db: Database, event: DeskEvent): void {
 // Keeps the threads table in step with the log; runs inside the append's transaction.
 function project(db: Database, event: DeskEvent): void {
   projectMode(db, event);
+  projectUsage(db, event);
   if (event.type === "thread.created") {
     const data = event.data as EventData["thread.created"];
     const { branch } = data;
@@ -219,6 +222,7 @@ export function rebuildProjections(db: Database): void {
     db.run("DELETE FROM threads");
     db.run("DELETE FROM client_ids");
     db.run("DELETE FROM perm_modes");
+    db.run("DELETE FROM usage_daily");
     let page = eventsAfter(db, 0);
     while (page.length > 0) {
       for (const event of page) project(db, event);

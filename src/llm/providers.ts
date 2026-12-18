@@ -12,7 +12,7 @@ export function providerOf(thing: { provider?: string }): string {
 }
 
 // An endpoint's id comes from its kind: "openai", then "openai-2".
-function kindOf(provider: string): string {
+export function kindOf(provider: string): string {
   return provider.replace(/-\d+$/, "");
 }
 

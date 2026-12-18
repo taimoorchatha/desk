@@ -2,6 +2,7 @@
 // package; turning one off is removing it from this list.
 import { unregisterTurnedOff } from "../disabled-packages.ts";
 import { registerPackages, unregister, type DeskPackage } from "../slots.tsx";
+import { activity } from "./activity/index.ts";
 import { branches } from "./branches/index.ts";
 import { chat } from "./chat.tsx";
 import { chatView } from "./chat-view/index.ts";
@@ -24,7 +25,7 @@ import { toolTimeline } from "./tools.tsx";
 import { workspace } from "./workspace/index.ts";
 import { yolo } from "./yolo/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches, tangents, pool];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches, tangents, pool, activity];
 
 registerPackages(builtinPackages);
 // None on the first run: main.tsx turns packages off after this module loads.

@@ -1,0 +1,35 @@
+/* The Activity page (page.tsx). */
+.activity { max-width: 980px; margin: 4vh auto; padding: var(--gap); overflow-y: auto; width: 100%; }
+.activity-section { margin: 0 0 calc(var(--gap) * 1.5); }
+.activity-section h2 { font-size: 16px; margin: 0 0 8px; }
+.activity-strain { margin: 0 0 8px; font-weight: 600; }
+.activity-strain[data-strain="busy"] { background: var(--warn-bg); padding: 2px 8px; border-radius: 6px; }
+.activity-strain[data-strain="strained"] { background: var(--danger); color: var(--bg); padding: 2px 8px; border-radius: 6px; }
+.activity-facts { margin: 0; display: grid; gap: 4px; }
+/* A name and its value side by side, and one above the other when the page is narrow */
+.activity-facts div { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.activity-facts dt { color: var(--muted); flex: 0 0 9em; }
+.activity-facts dd { margin: 0; flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+.activity-scroll { overflow-x: auto; }
+.activity-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.activity-table th, .activity-table td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.activity-table th { color: var(--muted); font-weight: 600; }
+/* A chat's title can run to 200 characters: it wraps, so it never pushes the figures out of view */
+.activity-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 8em; max-width: 20em; }
+/* On a narrow page each row becomes a block: the title, then its figures under it, each named by its column's heading */
+@media (max-width: 700px) {
+  .activity-table thead { display: none; }
+  .activity-table tr { display: block; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .activity-table td { display: block; border: 0; padding: 1px 0; white-space: normal; max-width: none; }
+  .activity-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+}
+.activity-note, .activity-empty { color: var(--muted); font-size: 13px; margin: 6px 0; }
+.activity-error { color: var(--danger); }
+.activity-list { margin: 6px 0; padding-left: 1.2em; overflow-wrap: anywhere; }
+.activity-graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--gap); }
+.activity-graph { margin: 0; }
+.activity-graph figcaption { font-weight: 600; font-size: 13px; }
+.activity-graph svg { display: block; width: 100%; height: 80px; background: var(--sunken); border: 1px solid var(--border); border-radius: 6px; }
+.graph-line { stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.graph-second { stroke: var(--muted); }
+.graph-budget { stroke: var(--danger); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }

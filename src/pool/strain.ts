@@ -9,8 +9,8 @@ const GIGABYTE = 1024 ** 3;
 const BUSY_CPU_PERCENT = 75;
 const BUSY_FOR_MS = 10_000;
 // isolation.md's budgets: desk's event loop and the page must stay this quick
-const LOOP_P99_LIMIT_MS = 50;
-const INPUT_DELAY_P95_LIMIT_MS = 33;
+export const LOOP_P99_LIMIT_MS = 50;
+export const INPUT_DELAY_P95_LIMIT_MS = 33;
 const SWAP_GROWTH_LIMIT_BYTES = 1 * GIGABYTE;
 const STALL_LIMIT_PERCENT = 10;
 export const BUSY_SAMPLES = BUSY_FOR_MS / SAMPLE_EVERY_MS;
