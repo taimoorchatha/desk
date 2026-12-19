@@ -322,8 +322,8 @@ The browser gets the same rules as commands, plus desk's own check.
 
 **macOS**
 - The sandbox refuses localhost with the network on and off. Checked above on 14.4.1 with main's profile, which includes the CIX4-1 fix.
-- CIX4-1 found that the old deny didn't hold for commands on macOS 15.8, and macOS 15.8.3 CI runs showed the fix doesn't hold either. A new fix is an SX package for the owner.
-- The browser runs under the same profile, so it gets the same answer. Until CIX4-1 closes, the browser may reach localhost on macOS 15 when the network is on.
+- CIX4-1 found that the old deny didn't hold for commands on macOS 15.8, and macOS 15.8.3 CI runs showed that fix didn't hold either. CIX5 fixed CIX4-1: the localhost deny is now the last network rule, after the mDNSResponder allow, so a command with the network on no longer reaches localhost on 15.8.3 or 26.7.3. The macos job passed on 15.8.3 (run 50421600992, job 155574111486), and so did the sandbox tests on 26.7.3 (run 50421600966).
+- The browser runs under the same profile, so it gets the same answer.
 - **The rest of the LAN is open with the network on.** The profile refuses only loopback and the Mac's own addresses (checked above). Commands have the same reach.
 
 **Linux**

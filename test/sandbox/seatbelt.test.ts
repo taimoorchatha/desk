@@ -62,9 +62,9 @@ describe.skipIf(noSeatbelt)("seatbelt with a symlinked HOME", () => {
   });
 });
 
-// One deny of "localhost" let a local server answer on macOS 15.8 (CI's
-// runner) with the network on, so localhost is outside the allow and denied
-// again by every filter that can name it. Needs macOS only for getconf.
+// macOS 15 and 26 let a command reach a local server with the network on
+// unless the localhost deny is the last network rule, after the mDNSResponder
+// allow (CIX4-1); spawn.test.ts checks what a command reaches. Needs macOS only for getconf.
 describe.skipIf(!onMac)("seatbelt with the network on", () => {
   const profile = () => seatbeltArgs(["/usr/bin/true"], defaultPolicy(ws, tmp, true), [home])[2]!;
 
@@ -72,10 +72,9 @@ describe.skipIf(!onMac)("seatbelt with the network on", () => {
     expect(profile()).toContain('(allow network-outbound (require-all (remote ip4 "*:*") (require-not (remote ip "localhost:*"))))');
   });
 
-  test("localhost is denied as ip, ip4, tcp and udp, after the allow", () => {
-    const rules = profile().split("\n");
-    const denied = rules.findIndex((rule) => rule.startsWith("(deny network-outbound (remote ip \"localhost:*\")"));
-    expect(rules[denied]).toContain('(remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*")');
-    expect(denied).toBeGreaterThan(rules.findIndex((rule) => rule.includes('(remote ip4 "*:*")')));
+  test("localhost is denied as ip, ip4, tcp and udp, by the last network rule, after the mDNSResponder allow", () => {
+    const network = profile().split("\n").filter((rule) => rule.includes("network"));
+    expect(network.at(-1)).toBe('(deny network-outbound (remote ip "localhost:*") (remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*"))');
+    expect(network.at(-2)).toBe('(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))');
   });
 });

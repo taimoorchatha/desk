@@ -173,15 +173,18 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   if (policy.network) {
     // IPv4 only: an IPv6 socket reaches 127.0.0.1 as ::ffff:127.0.0.1, which
     // no SBPL localhost rule matches. Hosts with IPv6 also have IPv4 addresses.
-    // Localhost is left out of the allow itself and denied again after it, in
-    // each way the filter can name it: GitHub's macOS 15.8 runner let a
-    // command reach a local server with the network on, though the one deny
-    // that was here passes on macOS 14 (docs/security/audit.md CIX4-1).
+    // The require-not alone never kept a command off 127.0.0.1 (not on 14.4,
+    // 15.8 or 26.7); the deny at the end does.
     rules.push('(allow network-outbound (require-all (remote ip4 "*:*") (require-not (remote ip "localhost:*"))))');
     rules.push("(deny network* (remote unix-socket))");
-    rules.push('(deny network-outbound (remote ip "localhost:*") (remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*"))');
     // Name lookups go through this one system socket; without it no host name resolves.
     rules.push('(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))');
+    // "localhost" is every address of this machine, 0.0.0.0 included. On macOS
+    // 15 and 26 this deny holds against the IPv4 allow only as the last network
+    // rule, after the mDNSResponder allow: placed before that allow, or with no
+    // unix-socket allow at all, it let a command reach local servers (CIX4-1 in
+    // docs/security/audit.md; spawn.test.ts checks it on CI's macOS 15).
+    rules.push('(deny network-outbound (remote ip "localhost:*") (remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*"))');
   }
   return [SANDBOX_EXEC, "-p", rules.join("\n"), ...params, "--", ...argv];
 }
