@@ -1,10 +1,15 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importHash } from "../../src/import/events.ts";
-import { keyOf } from "../../src/import/existing.ts";
+import { existingRecords, keyOf } from "../../src/import/existing.ts";
+import { startJob, type JobDeps } from "../../src/import/job.ts";
 import type { FromWorker, WorkerStart } from "../../src/import/worker.ts";
+import { createBus } from "../../src/bus.ts";
+import { createClock } from "../../src/node/clock.ts";
+import { migrate, openDb } from "../../src/store/db.ts";
+import { coreMigrations, eventsAfter } from "../../src/store/events.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "desk-import-job-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -96,4 +101,61 @@ test("a reader desk doesn't have fails, and a read problem is passed on", async 
   await until(() => got.some((message) => "done" in message));
   expect(got.filter((message) => "problem" in message)).toHaveLength(1);
   worker.terminate();
+});
+
+// A desk on a file database in its own folder, so the WAL is real.
+function deskDeps(extra: Partial<JobDeps> = {}): JobDeps {
+  const home = mkdtempSync(join(scratch, "home-"));
+  const db = openDb(join(home, "desk.db"));
+  migrate(db, coreMigrations);
+  return { db, node: "node-a", clock: createClock(), home, freeBytes: () => Infinity, ...extra };
+}
+
+test("a check counts what would come in and writes nothing; an import writes it", async () => {
+  const deps = deskDeps();
+  const path = importFile("three.jsonl", 3, [{ type: "message", chat: "c2", role: "user" }]);
+  const check = startJob(deps, { reader: "desk-import", path, write: false });
+  await check.done;
+  expect(check.progress).toMatchObject({ status: "done", chats: { new: 3, same: 0 }, messages: 6, written: 0 });
+  expect(check.progress.problems).toHaveLength(1);
+  expect(check.progress.bytes).toBeGreaterThan(0);
+  expect(eventsAfter(deps.db, 0)).toEqual([]);
+
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(job.progress).toMatchObject({ status: "done", chats: { new: 3 }, messages: 6, written: 6 });
+  expect(existingRecords(deps.db).size).toBe(3);
+  expect(statSync(join(deps.home, "desk.db-wal")).size).toBe(0);
+
+  const again = startJob(deps, { reader: "desk-import", path, write: true });
+  await again.done;
+  expect(again.progress).toMatchObject({ chats: { new: 0, same: 3 }, messages: 0, written: 0 });
+});
+
+test("an import the disk can't hold is refused before anything is written", async () => {
+  const deps = deskDeps({ freeBytes: () => 1024 ** 3 + 100 });
+  const job = startJob(deps, { reader: "desk-import", path: importFile("two.jsonl", 2), write: true });
+  await job.done;
+  expect(job.progress.status).toBe("failed");
+  expect(job.progress.error).toContain("desk keeps 1 GB spare");
+  expect(eventsAfter(deps.db, 0)).toEqual([]);
+});
+
+test("a cancel stops between slices; the next import finishes the cut-off chat", async () => {
+  const bus = createBus();
+  const deps = deskDeps({ bus, slices: { events: 1, ms: Infinity, yields: true } });
+  const path = importFile("twenty.jsonl", 20);
+  let created = 0;
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  bus.subscribe((frame) => frame.type === "event" && frame.event.type === "thread.created" && ++created === 3 && job.cancel());
+  await job.done;
+  expect(job.progress.status).toBe("cancelled");
+  expect(job.progress.written).toBe(4);
+  const records = [...existingRecords(deps.db).values()];
+  expect(records.map((record) => record.finished)).toEqual([true, true, false]);
+
+  const again = startJob(deps, { reader: "desk-import", path, write: true });
+  await again.done;
+  expect(again.progress).toMatchObject({ status: "done", chats: { same: 2, unfinished: 1, new: 17 }, messages: 36 });
+  expect([...existingRecords(deps.db).values()].every((record) => record.finished && record.messages === 2)).toBe(true);
 });

@@ -1,0 +1,133 @@
+// One import, run as a job (docs/spec/import.md, decisions 5 and 6). A Worker
+// reads the source; desk's thread plans and writes. A check reads it once and
+// counts what would come in, writing nothing. An import does the same check,
+// so it knows the total for its progress and can refuse a full disk, then
+// reads again and writes. Progress lives in memory, read by the Import screen.
+import { statfsSync } from "node:fs";
+import { existingRecords, keyOf, planFor, type Plan } from "./existing.ts";
+import type { ReadProblem } from "./form.ts";
+import type { FromWorker, WorkerStart } from "./worker.ts";
+import { writeChat, type PreparedChat, type WriteDeps } from "./write.ts";
+
+export type JobOptions = { reader: string; path: string; flagSecrets?: boolean; write: boolean };
+// home: desk's data folder, whose disk the log grows on.
+export type JobDeps = WriteDeps & { home: string; freeBytes?: (folder: string) => number };
+
+export type JobProgress = {
+  status: "checking" | "writing" | "done" | "cancelled" | "failed";
+  chats: Record<Plan["kind"], number>;
+  messages: number; // items to write
+  written: number;
+  bytes: number; // about how much the log grows
+  secrets: { chat: string; message?: number; kind: string; mask: string; replaced: boolean }[];
+  problems: ReadProblem[];
+  error?: string;
+};
+
+export type Job = { batch: string; progress: JobProgress; cancel(): void; done: Promise<void> };
+
+const SPARE_BYTES = 1024 ** 3;
+
+function freeBytesOn(folder: string): number {
+  const disk = statfsSync(folder);
+  return disk.bavail * disk.bsize;
+}
+
+function megabytes(bytes: number): string {
+  return `${Math.ceil(bytes / 1e6).toLocaleString("en-US")} MB`;
+}
+
+// Hands each chat the Worker reads to `take`, one at a time; returns at the
+// end of the source or on cancel, and throws if the reader failed.
+async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<void> {
+  const worker = new Worker(new URL("./worker.ts", import.meta.url).href);
+  const waiting: FromWorker[] = [];
+  let wake = () => {};
+  worker.onmessage = (event: MessageEvent<FromWorker>) => {
+    waiting.push(event.data);
+    wake();
+  };
+  worker.onerror = (event) => {
+    waiting.push({ failed: event.message });
+    wake();
+  };
+  signal.addEventListener("abort", () => wake());
+  worker.postMessage(start);
+  try {
+    while (!signal.aborted) {
+      const message = waiting.shift();
+      if (message === undefined) await new Promise<void>((resolve) => (wake = resolve));
+      else if ("done" in message) return;
+      else if ("failed" in message) throw new Error(message.failed);
+      else if ("problem" in message) onProblem(message.problem);
+      else {
+        worker.postMessage("next");
+        await take(message.chat);
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
+}
+
+export function startJob(deps: JobDeps, options: JobOptions): Job {
+  const batch = crypto.randomUUID();
+  const controller = new AbortController();
+  const progress: JobProgress = {
+    status: "checking",
+    chats: { new: 0, same: 0, grown: 0, unfinished: 0, changed: 0 },
+    messages: 0,
+    written: 0,
+    bytes: 0,
+    secrets: [],
+    problems: [],
+  };
+  const records = existingRecords(deps.db);
+  const known: Record<string, number> = {};
+  for (const [key, record] of records) known[key] = record.messages;
+  const start: WorkerStart = { reader: options.reader, path: options.path, secrets: options.flagSecrets ? "flag" : "replace", known };
+
+  function check(prepared: PreparedChat, plan: Plan): void {
+    const { chat } = prepared;
+    progress.chats[plan.kind]++;
+    for (const { kind, mask, replaced, message } of prepared.findings) progress.secrets.push({ chat: chat.title ?? chat.id, message, kind, mask, replaced });
+    if (plan.kind === "same") return;
+    const from = plan.kind === "grown" || plan.kind === "unfinished" ? plan.from : 0;
+    progress.messages += chat.items.length - from;
+    progress.bytes += Math.round((prepared.bytes * (chat.items.length - from)) / Math.max(chat.items.length, 1));
+  }
+
+  async function write(prepared: PreparedChat, plan: Plan): Promise<void> {
+    const onSlice = (events: { type: string }[]) => (progress.written += events.filter((event) => event.type === "import.message").length);
+    await writeChat(deps, prepared, plan, batch, { signal: controller.signal, onSlice });
+  }
+
+  async function run(): Promise<void> {
+    const planOf = (prepared: PreparedChat) => {
+      const { source, id, items } = prepared.chat;
+      return planFor(records.get(keyOf(source, id)), { count: items.length, ...prepared });
+    };
+    await readAll(start, controller.signal, (prepared) => check(prepared, planOf(prepared)), (problem) => progress.problems.push(problem));
+    if (!options.write || controller.signal.aborted) return;
+    const free = (deps.freeBytes ?? freeBytesOn)(deps.home);
+    if (progress.bytes > free - SPARE_BYTES) throw new Error(`This import needs about ${megabytes(progress.bytes)}, and the disk has ${megabytes(free)} free; desk keeps 1 GB spare.`);
+    progress.status = "writing";
+    try {
+      await readAll(start, controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
+    } finally {
+      // A big import leaves a big WAL; checkpointing hands the space back now.
+      deps.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+  }
+
+  const done = run().then(
+    () => {
+      progress.status = controller.signal.aborted ? "cancelled" : "done";
+    },
+    (error: unknown) => {
+      progress.status = "failed";
+      progress.error = error instanceof Error ? error.message : String(error);
+    },
+  );
+  return { batch, progress, cancel: () => controller.abort(), done };
+}
