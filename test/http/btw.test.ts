@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { branchView } from "../../src/branches/view.ts";
 import { config } from "../../src/config.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
@@ -116,6 +117,20 @@ test("a side question asked while main runs a tool forks before that step", asyn
   expect(texts(requests.at(-1)!)).toEqual(["first", "what runs?", ofType(thread, "msg.system")[0].text]);
   done.resolve();
   await until(() => !replies.isRunning("main"));
+});
+
+test("a side question asked right after a compaction inherits it and starts small", async () => {
+  loopDesk(() => ({ text: "fine" }));
+  const reply = createMain()!;
+  const summary = [{ type: "text", text: "<summary>EARLIER</summary>", citations: null }];
+  const compacted = add("main", "context.compacted", { how: "desk", by: "owner", through: reply.id, model: "fake", content: summary, stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } });
+
+  const [, { thread }] = await statusAndBody(await btw("main", { text: "what now?" }));
+  await until(() => !replies.isRunning(thread));
+  expect(ofType(thread, "thread.created")[0].branch).toMatchObject({ after: reply.id, through: compacted.id });
+  // The request builder doesn't read compactions yet, so check the branch's own view.
+  const view = branchView((id) => threadEvents(desk.db, id), thread);
+  expect(view.map((event) => event.id)).toContain(compacted.id);
 });
 
 test("each refusal has its status", async () => {

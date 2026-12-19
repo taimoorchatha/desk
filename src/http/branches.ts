@@ -5,7 +5,7 @@
 // as a /btw side question, is a branch too, that starts with your text.
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
-import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem } from "../branches/view.ts";
+import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem, sideTopicPoint } from "../branches/view.ts";
 import { replyText } from "../llm/content.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { loadLimits } from "../permissions/limits.ts";
@@ -302,7 +302,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     const view = branchView((thread) => threadEvents(db, thread), from);
     const after = lastCompleteItem(view);
     if (after === null) return badRequest("Nothing to ask about yet. Send a message first.");
-    const point = forkPoint(view, after, "after");
+    const point = sideTopicPoint(view, after);
     if ("refused" in point) return badRequest(point.refused);
     const branch: BranchPoint = { chat, from, ...point, how: topic.how, clientId: topic.clientId };
     const throughIndex = view.findIndex((event) => event.id === point.through);

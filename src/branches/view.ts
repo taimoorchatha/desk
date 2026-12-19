@@ -190,3 +190,18 @@ export function lastCompleteItem(view: StoredEvent[]): string | null {
   const complete = open === -1 ? order : order.slice(0, open);
   return complete.findLast((item) => item.type !== "tool.ended")?.id ?? null;
 }
+
+// Where a side question (/btw, /subtask) forks: after its last complete item,
+// and through any compaction stored since, which is the chat as it stands
+// (compaction.md, decision 10). A btw never compacts itself, so without it the
+// first request would be the full history the chat was compacted to escape.
+const COMPACTION_TYPES = ["context.compacted", "context.compaction_failed", "context.compaction_undone", "compaction.chat_set"];
+
+export function sideTopicPoint(view: StoredEvent[], after: string): { after: string | null; through: string } | { refused: string } {
+  const point = forkPoint(view, after, "after");
+  if ("refused" in point) return point;
+  const throughIndex = view.findIndex((event) => event.id === point.through);
+  const newestCompaction = view.findLastIndex((event) => COMPACTION_TYPES.includes(event.type));
+  if (newestCompaction <= throughIndex) return point;
+  return { after: point.after, through: view[newestCompaction]!.id };
+}
