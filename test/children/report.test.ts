@@ -96,3 +96,20 @@ test("the report says how the chat ended, and says only that the owner joined if
   const owner = at("msg.user", { text: "mine", clientId: "o" });
   expect(reportText([task, said, owner, ended({ outcome: "done" })], "c1", "T")).toBe("The owner joined chat c1 after your task, so its replies stay there. Ask the owner.");
 });
+
+test("the report leaves out an execution that answered another chat's message", async () => {
+  const { desk, children, chat, reply, end } = await family();
+  let output = "";
+  void children.readChat({ chat, wait: true }, desk.ctx("a", ws)).then((result) => (output = result.output));
+  reply("README has 42 lines.");
+  end(true);
+  // As reply.ts does: the chat stays running and takes in chat b's message.
+  const peer = { message: "m1", kind: "ask", sender: "b", origin: "e-b", originThread: "b", hops: 1 };
+  desk.append({ thread: chat, type: "msg.user", data: { text: "[desk] Chat b asks...", clientId: "peer-m1", from: { peer: "m1" } } });
+  desk.append({ thread: chat, type: "execution.started", data: { executionId: "e-peer", peer } });
+  desk.append({ thread: chat, type: "msg.assistant", data: { executionId: "e-peer", model: "m", content: [{ type: "text", text: "B's plan" }], stopReason: "end_turn", usage } });
+  desk.append({ thread: chat, type: "execution.ended", data: { executionId: "e-peer", outcome: "stopped" } });
+  desk.running.delete(chat);
+  await tick();
+  expect(output).toBe(`Reply from chat "Lines" (${chat}): done, 1 step, 2k tokens\n\nREADME has 42 lines.`);
+});

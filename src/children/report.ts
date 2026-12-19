@@ -19,7 +19,14 @@ function isTask(event: StoredEvent): boolean {
 
 function workSince(events: StoredEvent[], task: number): Work {
   const work: Work = { steps: 0, tokens: 0, ownerJoined: false, overBudget: false };
+  // An execution that worked for another chat's message answers that chat,
+  // so its steps and words aren't the task's.
+  const forPeers = new Set<string>();
   for (const event of events.slice(task + 1)) {
+    const data = event.data as { executionId?: string; peer?: unknown };
+    if (event.type === "execution.started" && data.peer !== undefined) forPeers.add(data.executionId!);
+    const isForPeer = data.executionId !== undefined && forPeers.has(data.executionId);
+    if (isForPeer) continue;
     if (event.type === "msg.assistant") {
       work.last = event.data as EventData["msg.assistant"];
       work.steps += 1;
