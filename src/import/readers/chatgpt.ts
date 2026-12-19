@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import type { ChatReader, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { nodeItems, type Walk } from "./chatgpt-items.ts";
-import { asString, count, isObject, limitItems, listFiles, listFolders, secondsToIso, tooBig } from "./shared.ts";
+import { asString, count, isObject, finishChat, listFiles, listFolders, secondsToIso, tooBig } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -63,7 +63,7 @@ function readConversation(conversation: Rec, files: Map<string, string>): Import
     if (isObject(node) && !onChain.has(node) && (role === "user" || role === "assistant")) count(chat.skipped, "branch");
   }
   chat.model = chat.items.map((item) => (item.kind === "message" ? item.model : undefined)).find(Boolean);
-  limitItems(chat);
+  finishChat(chat);
   return chat;
 }
 

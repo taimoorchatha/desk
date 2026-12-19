@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ImportedChat } from "../../../src/import/form.ts";
 import { assistantItems, mergeReplies, userItems, type Rec } from "../../../src/import/readers/claude-code-items.ts";
-import { count, limitItems, titleFrom } from "../../../src/import/readers/shared.ts";
+import { count, finishChat, titleFrom } from "../../../src/import/readers/shared.ts";
 
 const chat = (): ImportedChat => ({ source: "claude-code", id: "s", items: [], skipped: {} });
 const reply = (blocks: unknown[], id = "msg_1"): Rec => ({ type: "assistant", uuid: `u-${blocks.length}`, message: { id, content: blocks } });
@@ -39,7 +39,7 @@ test("the shared helpers count, title and cap", () => {
   expect(titleFrom("  ")).toBeUndefined();
   const big = chat();
   big.items = Array.from({ length: 100_002 }, () => ({ kind: "message", role: "user", text: "" }));
-  limitItems(big);
+  finishChat(big);
   expect(big.items).toHaveLength(100_000);
   expect(big.skipped).toEqual({ "over the chat limit": 2 });
 });

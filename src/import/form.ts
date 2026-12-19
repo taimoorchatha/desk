@@ -159,6 +159,30 @@ export function tidyFields(json: unknown): string[] {
   return notes;
 }
 
+const cutTo = (text: string | undefined, limit: number) => (text !== undefined && text.length > limit ? text.slice(0, limit) : text);
+const validTime = (time: string | undefined) => (time !== undefined && isoTime.safeParse(time).success ? time : undefined);
+const MAX_KEY_CHARS = 200; // an item id or name, as `key` and the call schema allow
+
+// The same limits as tidyFields, for a chat a reader built from a source it
+// does not control: thread.created is append-only and goes to every tab.
+export function tidyChat(chat: ImportedChat): void {
+  chat.title = cutTo(chat.title, CUT_AT.title!);
+  chat.model = cutTo(chat.model, CUT_AT.model!);
+  chat.cwd = cutTo(chat.cwd, CUT_AT.cwd!);
+  chat.createdAt = validTime(chat.createdAt);
+  chat.updatedAt = validTime(chat.updatedAt);
+  for (const item of chat.items) {
+    item.at = validTime(item.at);
+    if (item.kind === "message") {
+      item.id = cutTo(item.id, MAX_KEY_CHARS);
+      item.model = cutTo(item.model, CUT_AT.model!);
+    } else if (item.kind === "call") {
+      item.id = cutTo(item.id, MAX_KEY_CHARS)!;
+      item.name = cutTo(item.name, MAX_KEY_CHARS)!;
+    } else item.call = cutTo(item.call, MAX_KEY_CHARS)!;
+  }
+}
+
 export function describeIssue(error: z.ZodError): string {
   const issue = error.issues[0]!;
   const where = issue.path.join(".");

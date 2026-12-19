@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import type { ChatReader, Env, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { entryItems, type Entry } from "./pi-items.ts";
-import { asString, count, failAlone, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, finishChat, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
 
 type Flavor = { id: string; name: string; sessions: (home: string, env: Env) => string; hasBlobs: boolean };
 
@@ -91,7 +91,7 @@ async function* readSession(file: string, flavor: Flavor, blobs: string | undefi
   chat.updatedAt = asString(chain.at(-1)?.timestamp);
   const replies = chat.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" && item.model ? [item.model] : []));
   chat.model = replies[0];
-  limitItems(chat);
+  finishChat(chat);
   if (chat.items.length > 0) yield chat;
 }
 

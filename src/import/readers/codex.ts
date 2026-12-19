@@ -11,7 +11,7 @@ import { foreignRows } from "../../store/foreign.ts";
 import type { ChatReader, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { addResponseItem, flushThinking } from "./codex-items.ts";
-import { asString, countNamed, failAlone, isObject, limitItems, titleFrom, tooBig } from "./shared.ts";
+import { asString, countNamed, failAlone, isObject, finishChat, titleFrom, tooBig } from "./shared.ts";
 
 const isRollout = (name: string) => /^rollout-.*\.jsonl(\.zst)?$/.test(name);
 
@@ -102,7 +102,7 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
   const firstUser = chat.items.find((item) => item.kind === "message" && item.role === "user");
   chat.title = titles.get(chat.id) ?? titleFrom(firstUser?.kind === "message" ? firstUser.text : undefined);
   chat.updatedAt = lastAt;
-  limitItems(chat);
+  finishChat(chat);
   if (chat.items.length > 0) yield chat;
 }
 

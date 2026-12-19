@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createdEvent } from "../../../src/import/events.ts";
 import { claudeCodeReader } from "../../../src/import/readers/claude-code.ts";
 import { codexReader } from "../../../src/import/readers/codex.ts";
 import { kiroReader } from "../../../src/import/readers/kiro.ts";
@@ -98,4 +99,18 @@ test("skipped reasons are fixed or short plain names, never the source's own tex
   expect(Object.keys(skipped).length).toBeLessThanOrEqual(50);
   expect(skipped.alpha).toBe(1);
   expect(Object.values(skipped).reduce((total, n) => total + n, 0)).toBe(1 + 2000 + 3 + 100);
+});
+
+test("a reader's chat has a short title, model and cwd and no made-up times, so thread.created stays small", async () => {
+  const dir = folder("projects", "-w");
+  writeFileSync(join(dir, "s.jsonl"), [
+    JSON.stringify({ type: "summary", summary: "T".repeat(5 * 1024 * 1024), leafUuid: "a" }),
+    JSON.stringify({ type: "user", uuid: "u", parentUuid: null, cwd: "C".repeat(100_000), timestamp: "the day after tomorrow", message: { role: "user", content: "q" } }),
+    JSON.stringify({ type: "assistant", uuid: "a", parentUuid: "u", timestamp: "2026-01-01T00:00:01Z", message: { id: "m", role: "assistant", model: "M".repeat(100_000), content: [{ type: "text", text: "ok" }] } }),
+  ].join("\n") + "\n");
+  const { chats } = await readAll(claudeCodeReader, join(dir, ".."));
+  const event = JSON.stringify(createdEvent(chats[0]!, "t1", "b1"));
+  expect(event.length).toBeLessThan(10_000);
+  expect(chats[0]!.createdAt).toBeUndefined();
+  expect(chats[0]!.items[0]!.at).toBeUndefined();
 });

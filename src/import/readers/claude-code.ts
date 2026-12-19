@@ -11,7 +11,7 @@ import { stat } from "node:fs/promises";
 import type { ChatReader, Env, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { assistantItems, mergeReplies, userItems, type Rec } from "./claude-code-items.ts";
-import { asString, count, failAlone, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, finishChat, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
 
 const isSetAside = (file: string) => file.includes(".orphaned-") || file.includes(".superseded-");
 const isSession = (file: string) => file.endsWith(".jsonl") && !isSetAside(file);
@@ -107,7 +107,7 @@ async function* readSession(file: string, signal?: AbortSignal): AsyncGenerator<
   chat.updatedAt = asString(stamped[stamped.length - 1]?.timestamp);
   const replies = chat.items.filter((item) => item.kind === "message" && item.role === "assistant");
   chat.model = replies.map((item) => (item.kind === "message" ? item.model : undefined)).find((model) => model && model !== "<synthetic>");
-  limitItems(chat);
+  finishChat(chat);
   if (chat.items.length > 0) yield chat;
 }
 

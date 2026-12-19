@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { foreignRows } from "../../store/foreign.ts";
 import type { ChatReader, Found, ImportedChat, ImportedItem, ReadOptions, ReadProblem } from "../form.ts";
-import { asString, count, isObject, limitItems, titleFrom, toJson } from "./shared.ts";
+import { asString, count, isObject, finishChat, titleFrom, toJson } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -79,7 +79,7 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   chat.model = asString(info.model_id) ?? asString(info.model_name) ?? asString(conversation.model);
   const firstUser = chat.items.find((item) => item.kind === "message" && item.role === "user");
   chat.title = titleFrom(firstUser?.kind === "message" ? firstUser.text : undefined);
-  limitItems(chat);
+  finishChat(chat);
   if (chat.items.length === 0 && conversation.history.length > 0) return "none of its history entries could be read";
   return chat;
 }

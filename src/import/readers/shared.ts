@@ -1,7 +1,7 @@
 // Small helpers every reader uses: the same counting and limits, so a reader
 // says only what is particular to its source.
 import { readdir, stat } from "node:fs/promises";
-import { MAX_CHAT_ITEMS, type ImportedChat, type ReadProblem } from "../form.ts";
+import { MAX_CHAT_ITEMS, tidyChat, type ImportedChat, type ReadProblem } from "../form.ts";
 
 // A source file is held in memory while it is read, so a huge one is refused
 // with a problem instead of taking desk down with it.
@@ -98,9 +98,12 @@ export async function tooBig(path: string, limit = MAX_SOURCE_BYTES): Promise<Re
   return undefined;
 }
 
-export function limitItems(chat: ImportedChat): void {
+// What every reader does last, before it yields a chat.
+export function finishChat(chat: ImportedChat): void {
   const over = chat.items.length - MAX_CHAT_ITEMS;
-  if (over <= 0) return;
-  chat.items.length = MAX_CHAT_ITEMS;
-  chat.skipped["over the chat limit"] = over;
+  if (over > 0) {
+    chat.items.length = MAX_CHAT_ITEMS;
+    chat.skipped["over the chat limit"] = over;
+  }
+  tidyChat(chat);
 }

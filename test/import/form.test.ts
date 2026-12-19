@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkLine, headerLine, tidyFields } from "../../src/import/form.ts";
+import { checkLine, headerLine, tidyChat, tidyFields, type ImportedChat, type ImportedItem } from "../../src/import/form.ts";
 
 test("a good message line is accepted and unknown fields are stripped", () => {
   const result = checkLine({ type: "message", chat: "c1", role: "user", text: "hi", future_field: 1 });
@@ -66,4 +66,22 @@ test("tidyFields cuts long display fields and drops bad times, and says so", () 
 test("tidyFields leaves a line that is not an object alone", () => {
   expect(tidyFields([1, 2])).toEqual([]);
   expect(tidyFields(null)).toEqual([]);
+});
+
+test("tidyChat cuts the display fields and leaves out bad times, on the chat and its items", () => {
+  const chat: ImportedChat = {
+    source: "x", id: "c", title: "T".repeat(600), model: "M".repeat(300), cwd: "C".repeat(5000),
+    createdAt: "the day after tomorrow", updatedAt: "2026-03-02T09:14:00+00:00", skipped: {},
+    items: [
+      { kind: "message", role: "user", text: "hi", at: "not a time", id: "i".repeat(300), model: "M".repeat(300) },
+      { kind: "call", id: "c".repeat(300), name: "n".repeat(300), input: "{}", at: "2026-03-02" },
+      { kind: "result", call: "c".repeat(300), status: "completed", output: "" },
+    ],
+  };
+  tidyChat(chat);
+  expect([chat.title!.length, chat.model!.length, chat.cwd!.length]).toEqual([500, 200, 4096]);
+  expect([chat.createdAt, chat.updatedAt]).toEqual([undefined, "2026-03-02T09:14:00+00:00"]);
+  const [message, call, result] = chat.items as [Extract<ImportedItem, { kind: "message" }>, Extract<ImportedItem, { kind: "call" }>, Extract<ImportedItem, { kind: "result" }>];
+  expect([message.at, message.id!.length, message.model!.length]).toEqual([undefined, 200, 200]);
+  expect([call.at, call.id.length, call.name.length, result.call.length]).toEqual(["2026-03-02", 200, 200, 200]);
 });
