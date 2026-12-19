@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHROMIUM_REVISION, CHROMIUM_VERSION, browsersFolder } from "../../src/browser/install.ts";
-import { checkBrowser, doctor, lddInSandbox, usesT64Names } from "../../src/cli/doctor.ts";
+import { checkBrowser, lddInSandbox, usesT64Names } from "../../src/cli/doctor-browser.ts";
+import { doctor } from "../../src/cli/doctor.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 
 const savedHome = process.env.HOME;
