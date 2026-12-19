@@ -1,7 +1,7 @@
 // Linux only: the bwrap rules that have no macOS twin. The shared escape
 // tests in spawn.test.ts run under bwrap on Linux as well.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { BWRAP, bwrapArgs } from "../../src/sandbox/bwrap.ts";
@@ -236,4 +236,20 @@ test("a protected file inside a hidden folder is not bound back", () => {
   const args = bwrapArgs(["true"], policy, [], ws).join(" ");
   expect(args).toContain(`--tmpfs ${data}`);
   expect(args).not.toContain(rules);
+});
+
+// A permissions.json that links into a dotfiles folder: skipping only the
+// link would still bind its target, readable at its real path.
+test("a protected symlink inside a hidden folder doesn't bind its target either", () => {
+  const data = join(base, "data-linked");
+  const dotfiles = join(base, "dotfiles");
+  mkdirSync(data, { recursive: true });
+  mkdirSync(dotfiles, { recursive: true });
+  const target = join(dotfiles, "desk-permissions.json");
+  const link = join(data, "permissions.json");
+  writeFileSync(target, "{}");
+  symlinkSync(target, link);
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [link, target], network: false };
+  const args = bwrapArgs(["true"], policy, [], ws).join(" ");
+  expect(args).not.toContain(target);
 });

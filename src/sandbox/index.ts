@@ -95,8 +95,7 @@ export function hiddenPaths(): string[] {
 // desk's guard rails and the owner's permission rules. `.env*` files are
 // protected too, by name, wherever they are (see isProtected).
 // trust.json is left out: hidden with desk's data folder, it is out of reach
-// already, and bwrap binds each protected file back read-only over the hidden
-// folder, which would let commands on Linux read it.
+// already.
 export function protectedPaths(): string[] {
   const rules = [join(config.home, "permissions.json"), join(userHome(), ".desk", "permissions.json")];
   const guardRails = GUARD_RAILS.map((path) => join(checkout, path));

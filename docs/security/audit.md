@@ -165,7 +165,7 @@ Found in TMB's review (2026-12-19). T-1 to T-8, listed in terminal.md, join this
 
 | Id | Finding | How shown | Status |
 |---|---|---|---|
-| MI-1 | On Linux, bwrap bound every protected file back read-only after the tmpfs over the hidden data folder, so a sandboxed command could read `$DESK_HOME/permissions.json` (found in MIA's review, 2026-12-19; trust.json would have joined it). | `bwrapArgs` with a protected file inside a hidden folder listed `--ro-bind` for it after `--tmpfs` of the folder. | fixed 2026-12-19: protected files inside a hidden folder aren't bound back; test/sandbox/bwrap.test.ts checks it. Only tightens. |
+| MI-1 | On Linux, bwrap bound every protected file back read-only after the tmpfs over the hidden data folder, so a sandboxed command could read `$DESK_HOME/permissions.json` (found in MIA's review, 2026-12-19; trust.json would have joined it). | `bwrapArgs` with a protected file inside a hidden folder listed `--ro-bind` for it after `--tmpfs` of the folder. | fixed 2026-12-19: protected files inside a hidden folder aren't bound back; test/sandbox/bwrap.test.ts checks it. Only tightens. A review the same day found that a `permissions.json` symlinked elsewhere was still bound at its target; fixed 2026-12-19 by skipping the target too. |
 
 ## Not yet audited
 
