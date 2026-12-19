@@ -3,6 +3,7 @@
 // Option as Meta, the escape key and its hint, and the question before the
 // page closes. Plain fakes stand in for xterm.js and the screen box.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { onKeyDown } from "../../src/web/keys.ts";
@@ -188,6 +189,15 @@ test("a multi-line paste is caught before xterm.js sends it, and Paste sends it 
   onPaste.run(forged);
   expect(forged.defaultPrevented).toBe(true);
   expect(bar).toMatchObject({ kind: "ask" });
+});
+
+// The terminal is its own stacking context, so the bar's z-index lifts it
+// only over xterm.js's layers and never over desk's menus, dialogs or palette.
+test("the terminal keeps its layers to itself", async () => {
+  const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/terminal/view.css")).text();
+  const start = css.indexOf("\n.terminal {");
+  expect(start).toBeGreaterThan(-1);
+  expect(css.slice(start, css.indexOf("}", start))).toContain("isolation: isolate;");
 });
 
 test("a paste over 4 MB is refused with the words, which go at the next key", () => {
