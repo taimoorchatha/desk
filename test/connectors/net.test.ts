@@ -122,6 +122,20 @@ test("a name with several addresses connects to the next one, IPv4 first, only a
   expect(tried).toEqual(["https://1.1.1.1/mcp"]);
 });
 
+// macOS resolves localhost to ::1, lo0's zoned link-local address and 127.0.0.1.
+test("a zoned address is dropped, so http://localhost works with the switch on", async () => {
+  const macLocalhost = async () => ["::1", "fe80::1%1", "127.0.0.1"];
+  const { sent, opts } = fakeNet(ok, { localAddress: true, resolve: macLocalhost });
+  expect((await connectorFetch("http://localhost:3000/mcp", {}, opts)).status).toBe(200);
+  expect(sent.map((s) => s.url)).toEqual(["http://127.0.0.1:3000/mcp"]);
+  const longForm = fakeNet(ok, { localAddress: true, resolve: async () => ["0:0:0:0:0:0:0:1"] });
+  await connectorFetch("http://localhost:3000/mcp", {}, longForm.opts);
+  expect(longForm.sent.map((s) => s.url)).toEqual(["http://[::1]:3000/mcp"]);
+  const onlyZoned = fakeNet(ok, { localAddress: true, resolve: async () => ["fe80::1%1"] });
+  await expect(connectorFetch("https://lan.example/", {}, onlyZoned.opts)).rejects.toThrow("desk couldn't find lan.example.");
+  expect(onlyZoned.sent).toEqual([]);
+});
+
 const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
 
 test("a GET follows at most 3 redirects, each checked, and a token stays on its origin", async () => {

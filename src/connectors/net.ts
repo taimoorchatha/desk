@@ -101,7 +101,10 @@ async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
   const isHttps = url.protocol === "https:";
   if (!isHttps && url.protocol !== "http:") throw new NetRefused("Refused: a connector address must start with https://.");
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = isIP(host) ? [host] : await (opts.resolve ?? systemResolve)(host).catch(() => []);
+  const found = isIP(host) ? [host] : await (opts.resolve ?? systemResolve)(host).catch(() => []);
+  // A zoned address (fe80::1%lo0) can't be written into a URL, so it can never
+  // be a target. macOS lists one for localhost, which would also fail the loopback check.
+  const addresses = found.filter((ip) => !ip.includes("%"));
   if (addresses.length === 0) throw new Error(`desk couldn't find ${host}.`);
   const isPublic = addresses.every(isPublicAddress);
   if (!isPublic && !opts.localAddress) throw new NetRefused(NOT_PUBLIC);
@@ -147,6 +150,10 @@ async function send(url: URL, target: Target, init: BunFetchRequestInit, opts: N
 function sendTo(address: string, url: URL, target: Target, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
   const direct = new URL(url);
   direct.hostname = isIP(address) === 6 ? `[${address}]` : address;
+  // The URL setter ignores a value it can't hold and keeps the name, which
+  // fetch would look up again: the rebinding gap CN-2 closes.
+  const hostIsAddress = isIP(direct.hostname.replace(/^\[|\]$/g, "")) !== 0;
+  if (!hostIsAddress) throw new Error(`desk couldn't connect to ${address}.`);
   const headers = new Headers(init.headers);
   headers.set("host", url.host);
   const isByName = isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0;
