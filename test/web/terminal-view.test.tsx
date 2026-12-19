@@ -466,6 +466,28 @@ test("a replay after a reload doesn't ask the owner again or flash for the bell,
   }
 });
 
+test("a clipboard question and a bell flash from the old shell don't carry over to the one Restart starts", async () => {
+  const { dom, root } = await mount();
+  try {
+    const old = FakeTerm.all[0]!;
+    const socket = FakeSocket.all[0]!;
+    socket.readyState = 1;
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "", state: "running" }));
+    await act(async () => old.oscHandlers.get(52)!(`c;${btoa("from-the-old-shell")}`));
+    await act(async () => old.bellHandler());
+    await act(async () => socket.text({ type: "exited", code: 3, signal: null }));
+    expect(dom.container.textContent).toContain("wants to copy 18 characters");
+
+    await act(async () => propsOf(button(dom.container, "Restart")).onClick());
+    expect(FakeTerm.all).toHaveLength(2);
+    expect(dom.container.textContent).not.toContain("wants to copy");
+    expect(find(dom.container, (node) => node.attributes?.class?.includes("belling"))).toBeNull();
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("the address under a link shows as its real address, and goes when the pointer leaves", async () => {
   const { dom, root } = await mount();
   try {

@@ -145,7 +145,11 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       attached?.detach();
       unwireKeys?.();
       stopWatching.forEach((stop) => stop());
+      // A new shell (Restart) or a new attach must not inherit the old program's question or flash.
       clearTimeout(bellTimer.current);
+      setBelling(false);
+      setCopyAsk(null);
+      setLinkAddress(null);
       term?.dispose();
     };
   }, [id, attempt]);
