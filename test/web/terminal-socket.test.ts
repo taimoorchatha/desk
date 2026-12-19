@@ -187,6 +187,20 @@ test("xterm.js's answers to queries in desk's replay never reach the program; la
   expect(typed(socket)).toEqual(["\x1b[1;1R", "\x1b[1;1R"]);
 });
 
+test("the attachment says it is replaying from desk's ready until the replay is written", () => {
+  const { screen, finish } = fakeScreen();
+  const { attached, socket } = attach("t1", screen);
+  socket.open();
+  expect(attached.isReplaying()).toBe(false);
+  socket.text({ type: "ready", cols: 80, rows: 24, title: "", state: "running", resync: 8 });
+  socket.onmessage!(query("12345678"));
+  expect(attached.isReplaying()).toBe(true);
+  finish();
+  expect(attached.isReplaying()).toBe(false);
+  socket.text({ type: "skipped", bytes: 5000, resync: 4 });
+  expect(attached.isReplaying()).toBe(true);
+});
+
 test("taken by another tab stays taken when desk then closes the socket", () => {
   answerList(() => Response.json([]));
   const { socket, statuses } = attach();

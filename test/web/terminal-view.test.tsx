@@ -437,6 +437,35 @@ test("a title and a directory are kept for the tab as plain text, hidden charact
   }
 });
 
+test("a replay after a reload doesn't ask the owner again or flash for the bell, but live output does", async () => {
+  const { dom, root } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    const socket = FakeSocket.all[0]!;
+    socket.readyState = 1;
+    // The handlers fire while xterm.js parses the bytes, before the write is done.
+    term.write = (bytes, done) => {
+      term.oscHandlers.get(52)!(`c;${btoa("old-secret")}`);
+      term.bellHandler();
+      term.writes.push(bytes.length);
+      done();
+    };
+    const asking = () => dom.container.textContent!.includes("wants to copy");
+    const flashing = () => find(dom.container, (node) => node.attributes?.class === "terminal belling") !== null;
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "", state: "running", resync: 5 }));
+    await act(async () => socket.onmessage!({ data: new Uint8Array(5).buffer }));
+    expect(asking()).toBe(false);
+    expect(flashing()).toBe(false);
+
+    await act(async () => socket.onmessage!({ data: new Uint8Array(3).buffer }));
+    expect(asking()).toBe(true);
+    expect(flashing()).toBe(true);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("the address under a link shows as its real address, and goes when the pointer leaves", async () => {
   const { dom, root } = await mount();
   try {

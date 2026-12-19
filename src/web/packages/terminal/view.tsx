@@ -64,15 +64,22 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     let fit: InstanceType<Xterm["FitAddon"]> | undefined;
     let unwireKeys: (() => void) | undefined;
     const handlers = { status: setStatus, notice: setNotice };
+    // A replay writes the ring's old bytes again, so its bells and clipboard
+    // questions are skipped: ones already answered must not act a second time.
+    // One asked while the tab was hidden is lost too; the program can ask again.
     const output: OutputHooks = {
       title: (title) => setMarks(tab, { title }),
       cwd: (cwd) => setMarks(tab, { cwd }),
       bell: () => {
+        if (attached?.isReplaying()) return;
         setBelling(true);
         clearTimeout(bellTimer.current);
         bellTimer.current = setTimeout(() => setBelling(false), BELL_FLASH_MS);
       },
-      copyRequest: setCopyAsk,
+      copyRequest: (text) => {
+        if (attached?.isReplaying()) return;
+        setCopyAsk(text);
+      },
       linkHover: setLinkAddress,
     };
     let stopWatching: (() => void)[] = [];

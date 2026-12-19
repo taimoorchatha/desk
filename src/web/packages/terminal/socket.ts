@@ -37,7 +37,13 @@ type DeskFrame =
 // What this needs of xterm.js's Terminal, so tests can pass a plain object.
 export type Screen = { cols: number; rows: number; write(bytes: Uint8Array, done: () => void): void };
 type Handlers = { status(status: TerminalStatus): void; notice(notice: Notice): void };
-export type Attached = { input(data: string | Uint8Array<ArrayBuffer>): void; resize(cols: number, rows: number): void; detach(): void };
+export type Attached = {
+  input(data: string | Uint8Array<ArrayBuffer>): void;
+  resize(cols: number, rows: number): void;
+  // True while desk's replay of old output is still being written to the screen.
+  isReplaying(): boolean;
+  detach(): void;
+};
 
 // A browser can't put a header on a WebSocket, so the page's token goes in
 // the URL's s parameter, as on the live socket (src/web/socket.ts).
@@ -191,12 +197,15 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
     });
   }
 
+  function isReplaying(): boolean {
+    return shown < replayEnd;
+  }
+
   // A paste can be megabytes; desk closes the socket on a frame over 64 KB.
   // Keys pressed during a replay (well under a second) are dropped with its answers.
   function input(data: string | Uint8Array<ArrayBuffer>): void {
     const isOpen = socket !== null && socket.readyState === WebSocket.OPEN;
-    const isReplaying = shown < replayEnd;
-    if (!isOpen || isReplaying) return;
+    if (!isOpen || isReplaying()) return;
     const bytes = typeof data === "string" ? encoder.encode(data) : data;
     for (let at = 0; at < bytes.length; at += FRAME_BYTES) socket!.send(bytes.subarray(at, at + FRAME_BYTES));
   }
@@ -215,5 +224,5 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
 
   on.status({ kind: "connecting" });
   open();
-  return { input, resize, detach };
+  return { input, resize, isReplaying, detach };
 }
