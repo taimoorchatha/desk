@@ -100,6 +100,10 @@ export function createCompactionRoutes(deps: HttpDeps) {
     } finally {
       compacting.delete(thread);
       deps.replies.release(thread);
+      // A message from another chat (a send, an ask's answer) or a wake when
+      // the owner stops typing found the thread held and wasn't taken in;
+      // nothing else would take it, and a compaction can take minutes.
+      deps.replies.wake(thread);
       ended.resolve();
     }
   }

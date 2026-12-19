@@ -198,6 +198,30 @@ test("while it compacts, a message waits and lands after it, and redact, model a
   expect(order).toEqual(["msg.user", "context.compacted", "msg.user"]);
 });
 
+test("a message from another chat left while it compacts is taken in once it ends", async () => {
+  loopDesk();
+  await say("one");
+  summaryGate = Promise.withResolvers();
+  const started = compactionStarted();
+  const running = compact();
+  await started;
+
+  // What the peer seam does for a send: store peer.pending, then wake the chat.
+  const data = { message: "p1", kind: "send", from: { thread: "t2" }, sender: { title: "t2" }, text: "hello from t2", origin: "o1", originThread: "t2", hops: 1 };
+  const pending = appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "t1", type: "peer.pending", data: data as any });
+  desk.bus.publish({ type: "event", event: pending });
+  replies.wake("t1");
+  const takenIn = () => ofType("msg.user").some((event) => event.data.from?.peer === "p1");
+  expect(takenIn()).toBe(false);
+
+  summaryGate.resolve();
+  expect((await running).status).toBe(200);
+  await until(takenIn);
+  await until(() => !replies.isRunning("t1"));
+  const order = types().filter((type) => type === "context.compacted" || type === "msg.user");
+  expect(order).toEqual(["msg.user", "context.compacted", "msg.user"]);
+});
+
 test("redacting waits for a compaction in a branch whose view holds the event", async () => {
   loopDesk();
   await say("one");
