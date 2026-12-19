@@ -183,6 +183,7 @@ By structure, not by rule:
 
 **Copy:** selecting copies nothing by itself. Cmd+C (Mac), Ctrl+Shift+C (elsewhere) or the context menu copies the selection. **Paste:** Cmd+V, Ctrl+Shift+V or the context menu; xterm.js wraps it in bracketed-paste markers when the program asked for them.
 - **A paste with a line break, into a program that hasn't turned on bracketed paste,** asks first: "Paste 3 lines? Each runs as it arrives." A shell at its prompt runs pasted lines one by one; this stops a copied web snippet with a hidden line from running unseen.
+- **A paste with a control character other than tab, CR and LF** asks first in every mode: "This paste has control characters, such as Esc, that a program can act on as keys. Paste it?" xterm.js passes a paste through untouched, so a forged `ESC[201~` inside it ends the bracketed block early and the lines after it run, and a key such as Ctrl+O (zsh's accept-line) runs a line with no line break.
 - **A paste over 4 MB is refused:** "That's 5.2 MB; paste it into a file instead." (Claude Code's docs say the same of large pastes [L1].)
 
 **Focus and panes:** clicking a terminal focuses its pane, as clicking a chat does; the focused pane's terminal takes the caret, as the focused composer does.
@@ -257,7 +258,7 @@ xterm.js draws text into cells; nothing in the output is ever HTML. The rest, se
 | Another site, DNS rebinding | Host and Origin checked on the upgrade (421, 403), as on the live socket. |
 | A sandboxed command calling desk's port (Linux L-4) | Has no session: 401. |
 | Output that acts: answerback, clipboard, links, titles | Window reports off; OSC 52 asks and never reads; links http(s) only, shown before opened, on Cmd/Ctrl+click; titles stripped of hidden characters (decision 8). |
-| Pastejacking | Multi-line paste without bracketed paste asks (decision 7). |
+| Pastejacking | A multi-line paste without bracketed paste asks, and so does any paste with a control character such as Esc, in every mode, since a forged `ESC[201~` ends the bracketed block early (decision 7). |
 | desk's secrets reaching the shell | Environment allow-list (decision 2); the session token is in no environment. |
 | A flood exhausting memory | Ring cap, 256 KB unacknowledged per page, 64 KB frames, 128 KB server message cap, 8 MB input cap, `maxRunning`. |
 | The terminal outliving its owner's attention | The status item while any runs; all end with desk, when switched off, and at "Sign out everywhere". |
@@ -270,7 +271,7 @@ xterm.js draws text into cells; nothing in the output is ever HTML. The rest, se
 | T-1 | With the terminal on, any script running as the page (XSS, a trusted package, page code a chat wrote) can run commands outside the sandbox. | accepted when on (owner's switch, off by default); dev mode needs `inDevMode` too; B-17 tracks protecting the page's code |
 | T-2 | The page's CSP may need `style-src-elem 'unsafe-inline'` for xterm.js (#4445). | open until TMA; owner's call (open question 1) |
 | T-3 | Output-driven actions: OSC 52, OSC 8, titles, window reports. | planned (TMK): decision 8's table |
-| T-4 | A multi-line paste into a shell runs each line. | planned (TMJ): asks first |
+| T-4 | A multi-line paste into a shell runs each line; a forged `ESC[201~` or a control key in a paste does the same with bracketed paste on. | planned (TMJ): asks first |
 | T-5 | desk's own environment (`.env` keys, `DESK_*`) reaching the shell. | planned (TMB): allow-list |
 | T-6 | Unbounded memory from a flooding program or a huge paste. | planned (TMD, TME): ring, acks, frame and input caps |
 | T-7 | Programs run in the terminal can edit desk's guard-rail files and source. | accepted: the owner's own shell, said in Settings |
@@ -288,7 +289,7 @@ G440 to G466 are child-chats.md's; nothing uses G467 and up. Run each on a fresh
 | G472 | Open in the chat's folder | In a chat whose folder is `~/proj`, press Ctrl+Shift+`. Start desk with `ANTHROPIC_API_KEY=x` and `DESK_FOO=y` in its environment first. | A pane opens below, titled `proj`. The fake prints its cwd `~/proj`, `TERM=xterm-256color`, `TERM_PROGRAM=desk`, no `DESK_*`, no `ANTHROPIC_API_KEY`, and its tty is the PTY and it leads its own session. desk's output has one "terminal … started" line. |
 | G473 | Sizes | Run the fake's `alt` (it prints cols×rows on each SIGWINCH). Drag the split; resize the window; minimize and restore the pane; move the tab to another pane. | Every printed size matches the grid on screen. Minimize and restore with no change prints nothing. |
 | G474 | Keys | Focus the terminal. Press Ctrl+C, Ctrl+\\, Ctrl+1, Alt+[, Alt+W, Ctrl+Tab, Esc, Tab, Option+Enter, arrow keys in normal and in cursor-keys mode. Then Cmd+K, then Cmd+Esc. | The fake echoes each key's bytes, in the right mode for the arrows; no pane switches, closes or tab changes happen. Cmd+K opens the palette. Cmd+Esc moves focus out of the terminal, and the hint showed the first time. |
-| G475 | Copy and paste | Select text, Cmd+C. Paste one line. Paste three lines with bracketed paste off, then on. Paste 5 MB. | The clipboard holds the selection. One line arrives. Three lines ask first when off, and arrive wrapped in `ESC[200~ … ESC[201~` without asking when on. 5 MB is refused with the words. |
+| G475 | Copy and paste | Select text, Cmd+C. Paste one line. Paste three lines with bracketed paste off, then on. Paste 5 MB. | The clipboard holds the selection. One line arrives. Three lines ask first when off, and arrive wrapped in `ESC[200~ … ESC[201~` without asking when on. A paste of `echo hi`, `ESC[201~`, a line break and `touch x` asks first even when on. 5 MB is refused with the words. |
 | G476 | Reload and another tab | Run `flood 10M`, then `alt` with mouse and cursor-keys modes on. Reload the page. Open desk in a second browser tab and open the terminal there. | After the reload the fake's screen is back (it redrew on the nudge), no history is doubled, and arrows still send cursor-keys sequences. The second tab takes it; the first shows "Open in another tab. [Take it back]". |
 | G477 | Chats stay smooth | A fake-model chat streams a long reply. The fake floods 200 MB. Press Ctrl+C. | The chat streams without visible stalls. Ctrl+C stops the flood on screen within 300 ms. TMM's numbers are within target, or the miss is written in runs.md. |
 | G478 | Hidden costs nothing | Flood in a terminal tab that isn't shown, for 30 s, with the browser's performance panel open. Show it. | The page is near idle while hidden. Shown, it has the current screen and a "skipped" mark only if the ring overran. |

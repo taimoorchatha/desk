@@ -101,6 +101,17 @@ test("a paste with a line break asks first unless the program turned on brackete
   expect(checkPaste("x".repeat(4 << 20), false)).toEqual({ kind: "ok" });
 });
 
+// xterm.js passes a paste through untouched, so a forged ESC[201~ ends the
+// bracket early and the lines after it run, and Ctrl+O is zsh's accept-line.
+test("a paste with a control character other than tab, CR or LF asks first, whatever the mode", () => {
+  const ask = { kind: "ask", text: "This paste has control characters, such as Esc, that a program can act on as keys. Paste it?" } as const;
+  expect(checkPaste("echo hi\x1b[201~\nrm x\n", true)).toEqual(ask);
+  expect(checkPaste("touch x\x0f", false)).toEqual(ask);
+  expect(checkPaste("a\x7fb", true)).toEqual(ask);
+  expect(checkPaste("a\u009bb", true)).toEqual(ask);
+  expect(checkPaste("a\tb\r\nc", true)).toEqual({ kind: "ok" });
+});
+
 test("the escape key is named as the keyboard says it", () => {
   expect(keyLabel("Mod+Escape", true)).toBe("Cmd+Esc");
   expect(keyLabel("Mod+Escape", false)).toBe("Ctrl+Esc");
@@ -172,6 +183,11 @@ test("a multi-line paste is caught before xterm.js sends it, and Paste sends it 
   onPaste.run(wrapped);
   expect(wrapped.defaultPrevented).toBe(false);
   expect(bar).toBeNull();
+
+  const forged = pasteEvent("echo hi\x1b[201~\ntouch x\n");
+  onPaste.run(forged);
+  expect(forged.defaultPrevented).toBe(true);
+  expect(bar).toMatchObject({ kind: "ask" });
 });
 
 test("a paste over 4 MB is refused with the words, which go at the next key", () => {

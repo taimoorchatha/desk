@@ -44,12 +44,17 @@ export function keyLabel(keys: string, isMac = IS_MAC): string {
 
 export type PasteCheck = { kind: "ok" } | { kind: "refused" | "ask"; text: string };
 
-// A program that turned on bracketed paste reads a paste as one block. Without
-// it, a shell at its prompt runs each pasted line as it arrives, so a copied
-// web snippet with a hidden line would run unseen.
+// A shell at its prompt runs each pasted line as it arrives, so a copied web
+// snippet with a hidden line would run unseen. A program that turned on
+// bracketed paste reads a paste as one block, but xterm.js passes the text
+// through untouched: a forged ESC[201~ inside it ends the block early, and a
+// control key such as Ctrl+O (zsh's accept-line) runs a line without a break.
+// So any control character but tab, CR and LF asks, whatever the mode.
 export function checkPaste(text: string, isBracketed: boolean): PasteCheck {
   const bytes = new TextEncoder().encode(text).length;
   if (bytes > MAX_PASTE_BYTES) return { kind: "refused", text: `That's ${(bytes / (1 << 20)).toFixed(1)} MB; paste it into a file instead.` };
+  const hasControlKey = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text);
+  if (hasControlKey) return { kind: "ask", text: "This paste has control characters, such as Esc, that a program can act on as keys. Paste it?" };
   const hasLineBreak = /[\r\n]/.test(text);
   if (isBracketed || !hasLineBreak) return { kind: "ok" };
   const lines = text.split(/\r\n|\r|\n/);
