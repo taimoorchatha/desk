@@ -116,7 +116,14 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
       await readAll(start, controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
     } finally {
       // A big import leaves a big WAL; checkpointing hands the space back now.
+      // Another program reading desk.db (Litestream, `desk export`) blocks it,
+      // and waiting would freeze every tab for the whole busy_timeout, so it
+      // doesn't wait. If it's busy, the WAL file keeps its size until a later
+      // import's checkpoint; SQLite still reuses the space inside it.
+      const { timeout } = deps.db.query("PRAGMA busy_timeout").get() as { timeout: number };
+      deps.db.run("PRAGMA busy_timeout = 0");
       deps.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      deps.db.run(`PRAGMA busy_timeout = ${timeout}`);
     }
   }
 

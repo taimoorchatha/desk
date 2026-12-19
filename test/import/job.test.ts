@@ -159,3 +159,25 @@ test("a cancel stops between slices; the next import finishes the cut-off chat",
   expect(again.progress).toMatchObject({ status: "done", chats: { same: 2, unfinished: 1, new: 17 }, messages: 36 });
   expect([...existingRecords(deps.db).values()].every((record) => record.finished && record.messages === 2)).toBe(true);
 });
+
+test("the job's last checkpoint doesn't wait for another program reading desk.db", async () => {
+  const deps = deskDeps();
+  const other = openDb(join(deps.home, "desk.db"));
+  other.run("BEGIN");
+  other.query("SELECT count(*) FROM events").get();
+  let longest = 0;
+  let last = performance.now();
+  const meter = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 5);
+  const job = startJob(deps, { reader: "desk-import", path: importFile("busy.jsonl", 3), write: true });
+  await job.done;
+  await Bun.sleep(20);
+  clearInterval(meter);
+  other.run("COMMIT");
+  other.close();
+  expect(job.progress.status).toBe("done");
+  // Waiting out busy_timeout would stop desk's thread for 5 s.
+  expect(longest).toBeLessThan(1000);
+});
