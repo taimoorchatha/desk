@@ -165,6 +165,10 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
       ' (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))',
   ];
   for (const hidden of policy.hidden) rules.push(`(deny file-read* file-write* (subpath ${param(hidden)}))`);
+  // A terminal's device carries what the owner types, and owner-readable ttys
+  // (mode 620) sit outside home, where reads are allowed. /dev/tty, a
+  // command's own terminal, stays open (docs/security/audit.md, T-9).
+  rules.push('(deny file-read* file-write* (regex #"^/dev/(ttys[0-9]+|pty[p-w][0-9a-f]|tty[p-w][0-9a-f])$"))');
   for (const guarded of policy.protected) rules.push(`(deny file-write* (subpath ${param(guarded)}))`);
   // Renaming a folder above a protected path would move it out from under its
   // rule, so those folders can't be renamed or removed (their contents still can).

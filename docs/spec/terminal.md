@@ -273,7 +273,7 @@ xterm.js draws text into cells; nothing in the output is ever HTML. The rest, se
 | T-6 | Unbounded memory from a flooding program or a huge paste. | planned (TMD, TME): ring, acks, frame and input caps |
 | T-7 | Programs run in the terminal can edit desk's guard-rail files and source. | accepted: the owner's own shell, said in Settings |
 | T-8 | Terminals survive a single sign-out (only "everywhere" ends them). | accepted, open question 8 |
-| T-9 | On macOS a sandboxed command can read a terminal's tty device and take the owner's keystrokes. | open: the seatbelt deny ("Needs the owner", item 7); TMG stays off until it lands |
+| T-9 | On macOS a sandboxed command can read a terminal's tty device and take the owner's keystrokes. | fixed 2026-12-19: the seatbelt deny landed (item 7 below) |
 
 ## Golden paths (G470 to G488)
 

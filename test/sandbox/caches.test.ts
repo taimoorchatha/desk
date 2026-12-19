@@ -104,6 +104,7 @@ describe.skipIf(process.platform !== "darwin")("~/Library/Caches", () => {
   test("a policy that leaves the caches out grants none of them", () => {
     const policy = { ...defaultPolicy(ws, tmp, false), readable: [] };
     const profile = seatbeltArgs(["/usr/bin/true"], policy, [home])[2]!;
-    expect(profile).not.toContain("regex #\"^");
+    // The only anchored regex left is the terminals' tty deny (audit.md T-9).
+    expect(profile).not.toMatch(/regex #"\^(?!\/dev\/)/);
   });
 });

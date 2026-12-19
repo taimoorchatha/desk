@@ -204,9 +204,8 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
   });
 
   // A terminal's tty carries what the owner types (terminal.md, "What the
-  // owner gets"). seatbelt allows reading it today, so this is a todo there
-  // until the owner approves the profile's deny (audit.md T-9).
-  test.todoIf(sandboxAvailable() === "seatbelt")("a command can't read a terminal's tty", async () => {
+  // owner gets"; audit.md T-9).
+  test("a command can't read a terminal's tty", async () => {
     let shown = "";
     const shell = [process.execPath, join(import.meta.dir, "../terminal/fake-shell.ts")];
     const events = { data: (bytes: Uint8Array) => (shown += new TextDecoder().decode(bytes)), drain: () => {}, exit: () => {} };
