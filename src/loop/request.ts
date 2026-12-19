@@ -5,6 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { replyCalls, withoutThinking } from "../llm/content.ts";
 import { ANTHROPIC, providerOf, takesEffortMessages } from "../llm/providers.ts";
 import type { Effort, EventData, LlmRequest, ModelFacts, ReplyContent, StoredEvent } from "../types.ts";
+import { activeCompaction, compactionTurn } from "./compacted.ts";
 import { isBefore, threadOrder } from "./order.ts";
 
 // The conversation items (msg.user, msg.assistant, tool.ended) in the order the
@@ -194,24 +195,54 @@ function pinnedFacts(events: StoredEvent[], model: string): ModelFacts | undefin
   return { efforts, maxOutput };
 }
 
-export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number }): LlmRequest {
+// The effort a compaction hid: the one in force when it was written, if that
+// isn't the request's top-level effort. Its effort messages were summarised.
+function effortToRestate(events: StoredEvent[], compaction: StoredEvent, topLevel: Effort): Effort | undefined {
+  let effort = topLevel;
+  for (const event of events) {
+    const isEarlierChange = event.type === "thread.effort_changed" && isBefore(event, compaction);
+    if (isEarlierChange) effort = (event.data as EventData["thread.effort_changed"]).effort;
+  }
+  return effort === topLevel ? undefined : effort;
+}
+
+// endAt: stop right after this item, with no effort message after it, to
+// rebuild a request already sent (the compaction runner's request).
+export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number; endAt?: string }): LlmRequest {
   const events = threadOrder(logEvents);
   const created = events.find((event) => event.type === "thread.created");
   if (!created) throw new Error("thread has no thread.created event");
   const thread = created.data as EventData["thread.created"];
   const settings = threadSettings(events);
+  const order = conversationOrder(events);
 
   // Roles must alternate, so neighbouring items of the same role merge into one
   // turn: tool results and steering text share a user turn, and two replies in
   // a row (#9) share an assistant turn.
   const messages: LlmRequest["messages"] = [];
 
+  // A compaction's turn stands in for every item up to its `through`, and
+  // starts the request (docs/spec/compaction.md, decision 4). Without one the
+  // request is the one desk always built.
+  const compaction = activeCompaction(events, order);
+  const compacted = compaction?.data as EventData["context.compacted"] | undefined;
+  const compactionMessage = compacted && compactionTurn(compacted, providerOf(thread), settings.model);
+  if (compactionMessage) messages.push(compactionMessage);
+  const lastSummarised = compacted ? order.findIndex((item) => item.id === compacted.through) : -1;
+  const isStoredAfterCompaction = (event: StoredEvent) => compaction !== undefined && isBefore(compaction, event);
+
   // An effort change goes in as an effort message where it was made, which
   // keeps the top-level effort and so the cache. Changes are made only while
   // the thread is idle, so each one lands after everything already sent. A
   // model without effort messages gets the newest effort at the top instead.
+  // Changes made before a compaction were summarised with their turns.
   const usesEffortMessages = takesEffortMessages(providerOf(thread), settings.model);
-  const effortChanges = usesEffortMessages ? events.filter((event) => event.type === "thread.effort_changed") : [];
+  const effortChanges = events.filter((event) => {
+    const isChange = event.type === "thread.effort_changed";
+    const wasSummarised = compaction !== undefined && !isStoredAfterCompaction(event);
+    return usesEffortMessages && isChange && !wasSummarised;
+  });
+  let restatedEffort = compaction && usesEffortMessages ? effortToRestate(events, compaction, thread.effort) : undefined;
   let nextChange = 0;
   // With no item given, places every change left.
   function placeEffortChanges(before?: StoredEvent) {
@@ -225,30 +256,56 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
   }
   const notes = events.filter((event) => event.type === "msg.system" || event.type === "checkpoint.restored");
   let nextNote = 0;
-  const order = conversationOrder(events);
-  const staleThinking = repliesWithStaleThinking(events, order);
-  for (const item of order) {
-    placeEffortChanges(item);
-    const isReply = item.type === "msg.assistant";
-    const dueNotes: StoredEvent[] = [];
+  function takeDueNotes(item: StoredEvent): StoredEvent[] {
+    const due: StoredEvent[] = [];
     while (item.type === "msg.user" && nextNote < notes.length && isBefore(notes[nextNote]!, item)) {
-      dueNotes.push(notes[nextNote]!);
+      due.push(notes[nextNote]!);
       nextNote++;
     }
+    return due;
+  }
+  const staleThinking = repliesWithStaleThinking(events, order);
+  // A kept reply's thinking stays valid only under the API's own summary,
+  // written by the reply's own model. Replies after the compaction keep theirs.
+  function dropsThinking(reply: StoredEvent): boolean {
+    if (staleThinking.has(reply.id)) return true;
+    if (!compacted || isStoredAfterCompaction(reply)) return false;
+    const summaryIsText = compactionMessage!.role === "user";
+    const isOtherModel = (reply.data as EventData["msg.assistant"]).model !== compacted.model;
+    return summaryIsText || isOtherModel;
+  }
+  let reachedEnd = false;
+  for (const [index, item] of order.entries()) {
+    // A summarised message's notes were summarised with it.
+    if (index <= lastSummarised) {
+      takeDueNotes(item);
+      continue;
+    }
+    placeEffortChanges(item);
+    const isReply = item.type === "msg.assistant";
     // The API rejects an empty assistant turn.
     // A pinned chat's replies are all Claude blocks or all Responses items, passed on as stored.
-    const blocks = (isReply ? replyBlocks(item, staleThinking.has(item.id)) : [userBlock(item), ...noteBlocks(dueNotes)]) as Anthropic.ContentBlockParam[];
+    const blocks = (isReply ? replyBlocks(item, dropsThinking(item)) : [userBlock(item), ...noteBlocks(takeDueNotes(item))]) as Anthropic.ContentBlockParam[];
     if (blocks.length === 0) continue;
 
     const role = isReply ? "assistant" : "user";
     const previous = messages.at(-1);
-    if (previous?.role === role) {
-      (previous.content as Anthropic.ContentBlockParam[]).push(...blocks);
-      continue;
+    const extendsPrevious = previous?.role === role && previous !== compactionMessage;
+    if (extendsPrevious) (previous.content as Anthropic.ContentBlockParam[]).push(...blocks);
+    else messages.push({ role, content: blocks } as LlmRequest["messages"][number]);
+    // A request's last item ends it: what follows, even in the same turn, came later.
+    reachedEnd = item.id === opts.endAt;
+    if (reachedEnd) break;
+
+    // Once, right after the first new user-role item, so never before or
+    // between kept turns; a newer change placed already makes it moot.
+    const isNewUserItem = !isReply && isStoredAfterCompaction(item);
+    if (restatedEffort && isNewUserItem) {
+      if (nextChange === 0) messages.push({ role: "system", content: [], output_config: { effort: restatedEffort } });
+      restatedEffort = undefined;
     }
-    messages.push({ role, content: blocks } as LlmRequest["messages"][number]);
   }
-  placeEffortChanges();
+  if (!reachedEnd) placeEffortChanges();
   // Only a chat on an endpoint reads them.
   const facts = providerOf(thread) === ANTHROPIC ? undefined : pinnedFacts(events, settings.model);
 

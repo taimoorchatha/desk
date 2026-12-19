@@ -19,7 +19,7 @@ When you build a feature, write it as if it were already a package: its own file
 ## desk invariants (never break these)
 1. **The event log is the truth.** Every state change is an event appended through `appendEvent`. Projections are rebuilt from the log.
 2. **History is append-only.** Never edit or delete an earlier event. A thread's system prompt is fixed at `thread.created`. Assistant content is stored exactly as the API returned it.
-3. **The request builder is pure.** Same events in, same bytes out. Request N must be a prefix of request N+1.
+3. **The request builder is pure.** Same events in, same bytes out. Request N must be a prefix of request N+1, except across a redaction or a compaction (docs/spec/compaction.md), each recorded as an event.
 4. **One owner for reply state** (`src/loop/reply.ts`). Nothing else tracks whether a thread is running.
 5. **Nothing whose cost grows with history runs on the request path.**
 6. **Security:** bind to 127.0.0.1; every HTTP and WebSocket request passes the Host/Origin/session guard; never render model or tool output as HTML. Three exceptions skip the guard:
