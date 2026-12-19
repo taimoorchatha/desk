@@ -27,6 +27,11 @@ export function compileArgs(target: string, outfile: string): string[] {
     // for about 3 MB more binary. Bytecode defaults to CommonJS, which rejects
     // main.ts's top-level await, so the format must be ESM.
     "--bytecode", "--format=esm",
+    // Without this the web UI ships unminified with React's development build
+    // (1,568,293 bytes of JS; 472,537 with it), because the compiled page's bundle
+    // doesn't pick up the production setting on its own. It sets NODE_ENV=production
+    // and minifies. `bun run dev` doesn't build, so it keeps the development build.
+    "--production",
     // A user's .env or bunfig.toml must not change how the shipped binary behaves.
     "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
     `--target=bun-${target}`, `--outfile=${outfile}`, join(root, "src/main.ts"),

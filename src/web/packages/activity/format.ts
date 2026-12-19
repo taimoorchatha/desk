@@ -15,6 +15,12 @@ export function dollarsText(dollars: number | null): string {
   return `$${dollars.toFixed(2)}`;
 }
 
+// The fake model's usage is stored under "anthropic", the default provider, so
+// the model's id is what tells it apart.
+export function providerLabel(provider: string, model: string): string {
+  return model === "fake" && provider === "anthropic" ? "fake" : provider;
+}
+
 export function bytesText(bytes: number): string {
   if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
   return `${Math.round(bytes / MB)} MB`;

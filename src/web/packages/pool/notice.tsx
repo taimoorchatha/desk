@@ -36,7 +36,7 @@ const coresText = (cores: number) => `${cores} ${cores === 1 ? "core" : "cores"}
 
 export function noticeText(pool: PoolState, chats: BusyChat[]): string {
   const why = pool.reason === "" ? "" : ` (${pool.reason})`;
-  const intro = `Your Mac has been strained for 3 minutes${why}.`;
+  const intro = `This machine has been strained for 3 minutes${why}.`;
   if (chats.length === 0) return intro;
   const busiest = chats.map((chat) => `${chat.title}, ${coresText(chat.cores)}`).join("; ");
   return `${intro} Using the most cores: ${busiest}.`;

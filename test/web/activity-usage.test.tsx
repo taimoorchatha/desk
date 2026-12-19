@@ -29,3 +29,9 @@ test("the section shows today, the month and the pace, and says too early on the
   expect(html).toContain("&lt;$0.01");
   expect(renderToStaticMarkup(<UsageSection lines={[]} />)).toContain("No replies yet this month");
 });
+
+test("a usage line for the fake model says fake, and a real model still says its provider", () => {
+  const s = store(created("t1"));
+  const lines = usageLines(s.get(), withRows(row("t1", "fake", spent(1, 1, null), spent(1, 1, null), null), row("t1", "opus", spent(1, 1, 1), spent(1, 1, 1), null)));
+  expect(lines.map((line) => `${line.model}:${line.provider}`).sort()).toEqual(["fake:fake", "opus:anthropic"]);
+});

@@ -107,7 +107,7 @@ Every guard rail ships safe, and you can loosen or tighten each one. It is your 
 - **`.env` files:** hidden from tools and commands everywhere (on Linux, commands can still read a `.env` below the top of a workspace and create new ones: `SECURITY.md` L-1, L-2). Settings → ".env files" lets a workspace's be read; its chats then show "reads .env".
 - **Work requested by another chat:** Settings → "Work requested by another chat" chooses whether a message from a chat in the same folder borrows the receiving chat's own rules.
 - **Limits:** `limits` in `permissions.json` caps messages between chats, steps in one reply, how deep branches go and how many side questions answer at once. A misspelt key is reported, and desk's own limits stay in force.
-- **Tools and packages:** Settings → Packages, or `disabledTools` and `disabledPackages` in `~/.desk/settings.json`, turn them off for new threads.
+- **Tools and packages:** Settings → Tools or Turn packages off, or `disabledTools` and `disabledPackages` in `~/.desk/settings.json`, turn them off for new threads.
 - **YOLO:** see the next section. Its switches are the `yolo` part of `permissions.json`, and Settings → Guard rails edits them.
 
 desk keeps each earlier `permissions.json` as a version (the last 50), and Settings → Guard rails → "Earlier versions of permissions.json" restores one after asking. A `permissions.json` desk can't read stops every tool call, rather than dropping a deny. Some guard rails have no switch in v0.1, and Settings says why: who counts as you (the guard on every request), protected files, folders a chat can't work in, SSH host keys, security headers and linked folders.

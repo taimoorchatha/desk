@@ -45,3 +45,9 @@ test("an idle chat's log is never read, so a long history costs Activity nothing
   expect(serviceRows(state, null, T0)).toEqual([]);
   expect(readsOfIdle).toBe(0);
 });
+
+test("the fake model's usage is labelled fake, not anthropic", () => {
+  const s = store(created("t1", { model: "fake" }));
+  s.get().threads.get("t1")!.running = true;
+  expect(chatRows(s.get(), null)[0]!.provider).toBe("fake");
+});

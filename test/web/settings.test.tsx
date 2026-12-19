@@ -268,7 +268,7 @@ test("a contributed section renders, and one that throws breaks only itself", as
     const { text } = await settingsPage();
     expect(text).toContain("Test section");
     expect(text).toContain("test-throws failed: boom");
-    expect(text).toContain("Packages");
+    expect(text).toContain("Loaded packages");
   } finally {
     unregister("test-section");
     unregister("test-throws");
@@ -322,4 +322,25 @@ test("Connection on the fake model says so and offers to connect one", async () 
   expect(page.text).toContain("desk runs on the fake model: its replies are canned.");
   expect(page.text).not.toContain("Provider:");
   expect(page.links).toContain("Connect a model -> #connect");
+});
+
+test("the two package sections have different headings", async () => {
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: {}, problem: null, versions: [] });
+  const ui = await renderSection();
+  expect(ui.text()).toContain("Turn packages off");
+  expect(ui.text()).not.toContain("Loaded packages");
+  expect(renderToStaticMarkup(<PackagesSection />)).toContain("<h2>Loaded packages</h2>");
+  expect(server.requests.length).toBeGreaterThan(0);
+  await ui.done();
+});
+
+test("the guard rail for what is turned off names headings Settings draws", async () => {
+  const { guardRailState } = await import("../../src/permissions/guard-rails.ts");
+  const rail = guardRailState({ permissionsFile: "/nonexistent/p.json", settingsFile: "/nonexistent/s.json" }).find((row) => row.id === "turned-off")!;
+  const named = rail.howToChange.match(/^Settings → (.+?), or /)![1]!.split(" or ");
+  fakeServer({ effective: { defaults: EFFECTIVE }, file: {}, problem: null, versions: [] });
+  const ui = await renderSection();
+  for (const heading of named) expect(ui.text()).toContain(heading);
+  expect(named).toContain("Turn packages off");
+  await ui.done();
 });

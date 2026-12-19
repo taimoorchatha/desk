@@ -172,7 +172,7 @@ export function NewThreadDefaults() {
           <input type="checkbox" checked={!toolsOff.includes(name)} onChange={(e) => switchTool(name, e.target.checked)} /> {name}
         </label>
       ))}
-      <h3>Packages</h3>
+      <h3>Turn packages off</h3>
       <p className="notice">A change applies when desk's page next loads. Settings, threads and the guard-rail packages aren't offered: without them you couldn't get back here or see a loosened guard rail. Settings is always at /#settings.</p>
       {packageIds.map((id) => (
         <label key={id} className="switch">

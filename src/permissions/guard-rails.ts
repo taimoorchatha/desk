@@ -244,7 +244,7 @@ const REMOTE_SETUP: GuardRail = {
 };
 
 function turnedOffRail(settingsFile: string): GuardRail {
-  const rail = { id: "turned-off", title: "Tools and packages turned off", howToChange: "Settings → Packages, or disabledTools and disabledPackages in settings.json." };
+  const rail = { id: "turned-off", title: "Tools and packages turned off", howToChange: "Settings → Tools or Turn packages off, or disabledTools and disabledPackages in settings.json." };
   const settings = readSettings(settingsFile).settings;
   const tools = Array.isArray(settings.disabledTools) ? settings.disabledTools.length : 0;
   const packages = Array.isArray(settings.disabledPackages) ? settings.disabledPackages.length : 0;

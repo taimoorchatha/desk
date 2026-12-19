@@ -1,4 +1,4 @@
-// "Packages" in Settings: every package desk loaded, and whether it is on.
+// "Loaded packages" in Settings: every package desk loaded, and whether it is on.
 // A package whose register threw is off, with the error that stopped it, so
 // the owner sees what failed without opening the console.
 // It reads the registry, never the package list: the list imports this
@@ -12,7 +12,7 @@ export function PackagesSection() {
 
   return (
     <section className="settings-section">
-      <h2>Packages</h2>
+      <h2>Loaded packages</h2>
       <p className="notice">What desk loaded. Each one can be left out without breaking the rest.</p>
       <ul>
         {onIds.map((id) => (

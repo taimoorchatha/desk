@@ -2,7 +2,7 @@
 // heading at that pace. A chat's branches and subtasks are added to it.
 import type { Activity, Spent } from "../../../pool/activity.ts";
 import { type ClientState, threadLabel } from "../../store.ts";
-import { dollarsText, tokensText } from "./format.ts";
+import { dollarsText, providerLabel, tokensText } from "./format.ts";
 
 export type UsageLine = { chat: string; label: string; provider: string; model: string; today: Spent; month: Spent; projection: Spent | null };
 
@@ -19,7 +19,7 @@ export function usageLines(state: ClientState, activity: Activity | null): Usage
   for (const row of activity?.usage ?? []) {
     const chat = state.threads.get(row.thread)?.chat ?? row.thread;
     const key = `${chat}\0${row.provider}\0${row.model}`;
-    const line = lines.get(key) ?? { chat, label: threadLabel(state, chat) ?? chat, provider: row.provider, model: row.model, today: noSpent(), month: noSpent(), projection: null };
+    const line = lines.get(key) ?? { chat, label: threadLabel(state, chat) ?? chat, provider: providerLabel(row.provider, row.model), model: row.model, today: noSpent(), month: noSpent(), projection: null };
     lines.set(key, {
       ...line,
       today: add(line.today, row.today),

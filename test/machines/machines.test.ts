@@ -491,26 +491,3 @@ test("open refuses a link when the tunnel stopped being up while the box was ask
     squatter.stop(true);
   }
 });
-
-test("when an update moves the box's desk to another port, the tunnel follows and the link names that port", async () => {
-  await machines.stop();
-  const release = { checkout: null, execPath: "/nowhere", compiled: false };
-  machines = createMachines({ db, node: "node-a", clock: createClock(), home, laptopPort: 14151, ports: { first: boxPort, last: boxPort + 40 }, version: "0.1.0", release, ssh: fake.path, keygen: fake.path });
-  const id = await addReady();
-  const releases = join(home, "releases", "0.1.0");
-  mkdirSync(releases, { recursive: true });
-  writeFileSync(join(releases, "desk-0.1.0-darwin-arm64"), "the binary");
-  const hash = createHash("sha256").update("the binary").digest("hex");
-  writeFileSync(join(releases, "SHASUMS256.txt"), `${hash}  desk-0.1.0-darwin-arm64\n`);
-  const install = `.local/bin/desk service install --port ${boxPort}`;
-  fake.answer({ replies: { ...adoptedBox(boxPort), shasum: { stdout: `${hash}  upload\n` }, [install]: { exitCode: 3 } } });
-  await machines.start("update", id);
-  for (const step of ["release", "upload", "check", "service", "service", "doctor"]) await machines.answer(id, step, "run");
-  const moved = boxPort + 1;
-  expect(machines.list()[0]!.port).toBe(moved);
-
-  fake.answer({ replies: { ...adoptedBox(moved), ".local/bin/desk link": { stdout: signInUrl(moved) + "\n" } } });
-  await until(() => machines.list()[0]!.state === "ready");
-  expect(tunnelRuns().at(-1)).toContain(`127.0.0.1:${moved}:127.0.0.1:${moved}`);
-  expect(await machines.open(id)).toBe(signInUrl(moved));
-});

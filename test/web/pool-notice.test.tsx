@@ -97,10 +97,10 @@ test("a spell that ends before 3 minutes shows nothing, and the next spell gets 
 test("the notice goes when the strain ends, and names no chat when none uses cores", async () => {
   await apply({ ...strained, cores: {} });
   await advance(NOTICE_AFTER_MS);
-  expect(text()).toBe("Your Mac has been strained for 3 minutes (memory nearly full). See chats Dismiss");
+  expect(text()).toBe("This machine has been strained for 3 minutes (memory nearly full). See chats Dismiss");
   await apply(calm);
   expect(text()).toBe("");
-  expect(noticeText({ ...calm, reason: "" }, [])).toBe("Your Mac has been strained for 3 minutes.");
+  expect(noticeText({ ...calm, reason: "" }, [])).toBe("This machine has been strained for 3 minutes.");
 });
 
 test("after a dismissal a flapping signal brings no new notice for an hour, then a new spell shows one", async () => {

@@ -68,7 +68,7 @@ A lint rule enforces the boundary: a package imports from `@desk/ui` and its own
 ## Containing failure
 
 - **Each contribution renders inside its own error boundary.** A throwing component shows "ci-status failed: …" in its slot, with a Retry button, and the rest of desk keeps working.
-- **Repeated failures turn the package off,** reported in Settings → Packages, and desk stays up.
+- **Repeated failures turn the package off,** reported in Settings → Loaded packages, and desk stays up.
 - **Package CSS is scoped** with a class prefix (`.pkg-<id>`), so styles can't leak.
 
 ## Sharing (M8)

@@ -19,6 +19,10 @@ test("binaries are compiled to bytecode as ESM, for a faster start", () => {
   expect(args).toContain("--format=esm");
 });
 
+test("the web UI is built minified, with React's production build", () => {
+  expect(compileArgs("linux-x64", "/out/desk")).toContain("--production");
+});
+
 test("the release publishes install.sh beside the binaries", () => {
   const workflow = readFileSync(join(import.meta.dir, "../../.github/workflows/release.yml"), "utf8");
   const publish = workflow.split("\n").find((line) => line.includes("gh release create"));

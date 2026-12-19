@@ -16,7 +16,7 @@ Status: **part of this spec is in v0.1, and part of that is built.** On 2026-12-
 
 ## In v0.1: the usage cut
 
-The owner (2026-12-17) moved into v0.1 the part that shows what the machine is doing and what desk uses, with no queue: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1. `docs/spec/v0.1-plan.md`, "Pool usage cut", has the rows and the wave. State on main at 05fc70f (2026-12-18):
+The owner (2026-12-17) moved into v0.1 the part that shows what the machine is doing and what desk uses, with no queue: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1. `docs/spec/v0.1-plan.md`, "Pool usage cut", has the rows and the wave. State on main at 49090af (2026-12-18):
 
 | Package | In v0.1 | State |
 |---|---|---|
@@ -25,17 +25,17 @@ The owner (2026-12-17) moved into v0.1 the part that shows what the machine is d
 | QE1 | `nice -n 10` on every agent command (a guard-rail edit; the owner approved it) | built |
 | QI1 | the `pool.state` frame, the meter and the chat's mark | built |
 | QJ1, QJ2 | `metrics.db`, the rollups and the loop monitor; the page's observers and the guarded route | built |
-| QI2 | the notice | to build, cut: See chats only |
-| QK1 | Activity | to build, cut: Now and Chats only |
-| QK2 | the hour's graphs and the usage projection | to build |
-| QL | the rate-limit counter and prices | to build |
+| QI2 | the notice | built, cut: See chats only |
+| QK1 | Activity | built, cut: Now, Chats and Services (by time); no slots or line |
+| QK2 | the hour's graphs and the usage projection | built |
+| QL | the rate-limit counter and prices | built |
 
 What the cut leaves out, and so what v0.1 does and doesn't do:
 - **Nothing waits.** No classifier (QA), slots or line (QC), budgets as limits (QB) or `run_command` changes (QD). Every command still starts at once, with no jobs variables and no usage line in its result, and with no `cores` argument.
 - **The memory stop uses fixed defaults.** `src/pool/budget.ts` sizes 2 cores and the same share of 75% of memory to the machine. Nothing in `permissions.json` changes it, and Guard rails has no row for it.
 - **The meter shows commands, not slots.** It says calm, busy or strained with the reason, desk's share of CPU, and each chat's cores, but has no "of N slots", no "waiting" and no "paused by you".
 - **The notice (QI2, cut)** shows once per strained spell with See chats. Pause new builds and Lower slots wait for QC.
-- **Activity (QK1, cut)** has Now and Chats. Slots and the line and Services wait for QC and QA. Processes a command left running are not listed, since QG2 is after v0.1. Rate limits (QL) and the hour's graphs (QK2) come with their packages.
+- **Activity (QK1, cut)** has Now, Chats, the last hour's graphs (QK2), usage this month, Services and Rate limits (QL). Slots and the line wait for QC. **Services** is by time alone, since there is no classifier (QA): a command that has run for over a minute is listed with its chat's cores and memory, which are the whole chat's commands together, not the command's own, and it has no Stop. **Chats** has a column for the chat's state, cores, memory, tokens and cost and model, and none for a command's class or time. Processes a command left running are not listed, since QG2 is after v0.1.
 - **macOS only for the watch** (QG1). Linux has the probe, the metrics and `nice`, and no hard caps (QE2, QE3).
 - **`bun:ffi` in `src/pool/probe/` and `watch.ts`** is built, with open question 11 still waiting for the owner's yes on CLAUDE.md's rule.
 
@@ -357,7 +357,7 @@ All of this is one UI package, `src/web/packages/pool/`. It is fed by a `pool.st
 
 - **When.** After `noticeAfterMinutes` (3) of strain, a banner shows once per strained spell, and at most once an hour after you dismiss it:
 
-> Your Mac has been strained for 3 minutes: desk's commands are using 11 cores and memory is nearly full.
+> This machine has been strained for 3 minutes: desk's commands are using 11 cores and memory is nearly full.
 > [Pause new builds] [Lower slots] [See chats]
 
 - **Pause new builds** holds the line until you press Resume on the meter or in Activity. Running commands and thinking go on.
@@ -370,9 +370,9 @@ Pause and lower live in memory and end at restart. While paused, the meter says 
 
 Activity is a `page` at `#activity`, as the app's hash router takes `#name`, with a palette command and the meter as ways in.
 - **Now.** The meter's words, and the machine: performance and efficiency cores, memory, swap, free disk, power, heat, desk's share against the rest, and why the slot count is what it is.
-- **Chats.** Each running chat, with its state read from reply.ts (thinking, running a command, waiting for you, waiting for a slot), and its commands with their class, cores, memory and time. On macOS, processes a command left running are listed under it. Each chat also shows today's tokens and cost, per subtask and per model.
+- **Chats.** Each running chat, with its state read from reply.ts (thinking, running a command, waiting for you, waiting for a slot), and its commands with their class, cores, memory and time (**in v0.1** a row per chat, with its commands' cores and memory together, and no class or time). On macOS, processes a command left running are listed under it. Each chat also shows today's tokens and cost, per subtask and per model.
 - **Slots and the line.** Who holds what, who waits, for how long and why, and promoted commands with "Treat as heavy". Budget requests made in YOLO chats are listed here too.
-- **Services.** Each one with its CPU and memory, and Stop.
+- **Services.** Each one with its CPU and memory, and Stop. **In v0.1** there is no classifier, so a service is any command that has run for over a minute, shown with its chat's cores and memory (the chat's commands together) and no Stop.
 - **Rate limits.** The 429 and 529 retries per model in the last hour.
 - **The last hour.** Plain SVG lines from the ring: CPU in total and desk's, memory, slots in use, the line's length, event-loop p99 and the page's input delay.
 - **Pool** (later). Boxes, their state, hours and cost today, and standby disk cost per month.
@@ -588,7 +588,7 @@ Each commit holds at most 150 lines of code and 150 of tests, with tests and typ
 - **Where the code lives.** Everything is in `src/pool/` and `src/web/packages/pool/`, registered through one list, plus `src/store/metrics.ts`.
 - **Other files** are edited only where named.
 - **Guard-rail edits** (QB1, QB2, QE1, QE2 and QE3) are made on `owner/` branches with the owner's yes. QE1 is done: the owner approved it on 2026-12-17.
-- **Built, 2026-12-18:** QE1, QF1, QF2, QG1, QI1, QJ1 and QJ2 ("In v0.1: the usage cut"). The rest of those packages' tests and the commit sizes below are estimates from before they were built.
+- **Built, 2026-12-18:** QE1, QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1 (cut), QK2 and QL ("In v0.1: the usage cut"). The rest of those packages' tests and the commit sizes below are estimates from before they were built.
 
 **One machine, first:**
 - **QA: the classifier** (1 commit). `src/pool/classify.ts`, about 120 lines of code and 140 of tests.
@@ -624,7 +624,7 @@ Each commit holds at most 150 lines of code and 150 of tests, with tests and typ
   - **QJ1:** `metrics.db`, the rollups, pruning and the loop monitor. About 110 and 120.
   - **QJ2:** the page's observers and the guarded route. About 90 and 90.
 - **QK: Activity** (2 commits).
-  - **QK1:** Now, Chats, Slots and the line, and Services. About 140 and 100.
+  - **QK1:** Now, Chats, Slots and the line, and Services. About 140 and 100. (v0.1 builds Now, Chats and Services by time alone, with no Slots and no Stop.)
   - **QK2:** the hour's graphs, and a usage projection per chat and model. About 140 and 120.
 - **QL: rate limits and cost** (1 commit). The retry counter, and prices from the provider packages. About 60 and 80.
 - **QM: calibration** (1 commit, plus runs). `scripts/calibrate.ts`, about 80 lines.
@@ -643,7 +643,7 @@ Each commit holds at most 150 lines of code and 150 of tests, with tests and typ
 
 ## Build order
 
-QF1, QF2, QG1, QE1, QI1, QJ1 and QJ2 are built, in v0.1. QI2 (cut), QK1, QK2 and QL are v0.1's wave v01u3. Waves 1 to 3 below are what is left after v0.1, in the same order, minus those packages.
+QF1, QF2, QG1, QE1, QI1, QI2 (cut), QJ1, QJ2, QK1 (cut), QK2 and QL are built, in v0.1. Waves 1 to 3 below are what is left after v0.1, in the same order, minus those packages.
 
 | Wave | Packages | Needs |
 |---|---|---|
@@ -655,14 +655,18 @@ QF1, QF2, QG1, QE1, QI1, QJ1 and QJ2 are built, in v0.1. QI2 (cut), QK1, QK2 and
 
 ## Golden paths
 
-Added to `docs/uat/golden-path.md` as each package lands. None is there yet. **In v0.1** (macOS): G329, G339 and G341 as written, and G333, G336, G337, G338 and G340 as cut. The cut changes these rows, because it has no slots, no line, no budgets as limits and no Pause:
+The v0.1 rows are in `docs/uat/golden-path.md` ("v0.1 the pool's usage cut"), runnable against the code as built; the others are added as each package lands. **In v0.1** (macOS): G329, G333 and G336 to G341. The cut changes these rows, because it has no slots, no line, no budgets as limits and no Pause, and three of them were worded for things that aren't there:
 - **G333** has no 4 GB budget to set. Nothing in `permissions.json` changes the budget, so it runs on the fixed default, which is 4 GB on an 8-core, 16 GB Mac. The rule and the 8 GB and 12 GB thresholds are the same.
 - **G336** has no slot count. The amber state reads "busy" with the reason and each chat's cores, not "busy · 3 of 3 slots". Calm and strained are as written.
 - **G337** has no Pause new builds or Resume: the notice shows once with See chats, and does not come back in the same spell. There is no "paused by you".
 - **G338** has no "waiting". Chat A shows "2 cores", and chat B shows its own cores, since its command started at once.
-- **G340** has Now and Chats, with each chat's state and cores, and has no slots, line or Services.
+- **G340** has Now, Chats, the hour's graphs, usage this month, Services and Rate limits, and has no slots or line. Services lists commands that have run over a minute, with no Stop.
+- **G329** takes no pid from Activity, which shows none: the command's process is found with `ps`, and the chat's cores show on its mark.
+- **G339** has no "metrics on and off": metrics have no switch. A desk with no running command is measured against an idle Bun process and the budget under "Always-on metrics", which is under 0.1% of a core for the sampler and the loop monitor.
+- **G341** can't tell the fake model to answer 429: the fake model has no such turn. The check is `test/loop/rate-limit-count.test.ts`, or a real model that is being rate-limited (the owner's).
+- The fake model never runs a command, so G329, G333, G338 and G340 need a model that calls tools.
 
-Their wording below is the full spec's, so XB writes the cut's wording into `golden-path.md`. The others are after v0.1. The scratch folder `~/ws-q` holds `burn.js N S`, which keeps N cores busy for S seconds, and `eat.js G`, which holds G GB. Its `package.json` runs `node burn.js 2 20` as `test`.
+The table's wording is the full spec's, except G329, G339 and G341, which say what v0.1 can do; `golden-path.md` has the cut's wording for the rest. The others are after v0.1. The scratch folder `~/ws-q` holds `burn.js N S`, which keeps N cores busy for S seconds, and `eat.js G`, which holds G GB. Its `package.json` runs `node burn.js 2 20` as `test`.
 
 | Id | Pkg | Do | Expect |
 |---|---|---|---|
@@ -675,7 +679,7 @@ Their wording below is the full spec's, so XB writes the cut's wording into `gol
 | G326 | QD | In a YOLO chat, ask for 6 cores. | It runs at once with 2. The result says only the owner raises budgets, and Activity lists the request. |
 | G327 | QG | Ask a chat to run `node burn.js 4 30`. | It starts at once as light. After about 10 s, Activity shows it promoted at 4 cores, and its result says so. "Treat `node burn.js` as heavy" adds a pattern, and the next run waits when slots are full. |
 | G328 | QD | With every slot busy, ask a chat to run `npx vite`. | It starts at once and shows under Services in Activity, with its CPU. Stop ends it. |
-| G329 | QE1 | While a chat's command runs, run `ps -o ni= -p <pid>` with the pid from Activity. | 10. desk's own process shows 0. |
+| G329 | QE1 | While a chat's command runs, find its process with `ps -o pid=,ni=,command= -p $(pgrep -f 'node burn.js')` (Activity shows no pid), and run `ps -o ni= -p <desk's pid>`. | 10. desk's own process shows 0. |
 | G330 | QE2 | On a Linux box running desk as a service, ask for `node burn.js 8 30` with a budget of 2. | It starts at once as light, and `top` never shows it above 200%: its cgroup caps it at the default budget from the start. After about 10 s it counts as heavy, and the result says it was held to 2 cores for most of the run. `/proc/<pid>/cgroup` ends in `agents/<id>`. |
 | G331 | QE2 | On that box, with a default budget of 6 GB, run `node eat.js 20`. | It starts at once as light and ends "Stopped: it went over its 12 GB memory cap". Other chats' commands and desk keep running. |
 | G332 | QE3 | Start desk from a terminal on Linux and run `desk doctor`. | It says hard caps are off, why, and how to turn them on. Commands still run at nice 10 with the variables. |
@@ -685,9 +689,9 @@ Their wording below is the full spec's, so XB writes the cut's wording into `gol
 | G336 | QI1 | Watch the meter idle, during three builds, and while memory is held. | "calm" in grey, "busy · 3 of 3 slots" in amber, then "strained · memory nearly full" in red. Each is readable in greyscale. |
 | G337 | QI2 | Stay strained for 3 minutes. Press Pause new builds, then Resume. | One notice. While paused, the line holds and the meter says "paused by you"; Resume lets it go on. The notice doesn't come back in the same spell. |
 | G338 | QI1 | While chat A runs a build and chat B waits, look at the list and both headers. | A shows "2 cores", and B shows "waiting". |
-| G339 | QJ | Use desk for 10 minutes, then check `metrics.db`, `lsof -i -P` and desk's idle CPU with metrics on and off (5 min each). | Rows for each minute. Only the loopback listener appears. The difference is under 0.1% of a core. |
+| G339 | QJ | Use desk for 10 minutes, then check `metrics.db`, `lsof -i -P` and desk's idle CPU over 5 minutes with no command running, next to an idle Bun process. | Rows for each minute. Only the loopback listener appears. The extra is read against the budget: under 0.1% of a core for the sampler and the loop monitor (metrics have no switch, so there is no on and off). |
 | G340 | QK | Open Activity with three chats working. | Each chat's state, slots and the line, services, today's tokens per chat and model, and the last hour's graph with the builds in it. |
-| G341 | QL | With the fake model set to answer 429 twice, send a message. | Activity's Rate limits row shows 2 for that model. |
+| G341 | QL | Run `bun test test/loop/rate-limit-count.test.ts` (the fake model can't answer 429). On a real model that is being rate-limited, send a message. | The test passes: two 429s count twice for that model. On a real model, Activity's Rate limits row shows the count for that model. |
 | G342 | QM | Run the calibration. | `runs.md` holds wall time against workers for each box size and this Mac, and `coresPerCommand` matches the knee, or is changed to match it. |
 | G343 | QO | Set a `pool` section with one EC2 standby box, and keep slots full for 30 s. | "Starting box-1 (about $… an hour)". The check runs there, and the box stops after 15 idle minutes. Activity shows its hours and cost. |
 | G344 | QP | Overflow `npm test` to a fresh box-1. Then change `package-lock.json` and overflow it again, then once more with nothing changed. | The first run asks for box-1's network, with no Always, runs `npm ci`, then the tests, and its first line says it ran on box-1. After the lockfile change it asks and installs again; with nothing changed it goes straight to the tests. Local files are untouched, and a file the test wrote on the box is counted, not brought back. |
@@ -700,7 +704,7 @@ Their wording below is the full spec's, so XB writes the cut's wording into `gol
 
 ## Done means
 
-**For v0.1,** the usage cut: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1 are merged one at a time with `bun test` and `bun run typecheck` green, and G329, G339 and G341, and G333, G336, G337, G338 and G340 as cut, pass on this Mac and are logged in `docs/uat/runs.md`. **After v0.1,** the full spec:
+**For v0.1,** the usage cut: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1 are merged one at a time with `bun test` and `bun run typecheck` green, and G329, G333 and G336 to G341, as `docs/uat/golden-path.md` words them, pass on this Mac and are logged in `docs/uat/runs.md`. **After v0.1,** the full spec:
 
 - QA to QM are merged one at a time, with `bun test` and `bun run typecheck` green after each, and every commit within 150 lines of code and 150 of tests. The owner has applied QB1, QB2 and QE1 to QE3 on `owner/` branches.
 - G320 to G342 pass in Chrome on the installed binary: on macOS, except G330 to G332, which pass on a Linux box. All are logged in `docs/uat/runs.md`.

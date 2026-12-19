@@ -456,7 +456,7 @@ That is about 47 code commits and 3 docs commits, in four waves.
    - **Why not the write path:** `appendEvent` and the migration list stay untouched, so this is a package, not a core change.
 2. **Route:** `GET /api/search?q=` quotes each term, so the query can't use FTS syntax, and returns up to 50 `{thread, eventId, snippet}`.
 3. **UI:** a search box at the top of the sidebar, also bound to Mod+Shift+F. A hit opens its thread scrolled to the event.
-4. **Before building:** check that Bun's Linux SQLite has FTS5. If it doesn't, the package turns itself off and says so in Settings → Packages.
+4. **Before building:** check that Bun's Linux SQLite has FTS5. If it doesn't, the package turns itself off and says so in Settings → Loaded packages.
 
 **Tests:**
 - A message is found by a word in it.

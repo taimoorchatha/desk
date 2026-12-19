@@ -4,6 +4,7 @@
 import type { Activity, ThreadUsage } from "../../../pool/activity.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { type ClientState, threadLabel } from "../../store.ts";
+import { providerLabel } from "./format.ts";
 
 export type ChatKind = "chat" | "subtask" | "btw";
 export type ChatRow = {
@@ -93,7 +94,7 @@ export function chatRows(state: ClientState, activity: Activity | null): ChatRow
       state: stateOf(read),
       forChat: read.peer?.sender,
       model: read.model,
-      provider: read.provider,
+      provider: providerLabel(read.provider, read.model),
       cores: command?.cores ?? 0,
       memoryBytes: command?.memoryBytes ?? 0,
       ...spentBy(activity?.usage ?? [], thread),
