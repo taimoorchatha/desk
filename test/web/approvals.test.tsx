@@ -101,6 +101,28 @@ test("an ask shows its command, why it asks, and three answers", () => {
   expect(html).toContain("<button>Deny</button>");
 });
 
+// A browser call opening a web page asks for the chat's network too, and its
+// "Always" opens the network to every command, so the card must say so.
+test("a browser network card says Always allows network in the chat", () => {
+  const store = createStore();
+  const call = { type: "tool_use", id: "call-b", name: "browser_navigate", input: { url: "https://docs.example.com/" } };
+  const events = [
+    event("t1", "thread.created", { title: "B", model: "m", effort: "medium", system: "s" }),
+    event("t1", "msg.user", { text: "look", clientId: "c1" }),
+    event("t1", "execution.started", { executionId: "x-b" }),
+    event("t1", "msg.assistant", { executionId: "x-b", model: "m", content: [call], stopReason: "tool_use", usage }),
+    event("t1", "tool.started", { executionId: "x-b", callId: call.id, name: "browser_navigate", input: call.input, title: "open", kind: "fetch" }),
+    event("t1", "perm.asked", {
+      executionId: "x-b", callId: call.id, askId: "ask-b", tool: "browser_navigate",
+      reason: "Opening a web page needs the network.", summary: "https://docs.example.com", asks: ["network"],
+    }),
+  ];
+  for (const each of events) store.apply({ type: "event", event: each });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("<button>Always allow network in this chat</button>");
+  expect(html).not.toContain("<button>Always for this thread</button>");
+});
+
 test("each answer posts its decision for that ask, and each pane's card answers its own thread", async () => {
   const store = createStore();
   asking(store, "t1");

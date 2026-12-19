@@ -75,10 +75,14 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   // A daemon a command leaves behind can outlive the call, so "once" is worded as this command only.
   const allowOnce = asked.tool === "run_command" ? "Allow for this command" : "Allow once";
   // "Always" on a network ask allows network for every later command in the
-  // chat, not only the one on the card, so the button says so. Only a command
-  // asks for network; another tool's ask can name a file "network". The card
-  // reads the log, so an ask written without `asks` still draws.
-  const asksNetwork = asked.tool === "run_command" && asked.asks?.includes("network") === true;
+  // chat, not only the one on the card, so the button says so. A command asks
+  // for network, and so does a browser call opening a web page, whose summary
+  // is the page's origin (src/loop/asks.ts, isNetworkAsk); another tool's ask
+  // can name a file "network". The card reads the log, so an ask written
+  // without `asks` still draws.
+  const opensWebPage = asked.tool.startsWith("browser_") && asked.summary !== "network";
+  const isNetworkTool = asked.tool === "run_command" || opensWebPage;
+  const asksNetwork = isNetworkTool && asked.asks?.includes("network") === true;
   const always = asksNetwork ? "Always allow network in this chat" : "Always for this thread";
   let outcome: string | null = null;
   if (decision) outcome = OUTCOMES[decision];

@@ -49,7 +49,9 @@ export function capText(text: string): string {
   const tail = keep - KEPT_HEAD;
   const cut = text.length - keep;
   const marker = `\n\n[... ${cut} characters cut from the middle ...]\n\n`;
-  return text.slice(0, KEPT_HEAD) + marker + text.slice(text.length - tail);
+  // A cut can split an emoji; a lone half would be stored, and sent in every
+  // later request of the chat, where strict JSON decoders refuse it.
+  return (text.slice(0, KEPT_HEAD) + marker + text.slice(text.length - tail)).toWellFormed();
 }
 
 // The view counts lines up to the first change, so a cut must keep that

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OUTPUT_CAP, builtinTools, runTool, toApiTools } from "../../src/tools/registry.ts";
+import { OUTPUT_CAP, builtinTools, capText, runTool, toApiTools } from "../../src/tools/registry.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
 import type { ToolCtx, ToolDef, ToolResult } from "../../src/types.ts";
 
@@ -160,4 +160,15 @@ test("write_file creating a file over the cap still shows its start and end", as
   expect(result.display.after.startsWith("line 1 x")).toBe(true);
   expect(result.display.after.endsWith(`line 800 ${"x".repeat(45)}`)).toBe(true);
   expect(result.display.after).toContain("characters cut from the middle");
+});
+
+// Every cut point near the head's and the tail's edge: a lone half of an
+// emoji would stay in the chat's history for good.
+test("a cut through an emoji leaves well-formed text, at the head and the tail", () => {
+  for (let at = 14_900; at < 15_100; at++) {
+    const head = "a".repeat(at) + "😀" + "b".repeat(OUTPUT_CAP);
+    const tail = "b".repeat(OUTPUT_CAP) + "😀" + "a".repeat(at);
+    expect(capText(head).isWellFormed()).toBe(true);
+    expect(capText(tail).isWellFormed()).toBe(true);
+  }
 });
