@@ -64,12 +64,46 @@ test("a changed file offers Reload, which posts once it is approved", async () =
   status = { workspace: "/r/pkg", off: false, files: [file("../AGENTS.md", "loaded", true)] };
   await mount();
   expect(text()).toContain("../AGENTS.md changed since this chat began · Reload");
-  listing = { workspace: "/r/pkg", files: [{ path: "/r/AGENTS.md", label: "../AGENTS.md", hash: "b".repeat(64), state: "changed", bytes: 20 }] };
+  listing = { workspace: "/r/pkg", files: [{ path: "/r/../AGENTS.md", label: "../AGENTS.md", hash: "b".repeat(64), state: "changed", bytes: 20 }] };
   await click("Reload");
   expect(posted).toEqual([]);
   expect(text()).toContain("changed since you approved it. Use the new one");
   await click("Use the new one");
   expect(posted).toEqual(["/api/instructions/approve", "/api/threads/t1/instructions/reload"]);
+});
+
+// The folder's CLAUDE.md, declined before, has nothing to do with the changed file.
+test("Reload asks only about a changed file that needs review, and Not now still reloads", async () => {
+  const claude = { path: "/r/CLAUDE.md", label: "CLAUDE.md", hash: "c".repeat(64), state: "new", bytes: 40 };
+  const agents = { path: "/r/../AGENTS.md", label: "../AGENTS.md", hash: "b".repeat(64), state: "changed", bytes: 20 };
+  listing = { workspace: "/r/pkg", files: [claude] };
+  status = { workspace: "/r/pkg", off: false, files: [{ ...file("../AGENTS.md", "loaded", true), review: false }, file("CLAUDE.md", "not approved")] };
+  await mount();
+  await click("Reload");
+  expect(posted).toEqual(["/api/threads/t1/instructions/reload"]);
+
+  posted = [];
+  listing = { workspace: "/r/pkg", files: [claude, agents] };
+  status = { workspace: "/r/pkg", off: false, files: [file("../AGENTS.md", "loaded", true), file("CLAUDE.md", "not approved")] };
+  await act(async () => root.unmount());
+  dom.uninstall();
+  await mount();
+  await click("Reload");
+  expect(text()).toContain("../AGENTS.md changed since you approved it. Use the new one");
+  expect(text()).not.toContain("CLAUDE.md (40 bytes)");
+  await click("Not now");
+  expect(posted).toEqual(["/api/threads/t1/instructions/reload"]);
+});
+
+test("a file's Review asks about that file, and Not now only closes", async () => {
+  listing = { workspace: "/r/pkg", files: [{ path: "/r/CLAUDE.md", label: "CLAUDE.md", hash: "c".repeat(64), state: "new", bytes: 40 }] };
+  status = { workspace: "/r/pkg", off: false, files: [file("CLAUDE.md", "not approved")] };
+  await mount();
+  await click("Review");
+  expect(text()).toContain("This folder has CLAUDE.md (40 bytes). Use it in chats here?");
+  await click("Not now");
+  expect(text()).toBe("Instructions: CLAUDE.md not approved · Review");
+  expect(posted).toEqual([]);
 });
 
 test("Reload stays disabled from the click until its POST ends", async () => {

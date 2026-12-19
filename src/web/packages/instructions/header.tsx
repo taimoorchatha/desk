@@ -11,6 +11,9 @@ import { instructionsToAsk, InstructionsQuestion, type ToAsk } from "./question.
 
 type HeaderFile = { path: string; label: string; state: InstructionRef["state"]; reason?: string; changed: boolean; review: boolean };
 type Status = { workspace: string; off: boolean; files: HeaderFile[] };
+// fromReload: Not now still reloads what is approved, as New thread's Not now
+// still starts the chat. From a file's Review, Not now only closes.
+type Asking = ToAsk & { fromReload: boolean };
 
 function FileLabel({ file, review }: { file: HeaderFile; review: ReactNode }) {
   if (file.state === "skipped") return <span className="dim">{file.label} (skipped: {file.reason})</span>;
@@ -24,7 +27,7 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
   const workspace = useWorkspace(store, thread);
   const running = useRunning(store, thread);
   const [status, setStatus] = useState<Status | null>(null);
-  const [toAsk, setToAsk] = useState<ToAsk | null>(null);
+  const [toAsk, setToAsk] = useState<Asking | null>(null);
   const [error, setError] = useState<string | null>(null);
   // From the click until the reload's POST ends, so a double click reloads once.
   const [busy, setBusy] = useState(false);
@@ -55,12 +58,15 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
     }
   }
 
-  // A file not approved in its current content is reviewed before it loads.
-  async function reviewThenReload() {
+  // Of `paths`, a file not approved in its current content is reviewed
+  // before it loads; any other unapproved file in the folder isn't asked about.
+  async function reviewThenReload(paths: string[], fromReload: boolean) {
+    setToAsk(null);
     setBusy(true);
-    const ask = await instructionsToAsk(status?.workspace);
+    const listed = paths.length > 0 ? await instructionsToAsk(status?.workspace) : null;
     setBusy(false);
-    if (ask) setToAsk(ask);
+    const files = listed?.files.filter((file) => paths.includes(file.path)) ?? [];
+    if (listed && files.length > 0) setToAsk({ workspace: listed.workspace, files, fromReload });
     else await reload();
   }
 
@@ -68,6 +74,7 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
   if (status.off) return <div className="peer-header instructions-header">Instructions off</div>;
   if (status.files.length === 0) return null;
   const changed = status.files.filter((file) => file.changed && file.state !== "not approved");
+  const toReview = changed.filter((file) => file.review).map((file) => file.path);
   const waitFirst = running ? "Wait for the reply to end" : undefined;
 
   return (
@@ -77,17 +84,17 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
         {status.files.map((file, i) => (
           <Fragment key={file.path}>
             {i > 0 && " · "}
-            <FileLabel file={file} review={<button type="button" className="link" disabled={running} title={waitFirst} onClick={() => void reviewThenReload()}>Review</button>} />
+            <FileLabel file={file} review={<button type="button" className="link" disabled={running} title={waitFirst} onClick={() => void reviewThenReload([file.path], false)}>Review</button>} />
           </Fragment>
         ))}
       </span>
       {changed.length > 0 && (
         <span>
           {changed.map((file) => file.label).join(", ")} changed since this chat began ·{" "}
-          <button type="button" className="link" disabled={running || busy} title={waitFirst} onClick={() => void reviewThenReload()}>Reload</button>
+          <button type="button" className="link" disabled={running || busy} title={waitFirst} onClick={() => void reviewThenReload(toReview, true)}>Reload</button>
         </span>
       )}
-      {toAsk && <InstructionsQuestion toAsk={toAsk} onUse={() => void reload()} onNotNow={() => setToAsk(null)} />}
+      {toAsk && <InstructionsQuestion toAsk={toAsk} onUse={() => void reload()} onNotNow={() => (toAsk.fromReload ? void reload() : setToAsk(null))} />}
       {error && <span className="error">{error}</span>}
     </div>
   );
