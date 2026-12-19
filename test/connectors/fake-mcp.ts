@@ -1,5 +1,6 @@
 // An in-memory MCP server for tests (docs/spec/connectors.md, "Testing without
-// Notion"). It answers through an McpTransport; CNC and CNJ wrap it in HTTP and stdio.
+// Notion"). It answers through an McpTransport, or over HTTP with fakeMcpHttp;
+// CNJ wraps it in stdio.
 import { NotModern, type McpTransport, type SendOptions } from "../../src/connectors/mcp/client.ts";
 import type { RpcMessage } from "../../src/connectors/mcp/rpc.ts";
 
@@ -73,8 +74,100 @@ export function fakeMcp(script: FakeScript = {}) {
 
   return {
     transport,
+    answer,
     sent,
     methods: () => sent.map((s) => s.message.method ?? "(reply)"),
     say: (message: object) => receive({ jsonrpc: "2.0", ...message }),
   };
+}
+
+export type FakeHttpOptions = {
+  sse?: boolean; // answer as an event stream: a comment, a progress notification, then the response
+  token?: string; // the bearer it wants; anything else gets a 401 with a challenge
+  hang?: string[]; // methods whose stream sends a notification and then never answers
+};
+// What each request carried, with the token shown only as "present".
+export type HttpLog = { verb: string; headers: Record<string, string>; message?: RpcMessage };
+
+const PROGRESS = { jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: 1, progress: 1 } };
+const CHALLENGE = 'Bearer resource_metadata="/.well-known/oauth-protected-resource/mcp", scope="default"';
+const eventText = (message: unknown) => `data: ${JSON.stringify(message)}\n\n`;
+const eventStream = { "content-type": "text/event-stream" };
+
+// The same fake over Streamable HTTP. Without 2026-07-28 in `supported` it is a
+// 2025 server: a session id from initialize, required on every later request.
+export function fakeMcpHttp(script: FakeScript = {}, options: FakeHttpOptions = {}) {
+  const fake = fakeMcp(script);
+  const isLegacy = !(script.supported ?? [MODERN]).includes(MODERN);
+  const log: HttpLog[] = [];
+  const cancelled: string[] = []; // methods whose POST the client closed
+  let session: string | null = null;
+
+  async function handle(req: Request): Promise<Response> {
+    const headers = Object.fromEntries(req.headers);
+    if (headers.authorization) headers.authorization = "present";
+    const message = req.method === "POST" ? ((await req.json()) as RpcMessage) : undefined;
+    log.push({ verb: req.method, headers, message });
+    if (req.method === "DELETE" && isLegacy) return (session = null), new Response(null, { status: 200 });
+    if (!message) return new Response(null, { status: 405 });
+    const isSignedIn = !options.token || req.headers.get("authorization") === `Bearer ${options.token}`;
+    if (!isSignedIn) return new Response(null, { status: 401, headers: { "www-authenticate": CHALLENGE } });
+    const isRequest = message.method !== undefined && message.id !== undefined;
+    if (!isRequest) return new Response(null, { status: 202 });
+    if (options.hang?.includes(message.method!)) return hanging(req, message.method!);
+    let reply: { error?: { code: number } };
+    try {
+      reply = fake.answer(message);
+    } catch (error) {
+      if (error instanceof NotModern) return new Response(null, { status: 400 });
+      throw error;
+    }
+    const needsSession = isLegacy && message.method !== "initialize" && message.method !== "server/discover";
+    const hasSession = session !== null && req.headers.get("mcp-session-id") === session;
+    if (needsSession && !hasSession) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Bad Request: No valid session ID provided" } }, { status: 400 });
+    const extra: Record<string, string> = {};
+    if (isLegacy && message.method === "initialize") session = extra["mcp-session-id"] = crypto.randomUUID();
+    const status = !isLegacy && reply.error ? errorStatus(reply.error.code) : 200;
+    if (!options.sse) return Response.json(reply, { status, headers: extra });
+    return new Response(`: keep-alive\n\n${eventText(PROGRESS)}${eventText(reply)}`, { status, headers: { ...eventStream, ...extra } });
+  }
+
+  function hanging(req: Request, method: string): Response {
+    req.signal.addEventListener("abort", () => cancelled.push(method));
+    const body = new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode(eventText(PROGRESS))) });
+    return new Response(body, { headers: eventStream });
+  }
+
+  return { handle, log, cancelled, session: () => session };
+}
+
+// A modern server answers an unknown method with 404 and a header or version problem with 400.
+function errorStatus(code: number): number {
+  if (code === -32601) return 404;
+  return [-32020, -32021, -32022].includes(code) ? 400 : 200;
+}
+
+// `bun test/connectors/fake-mcp.ts --http [port] [--legacy] [--sse]` serves it on
+// 127.0.0.1 for the golden paths, printing each request's log line.
+if (import.meta.main && process.argv.includes("--http")) {
+  const port = Number(process.argv.slice(2).find((arg) => /^\d+$/.test(arg)) ?? 0);
+  const schema = (property: string) => ({ type: "object", properties: { [property]: { type: "string" } } });
+  const tools = [
+    { name: "notion-search", description: "Search the workspace.", inputSchema: schema("query"), annotations: { readOnlyHint: true } },
+    { name: "notion-fetch", description: "Fetch a page.", inputSchema: schema("id"), annotations: { readOnlyHint: true } },
+    { name: "notion-create-pages", description: "Create pages.", inputSchema: schema("title") },
+  ];
+  const call = (name: string, args: unknown) => ({ content: [{ type: "text", text: `${name} ran with ${JSON.stringify(args)}` }] });
+  const supported = process.argv.includes("--legacy") ? ["2025-11-25"] : undefined;
+  const fake = fakeMcpHttp({ supported, tools, call }, { sse: process.argv.includes("--sse") });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    fetch: async (req) => {
+      const res = await fake.handle(req);
+      console.log(JSON.stringify(fake.log.at(-1)));
+      return res;
+    },
+  });
+  console.log(`fake MCP server at http://127.0.0.1:${server.port}/mcp`);
 }
