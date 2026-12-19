@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { unzipExport } from "../../src/import/unzip.ts";
@@ -79,7 +79,7 @@ describe.skipIf(noSandbox)("unzipping an export", () => {
   });
 
   test("a zip that unzips to more than the disk has spare is refused, and its temp folder removed", async () => {
-    const zip = zipFile("big.zip", makeZip([{ name: "a.txt", data: "x".repeat(5000) }]));
+    const zip = zipFile("big.zip", makeZip([{ name: "a.txt", data: "x".repeat(5000), deflate: true }]));
     let temp = "";
     const freeBytes = (folder: string) => {
       temp = folder;
@@ -87,6 +87,33 @@ describe.skipIf(noSandbox)("unzipping an export", () => {
     };
     await expect(unzipExport(zip, { freeBytes })).rejects.toThrow("big.zip unzips to 5000 bytes, more than the disk has free less 1 GB");
     expect(temp).toContain("desk-import-");
+    expect(existsSync(temp)).toBe(false);
+  });
+
+  // Info-ZIP writes all an entry inflates to, whatever its headers declare.
+  test("a zip that unzips to more than its headers declare is stopped by what reaches the disk", async () => {
+    const zip = zipFile("bomb.zip", makeZip([{ name: "conversations.json", data: Buffer.alloc(4 * 1024 * 1024), deflate: true, declaredSize: 1000 }]));
+    let temp = "";
+    // A disk with 20,000 bytes to spare, less what the temp folder holds.
+    const freeBytes = (folder: string) => {
+      temp = folder;
+      const files = readdirSync(folder, { recursive: true }).map((name) => statSync(join(folder, String(name))));
+      const used = files.reduce((sum, file) => sum + (file.isFile() ? file.size : 0), 0);
+      return 1024 ** 3 + 20_000 - used;
+    };
+    await expect(unzipExport(zip, { freeBytes })).rejects.toThrow("bomb.zip unzips to more than the disk has free less 1 GB");
+    expect(existsSync(temp)).toBe(false);
+  });
+
+  test("a zip bigger than the disk has spare isn't even copied", async () => {
+    const zip = zipFile("huge.zip", makeZip([{ name: "a.txt", data: "x".repeat(5000) }]));
+    let temp = "";
+    const freeBytes = (folder: string) => {
+      temp = folder;
+      return 1024 ** 3 + 1000;
+    };
+    await expect(unzipExport(zip, { freeBytes })).rejects.toThrow("huge.zip is bigger than the disk has free less 1 GB");
+    expect(existsSync(join(temp, "export.zip"))).toBe(false);
     expect(existsSync(temp)).toBe(false);
   });
 
