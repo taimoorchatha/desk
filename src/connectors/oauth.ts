@@ -196,3 +196,76 @@ export async function authorizeUrl(server: AuthServer, args: { clientId: string;
   if (server.scope !== null) params.set("scope", server.scope);
   return url.toString();
 }
+
+// Times are milliseconds since the epoch. refresh is null when the server
+// issued none, since a client must not assume one; expiresAt is null when it
+// didn't say. workspace is the workspace_name Notion adds to its answer.
+export type TokenSet = { access: string; refresh: string | null; expiresAt: number | null; scopes: string[] | null; workspace: string | null };
+
+const token = z.string().min(1).max(20_000);
+const tokenResponse = z.object({
+  access_token: token,
+  refresh_token: token.optional(),
+  token_type: z.string().refine((type) => type.toLowerCase() === "bearer"),
+  expires_in: z.number().positive().optional(),
+  scope: z.string().optional(),
+  workspace_name: z.string().max(200).optional(),
+});
+// A longer answer is cut to this: refreshing early is harmless.
+const MAX_LIFETIME_S = 30 * 24 * 3600;
+
+// The body is read for its error code only, never shown. A refresh refused
+// with invalid_grant means the connection is dead (Notion), so it has ended.
+async function tokenError(res: Response, isRefresh: boolean, ctx: AuthContext): Promise<ConnectorAuthError> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const error = body?.error;
+  const code = typeof error === "string" && /^[a-z0-9_.-]{1,100}$/i.test(error) ? error : null;
+  if (isRefresh && code === "invalid_grant") return new ConnectorAuthError(`The ${ctx.name} sign-in has ended. Reconnect ${ctx.name} in Settings, Connectors.`, "ended");
+  return new ConnectorAuthError(`${ctx.name}'s sign-in server refused desk (${code ?? res.status}).`, res.status >= 500 ? "retry" : "refused");
+}
+
+async function tokenCall(server: AuthServer, form: Record<string, string>, ctx: AuthContext, now: number): Promise<TokenSet> {
+  const res = await ask(ctx, server.token, { method: "POST", headers: { accept: "application/json" }, body: new URLSearchParams(form) });
+  if (!res.ok) throw await tokenError(res, form.grant_type === "refresh_token", ctx);
+  const parsed = tokenResponse.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new ConnectorAuthError(`${ctx.name}'s sign-in server sent tokens desk can't read.`, "refused");
+  const answer = parsed.data;
+  const lifetime = answer.expires_in === undefined ? null : Math.min(answer.expires_in, MAX_LIFETIME_S);
+  return {
+    access: answer.access_token,
+    refresh: answer.refresh_token ?? null,
+    expiresAt: lifetime === null ? null : now + lifetime * 1000,
+    scopes: answer.scope === undefined ? null : answer.scope.split(" ").filter(Boolean),
+    workspace: answer.workspace_name ?? null,
+  };
+}
+
+export type ExchangeArgs = { code: string; verifier: string; clientId: string; redirectUri: string };
+
+// The redirect URI must be the one the authorize URL sent, and resource binds
+// the tokens to this server alone.
+export async function exchangeCode(server: AuthServer, args: ExchangeArgs, ctx: AuthContext, now: number): Promise<TokenSet> {
+  const form = { grant_type: "authorization_code", code: args.code, redirect_uri: args.redirectUri, client_id: args.clientId, code_verifier: args.verifier, resource: server.resource };
+  return tokenCall(server, form, ctx, now);
+}
+
+// A server may rotate the refresh token or not; when it doesn't, the one used stays.
+export async function refreshTokens(server: AuthServer, args: { refreshToken: string; clientId: string }, ctx: AuthContext, now: number): Promise<TokenSet> {
+  const form = { grant_type: "refresh_token", refresh_token: args.refreshToken, client_id: args.clientId, resource: server.resource };
+  const tokens = await tokenCall(server, form, ctx, now);
+  return { ...tokens, refresh: tokens.refresh ?? args.refreshToken };
+}
+
+// True once the server confirms. One retry on a 5xx or a network error;
+// anything else, or no revocation endpoint, is unconfirmed.
+export async function revokeToken(server: AuthServer, args: { refreshToken: string; clientId: string }, ctx: AuthContext): Promise<boolean> {
+  if (!server.revocation) return false;
+  const form = { token: args.refreshToken, token_type_hint: "refresh_token", client_id: args.clientId };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const res = await ask(ctx, server.revocation, { method: "POST", body: new URLSearchParams(form) }).catch(() => null);
+    if (res?.ok) return true;
+    const mayRetry = res === null || res.status >= 500;
+    if (!mayRetry) return false;
+  }
+  return false;
+}
