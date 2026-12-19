@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
 import type { HttpDeps } from "../../src/http/routes.ts";
 import { threadEvents } from "../../src/store/events.ts";
+import { CHROMIUM_REVISION, browsersFolder, installed } from "../../src/browser/install.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { Effort, EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
@@ -40,6 +41,10 @@ async function created(body: unknown = {}): Promise<EventData["thread.created"]>
   return threadEvents(desk.db, id)[0]!.data as EventData["thread.created"];
 }
 
+// New chats get the browser's tools only once Chromium is installed.
+const isBrowserTool = (tool: { name: string }) => tool.name.startsWith("browser_");
+const forNewChats = () => toApiTools(installed() ? builtinTools : builtinTools.filter((tool) => !isBrowserTool(tool)));
+
 function listModels(models: Record<string, Effort[]>) {
   desk.deps.models = async () => Object.entries(models).map(([id, efforts]) => ({ id, name: id, contextWindow: 1000, efforts }));
 }
@@ -57,7 +62,7 @@ test("a test desk has its own settings file, never the owner's", () => {
 test("no file gives today's thread.created", async () => {
   const { title, model, effort, system, workspace } = desk.deps.defaults;
   const made = await created();
-  expect(made).toEqual({ title, model, effort, system: expect.stringMatching(/^You are a chat in desk/), workspace, tools: toApiTools(builtinTools) });
+  expect(made).toEqual({ title, model, effort, system: expect.stringMatching(/^You are a chat in desk/), workspace, tools: forNewChats() });
   expect(made.system).toEndWith(`\n\n${system}`);
 });
 
@@ -88,9 +93,28 @@ test("a disabled tool isn't pinned on new threads, and a thread made before keep
   const { id: earlier } = (await (await desk.api("/api/threads", {})).json()) as { id: string };
   writeFileSync(file, JSON.stringify({ disabledTools: ["run_command", "no_such_tool"] }));
   const later = await created();
-  const all = toApiTools(builtinTools);
+  const all = forNewChats();
   expect(later.tools).toEqual(all.filter((tool) => tool.name !== "run_command"));
   expect(threadEvents(desk.db, earlier)[0]!.data).toMatchObject({ tools: all });
+});
+
+test("new chats get the browser's tools only once Chromium is installed, and a chat made before keeps its list", async () => {
+  const saved = { home: process.env.HOME, cache: process.env.XDG_CACHE_HOME };
+  process.env.HOME = home;
+  delete process.env.XDG_CACHE_HOME;
+  try {
+    const before = await created();
+    expect(before.tools!.some(isBrowserTool)).toBe(false);
+    const folder = join(browsersFolder(), `chromium-headless-shell-${CHROMIUM_REVISION}`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, ".desk-installed"), "");
+    const after = await created();
+    expect(after.tools).toEqual(toApiTools(builtinTools));
+    expect(after.tools!.filter(isBrowserTool).map((tool) => tool.name)).toContain("browser_navigate");
+  } finally {
+    process.env.HOME = saved.home;
+    if (saved.cache !== undefined) process.env.XDG_CACHE_HOME = saved.cache;
+  }
 });
 
 test("the settings answer names every built-in tool, so the page can offer a switch for each", async () => {

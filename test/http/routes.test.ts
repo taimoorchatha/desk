@@ -3,6 +3,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
+import { installed } from "../../src/browser/install.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { StoredEvent, ThreadSummary } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
@@ -57,7 +58,7 @@ test("creating a thread appends thread.created with defaults and publishes it", 
     effort: "medium",
     system: expect.stringMatching(/^You are a chat in desk[^]*\n\nBe brief\.$/),
     workspace: desk.deps.defaults.workspace,
-    tools: toApiTools(builtinTools),
+    tools: toApiTools(installed() ? builtinTools : builtinTools.filter((tool) => !tool.name.startsWith("browser_"))),
   });
   expect(published).toEqual(["thread.created"]);
 });

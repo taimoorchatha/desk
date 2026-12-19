@@ -36,11 +36,12 @@ test("toApiTools sorts by name and keeps a fixed shape", () => {
   );
 });
 
-test("the built-in tools are exactly the six, the four peer tools, change_workspace, desk_help and the two child-chat tools, sorted by name", () => {
+test("the built-in tools are exactly the six, the four peer tools, change_workspace, desk_help, the two child-chat tools and the browser's, sorted by name", () => {
   const names = toApiTools(builtinTools).map((tool) => tool.name);
   const files = ["edit_file", "list_files", "read_file", "run_command", "search", "write_file"];
   const peers = ["ask_chat", "list_chats", "read_message", "send_to_chat"];
-  expect(names).toEqual([...files, ...peers, "change_workspace", "desk_help", "start_chat", "read_chat"].sort());
+  const browser = ["browser_navigate", "browser_click", "browser_type", "browser_read", "browser_screenshot", "browser_close"];
+  expect(names).toEqual([...files, ...peers, "change_workspace", "desk_help", "start_chat", "read_chat", ...browser].sort());
   for (const def of builtinTools) expect(def.parallel).toBe(def.kind === "read" || def.kind === "search");
 });
 

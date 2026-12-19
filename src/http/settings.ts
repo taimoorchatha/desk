@@ -2,6 +2,8 @@
 // ~/.desk/settings.json. ~/.desk is hidden from sandboxed commands, so only
 // the owner, through these routes, changes it; a model can't.
 import { join } from "node:path";
+import { installed } from "../browser/install.ts";
+import { browserTools } from "../browser/tools.ts";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
@@ -27,8 +29,14 @@ export function newThreadDefaults(deps: HttpDeps): Defaults {
 
 // The built-ins the owner left on, then each tool source's for this chat, with
 // what the sources pin beside them. `chosen`: the connectors the owner picked.
+// A chat's tools are fixed when it is made, so it gets the browser's only if
+// Chromium is installed by then (docs/spec/browser.md, "The tools").
 export function newThreadTools(deps: HttpDeps, chosen?: string[]): { tools: ToolDef[]; pinned: Record<string, unknown> } {
-  const tools = enabledTools(readSettings(settingsFile(deps)).settings, builtinTools);
+  let tools = enabledTools(readSettings(settingsFile(deps)).settings, builtinTools);
+  if (!installed()) {
+    const browser = new Set(browserTools.map((tool) => tool.name));
+    tools = tools.filter((tool) => !browser.has(tool.name));
+  }
   let pinned: Record<string, unknown> = {};
   for (const source of toolSources) {
     const forChat = source.forNewChat(chosen);

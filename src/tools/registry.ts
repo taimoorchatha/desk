@@ -3,6 +3,7 @@
 // read, and every string it returns is capped so one call can't flood history.
 import type Anthropic from "@anthropic-ai/sdk";
 import { deskHelpTool } from "../awareness/tool.ts";
+import { browserTools } from "../browser/tools.ts";
 import { childTools } from "../children/tools.ts";
 import { peerTools } from "../peers/tools.ts";
 import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
@@ -30,6 +31,7 @@ export const builtinTools: ToolDef[] = [
   changeWorkspaceTool,
   deskHelpTool,
   ...childTools,
+  ...browserTools,
 ];
 
 // Tools that don't live in desk's code, such as a connector's
