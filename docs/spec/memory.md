@@ -1,6 +1,6 @@
 # Memory: project instructions, notes kept across chats, and long chats
 
-Status: **MI approved for v0.1, 2026-12-19; MM waits for #50.** Nothing here is built yet. The owner asked, 2026-12-19: "is the agents aware of it's harness? and do we have any concept of memory yet?" The first half is AWARE (`docs/spec/awareness.md`, built). The answer to the second is no: desk loads no AGENTS.md or CLAUDE.md (M5's loader was never built; `docs/spec/m5a.md` said its trust decision would cover it), keeps nothing from one chat to the next, and has no compaction (#62) or observational memory (#50). Skills (m5a) aren't built either.
+Status: **MI approved for v0.1, 2026-12-19; MM superseded by `docs/spec/observational-memory.md` (2026-12-19).** Memory across chats is now observational memory's memory layer: decisions 6 to 12 below are kept as its rules and its packages MMA to MMH are built there, with the changes that spec lists (its decisions 9 and 10). Long chats are `docs/spec/compaction.md` (v1) and observational memory as an opt-in flavour of it; decision 13 below is superseded by those two. Nothing here is built yet. The owner asked, 2026-12-19: "is the agents aware of it's harness? and do we have any concept of memory yet?" The first half is AWARE (`docs/spec/awareness.md`, built). The answer to the second is no: desk loads no AGENTS.md or CLAUDE.md (M5's loader was never built; `docs/spec/m5a.md` said its trust decision would cover it), keeps nothing from one chat to the next, and has no compaction (#62) or observational memory (#50). Skills (m5a) aren't built either.
 
 This spec designs memory as three layers, each its own package:
 1. **Project instructions** (package key **MI**): AGENTS.md or CLAUDE.md files from the chat's folder up to its repository root, plus the owner's own file, pinned into a new chat's system prompt once the owner approves them.
@@ -145,6 +145,8 @@ export type InstructionRef = {
 
 ### 6. Saved memories: what they are and how a chat sees them
 
+*Decisions 6 to 12 are superseded as a separate layer by `docs/spec/observational-memory.md`, which keeps them as the rules of its memory layer and adds memories suggested from observations (its decisions 9 and 10).*
+
 A memory is a short note, **at most 500 characters**, with a scope:
 - **every chat** (`owner`), or
 - **a folder** (a real path): chats whose folder is it or is inside it.
@@ -253,6 +255,8 @@ One section in Settings, contributed through the existing `settings.section` slo
 - **Imported chats are a source only when the owner asks.** An imported record's "⋯ → Find memories" continues it (import.md's continue route) into a new chat with a fixed desk task: "Read this earlier chat and propose, with remember, any lasting fact about the owner or this project worth keeping. Propose nothing that is a secret or that only mattered then." That chat is pinned with `memory: {askAlways: true}`, so every save asks even in a folder with the switch on, because the transcript is untrusted text. desk never scans imports by itself.
 
 ### 13. Memory inside one long chat: compaction (#62) and observational memory (#50)
+
+*Superseded:* compaction is `docs/spec/compaction.md` (v1, approved to build), and observational memory is an opt-in flavour of it, `docs/spec/observational-memory.md`, which also carries memory across chats. The requirements below (keep `system` and `tools` pinned; never copy unapproved file text; no `remember` for the summariser or the observer) still hold, and both specs meet them.
 
 Layers 1 and 2 are about what a chat **starts** with. Layer 3 is about a chat that outgrows its context window. They are separate problems, as Mastra's docs keep observational memory apart from working memory and semantic recall [MA2].
 
@@ -364,7 +368,7 @@ Then: G500 to G514 into `docs/uat/golden-path.md`; `SECURITY.md` and `docs/secur
 
 - **When:** "Instructions in v0.1, rest after." MIA to MIE are v0.1 P1 and are built now. This approves MIA's guard-rail change (the trust file, which only tightens) and MIC's core change.
 - **A folder's AGENTS.md:** "Ask once per file version," as designed: Use · Review · Not now, approved by hash, and asked again when the file changes.
-- **Memory across chats (MM):** the owner said "ideally we use observational memory that we are working on. but we can follow a simple memory thing for now, or we can wait until we have a more sophisticated memory system." **MM is on hold.** It will be designed together with observational memory (#50), so desk gets one memory system, not two. MMA to MMH stay here as a fallback. Open questions 2, 8 (the memory sizes), 9 and 10 wait with them.
+- **Memory across chats (MM):** the owner said "ideally we use observational memory that we are working on. but we can follow a simple memory thing for now, or we can wait until we have a more sophisticated memory system." **MM is superseded by `docs/spec/observational-memory.md`** (2026-12-19), so desk gets one memory system, not two. MMA to MMH are built there as its memory layer. Open questions 2, 8 (the memory sizes), 9 and 10 wait with them.
 - **Open questions 4 to 7 and 11** are taken as recommended unless the owner says otherwise: AGENTS.md first; no local, override, rules or imports files; no reading other tools' home files; keep both Your instructions and the System prompt; subfolder files later.
 
 ## Needs the owner
