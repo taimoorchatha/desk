@@ -4,8 +4,10 @@
 // so it knows the total for its progress and can refuse a full disk, then
 // reads again and writes. Progress lives in memory, read by the Import screen.
 import type { Database } from "bun:sqlite";
-import { statfsSync } from "node:fs";
+import { realpathSync, statfsSync } from "node:fs";
 import { join } from "node:path";
+import { userHome } from "../config.ts";
+import { hiddenPaths } from "../sandbox/index.ts";
 import type { StoredEvent } from "../types.ts";
 import { existingRecords, keyOf, planFor, type ImportRecord, type Plan } from "./existing.ts";
 import { emptyTally, FILE_LIMITS, type FileLimits, type FileTally } from "./files.ts";
@@ -111,7 +113,7 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
   // Read at the start of each pass, so the write pass sees the log as it is.
   let records = new Map<string, ImportRecord>();
   const workerStart = (store?: string): WorkerStart => {
-    const files = { store, limits: options.fileLimits ?? FILE_LIMITS };
+    const files = { store, limits: options.fileLimits ?? FILE_LIMITS, home: realpathSync(userHome()), hidden: hiddenPaths() };
     const path = unzipped?.folder ?? options.path;
     return { reader: options.reader, path, secrets: options.flagSecrets ? "flag" : "replace", records: Object.fromEntries(records), files };
   };

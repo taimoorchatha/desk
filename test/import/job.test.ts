@@ -40,7 +40,7 @@ function startWorker(start: WorkerStart) {
 
 // A check's start: no earlier records, files only measured.
 function checkStart(reader: string, path: string, more: Partial<WorkerStart> = {}): WorkerStart {
-  return { reader, path, secrets: "replace", records: {}, files: { limits: FILE_LIMITS }, ...more };
+  return { reader, path, secrets: "replace", records: {}, files: { limits: FILE_LIMITS, home: "/home-of-nobody", hidden: [] }, ...more };
 }
 
 async function until(done: () => boolean): Promise<void> {

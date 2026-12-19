@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { isHidden } from "../sandbox/index.ts";
 import type { EventData } from "../types.ts";
 import type { FileRef } from "./form.ts";
 
@@ -23,8 +24,9 @@ export type FileTally = { kept: number; bytes: number; tooLarge: number; otherTy
 type Reason = "tooLarge" | "otherType" | "missing" | "outside";
 
 // root: the folder a path must stay inside. store: where copies go, absent in
-// a check, which measures and copies nothing.
-export type FileStep = { root: string; store?: string; limits: FileLimits; tally: FileTally };
+// a check, which measures and copies nothing. home and hidden: the owner's
+// real home folder and the paths hidden from commands, as desk's thread sees them.
+export type FileStep = { root: string; store?: string; limits: FileLimits; home: string; hidden: string[]; tally: FileTally };
 
 const MAX_NAME = 255;
 
@@ -40,14 +42,20 @@ function isInside(root: string, path: string): boolean {
 
 // The file a path really names, if it is a regular file inside root. A link
 // is followed only to see where it leads, so one out of the folder is refused.
-async function realFile(path: string, root: string): Promise<{ path: string; size: number } | "missing" | "outside"> {
+// A root holding the home folder or a hidden path (desk's data folder among
+// them) would let a source name ~/.ssh's key or desk.db, so it gives none;
+// nor is anything hidden from commands read, wherever the root is.
+async function realFile(path: string, step: FileStep): Promise<{ path: string; size: number } | "missing" | "outside"> {
   let real: string;
   try {
     real = await realpath(path);
   } catch {
     return "missing";
   }
-  if (!isInside(await realpath(root), real)) return "outside";
+  const root = await realpath(step.root);
+  if (!isInside(root, real)) return "outside";
+  const holdsSecrets = [step.home, ...step.hidden].some((secret) => isInside(root, secret));
+  if (holdsSecrets || isHidden(real, step.hidden)) return "outside";
   const info = await stat(real);
   return info.isFile() ? { path: real, size: info.size } : "outside";
 }
@@ -91,7 +99,7 @@ export async function keepFile(step: FileStep, ref: FileRef): Promise<KeptFile> 
     bytes = data.length;
     read = async () => data;
   } else {
-    const found = await realFile(from.path, step.root);
+    const found = await realFile(from.path, step);
     if (typeof found === "string") return reference(0, found);
     bytes = found.size;
     read = () => readUpTo(found.path, found.size);

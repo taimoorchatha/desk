@@ -142,6 +142,37 @@ test("a chat a source names twice keeps its files, however desk then plans it", 
   for (const event of pictures) expect((event.data as EventData["import.message"]).files?.[0]?.sha256).toBe(sha(PNG));
 });
 
+// A desk-import file whose lines name each `path` attachment, written into `folder`.
+function namingFiles(folder: string, paths: string[]): string {
+  const attach = (path: string) => ({ type: "attachment", chat: "c1", message: "m1", name: "notes.txt", mime: "text/plain", path });
+  const lines = [{ desk_import: 1, source: "someone" }, { type: "chat", id: "c1", title: "Notes" }, { type: "message", chat: "c1", id: "m1", role: "user", text: "see" }, ...paths.map(attach)];
+  writeFileSync(join(folder, "chats.jsonl"), lines.map((line) => JSON.stringify(line)).join("\n"));
+  return join(folder, "chats.jsonl");
+}
+
+test("a file saved in the home folder can't name ~/.ssh or desk's data folder", async () => {
+  const deps = deskDeps();
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  mkdirSync(join(home, ".desk"), { recursive: true });
+  writeFileSync(join(home, ".ssh", "id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY----- fake");
+  writeFileSync(join(home, ".desk", "permissions.json"), "{}");
+  const path = namingFiles(home, [".ssh/id_ed25519", ".desk/permissions.json"]);
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(job.progress.files).toMatchObject({ kept: 0, outside: 2 });
+  expect(existsSync(join(deps.home, "imports", "files"))).toBe(false);
+});
+
+test("a file inside a hidden folder is never read", async () => {
+  const deps = deskDeps();
+  const folder = join(home, ".desk-old", "export");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "notes.txt"), "desk's own");
+  const job = startJob(deps, { reader: "desk-import", path: namingFiles(folder, ["notes.txt"]), write: true });
+  await job.done;
+  expect(job.progress.files).toMatchObject({ kept: 0, outside: 1 });
+});
+
 test("oh-my-pi's blobs, beside its sessions, are copied", async () => {
   const deps = deskDeps();
   const job = startJob(deps, { reader: "oh-my-pi", path: join(fixtures, "oh-my-pi", "agent", "sessions"), write: true });

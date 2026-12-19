@@ -20,7 +20,7 @@ function setUp(name: string, limits = FILE_LIMITS): { source: string; outside: s
   writeFileSync(join(source, "notes.txt"), "notes");
   const outside = join(folder, "secret.txt");
   writeFileSync(outside, "SECRET");
-  return { source, outside, step: { root: source, store: join(folder, "store"), limits, tally: emptyTally() } };
+  return { source, outside, step: { root: source, store: join(folder, "store"), limits, home: scratch, hidden: [], tally: emptyTally() } };
 }
 
 test("base64 bytes are stored once by their sha256, however many messages name them", async () => {

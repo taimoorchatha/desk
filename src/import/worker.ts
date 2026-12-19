@@ -16,8 +16,10 @@ import type { Finding, PreparedChat } from "./write.ts";
 // records: what earlier imports left, by key, so a chat read again comes with
 // the hash of as many items as its record holds, and only the files of items
 // that will be written are read. files.store: where copies go; absent in a
-// check, which only measures them (files.ts).
-export type WorkerStart = { reader: string; path: string; secrets: SecretMode; records: Record<string, ImportRecord>; files: { store?: string; limits: FileLimits } };
+// check, which only measures them (files.ts). files.home and files.hidden come
+// from desk's thread: a Worker sees the environment desk started with, not
+// HOME as desk's thread has it now.
+export type WorkerStart = { reader: string; path: string; secrets: SecretMode; records: Record<string, ImportRecord>; files: { store?: string; limits: FileLimits; home: string; hidden: string[] } };
 // done carries how many problems the reader found in all, and the files tally.
 export type FromWorker = { chat: PreparedChat } | { problem: ReadProblem } | { done: true; problems: number; files: FileTally } | { failed: string };
 // Desk posts "next" each time it takes a chat.
