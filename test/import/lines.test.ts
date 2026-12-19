@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import { readLines } from "../../src/import/lines.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "desk-lines-test-"));
@@ -71,3 +71,12 @@ test("an abort stops a read inside one endless gzipped line within a chunk", asy
   }
   expect(performance.now() - start).toBeLessThan(1000);
 }, 60_000);
+
+test("a zstd file reads the same as the plain one", async () => {
+  const path = join(scratch, "d.jsonl.zst");
+  writeFileSync(path, zstdCompressSync("one\ntwo\n"));
+  expect(await collect(path)).toEqual([
+    { n: 1, text: "one" },
+    { n: 2, text: "two" },
+  ]);
+});
