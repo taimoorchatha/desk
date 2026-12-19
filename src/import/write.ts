@@ -36,7 +36,8 @@ export type Finding = { message?: number; kind: string; mask: string; replaced: 
 
 // A chat as the worker hands it over: secrets replaced (or only flagged), its
 // hash made after the replacement, and bytes, about what its events take.
-export type PreparedChat = { chat: ChatToImport; hash: string; prefixHash?: string; findings: Finding[]; bytes: number };
+// label: its title with secrets replaced, or its id; safe to show in either mode.
+export type PreparedChat = { chat: ChatToImport; label: string; hash: string; prefixHash?: string; findings: Finding[]; bytes: number };
 
 export type WriteOptions = { signal?: AbortSignal; onSlice?: (events: StoredEvent[]) => void };
 

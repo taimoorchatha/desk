@@ -25,7 +25,7 @@ function chatOf(texts: string[]): ChatToImport {
 function prepared(deps: WriteDeps, chat: ChatToImport): PreparedChat {
   const known = existingRecords(deps.db).get(KEY)?.messages;
   const prefixHash = known === undefined ? undefined : importHash(chat.items, known);
-  return { chat, hash: importHash(chat.items), prefixHash, findings: [], bytes: 0 };
+  return { chat, label: chat.id, hash: importHash(chat.items), prefixHash, findings: [], bytes: 0 };
 }
 
 async function importChat(deps: WriteDeps, chat: ChatToImport) {

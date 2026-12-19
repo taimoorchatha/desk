@@ -181,3 +181,24 @@ test("the job's last checkpoint doesn't wait for another program reading desk.db
   // Waiting out busy_timeout would stop desk's thread for 5 s.
   expect(longest).toBeLessThan(1000);
 });
+
+test("the dry run lists only the secrets it will write, and never shows one in a label", async () => {
+  const deps = deskDeps();
+  const chat = [
+    { type: "chat", id: "s1", title: `About ${KEY}` },
+    { type: "message", chat: "s1", role: "user", text: `my key is ${KEY}` },
+  ];
+  const path = importFile("secret-once.jsonl", 0, chat);
+  await startJob(deps, { reader: "desk-import", path, write: true }).done;
+  const same = startJob(deps, { reader: "desk-import", path, write: false });
+  await same.done;
+  expect(same.progress.chats.same).toBe(1);
+  expect(same.progress.secrets).toEqual([]);
+
+  const longer = [...chat, { type: "message", chat: "s1", role: "assistant", text: `again ${KEY}` }];
+  const grown = startJob(deps, { reader: "desk-import", path: importFile("secret-grown.jsonl", 0, longer), write: false, flagSecrets: true });
+  await grown.done;
+  expect(grown.progress.chats.grown).toBe(1);
+  expect(grown.progress.secrets.map((each) => [each.chat, each.message])).toEqual([["About [redacted: openai key]", 1]]);
+  expect(JSON.stringify(grown.progress)).not.toContain(KEY);
+});

@@ -82,5 +82,5 @@ function prepare(chat: ImportedChat, start: WorkerStart): PreparedChat {
 
   let bytes = 0;
   for (const item of items) bytes += JSON.stringify(item).length + EVENT_BYTES;
-  return { chat: { ...chat, title: replace ? title : chat.title, items }, hash: importHash(scrubbed), prefixHash, findings, bytes };
+  return { chat: { ...chat, title: replace ? title : chat.title, items }, label: title ?? chat.id, hash: importHash(scrubbed), prefixHash, findings, bytes };
 }

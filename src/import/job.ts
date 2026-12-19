@@ -90,9 +90,15 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
   function check(prepared: PreparedChat, plan: Plan): void {
     const { chat } = prepared;
     progress.chats[plan.kind]++;
-    for (const { kind, mask, replaced, message } of prepared.findings) progress.secrets.push({ chat: chat.title ?? chat.id, message, kind, mask, replaced });
     if (plan.kind === "same") return;
     const from = plan.kind === "grown" || plan.kind === "unfinished" ? plan.from : 0;
+    // Only what this import writes: a grown or unfinished chat's title and
+    // first items are already in the log.
+    const writesTitle = plan.kind === "new" || plan.kind === "changed";
+    for (const { kind, mask, replaced, message } of prepared.findings) {
+      const isWritten = message === undefined ? writesTitle : message >= from;
+      if (isWritten) progress.secrets.push({ chat: prepared.label, message, kind, mask, replaced });
+    }
     progress.messages += chat.items.length - from;
     progress.bytes += Math.round((prepared.bytes * (chat.items.length - from)) / Math.max(chat.items.length, 1));
   }
