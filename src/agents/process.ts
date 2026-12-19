@@ -1,7 +1,7 @@
 // One agent program running as a child process (docs/spec/acp.md, decision 1):
 // started through desk's sandbox with its profile's policy, stdin piped for
 // ACP, and the last 4 KB of its stderr kept so a crash can say why.
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { createAcpClient, type AcpClient, type AcpClientOptions } from "./acp/client.ts";
 import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.ts";
@@ -53,10 +53,23 @@ export function startAgentProcess(
       resolve(exitWords(profile.name, code, signal, stderr));
     });
   });
-  // The same stream at runtime; node's web stream types just aren't the DOM's.
-  const input = Readable.toWeb(child.stdout!) as unknown as ReadableStream<Uint8Array>;
-  const client = createAcpClient({ input, output: child.stdin!, ...handlers });
+  const client = createAcpClient({ input: oneChunkPerTurn(child.stdout!), output: child.stdin!, ...handlers });
   return { client, exited, stderrTail: () => stderr, stop: () => stopper.abort() };
+}
+
+// Bun reads a pipe for as long as it holds data, so an agent writing faster
+// than desk parses would keep desk's server, timers and Stop from ever running.
+function oneChunkPerTurn(stdout: Readable): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      stdout.on("data", (chunk: Buffer) => {
+        controller.enqueue(new Uint8Array(chunk));
+        stdout.pause();
+        setImmediate(() => stdout.resume());
+      });
+      stdout.once("close", () => controller.close());
+    },
+  });
 }
 
 function exitWords(name: string, code: number | null, signal: NodeJS.Signals | null, stderr: string): string {

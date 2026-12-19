@@ -97,6 +97,24 @@ await import(${JSON.stringify(join(import.meta.dir, "fake-agent.ts"))});`);
     }
   });
 
+  test("an agent flooding its stdout can't stall desk's timers", async () => {
+    const flood = join(ws, "flood.ts");
+    writeFileSync(flood, `const line = '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{}}}\\n';
+const until = Date.now() + 1500;
+while (Date.now() < until) if (!process.stdout.write(line.repeat(2000))) await new Promise((r) => process.stdout.once("drain", r));
+process.exit(0);`);
+    let lastTick = Date.now();
+    let longestGap = 0;
+    const ticker = setInterval(() => {
+      longestGap = Math.max(longestGap, Date.now() - lastTick);
+      lastTick = Date.now();
+    }, 20);
+    const { agent } = start({}, undefined, flood);
+    await agent.exited;
+    clearInterval(ticker);
+    expect(longestGap).toBeLessThan(500);
+  });
+
   test("keeps only the last 4 KB of stderr", async () => {
     const { agent } = start(crash(`${"x".repeat(10_000)}\nthe end`));
     agent.client.request("session/prompt", { sessionId: "s", prompt: [] }).catch(() => {});
