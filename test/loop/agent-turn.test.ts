@@ -46,7 +46,7 @@ afterAll(() => {
   for (const folder of [base, ...temps]) rmSync(folder, { recursive: true, force: true });
 });
 
-function agentChat(script: object) {
+function agentChat(script: object, checkpoint = async () => "commit-1") {
   const thread = `t-agent-loop-${process.pid}-${++runs}`;
   const fake = fakeAgent(thread, script);
   temps.push(fake.temp);
@@ -56,7 +56,7 @@ function agentChat(script: object) {
   const desk = () => {
     const agents = [{ profile: fake.profile, state: () => ({ on: true, found: fakeFound }) }];
     const llm = createFakeLlm([]); // never asked: an agent chat's reply runs on the agent
-    return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, agents, checkpoint: async () => "commit-1" });
+    return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, agents, checkpoint });
   };
   const replies = desk();
   const send = (text: string, on = replies) => {
@@ -201,6 +201,22 @@ describe.skipIf(noSandbox)("an agent chat on the reply loop", () => {
     await until(() => fake.dataOf("execution.ended").length === 2);
     expect(fake.dataOf("execution.ended")).toMatchObject([{ outcome: "cut", drained: true }, { outcome: "done" }]);
     expect(fake.dataOf("msg.assistant")).toMatchObject([{ content: [{ type: "text", text: "Answered after the restart." }] }]);
+  });
+
+  test("a drain that begins before the prompt is sent sends none, and leaves the reply for the next desk", async () => {
+    let checkpointing = false;
+    const slowCheckpoint = async () => {
+      checkpointing = true;
+      await Bun.sleep(300);
+      return "commit-1";
+    };
+    const fake = agentChat({ prompts: [{ steps: [chunk("Answered during the drain.")] }] }, slowCheckpoint);
+    fake.send("go");
+    await until(() => checkpointing);
+    await fake.replies.drain(10_000);
+    expect(fake.methods()).not.toContain("session/prompt");
+    expect(fake.dataOf("execution.drained")).toHaveLength(1);
+    expect(fake.dataOf("execution.ended")).toEqual([]);
   });
 
   test("a drain lets a running agent turn finish", async () => {

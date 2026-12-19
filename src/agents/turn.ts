@@ -10,7 +10,7 @@ import type { Bus } from "../bus.ts";
 import type { createAsks } from "../loop/asks.ts";
 import { isBefore } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
-import { flush, type LiveReply, liveText } from "../loop/stream.ts";
+import { DrainedError, flush, type LiveReply, liveText } from "../loop/stream.ts";
 import { threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
 import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDisplay, ToolKind } from "../types.ts";
@@ -82,6 +82,10 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant") };
     if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
     await checkpoint(thread, executionId, workspace);
+    // A drain promises no new model request starts, and reply.ts checks only
+    // before the turn. One that began meanwhile leaves the reply open, so the
+    // next desk sends the message once, rather than a restart cutting it mid-turn.
+    if (deps.isDraining()) throw new DrainedError();
 
     const turn = startTurn(thread, reply, profile, workspace, order.at(-1)?.id);
     let stopReason: string | null = null;
@@ -90,6 +94,8 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       sessions ??= createAgentSessions(deps.limits ?? agentLimits());
       const answer = await sessions.run(chat, async (session) => {
         if (session.isNew) recordSession(thread, profile, session.sessionId, workspace, session.note);
+        // Starting an agent can take seconds, long enough for a drain to begin.
+        if (deps.isDraining()) throw new DrainedError();
         return session.prompt(prompt, turn.handlers, reply.controller.signal);
       }, { signal: reply.controller.signal, onWaiting });
       stopReason = answer.stopReason;
