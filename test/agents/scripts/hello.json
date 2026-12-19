@@ -1,0 +1,13 @@
+{
+  "prompts": [
+    {
+      "steps": [
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Reading " } } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "the file." } } },
+        { "update": { "sessionUpdate": "tool_call", "toolCallId": "c1", "title": "Read a.txt", "kind": "read", "status": "pending", "rawInput": { "path": "a.txt" } } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "hello" } }] } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "It says hello." } } }
+      ]
+    }
+  ]
+}

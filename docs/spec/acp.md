@@ -234,6 +234,7 @@ Each agent process runs through `sandboxedSpawn`, so it and **every command and 
 2. **Every command the agent runs has the network,** without desk's per-command network ask, because the process needs it and the sandbox is per process. desk's card says so (decision 4: the call is checked as `run_command` with network), but a command the agent runs without asking gets it unasked.
 3. **The agent's own credentials are readable to the agent's commands,** because they run in the agent's sandbox. A prompt injection that makes the agent run `cat ~/.codex/auth.json` and send it out would work wherever the agent runs it unasked. Running the agent in a terminal, without desk, gives it all of home; desk's sandbox is still narrower. Later, desk can advertise ACP's `terminal` capability, so an agent that honours it runs its commands through desk under the default policy, where these files are unreadable (open question 5).
 4. **desk's own process deletes one file in `~/.kiro/session-leases`** before reloading a Kiro session (decision 7), outside the sandbox.
+5. **desk's own process creates each missing state folder** listed above (owner-only, mode 0700) when it starts an agent, because the agent can't create them inside the sandbox: their parent, such as `~/.kiro`, is read-only. It reads a lease only as a small regular file, never through a link or a FIFO.
 
 ### 6. Turning agents on
 

@@ -1,0 +1,15 @@
+{
+  "cancelDelayMs": 200,
+  "prompts": [
+    {
+      "steps": [
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Working on it. " } } },
+        { "permission": { "toolCall": { "toolCallId": "c1", "title": "Run the tests", "kind": "execute", "rawInput": { "command": "bun test" } }, "options": [
+          { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+          { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+        ] } },
+        { "sleep": 30000 }
+      ]
+    }
+  ]
+}

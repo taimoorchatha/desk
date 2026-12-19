@@ -273,10 +273,13 @@ process.on("SIGTERM", () => process.exit(143));
 // Runs argv confined by the policy, in its own session, with stdout and
 // stderr piped. When it exits or the signal fires, everything it started is
 // killed. Throws when the policy's folders are refused or no sandbox exists.
+// stdin is ignored unless asked for: an ACP agent takes its requests on stdin
+// (docs/spec/acp.md, ACB). A pipe is only a channel desk writes into; the
+// policy, not stdin, decides what the child can reach.
 export function sandboxedSpawn(
   argv: string[],
   policy: SandboxPolicy,
-  opts: { cwd: string; env: Record<string, string>; signal?: AbortSignal },
+  opts: { cwd: string; env: Record<string, string>; signal?: AbortSignal; stdin?: "pipe" },
 ): ChildProcess {
   // Only the policy's own hidden paths have deny rules a rename could escape,
   // so checkpoint git, which hides nothing, may write its shadow repo.
@@ -291,7 +294,8 @@ export function sandboxedSpawn(
   }
   const launch = launchArgv(argv, policy, opts.cwd);
   const [command, ...args] = launch.command;
-  const child = spawn(command!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const stdin = opts.stdin ?? "ignore";
+  const child = spawn(command!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: [stdin, "pipe", "pipe"] });
   const pid = child.pid;
   if (pid === undefined) return child; // it failed to start; the child emits "error"
   live.add(pid);

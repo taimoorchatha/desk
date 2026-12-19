@@ -66,7 +66,7 @@ function cutsBeforeFirstChange(before: string, after: string): boolean {
 
 // A long diff is cut like any display, with the cut marked, so the owner
 // still sees how a big change starts and ends.
-function capDisplay(display: ToolDisplay): ToolDisplay | undefined {
+export function capDisplay(display: ToolDisplay): ToolDisplay | undefined {
   if (display.type === "diff" && cutsBeforeFirstChange(display.before, display.after)) return undefined;
   const capped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(display)) {
