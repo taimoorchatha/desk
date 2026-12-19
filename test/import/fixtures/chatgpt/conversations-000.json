@@ -1,0 +1,338 @@
+[
+ {
+  "id": "conv-0001",
+  "title": "Pixel question",
+  "create_time": 1772442000.5,
+  "update_time": 1772442100.0,
+  "mapping": {
+   "root": {
+    "id": "root",
+    "message": null,
+    "parent": null,
+    "children": [
+     "sys"
+    ]
+   },
+   "sys": {
+    "id": "sys",
+    "message": {
+     "id": "sys",
+     "author": {
+      "role": "system"
+     },
+     "create_time": 1772442000,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       ""
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "root",
+    "children": [
+     "u1"
+    ]
+   },
+   "u1": {
+    "id": "u1",
+    "message": {
+     "id": "u1",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1772442001,
+     "content": {
+      "content_type": "multimodal_text",
+      "parts": [
+       "What does this show?",
+       {
+        "content_type": "image_asset_pointer",
+        "asset_pointer": "file-service://file-abc123",
+        "width": 1,
+        "height": 1
+       },
+       {
+        "content_type": "image_asset_pointer",
+        "asset_pointer": "file-service://file-svg456",
+        "width": 1,
+        "height": 1
+       },
+       {
+        "content_type": "image_asset_pointer",
+        "asset_pointer": "file-service://file-gone999"
+       }
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "sys",
+    "children": [
+     "a1"
+    ]
+   },
+   "a1": {
+    "id": "a1",
+    "message": {
+     "id": "a1",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442002,
+     "content": {
+      "content_type": "thoughts",
+      "thoughts": [
+       {
+        "summary": "Look",
+        "content": "It is a diagram."
+       }
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "u1",
+    "children": [
+     "a2"
+    ]
+   },
+   "a2": {
+    "id": "a2",
+    "message": {
+     "id": "a2",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442003,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "A one pixel diagram, first try."
+      ]
+     },
+     "metadata": {
+      "model_slug": "model-g"
+     }
+    },
+    "parent": "a1",
+    "children": [
+     "u2"
+    ]
+   },
+   "a2b": {
+    "id": "a2b",
+    "message": {
+     "id": "a2b",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442003,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "A regenerated answer."
+      ]
+     },
+     "metadata": {
+      "model_slug": "model-g"
+     }
+    },
+    "parent": "a1"
+   },
+   "u2": {
+    "id": "u2",
+    "message": {
+     "id": "u2",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1772442004,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "Count the pixels with code."
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "a2",
+    "children": [
+     "c1"
+    ]
+   },
+   "c1": {
+    "id": "c1",
+    "message": {
+     "id": "c1",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442005,
+     "content": {
+      "content_type": "code",
+      "language": "python",
+      "text": "print(1*1)"
+     },
+     "metadata": {},
+     "recipient": "python"
+    },
+    "parent": "u2",
+    "children": [
+     "o1"
+    ]
+   },
+   "o1": {
+    "id": "o1",
+    "message": {
+     "id": "o1",
+     "author": {
+      "role": "tool"
+     },
+     "create_time": 1772442006,
+     "content": {
+      "content_type": "execution_output",
+      "text": "1"
+     },
+     "metadata": {}
+    },
+    "parent": "c1",
+    "children": [
+     "h1"
+    ]
+   },
+   "h1": {
+    "id": "h1",
+    "message": {
+     "id": "h1",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442007,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "hidden scaffolding"
+      ]
+     },
+     "metadata": {
+      "is_visually_hidden_from_conversation": true
+     }
+    },
+    "parent": "o1",
+    "children": [
+     "q1"
+    ]
+   },
+   "q1": {
+    "id": "q1",
+    "message": {
+     "id": "q1",
+     "author": {
+      "role": "tool"
+     },
+     "create_time": 1772442008,
+     "content": {
+      "content_type": "tether_quote",
+      "title": "Pixels",
+      "url": "https://example.test/pixels",
+      "text": "A pixel is small."
+     },
+     "metadata": {}
+    },
+    "parent": "h1",
+    "children": [
+     "d1"
+    ]
+   },
+   "d1": {
+    "id": "d1",
+    "message": {
+     "id": "d1",
+     "author": {
+      "role": "tool"
+     },
+     "create_time": 1772442009,
+     "content": {
+      "content_type": "multimodal_text",
+      "parts": [
+       "",
+       {
+        "content_type": "image_asset_pointer",
+        "asset_pointer": "file-service://file-abc123"
+       }
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "q1"
+   },
+   "a3": {
+    "id": "a3",
+    "message": {
+     "id": "a3",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442010,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "One pixel, as the code says."
+      ]
+     },
+     "metadata": {
+      "model_slug": "model-g"
+     }
+    },
+    "parent": "d1"
+   }
+  },
+  "current_node": "a3"
+ },
+ {
+  "conversation_id": "conv-0002",
+  "title": null,
+  "mapping": {
+   "x1": {
+    "id": "x1",
+    "message": {
+     "id": "x1",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1772442001,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "Old export: no current_node"
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": null
+   },
+   "x2": {
+    "id": "x2",
+    "message": {
+     "id": "x2",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1772442002,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "It ends at the newest message."
+      ]
+     },
+     "metadata": {}
+    },
+    "parent": "x1"
+   }
+  }
+ },
+ {
+  "id": "conv-bad",
+  "title": "No mapping"
+ },
+ "not an object"
+]

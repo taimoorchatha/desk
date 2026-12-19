@@ -41,11 +41,11 @@ export async function listFolders(folder: string): Promise<string[]> {
   return entries.filter((entry) => entry.isDirectory()).map((entry) => `${folder}/${entry.name}`);
 }
 
-export async function tooBig(path: string): Promise<ReadProblem | undefined> {
+export async function tooBig(path: string, limit = MAX_SOURCE_BYTES): Promise<ReadProblem | undefined> {
   const info = await stat(path).catch(() => undefined);
   if (!info) return { problem: "cannot read the file", file: path };
   if (!info.isFile()) return { problem: "not a regular file", file: path };
-  if (info.size > MAX_SOURCE_BYTES) return { problem: `file is over ${MAX_SOURCE_BYTES / 1024 / 1024} MB, so it is not read`, file: path };
+  if (info.size > limit) return { problem: `file is over ${limit / 1024 / 1024} MB, so it is not read`, file: path };
   return undefined;
 }
 

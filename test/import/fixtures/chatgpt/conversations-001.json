@@ -1,0 +1,1 @@
+[{"id": "conv-0003", "title": "Second file", "create_time": 1772450000, "mapping": {"y1": {"id": "y1", "message": {"id": "y1", "author": {"role": "user"}, "create_time": 1772442001, "content": {"content_type": "text", "parts": ["Hello from file two"]}, "metadata": {}}, "parent": null}}, "current_node": "y1"}]
