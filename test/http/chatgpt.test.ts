@@ -100,7 +100,9 @@ test("no sign-in pending, a wrong or repeated state, or localhost changes nothin
     return back(url.toString());
   };
 
-  expect((await tampered((params) => params.set("state", `${state.slice(0, -1)}A`))).status).toBe(400);
+  // The last character must differ: a 32-byte state ends in "A" one time in 16.
+  const otherLast = state.endsWith("A") ? "B" : "A";
+  expect((await tampered((params) => params.set("state", `${state.slice(0, -1)}${otherLast}`))).status).toBe(400);
   expect((await tampered((params) => params.append("state", state))).status).toBe(400);
   expect((await back(returnTo.toString(), returnTo.host.replace("127.0.0.1", "localhost"))).status).toBe(421);
   expect(exchanges()).toBe(0);
