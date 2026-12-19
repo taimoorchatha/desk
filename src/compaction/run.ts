@@ -25,11 +25,13 @@ export type RunDeps = {
 };
 
 // percent: /compact N%, absent for the whole cut. flavour: the chat's, by id.
+// keep: the owner's "What summaries should keep" setting.
 export type CompactionRun = {
   thread: string;
   by: "owner" | "auto";
   executionId?: string;
   instructions?: string;
+  keep?: string;
   percent?: number;
   flavour?: string;
   signal: AbortSignal;
@@ -104,7 +106,7 @@ export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<
   if ("refused" in cut) return cut;
 
   const request = buildRequest(view, { maxTokens: SUMMARY_MAX_TOKENS, endAt: cut.through });
-  const flavourRun: FlavourRun = { thread: run.thread, view, through: cut.through, request, instructions: run.instructions, percent: run.percent, llm: deps.llm, signal: run.signal };
+  const flavourRun: FlavourRun = { thread: run.thread, view, through: cut.through, request, instructions: run.instructions, keep: run.keep, percent: run.percent, llm: deps.llm, signal: run.signal };
   const live = { type: "compaction.live", thread: run.thread, before: cut.before } as const;
   deps.bus.publish({ ...live, state: "running" });
   try {

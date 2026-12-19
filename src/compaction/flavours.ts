@@ -20,6 +20,7 @@ export type FlavourRun = {
   through: string;
   request: LlmRequest;
   instructions?: string;
+  keep?: string; // the owner's "What summaries should keep" setting
   percent?: number;
   llm: Llm;
   signal: AbortSignal;
@@ -110,7 +111,7 @@ export const summaryFlavour: Flavour = {
   id: "summary",
   label: "Summary",
   write(run) {
-    const prompt = summaryPrompt(run.instructions);
+    const prompt = summaryPrompt(run.instructions, run.keep);
     const isClaude = providerOf(run.request) === ANTHROPIC;
     const takesBlock = isClaude && ON_DEMAND_COMPACTION.has(run.request.model) && run.llm.compact !== undefined;
     return takesBlock ? apiSummary(run, prompt) : deskSummary(run, prompt);

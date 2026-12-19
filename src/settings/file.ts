@@ -40,7 +40,9 @@ const compactionSchema = z.looseObject({
   // Any id: one desk doesn't have falls back to the summary, so a file
   // outlives a removed flavour (decision 18).
   flavour: z.string().min(1).max(100).optional(),
-  instructions: z.string().optional(),
+  // "What summaries should keep". Capped so the owner's focus still has room
+  // beside it and desk's prompt in Anthropic's 16,384 characters.
+  instructions: z.string().max(8_000).optional(),
   // For a model whose window desk can't learn, such as a local server reporting 0.
   windows: z.record(z.string().min(1).max(200), z.number().int().positive()).optional(),
 });

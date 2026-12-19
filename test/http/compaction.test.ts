@@ -1,7 +1,7 @@
 // /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
 // and 15): run under reply.ts's hold, on the real reply loop and the fake model.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summaryPrompt } from "../../src/compaction/prompt.ts";
@@ -30,11 +30,14 @@ let replies: ReturnType<typeof createReplies>;
 // While set, the fake waits for it before a summary or a reply.
 let summaryGate: PromiseWithResolvers<void> | undefined;
 let replyGate: PromiseWithResolvers<void> | undefined;
+// The summary prompt each compaction sent, on either path.
+let prompts: string[] = [];
 afterEach(() => {
   summaryGate?.resolve();
   replyGate?.resolve();
   summaryGate = undefined;
   replyGate = undefined;
+  prompts = [];
   desk.stop();
 });
 
@@ -73,9 +76,14 @@ function loopDesk() {
   const llm: Llm = {
     ...fake,
     async stream(req, onEvent, signal) {
+      if (isSummary(req)) prompts.push(texts(req).at(-1)!);
       const gate = isSummary(req) ? summaryGate : replyGate;
       if (gate) await waitOrAbort(gate.promise, signal);
       return fake.stream(req, onEvent, signal);
+    },
+    compact(req, instructions, signal) {
+      prompts.push(instructions);
+      return fake.compact!(req, instructions, signal);
     },
   };
   desk = startDesk({
@@ -162,6 +170,37 @@ test("the focus is capped so desk's prompt and it fit Anthropic's 16,384 charact
   expect(status).toBe(400);
   expect(text).toContain(`Keep the focus to ${MAX_FOCUS_CHARS} characters.`);
   expect((await compact({ instructions: "x".repeat(MAX_FOCUS_CHARS) })).status).toBe(200);
+});
+
+test("the owner's 'What summaries should keep' setting follows the focus, on desk's path and the API's", async () => {
+  loopDesk();
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ compaction: { instructions: "keep test names" } }));
+  await say("one");
+  const created = ofType("thread.created")[0];
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "t2", type: "thread.created", data: { ...created.data, model: "claude-opus-5-5" } });
+  await desk.api("/api/threads/t2/messages", { text: "one", clientId: "t2-one" });
+  await until(() => !replies.isRunning("t2"));
+
+  expect((await compact({ instructions: "keep paths" })).status).toBe(200);
+  expect((await desk.api("/api/threads/t2/compact", { clientId: "t2-c" })).status).toBe(200);
+
+  const kept = "What every summary should keep, from the owner's settings: keep test names";
+  expect(prompts).toEqual([summaryPrompt("keep paths", "keep test names"), summaryPrompt(undefined, "keep test names")]);
+  expect(prompts.every((prompt) => prompt.endsWith(kept))).toBe(true);
+  expect(threadEvents(desk.db, "t2").find((event) => event.type === "context.compacted")!.data).toMatchObject({ how: "anthropic" });
+});
+
+test("a focus that the setting pushes past 16,384 characters is refused in words", async () => {
+  loopDesk();
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ compaction: { instructions: "k".repeat(8_000) } }));
+  await say("one");
+  const room = MAX_FOCUS_CHARS - "\nWhat every summary should keep, from the owner's settings: ".length - 8_000;
+
+  const [status, text] = await statusAndBody(await compact({ instructions: "x".repeat(room + 1) }));
+  expect(status).toBe(400);
+  expect(text).toBe(`With your "What summaries should keep" setting, keep the focus to ${room} characters.`);
+  expect(ofType("context.compacted")).toHaveLength(0);
+  expect((await compact({ instructions: "x".repeat(room) })).status).toBe(200);
 });
 
 test("a retry with the same clientId gets the first answer, not a second compaction", async () => {

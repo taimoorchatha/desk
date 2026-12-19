@@ -31,7 +31,7 @@ test("a flavour desk doesn't have is kept, so the file outlives a removed flavou
 });
 
 test("a share, a ceiling or a window out of range is refused with the field named", () => {
-  const refused = [{ at: 0.99 }, { at: 0.4 }, { prepareAt: 1 }, { maxTokens: 10_000 }, { maxTokens: 50_000.5 }, { windows: { local: 0 } }, { pauseAfterUndo: "yes" }, { flavour: "" }];
+  const refused = [{ at: 0.99 }, { at: 0.4 }, { prepareAt: 1 }, { maxTokens: 10_000 }, { maxTokens: 50_000.5 }, { windows: { local: 0 } }, { pauseAfterUndo: "yes" }, { flavour: "" }, { instructions: "x".repeat(8_001) }];
   for (const compaction of refused) {
     const { settings, problem } = read(compaction);
     expect(settings).toEqual({});
@@ -42,4 +42,5 @@ test("a share, a ceiling or a window out of range is refused with the field name
 test("the bounds themselves are allowed", () => {
   expect(read({ at: 0.5, prepareAt: 0.95, maxTokens: 50_000 }).problem).toBeUndefined();
   expect(read({ at: 0.95, prepareAt: 0.5 }).problem).toBeUndefined();
+  expect(read({ instructions: "x".repeat(8_000) }).problem).toBeUndefined();
 });

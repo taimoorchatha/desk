@@ -121,3 +121,10 @@ test("the summary prompt keeps quoted text a record, and the owner's focus follo
   expect(summaryPrompt("  ")).toBe(SUMMARY_PROMPT);
   expect(summaryPrompt("keep every file path")).toBe(`${SUMMARY_PROMPT}\nFocus from the owner: keep every file path`);
 });
+
+test("the owner's setting for what every summary keeps follows the focus", () => {
+  const kept = "What every summary should keep, from the owner's settings: test names";
+  expect(summaryPrompt("keep paths", "test names")).toBe(`${SUMMARY_PROMPT}\nFocus from the owner: keep paths\n${kept}`);
+  expect(summaryPrompt(undefined, "test names")).toBe(`${SUMMARY_PROMPT}\n${kept}`);
+  expect(summaryPrompt("keep paths", " ")).toBe(`${SUMMARY_PROMPT}\nFocus from the owner: keep paths`);
+});

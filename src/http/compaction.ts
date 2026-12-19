@@ -17,6 +17,8 @@ type Server = { upgrade?: unknown };
 
 // Anthropic takes at most 16,384 characters of compaction instructions, and
 // desk's prompt goes before the owner's focus, so the focus gets the rest.
+// The "What summaries should keep" setting can shrink that, so the route
+// checks the whole prompt again once it has read the setting.
 const INSTRUCTIONS_LIMIT = 16_384;
 export const MAX_FOCUS_CHARS = INSTRUCTIONS_LIMIT - (summaryPrompt("x").length - "x".length);
 
@@ -77,6 +79,13 @@ export function createCompactionRoutes(deps: HttpDeps) {
     if (earlier?.clientId === body.clientId) return Response.json(earlier.answer);
     const llm = deps.llm;
     if (!llm) return new Response("This desk has no model connection for its routes, so it can't compact.", { status: 503 });
+    // Read at call time, so a change to settings.json applies to the next /compact.
+    const compactionSettings = readSettings(settingsFile(deps)).settings.compaction;
+    const overBy = summaryPrompt(body.instructions, compactionSettings?.instructions).length - INSTRUCTIONS_LIMIT;
+    if (overBy > 0) {
+      const room = (body.instructions?.trim().length ?? 0) - overBy;
+      return badRequest(`With your "What summaries should keep" setting, keep the focus to ${room} characters.`);
+    }
     const refused = holdRefusal(thread, "This chat is replying. Compact when the reply ends.");
     if (refused) return refused;
 
@@ -85,9 +94,8 @@ export function createCompactionRoutes(deps: HttpDeps) {
     compacting.set(thread, { controller, ended: ended.promise });
     let stored: StoredEvent[] = [];
     const append = (...inputs: AppendInput[]) => void (stored = store(inputs));
-    const flavour = readSettings(settingsFile(deps)).settings.compaction?.flavour;
     try {
-      const run = { thread, by: "owner" as const, instructions: body.instructions, percent: body.percent, flavour, signal: controller.signal };
+      const run = { thread, by: "owner" as const, instructions: body.instructions, keep: compactionSettings?.instructions, percent: body.percent, flavour: compactionSettings?.flavour, signal: controller.signal };
       const result = await runCompaction({ llm, bus: deps.bus, append, eventsOf: viewOf }, run);
       if ("refused" in result) return conflict(result.refused);
       const answer: Answer = { ...result, eventId: stored.at(-1)!.id };
