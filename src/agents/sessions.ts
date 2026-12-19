@@ -17,14 +17,18 @@ export type ChatOnAgent = {
   workspace: string;
   profile: AgentProfile;
   found: Found;
+  saved?: { sessionId: string }; // from the chat's newest agent.session
+  hadTurns: boolean;
 };
 
 export type AgentSession = {
   sessionId: string;
   isNew: boolean; // the caller records it as an agent.session event
+  note?: string; // the caller shows it in the chat
 };
 
 type Live = { agent: AgentProcess; profile: AgentProfile; workspace: string; sessionId: string };
+type Capabilities = { loadSession?: unknown; sessionCapabilities?: { resume?: unknown } };
 
 export function createAgentSessions() {
   const live = new Map<string, Live>();
@@ -66,10 +70,16 @@ export function createAgentSessions() {
       throw new AgentFailed(`${name} speaks ACP version ${init?.protocolVersion}, and desk speaks version ${PROTOCOL_VERSION}.`);
     }
     await checkSignedIn(entry);
-    const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers: [] });
-    if (typeof created?.sessionId !== "string") throw new AgentFailed(`${name} gave no session id.`);
-    entry.sessionId = created.sessionId;
-    return { sessionId: entry.sessionId, isNew: true };
+    const isReopened = await reopen(entry, chat, init.agentCapabilities ?? {});
+    if (!isReopened) {
+      const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers: [] });
+      if (typeof created?.sessionId !== "string") throw new AgentFailed(`${name} gave no session id.`);
+      entry.sessionId = created.sessionId;
+    }
+    await setAskingMode(entry);
+    if (isReopened) return { sessionId: entry.sessionId, isNew: false };
+    const note = chat.hadTurns ? `${name} started a new session, so it doesn't remember this chat's earlier turns.` : undefined;
+    return { sessionId: entry.sessionId, isNew: true, note };
   }
 
   // desk never calls `authenticate`: the owner signs in in their own terminal.
@@ -79,6 +89,42 @@ export function createAgentSessions() {
       if (answer?.status === "unauthenticated") throw new AgentFailed(signedOut(entry.profile));
     } catch (err) {
       if (!(err instanceof AcpError)) throw err; // an agent without auth/status
+    }
+  }
+
+  // Resume replays nothing. A load's replay arrives before any turn listens, so it is dropped.
+  async function reopen(entry: Live, chat: ChatOnAgent, capabilities: Capabilities): Promise<boolean> {
+    if (!chat.saved) return false;
+    const { sessionId } = chat.saved;
+    const params = { sessionId, cwd: chat.workspace, mcpServers: [] };
+    const canResume = Boolean(capabilities.sessionCapabilities?.resume);
+    const canLoad = capabilities.loadSession === true;
+    if (!canResume && !canLoad) return false;
+    try {
+      if (canResume) await call(entry, "session/resume", params);
+      else {
+        chat.profile.beforeLoad?.(sessionId);
+        await call(entry, "session/load", params);
+      }
+    } catch (err) {
+      if (err instanceof AcpError) return false;
+      throw err;
+    }
+    entry.sessionId = sessionId;
+    return true;
+  }
+
+  // The agent's strictest mode, so it asks desk before writes and commands.
+  async function setAskingMode(entry: Live): Promise<void> {
+    const mode = entry.profile.askingMode;
+    if (!mode) return;
+    const { sessionId } = entry;
+    try {
+      if (mode.configId) await call(entry, "session/set_config_option", { sessionId, configId: mode.configId, value: mode.modeId });
+      else await call(entry, "session/set_mode", { sessionId, modeId: mode.modeId });
+    } catch (err) {
+      if (!(err instanceof AcpError)) throw err;
+      throw new AgentFailed(`${entry.profile.name} wouldn't switch to its asking mode: ${err.message.slice(0, 500)}`);
     }
   }
 

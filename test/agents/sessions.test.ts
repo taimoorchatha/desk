@@ -55,7 +55,7 @@ function fakeChat(script: object, profileChanges: Partial<AgentProfile> = {}) {
     signIn: "Run `fake login` in a terminal.",
     ...profileChanges,
   };
-  const chat: ChatOnAgent = { thread, workspace: ws, profile, found };
+  const chat: ChatOnAgent = { thread, workspace: ws, profile, found, hadTurns: false };
   const received = (): { method: string; params: any }[] => {
     if (!existsSync(logPath)) return [];
     return readFileSync(logPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -114,5 +114,65 @@ describe.skipIf(noSandbox)("an agent chat's sessions", () => {
     const fake = fakeChat({});
     rmSync(fake.scriptPath);
     await expect(open(fake.chat)).rejects.toThrow(/^Fake agent exited \(code 1\)/);
+  });
+});
+
+describe.skipIf(noSandbox)("reopening an agent chat's session", () => {
+  const replay = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "earlier" } };
+  const saved = { saved: { sessionId: "old-1" }, hadTurns: true };
+
+  test("resume is preferred over load, and replays nothing", async () => {
+    const fake = fakeChat({ capabilities: { loadSession: true, resume: true }, savedSessions: { "old-1": [replay] } });
+    expect(await open({ ...fake.chat, ...saved })).toEqual({ sessionId: "old-1", isNew: false });
+    expect(fake.methods()).toEqual(["initialize", "auth/status", "session/resume"]);
+    expect(fake.received().at(-1)!.params).toEqual({ sessionId: "old-1", cwd: ws, mcpServers: [] });
+  });
+
+  test("load is used without resume, after the profile's lease hook", async () => {
+    const seenBeforeLoad: string[][] = [];
+    const fake = fakeChat({ capabilities: { loadSession: true }, savedSessions: { "old-1": [replay] } }, {
+      beforeLoad: (sessionId) => seenBeforeLoad.push([sessionId, ...fake.methods()]),
+    });
+    expect(await open({ ...fake.chat, ...saved })).toEqual({ sessionId: "old-1", isNew: false });
+    expect(seenBeforeLoad).toEqual([["old-1", "initialize", "auth/status"]]);
+    expect(fake.methods().at(-1)).toBe("session/load");
+  });
+
+  test("after a move, the session is loaded with the new folder", async () => {
+    const fake = fakeChat({ capabilities: { loadSession: true }, savedSessions: { "fake-session-1": [] } });
+    await open(fake.chat);
+    await open({ ...fake.chat, workspace: ws2, saved: { sessionId: "fake-session-1" }, hadTurns: true });
+    expect(fake.received().at(-1)).toEqual({ method: "session/load", params: { sessionId: "fake-session-1", cwd: ws2, mcpServers: [] } });
+  });
+
+  test("a failed load falls back to a new session, with a note for the chat", async () => {
+    const fake = fakeChat({ capabilities: { loadSession: true } });
+    expect(await open({ ...fake.chat, ...saved })).toEqual({
+      sessionId: "fake-session-1",
+      isNew: true,
+      note: "Fake agent started a new session, so it doesn't remember this chat's earlier turns.",
+    });
+    expect(fake.methods().slice(-2)).toEqual(["session/load", "session/new"]);
+  });
+
+  test("an agent that can't reopen gets a new session", async () => {
+    const fake = fakeChat({ savedSessions: { "old-1": [replay] } });
+    expect((await open({ ...fake.chat, ...saved })).isNew).toBe(true);
+    expect(fake.methods()).not.toContain("session/load");
+  });
+
+  test("the profile's asking mode is set once, as a mode or as a config option", async () => {
+    const asMode = fakeChat({}, { askingMode: { modeId: "ask" } });
+    await open(asMode.chat);
+    await open(asMode.chat);
+    expect(asMode.received().filter((message) => message.method === "session/set_mode")).toEqual([
+      { method: "session/set_mode", params: { sessionId: "fake-session-1", modeId: "ask" } },
+    ]);
+    const asOption = fakeChat({}, { askingMode: { configId: "mode", modeId: "ask" } });
+    await open(asOption.chat);
+    expect(asOption.received().at(-1)).toEqual({
+      method: "session/set_config_option",
+      params: { sessionId: "fake-session-1", configId: "mode", value: "ask" },
+    });
   });
 });
