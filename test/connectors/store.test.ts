@@ -33,11 +33,12 @@ function setup() {
 }
 
 // The whole Connect, as CNF's route will run it, with the client saved before the browser leaves.
-async function connect(env: ReturnType<typeof setup>) {
+// challenge: the WWW-Authenticate of the 401 that started it.
+async function connect(env: ReturnType<typeof setup>, challenge: string | null = null) {
   const { fake, ctx, clock, store } = env;
-  const server = await discoverAuth(SERVER, null, ctx);
+  const server = await discoverAuth(SERVER, challenge, ctx);
   const clientId = await registerClient(server, REDIRECT, ctx);
-  store.saveClient("fake", { resource: server.resource, issuer: server.issuer, clientId, redirectUri: REDIRECT });
+  store.saveClient("fake", { resource: server.resource, issuer: server.issuer, clientId, redirectUri: REDIRECT, challenge });
   const secrets = newSecrets();
   const back = new URL(fake.approve(await authorizeUrl(server, { clientId, redirectUri: REDIRECT, secrets }), "allow"));
   const code = back.searchParams.get("code")!;
@@ -61,7 +62,7 @@ test("the entry sits beside every other one, in a 0600 file, and the status hold
   expect(saved.later).toBe(true);
   expect(saved.connectors.wiki).toEqual({ bearer: "wiki-token", future: 1 });
   expect(saved.connectors.fake).toEqual({
-    resource: SERVER, issuer: FAKE_ORIGIN, clientId, redirectUri: REDIRECT, workspace: "Fake Workspace",
+    resource: SERVER, issuer: FAKE_ORIGIN, clientId, redirectUri: REDIRECT, challenge: null, workspace: "Fake Workspace",
     tokens: { access: "fake-access-1", refresh: "fake-refresh-1", expiresAt: new Date(env.clock.now + 3600_000).toISOString(), scopes: ["default"] },
   });
   const status = env.store.status("fake");
@@ -76,8 +77,9 @@ test("a client id is reused only for the same issuer and redirect URI; a new iss
   expect(env.store.savedClientId("fake", FAKE_ORIGIN, REDIRECT)).toBe(clientId);
   expect(env.store.savedClientId("fake", FAKE_ORIGIN, "http://127.0.0.1:5000/auth/callback")).toBeNull();
   expect(env.store.savedClientId("fake", "https://other.example", REDIRECT)).toBeNull();
-  env.store.saveClient("fake", { resource: SERVER, issuer: "https://other.example", clientId: "other", redirectUri: REDIRECT });
-  expect(env.file().connectors.fake).toEqual({ resource: SERVER, issuer: "https://other.example", clientId: "other", redirectUri: REDIRECT });
+  const other = { resource: SERVER, issuer: "https://other.example", clientId: "other", redirectUri: REDIRECT, challenge: null };
+  env.store.saveClient("fake", other);
+  expect(env.file().connectors.fake).toEqual(other);
   expect(await env.store.accessToken("fake", SERVER)).toBeNull();
 });
 
@@ -124,6 +126,28 @@ test("a 5xx or a lost network keeps the tokens for the next try", async () => {
   expect((await failure(env.store.accessToken("fake", SERVER, "fake-access-1"))).outcome).toBe("retry");
   expect(env.file().connectors.fake.tokens.refresh).toBe("fake-refresh-1");
   expect(env.store.status("fake").connected).toBe(true);
+});
+
+test("a refused refresh keeps the tokens and shows why in Settings, until a refresh works", async () => {
+  const env = setup();
+  await connect(env);
+  const tokenRoute = env.fake.routes["POST /token"]!;
+  env.fake.routes["POST /token"] = () => Response.json({ error: "invalid_request" }, { status: 400 });
+  expect(await failure(env.store.accessToken("fake", SERVER, "fake-access-1"))).toEqual({ message: "Fake's sign-in server refused desk (invalid_request).", outcome: "refused" });
+  expect(env.store.status("fake")).toMatchObject({ connected: true, error: "Fake's sign-in server refused desk (invalid_request)." });
+  env.fake.routes["POST /token"] = tokenRoute;
+  expect(await env.store.accessToken("fake", SERVER, "fake-access-1")).toBe("fake-access-2");
+  expect(env.store.status("fake").error).toBeNull();
+});
+
+test("metadata found only where the 401's header points is found there again to refresh and revoke", async () => {
+  const env = setup();
+  env.fake.routes["GET /meta/resource"] = env.fake.routes["GET /.well-known/oauth-protected-resource/mcp"]!;
+  delete env.fake.routes["GET /.well-known/oauth-protected-resource/mcp"];
+  await connect(env, 'Bearer resource_metadata="/meta/resource"');
+  expect(await env.store.accessToken("fake", SERVER, "fake-access-1")).toBe("fake-access-2");
+  expect(await env.store.disconnect("fake")).toEqual({ confirmed: true });
+  expect(env.fake.revoked).toEqual(["fake-refresh-2"]);
 });
 
 test("a refresh token never goes to an issuer other than the one that issued it", async () => {

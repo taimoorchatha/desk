@@ -28,6 +28,9 @@ const entrySchema = z.looseObject({
   issuer: z.string().optional(),
   clientId: z.string().optional(),
   redirectUri: z.string().optional(),
+  // The WWW-Authenticate Connect found the sign-in through. Refresh and revoke
+  // discover with it again: some servers publish their metadata only there [M5].
+  challenge: z.string().nullable().optional(),
   workspace: z.string().nullable().optional(),
   tokens: tokensSchema.optional(),
   bearer: z.string().min(1).optional(),
@@ -38,6 +41,8 @@ type SavedTokens = z.infer<typeof tokensSchema>;
 
 // What Settings and doctor may know: never a token, a secret or a client id.
 export type ConnectionStatus = { connected: boolean; workspace: string | null; expiresAt: number | null; error: string | null };
+
+type Client = { resource: string; issuer: string; clientId: string; redirectUri: string; challenge: string | null };
 
 type StoreOpts = {
   home: string;
@@ -92,7 +97,7 @@ export function createConnectorStore(opts: StoreOpts) {
 
   // Saved before the browser leaves: re-registering can orphan the grants made
   // under the old id (Notion says so). A new issuer's id drops the old tokens.
-  function saveClient(id: string, client: { resource: string; issuer: string; clientId: string; redirectUri: string }): void {
+  function saveClient(id: string, client: Client): void {
     const entry = read(id) ?? {};
     const isSameIssuer = entry.issuer === client.issuer && entry.resource === client.resource;
     write(id, isSameIssuer ? { ...entry, ...client } : { env: entry.env, ...client });
@@ -140,7 +145,7 @@ export function createConnectorStore(opts: StoreOpts) {
   // Found again once per run, and checked: a refresh token never goes to another issuer.
   function authServer(id: string, entry: Entry): Promise<AuthServer> {
     const ctx = opts.context(id);
-    const found = discovering.get(id) ?? discover(entry.resource!, null, ctx);
+    const found = discovering.get(id) ?? discover(entry.resource!, entry.challenge ?? null, ctx);
     discovering.set(id, found);
     return found.then(
       (server) => {
@@ -177,11 +182,15 @@ export function createConnectorStore(opts: StoreOpts) {
       // An ended sign-in loses its tokens and keeps its client id; a network
       // error or a 5xx keeps them. A sign-in saved meanwhile is newer, and stays.
       const hasEnded = error instanceof ConnectorAuthError && error.outcome === "ended";
+      const wasRefused = error instanceof ConnectorAuthError && error.outcome === "refused";
       const isStillSaved = read(id)?.tokens?.refresh === sent;
       if (hasEnded && isStillSaved) {
         clearTokens(id);
         problems.set(id, error.message);
       }
+      // A refused refresh keeps the tokens, so status says connected while
+      // every call fails once the access token expires: Settings shows why.
+      if (wasRefused && isStillSaved) problems.set(id, error.message);
       throw error;
     }
     const latest = read(id);
@@ -190,6 +199,7 @@ export function createConnectorStore(opts: StoreOpts) {
     // The rotated refresh token is on disk before the new access token is used,
     // so a crash in between leaves desk holding the one that still works.
     write(id, { ...latest, workspace: tokens.workspace ?? latest.workspace ?? null, tokens: toSaved(tokens) });
+    problems.delete(id);
     return tokens.access;
   }
 
