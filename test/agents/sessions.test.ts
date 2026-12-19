@@ -111,6 +111,24 @@ describe.skipIf(noSandbox)("an agent chat's sessions", () => {
     await expect(open(fake.chat)).rejects.toThrow("Fake agent isn't signed in.");
   });
 
+  test("Stop while the session opens kills an agent that never answers, and the turn ends stopped", async () => {
+    for (const hangOn of ["initialize", "session/new"]) {
+      const fake = fakeChat({ hangOn });
+      const stopper = new AbortController();
+      setTimeout(() => stopper.abort(), 300);
+      const startedAt = Date.now();
+      await expect(sessions.run(fake.chat, async () => {}, { signal: stopper.signal })).rejects.toMatchObject({ name: "AbortError" });
+      expect(Date.now() - startedAt).toBeLessThan(2000); // the stop grace is 3 s
+    }
+  });
+
+  test("a turn already stopped doesn't wait on its agent", async () => {
+    const fake = fakeChat({ hangOn: "initialize" });
+    const stopper = new AbortController();
+    stopper.abort();
+    await expect(sessions.run(fake.chat, async () => {}, { signal: stopper.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   test("an agent that exits while opening says why", async () => {
     const fake = fakeChat({});
     rmSync(fake.scriptPath);

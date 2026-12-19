@@ -255,11 +255,27 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     if (current && isReusable) return use(chat.thread, current, { isNew: false }, turn);
     stop(chat.thread);
     const entry = await startWhenRoom(chat, waiting);
-    const opened = await open(entry, chat).catch((err) => {
+    const opened = await openUnlessStopped(entry, chat, waiting.signal).catch((err) => {
       stop(chat.thread);
       throw err;
     });
     return use(chat.thread, entry, opened, turn);
+  }
+
+  // Stop while the agent starts kills it, so one that never answers can't hold
+  // the turn, and the turn ends stopped rather than failed.
+  async function openUnlessStopped(entry: Live, chat: ChatOnAgent, signal?: AbortSignal): Promise<Opened> {
+    const onStop = () => entry.agent.stop();
+    signal?.addEventListener("abort", onStop, { once: true });
+    if (signal?.aborted) onStop();
+    try {
+      return await open(entry, chat);
+    } catch (err) {
+      if (signal?.aborted) throw new DOMException("Stopped while the agent was starting", "AbortError");
+      throw err;
+    } finally {
+      signal?.removeEventListener("abort", onStop);
+    }
   }
 
   async function use<T>(thread: string, entry: Live, opened: Opened, turn: (session: AgentSession) => Promise<T>): Promise<T> {

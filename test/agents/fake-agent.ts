@@ -13,6 +13,7 @@ type Script = {
   savedSessions?: Record<string, object[]>; // session id to the updates session/load replays
   cancelDelayMs?: number; // how slowly a cancelled prompt answers
   newSessionError?: { code: number; message: string };
+  hangOn?: string; // a method the agent never answers
   prompts?: { steps: Step[]; stopReason?: string }[]; // the Nth prompt runs the Nth; the last repeats
 };
 
@@ -66,7 +67,10 @@ const client = createAcpClient({
   input: Bun.stdin.stream(),
   output: { write: (text) => process.stdout.write(text) },
   requests: Object.fromEntries(
-    Object.entries(requests).map(([method, handler]) => [method, (params: unknown) => (logged(method, params), handler(params))]),
+    Object.entries(requests).map(([method, handler]) => [method, (params: unknown) => {
+      logged(method, params);
+      return method === script.hangOn ? new Promise(() => {}) : handler(params);
+    }]),
   ),
   onNotification: (method, params) => {
     logged(method, params);
