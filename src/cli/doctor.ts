@@ -10,7 +10,8 @@ import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
-import type { Connection, EndpointStatus } from "../llm/connection.ts";
+import { ISSUER, PLAN_SCOPE } from "../llm/chatgpt/oauth.ts";
+import { type Connection, type EndpointStatus, readSavedFile } from "../llm/connection.ts";
 import { isLoopbackHost } from "../llm/endpoints.ts";
 import { PROFILES } from "../llm/openai/profiles.ts";
 import { cleanOutput } from "../machines/ssh.ts";
@@ -93,9 +94,10 @@ export async function checkModel(llm: Llm | null, timeoutMs = 10_000): Promise<C
 
 // Tries the credentials in the order desk starts with, so a key saved from the
 // browser counts. The first that works has its models listed; with none, the
-// detail gives each one's refusal.
+// detail gives each one's refusal. Doctor never renews the ChatGPT sign-in:
+// only the running desk does (docs/spec/chatgpt.md, decision 6).
 export async function checkCredentials(connection: Connection): Promise<Check> {
-  const reason = await connection.connect();
+  const reason = await connection.connect({ renews: false });
   if (connection.status().llm === "anthropic") return checkModel(connection.llm);
   // The SDK's words for "no key and no `ant` sign-in" are long and say neither.
   const plainReason = reason.replace(/(no working credentials: )?Could not resolve authentication method[^;]*/g, "not signed in");
@@ -160,7 +162,8 @@ export function checkLocalServerExposure(endpoints: EndpointStatus[], platform =
 
 // One line per endpoint, which doctor reads from settings.json as the browser does.
 export async function checkEndpoints(connection: Connection, fetchIt = fetchModelServer, platform = process.platform): Promise<Check[]> {
-  const endpoints = connection.status().endpoints;
+  // ChatGPT has no address or key to check; checkChatGpt reads its sign-in.
+  const endpoints = connection.status().endpoints.filter((endpoint) => endpoint.kind !== "chatgpt");
   if (endpoints.length === 0) return [];
   // A failing Claude list must not hide a working endpoint's models.
   const models = await connection.llm.listModels().catch(() => []);
@@ -172,6 +175,47 @@ export async function checkEndpoints(connection: Connection, fetchIt = fetchMode
   }
   const exposure = checkLocalServerExposure(endpoints, platform);
   return exposure ? [...checks, exposure] : checks;
+}
+
+const savedChatGpt = z.looseObject({
+  issuer: z.string(),
+  tokens: z.looseObject({ access: z.string(), expiresAt: z.string(), scopes: z.array(z.string()) }).optional(),
+});
+const ON_DEMAND_MS = 60_000;
+
+// One line for the ChatGPT sign-in, read from credentials.json and never
+// refreshed: only the running desk may refresh, because a second refresher
+// spends the refresh token and signs desk out (docs/spec/chatgpt.md, decision 6).
+// No token, email or client id is printed. Under DESK_CHATGPT_FAKE the
+// connection's issuer and address are the dev fake's: the line says "Test
+// server" and never lists models at OpenAI's address.
+export async function checkChatGpt(
+  connection: Connection,
+  home: string,
+  fetchIt = fetchModelServer,
+  now = Date.now(),
+  server = { issuer: connection.chatgpt.issuer, address: connection.chatgpt.address },
+): Promise<Check> {
+  const name = server.issuer === ISSUER ? "ChatGPT" : "ChatGPT (Test server)";
+  if (!connection.status().endpoints.some((endpoint) => endpoint.kind === "chatgpt")) return { name, ok: true, detail: "not set up" };
+  const saved = savedChatGpt.safeParse(readSavedFile(home).saved.chatgpt);
+  const tokens = saved.success && saved.data.issuer === server.issuer ? saved.data.tokens : undefined;
+  if (!tokens) return { name, ok: false, detail: "the sign-in has ended", fix: "sign in again in Settings, Model providers." };
+  if (!tokens.scopes.includes(PLAN_SCOPE)) {
+    return { name, ok: false, detail: "signed in, but plan use wasn't allowed", fix: "continue with ChatGPT again in Settings, Model providers." };
+  }
+  const msLeft = Date.parse(tokens.expiresAt) - now;
+  const isFresh = msLeft > ON_DEMAND_MS;
+  if (!isFresh) return { name, ok: true, detail: "signed in, plan use allowed; desk renews the token when it runs" };
+  const renews = `token renews in ${Math.round(msLeft / 60_000)} min`;
+  try {
+    const res = await fetchIt(`${server.address}/models`, { headers: { authorization: `Bearer ${tokens.access}` }, redirect: "error", signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return { name, ok: false, detail: `signed in, but ChatGPT answered ${res.status} to the model list`, fix: "continue with ChatGPT again in Settings, Model providers." };
+    const listed = z.looseObject({ models: z.array(z.looseObject({ visibility: z.string().optional() })) }).parse(await res.json()).models;
+    return { name, ok: true, detail: `signed in, plan use allowed, ${listed.filter((model) => model.visibility === "list").length} models, ${renews}` };
+  } catch {
+    return { name, ok: true, detail: `signed in, plan use allowed, ${renews}; the model list couldn't be read just now` };
+  }
 }
 
 // A compiled desk runs the Bun built into it, so there is nothing on the
@@ -335,6 +379,7 @@ async function runChecks(settings: { connection: Connection | null; home: string
     await checkSandbox(),
     settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
     ...(settings.connection ? await checkEndpoints(settings.connection) : []),
+    ...(settings.connection ? [await checkChatGpt(settings.connection, settings.home)] : []),
     await checkPort(settings.port, settings.home),
     checkService(),
     checkDataFolder(settings.home),

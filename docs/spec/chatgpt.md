@@ -1,6 +1,6 @@
 # ChatGPT: chats billed to the owner's ChatGPT plan
 
-Status: **draft, 2026-12-18.** Nothing here is built. The owner asked "can i connect my codex to desk?", then "yeah i need that asap", chose "ChatGPT plan sign-in" and "start now". This is row 5 (`chatgpt`) of providers.md's later routes, brought forward. It is built as packages SWA to SWG. **SWD needs the owner's signed approval first** (a guard-rail change, below). SWA, SWB, SWC and SWE don't touch a guard rail and can start now.
+Status: **built, 2026-12-18** (SWA to SWG merged; the owner's own sign-in with Plus, G373, is still to run). The owner asked "can i connect my codex to desk?", then "yeah i need that asap", chose "ChatGPT plan sign-in" and "start now". This is row 5 (`chatgpt`) of providers.md's later routes, brought forward. It is built as packages SWA to SWG. **SWD needs the owner's signed approval first** (a guard-rail change, below). SWA, SWB, SWC and SWE don't touch a guard rail and can start now.
 
 The research used OpenAI's own pages only, read on 2026-12-18. Each fact below names its source; the list is at the end.
 

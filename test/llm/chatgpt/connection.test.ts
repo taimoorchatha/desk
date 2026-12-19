@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ISSUER } from "../../../src/llm/chatgpt/oauth.ts";
 import { createChatGptSession, SIGN_IN_AGAIN } from "../../../src/llm/chatgpt/session.ts";
 import { createConnection } from "../../../src/llm/connection.ts";
-import type { Endpoint } from "../../../src/llm/endpoints.ts";
+import { CHATGPT_ADDRESS, type Endpoint } from "../../../src/llm/endpoints.ts";
 import { useFakeHome } from "../fake-api.ts";
 import { createFakeOAuth, FAKE_ACCOUNT, signInThrough } from "./fake-oauth.ts";
 
@@ -35,14 +35,14 @@ const refreshes = () => fake.log.filter((entry) => entry.grant_type === "refresh
 test("the chatgpt kind gets only the sign-in's token, and every other kind only its key", async () => {
   const c = connect();
   await expect(c.credentialFor(chatgpt)).rejects.toMatchObject({ message: SIGN_IN_AGAIN, retryable: false });
-  expect(c.status().chatgpt).toEqual({ signedIn: false, email: null, planUse: false, error: null });
+  expect(c.status().chatgpt).toEqual({ signedIn: false, email: null, planUse: false, error: null, testServer: false });
   expect(c.status().endpoints[0]).toMatchObject({ hasKey: false, keySource: "signin" });
 
   const tokens = await signIn();
 
   expect(await c.credentialFor(chatgpt)).toBe(tokens.access);
   expect(await c.credentialFor(openai)).toBe("sk-saved-DEMO");
-  expect(c.status().chatgpt).toEqual({ signedIn: true, email: FAKE_ACCOUNT.email, planUse: true, error: null });
+  expect(c.status().chatgpt).toEqual({ signedIn: true, email: FAKE_ACCOUNT.email, planUse: true, error: null, testServer: false });
   expect(c.status().endpoints[0]).toMatchObject({ hasKey: true, keySource: "signin" });
   expect(JSON.stringify(c.status())).not.toContain(tokens.access);
 });
@@ -55,6 +55,16 @@ test("DESK_CHATGPT_FAKE is honoured only in dev mode, and each issuer's sign-in 
   expect(connect({ DESK_CHATGPT_FAKE: DEV_FAKE, DESK_DEV: "1" }).status().chatgpt.signedIn).toBe(true);
   expect(connect({ DESK_CHATGPT_FAKE: "https://elsewhere.example", DESK_DEV: "1" }).status().chatgpt.signedIn).toBe(false);
   expect(connect({ DESK_CHATGPT_FAKE: DEV_FAKE, DESK_DEV: "1" }).chatgpt.issuer).toBe(DEV_FAKE);
+});
+
+test("on the dev fake, status says Test server and the API address is the fake's", () => {
+  const onFake = connect({ DESK_CHATGPT_FAKE: DEV_FAKE, DESK_DEV: "1" });
+  expect(onFake.status().chatgpt.testServer).toBe(true);
+  expect(onFake.chatgpt.address).toBe(`${DEV_FAKE}/v1`);
+
+  const onOpenAi = connect({});
+  expect(onOpenAi.status().chatgpt.testServer).toBe(false);
+  expect(onOpenAi.chatgpt.address).toBe(CHATGPT_ADDRESS);
 });
 
 test("connecting starts the renewal timer, and stop stops it", async () => {
@@ -81,4 +91,18 @@ test("under DESK_LLM=fake the timer never starts", async () => {
   await c.connect();
   await Bun.sleep(30);
   expect(refreshes()).toBe(0);
+});
+
+test("a ChatGPT chat may run in the background only once the owner turns the switch on", () => {
+  const c = connect();
+  const refusal = c.llm.backgroundRefusal!("chatgpt", "peer");
+  expect(refusal).toBe(`Not run for another chat's message: "Let ChatGPT chats run in the background" is off in Settings, so it runs only on your own message. Send one to go on.`);
+  expect(c.llm.backgroundRefusal!("chatgpt", "resume")).toStartWith("Not resumed after desk restarted:");
+  expect(c.llm.backgroundRefusal!("openai", "yolo")).toBeNull();
+  expect(c.llm.backgroundRefusal!("anthropic", "yolo")).toBeNull();
+
+  writeFileSync(join(home.home, "settings.json"), JSON.stringify({ endpoints: [chatgpt, openai], chatgpt: { background: true } }));
+  expect(c.llm.backgroundRefusal!("chatgpt", "yolo")).toBeNull();
+  writeFileSync(join(home.home, "settings.json"), JSON.stringify({ endpoints: [chatgpt, openai], chatgpt: { background: false } }));
+  expect(c.llm.backgroundRefusal!("chatgpt", "yolo")).toStartWith("YOLO's next step didn't run:");
 });

@@ -17,7 +17,7 @@ import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
-import { appendEvent } from "../store/events.ts";
+import { appendEvent, threadMode } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
@@ -86,6 +86,7 @@ type RunningReply = {
   abandoned: Promise<void>; // settles a grace period after Stop
   finished: Promise<void>;
   peer?: PeerStart; // the other chat's message this execution works for
+  resumed: boolean; // started by the resume after a restart
   yoloEnd?: YoloEnd; // YOLO's cap or the disk was reached; written with the end
 };
 type Ended = EventData["execution.ended"];
@@ -243,6 +244,8 @@ export function createReplies(deps: ReplyDeps) {
       // the next one. A folder that became a link ends the reply unasked.
       const ctx = contexts.forStep(thread, base);
       if ("problem" in ctx) return { executionId, outcome: "failed", error: ctx.problem };
+      const notInBackground = backgroundRefusal(thread, reply, data.provider, steps);
+      if (notInBackground) return { executionId, outcome: "done", error: notInBackground };
       // A drain, a crash or a step that threw skips the check after the step
       // and leaves YOLO on at its cap. So a reply checks before its first
       // step too, or each restart would buy one more step nobody approved.
@@ -261,6 +264,16 @@ export function createReplies(deps: ReplyDeps) {
       if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       if (steps >= maxSteps) return { executionId, outcome: "done", error: stepLimit };
     }
+  }
+
+  // A provider may refuse a step the owner's own message didn't start, such
+  // as ChatGPT's plan before the owner allows background use. YOLO's first
+  // step still answers the owner's message; its later ones are desk's own.
+  function backgroundRefusal(thread: string, reply: RunningReply, provider: string | undefined, steps: number): string | null {
+    const isYoloStep = steps > 1 && threadMode(deps.db, thread).mode !== "default";
+    const cause = reply.peer ? "peer" : reply.resumed ? "resume" : isYoloStep ? "yolo" : undefined;
+    if (!cause || provider === undefined) return null;
+    return deps.llm.backgroundRefusal?.(provider, cause) ?? null;
   }
 
   async function runAndRelease(thread: string, reply: RunningReply) {
@@ -302,9 +315,9 @@ export function createReplies(deps: ReplyDeps) {
   // After an execution ends: go on with what arrived meanwhile, still working
   // for the same message; else answer that message if it asked a question,
   // and take in the next message another chat left.
-  function settle(thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) {
+  function settle(thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean, resumed = false) {
     const events = cache.viewOf(thread);
-    if (goesOn && needsReply(events)) return launch(thread, peer);
+    if (goesOn && needsReply(events)) return launch(thread, peer, resumed);
     if (peer?.kind === "ask") peers.answer(thread, peer, events);
     if (takesNext) takeMessage(thread, events);
   }
@@ -350,13 +363,13 @@ export function createReplies(deps: ReplyDeps) {
     takeMessage(thread, cache.viewOf(thread));
   }
 
-  function launch(thread: string, peer?: PeerStart): void {
+  function launch(thread: string, peer?: PeerStart, resumed = false): void {
     const controller = new AbortController();
     const abandoned = new Promise<void>((resolve) => {
       controller.signal.addEventListener("abort", () => setTimeout(resolve, deps.stopGraceMs ?? STOP_GRACE_MS), { once: true });
     });
     const executionId = crypto.randomUUID();
-    const reply: RunningReply = { executionId, text: "", pending: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve(), peer };
+    const reply: RunningReply = { executionId, text: "", pending: "", endedCalls: new Set(), controller, stopped: false, abandoned, finished: Promise.resolve(), peer, resumed };
     running.set(thread, reply);
     reply.finished = runAndRelease(thread, reply);
   }
@@ -410,7 +423,8 @@ export function createReplies(deps: ReplyDeps) {
   }
 
   function resume(): void {
-    resumeAfterRestart({ db: deps.db, eventsOf: cache.viewOf, append, endOpenCalls, settle, answerUnanswered: peers.answerUnanswered, wake });
+    const settleResumed = (thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) => settle(thread, peer, goesOn, takesNext, true);
+    resumeAfterRestart({ db: deps.db, eventsOf: cache.viewOf, append, endOpenCalls, settle: settleResumed, answerUnanswered: peers.answerUnanswered, wake });
   }
 
   // Lets running tool calls, a streaming model turn and a rewind restoring

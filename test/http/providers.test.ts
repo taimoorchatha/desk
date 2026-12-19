@@ -78,3 +78,9 @@ test("under DESK_LLM=fake nothing is looked for, and a signed-out request is ref
   expect((await desk.api("/api/providers")).status).not.toBe(200);
   expect((await post("/api/providers/refresh")).status).not.toBe(200);
 });
+
+test("ChatGPT is offered to Add, with its fixed address and no key", async () => {
+  start();
+  const body = await (await desk.api("/api/providers")).json();
+  expect(body.presets.find((preset: any) => preset.kind === "chatgpt")).toEqual({ kind: "chatgpt", name: "ChatGPT", address: "https://api.openai.com/v1", key: "signin", untested: true });
+});

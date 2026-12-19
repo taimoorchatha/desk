@@ -5,7 +5,7 @@ import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Llm } from "../types.ts";
+import type { BackgroundCause, Llm } from "../types.ts";
 import { createAnthropicLlm } from "./anthropic.ts";
 import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
@@ -28,7 +28,8 @@ export type EndpointStatus = Endpoint & {
   error: string | null;
   warning: string | null;
 };
-export type ConnectionStatus = AnthropicStatus & { endpoints: EndpointStatus[]; chatgpt: ChatGptStatus };
+// testServer says the sign-in is the dev fake's, so Settings can say so (docs/spec/chatgpt.md, decision 10).
+export type ConnectionStatus = AnthropicStatus & { endpoints: EndpointStatus[]; chatgpt: ChatGptStatus & { testServer: boolean } };
 export type Connection = ReturnType<typeof createConnection>;
 
 type ConnectionOpts = {
@@ -58,6 +59,13 @@ function chatGptServer(env: Record<string, string | undefined>): { issuer: strin
   if (!isLocalOrigin) return { issuer: ISSUER, address: CHATGPT_ADDRESS };
   return { issuer: fake!, address: `${fake}/v1` };
 }
+
+// The first half of what a ChatGPT chat says when it didn't run on its own.
+const NOT_IN_BACKGROUND: Record<BackgroundCause, string> = {
+  peer: "Not run for another chat's message:",
+  resume: "Not resumed after desk restarted:",
+  yolo: "YOLO's next step didn't run:",
+};
 
 function credentialsPath(home: string): string {
   return join(home, "credentials.json");
@@ -164,6 +172,15 @@ export function createConnection(opts: ConnectionOpts) {
     async modelFacts(provider, model) {
       if (opts.forceFake) throw new LlmError(`This chat's provider, ${provider}, isn't set up.`, { retryable: false });
       return openai.modelFacts(provider, model);
+    },
+    // The terms ask for express consent before background use of the plan, so
+    // until the owner turns the switch on, a ChatGPT chat runs only on the
+    // owner's own message. Read each time, so the switch applies at once.
+    backgroundRefusal(provider, cause) {
+      const endpoint = endpointNamed(provider);
+      if (!endpoint || !usesSignIn(endpoint)) return null;
+      if (readSettings(settingsFile()).settings.chatgpt?.background === true) return null;
+      return `${NOT_IN_BACKGROUND[cause]} "Let ChatGPT chats run in the background" is off in Settings, so it runs only on your own message. Send one to go on.`;
     },
   };
 
@@ -276,13 +293,20 @@ export function createConnection(opts: ConnectionOpts) {
   const checkKey = (endpoint: Endpoint) => `${endpoint.id} ${endpoint.baseUrl}`;
 
   // Read each time, so a save, a hand edit or a restored version applies at once.
+  const settingsFile = () => opts.settingsFile ?? join(opts.home, "settings.json");
   function endpointList(): Endpoint[] {
-    return readSettings(opts.settingsFile ?? join(opts.home, "settings.json")).settings.endpoints ?? [];
+    return readSettings(settingsFile()).settings.endpoints ?? [];
   }
   const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
   const chatgptServer = chatGptServer(opts.env);
   const signInFetch = (opts.fetch ?? fetchModelServer) as Fetch;
   const chatgpt = createChatGptSession({ home: opts.home, issuer: chatgptServer.issuer, fetch: signInFetch });
+
+  // Only the running desk renews the ChatGPT sign-in (docs/spec/chatgpt.md,
+  // decision 6). Doctor connects with renews false, so this connection then
+  // only reads the saved token: a refresh by a process that exits at once
+  // could spend the refresh token before the new one is saved.
+  let renews = true;
 
   // The one place a request's credential is chosen (docs/spec/chatgpt.md,
   // decision 5). Both share OpenAI's address, so the ChatGPT endpoint gets only
@@ -291,6 +315,7 @@ export function createConnection(opts: ConnectionOpts) {
   async function credentialFor(endpoint: Endpoint, refresh = false): Promise<string | undefined> {
     if (!usesSignIn(endpoint)) return keyFor(endpoint.baseUrl)?.apiKey;
     try {
+      if (!renews) return chatgpt.savedAccessToken();
       return await (refresh ? chatgpt.refresh() : chatgpt.accessToken());
     } catch (err) {
       if (!(err instanceof SignInError)) throw err;
@@ -351,20 +376,21 @@ export function createConnection(opts: ConnectionOpts) {
   return {
     llm,
     findLocalServers,
-    status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses(), chatgpt: chatgpt.status() }),
+    status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses(), chatgpt: { ...chatgpt.status(), testServer: chatgptServer.issuer !== ISSUER } }),
     endpoint: endpointNamed,
     refreshModels: () => openai.refresh(),
     checkEndpoint: (id: string) => oneAtATime(() => checkEndpointNow(id)),
     useEndpointKey: (id: string, apiKey: string) => oneAtATime(() => useEndpointKeyNow(id, apiKey)),
-    // Called at start-up: only the running desk renews the ChatGPT sign-in, and
-    // never under DESK_LLM=fake, where no endpoint is asked.
-    connect: () => {
-      if (!opts.forceFake) chatgpt.start();
+    // At start-up the running desk starts renewing the ChatGPT sign-in, except
+    // under DESK_LLM=fake, where no endpoint is asked. Doctor passes renews false.
+    connect: (how = { renews: true }) => {
+      renews = how.renews;
+      if (renews && !opts.forceFake) chatgpt.start();
       return oneAtATime(connectNow);
     },
     stop: () => chatgpt.stop(),
-    // For the sign-in routes: the session, and where its OAuth calls go.
-    chatgpt: { session: chatgpt, issuer: chatgptServer.issuer, fetch: signInFetch },
+    // For the sign-in routes and doctor: the session, and where its OAuth and API calls go.
+    chatgpt: { session: chatgpt, issuer: chatgptServer.issuer, address: chatgptServer.address, fetch: signInFetch },
     credentialFor,
     useKey: (apiKey: string) => oneAtATime(() => useKeyNow(apiKey)),
     forgetKey: () => oneAtATime(forgetKeyNow),

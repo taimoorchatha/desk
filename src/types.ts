@@ -411,11 +411,18 @@ export type LlmResult = {
   inputTransformations?: unknown[];
 };
 
+// What would make a reply run without the owner's own message: another chat's
+// message, a resume after a restart, or YOLO's next step.
+export type BackgroundCause = "peer" | "resume" | "yolo";
+
 export interface Llm {
   listModels(): Promise<ModelInfo[]>;
   stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult>;
   // An Llm that serves endpoints reads a model's facts here, for the log to keep.
   modelFacts?(provider: string, model: string): Promise<ModelFacts>;
+  // Why a chat on this provider may not run for that cause, in words for the
+  // chat, or null when it may. ChatGPT's plan needs the owner's consent first.
+  backgroundRefusal?(provider: string, cause: BackgroundCause): string | null;
 }
 
 // ---------- Live wire protocol (WebSocket /api/live) ----------

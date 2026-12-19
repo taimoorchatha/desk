@@ -37,6 +37,8 @@ export const settingsSchema = z.looseObject({
   awareness: z.boolean().optional(),
   // Model servers beyond Anthropic. Keys are not here: see credentials.json.
   endpoints: endpointsSchema.optional(),
+  // "Let ChatGPT chats run in the background", off unless the owner turns it on (docs/spec/chatgpt.md).
+  chatgpt: z.looseObject({ background: z.boolean().optional() }).optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

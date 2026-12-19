@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkCredentials, checkEndpoints, checkLocalServerExposure, doctor } from "../../src/cli/doctor.ts";
 import { fetchModelServer } from "../../src/http/local-fetch.ts";
+import { ISSUER } from "../../src/llm/chatgpt/oauth.ts";
+import { createChatGptSession } from "../../src/llm/chatgpt/session.ts";
 import { createConnection } from "../../src/llm/connection.ts";
+import { createFakeOAuth, signInThrough } from "../llm/chatgpt/fake-oauth.ts";
 import { fakeApi, useFakeHome } from "../llm/fake-api.ts";
 
 let fake: ReturnType<typeof useFakeHome>;
@@ -139,4 +142,27 @@ test("text from a model server never reaches doctor's output as a control charac
   expect(printed).toContain("boom");
   expect(printed).toContain("qwen3 has 8192 tokens");
   expect(printed).not.toMatch(/\\u001b|\\u0007|\\r/);
+});
+
+// Only the running desk refreshes (docs/spec/chatgpt.md, decisions 6 and 9): a
+// refresh by doctor, which exits at once, could spend the refresh token before
+// the new one is saved, and sign desk out.
+test("doctor never refreshes the ChatGPT sign-in, whether renewal is due or the token has expired", async () => {
+  const oauth = createFakeOAuth();
+  const chatgpt = { id: "chatgpt", name: "ChatGPT", kind: "chatgpt", baseUrl: "https://api.openai.com/v1" };
+  writeFileSync(join(fake.home, "settings.json"), JSON.stringify({ endpoints: [chatgpt] }));
+  await signInThrough(createChatGptSession({ home: fake.home, issuer: ISSUER, fetch: oauth.fetch }), oauth);
+  const routed = (async (url: string, init: RequestInit) => (url.includes("anthropic") ? new Response("", { status: 401 }) : oauth.fetch(url, init))) as any;
+  const path = join(fake.home, "credentials.json");
+  for (const minutesLeft of [4, -10]) {
+    const saved = JSON.parse(readFileSync(path, "utf8"));
+    saved.chatgpt.tokens.expiresAt = new Date(Date.now() + minutesLeft * 60_000).toISOString();
+    writeFileSync(path, JSON.stringify(saved), { mode: 0o600 });
+    const connection = createConnection({ home: fake.home, env: {}, forceFake: false, fetch: routed });
+    await checkCredentials(connection);
+    await checkEndpoints(connection, routed, "darwin");
+    await Bun.sleep(30);
+    connection.stop();
+  }
+  expect(oauth.log.filter((entry) => entry.grant_type === "refresh_token")).toEqual([]);
 });

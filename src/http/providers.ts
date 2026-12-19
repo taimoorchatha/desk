@@ -19,9 +19,7 @@ export function createProviderRoutes(deps: { guard: Guard; connection: Connectio
   const { guard, connection } = deps;
 
   function getProviders(): Response {
-    // Left out until the sign-in row exists: the generic row would offer an address and key field for it.
-    const addable = Object.entries(PROFILES).filter(([, profile]) => profile.key !== "signin");
-    const presets = addable.map(([kind, profile]) => ({ kind, name: profile.name, address: profile.address ?? null, key: profile.key, untested: !TESTED_KINDS.has(kind) }));
+    const presets = Object.entries(PROFILES).map(([kind, profile]) => ({ kind, name: profile.name, address: profile.address ?? null, key: profile.key, untested: !TESTED_KINDS.has(kind) }));
     return Response.json({ presets, endpoints: connection.status().endpoints });
   }
 

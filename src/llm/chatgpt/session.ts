@@ -17,6 +17,7 @@ const RETRY_MS = 60_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 export const SIGN_IN_AGAIN = "Sign in to ChatGPT again in Settings, Model providers.";
 export const UNCONFIRMED_SIGN_OUT = "Signed out here, but ChatGPT didn't confirm it. Disconnect desk in ChatGPT, Settings, Security and login.";
+export const RENEWED_WHEN_RUNNING = "The ChatGPT sign-in's token has expired; desk renews it when it runs.";
 export const NO_PLAN_USE = "ChatGPT didn't allow plan use for desk. Continue with ChatGPT again in Settings, Model providers.";
 
 const savedTokensSchema = z.object({
@@ -166,14 +167,27 @@ export function createChatGptSession(opts: SessionOpts) {
     return refreshing;
   }
 
-  // The access token for one request. Waiting for a refresh costs the same
-  // however long the chat is.
-  async function accessToken(): Promise<string> {
+  function usableTokens(): SavedTokens {
     const tokens = ourEntry()?.tokens;
     if (!tokens) throw new SignInError(SIGN_IN_AGAIN, "ended");
     if (!tokens.scopes.includes(PLAN_SCOPE)) throw new SignInError(NO_PLAN_USE, "refused");
+    return tokens;
+  }
+
+  // The access token for one request. Waiting for a refresh costs the same
+  // however long the chat is.
+  async function accessToken(): Promise<string> {
+    const tokens = usableTokens();
     const isFresh = Date.parse(tokens.expiresAt) - now() > ON_DEMAND_MS;
     return isFresh ? tokens.access : refresh();
+  }
+
+  // For a process other than the running desk, such as doctor: the saved token
+  // while it is valid, and never a refresh.
+  function savedAccessToken(): string {
+    const tokens = usableTokens();
+    if (Date.parse(tokens.expiresAt) > now()) return tokens.access;
+    throw new SignInError(RENEWED_WHEN_RUNNING, "refused");
   }
 
   // Not before the server's earliest time, when it gave one.
@@ -246,5 +260,5 @@ export function createChatGptSession(opts: SessionOpts) {
     return { signedIn: tokens !== undefined, email, planUse: tokens?.scopes.includes(PLAN_SCOPE) ?? false, error: problem };
   }
 
-  return { hostId, registration, saveClientId, saveSignIn, accessToken, refresh, start, stop, signOut, noteProblem, status };
+  return { hostId, registration, saveClientId, saveSignIn, accessToken, savedAccessToken, refresh, start, stop, signOut, noteProblem, status };
 }

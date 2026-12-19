@@ -23,6 +23,7 @@ function sameSecret(given: string, own: string): boolean {
   const right = Buffer.from(own);
   return left.length === right.length && timingSafeEqual(left, right);
 }
+
 // clientId is null on a first sign-in, which registers desk.
 type Pending = SignInSecrets & { redirectUri: string; clientId: string | null; sessionHash: string; startedAt: number };
 
@@ -94,13 +95,12 @@ export function createChatGptRoutes(deps: ChatGptRouteDeps) {
     if (codes.length !== 1) return "ChatGPT sent no sign-in code.";
     // A first sign-in must return desk's issued client id; a later one may leave it out but not change it.
     const returned = params.getAll("client_id");
-    const isFirst = started.clientId === null;
     const clientId = started.clientId ?? returned[0] ?? "";
     const isChanged = returned.some((id) => id !== clientId);
     const isUnusable = returned.length > 1 || isChanged || !isIssuedClientId(clientId);
     if (isUnusable) return "ChatGPT sent a client id desk can't use.";
     // Saved before the exchange, so a failed exchange doesn't register desk twice.
-    if (isFirst) session.saveClientId(clientId);
+    if (started.clientId === null) session.saveClientId(clientId);
     try {
       const discovery = await discover(issuer, fetch);
       const exchange = { code: codes[0]!, redirectUri: started.redirectUri, clientId, verifier: started.verifier };

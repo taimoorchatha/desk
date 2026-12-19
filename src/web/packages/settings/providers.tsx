@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { EndpointStatus } from "../../../llm/connection.ts";
 import { deskFetch, postJson } from "../../api.ts";
 import { refreshModels, refreshProviders, useModels, useProviders, type Preset } from "../../models.ts";
+import { ChatGptRow } from "./chatgpt.tsx";
 import "./providers.css";
 
 type Run = (work: () => Promise<unknown>) => Promise<void>;
@@ -101,7 +102,7 @@ function AddForm({ presets, busy, add }: { presets: Preset[]; busy: boolean; add
       <select aria-label="Kind of provider" value={kind} onChange={(e) => pick(e.target.value)}>
         {presets.map((each) => <option key={each.kind} value={each.kind}>{each.name}{each.untested ? " (untested)" : ""}</option>)}
       </select>
-      <input aria-label="Address" value={address} placeholder="http://127.0.0.1:8000/v1" spellCheck={false} onChange={(e) => setAddress(e.target.value)} />
+      {preset?.key !== "signin" && <input aria-label="Address" value={address} placeholder="http://127.0.0.1:8000/v1" spellCheck={false} onChange={(e) => setAddress(e.target.value)} />}
       <button type="submit" disabled={busy || address.trim() === ""}>Add</button>
       {preset?.untested && <p className="notice">Untested: this kind hasn't passed its own run against a real server yet.</p>}
     </form>
@@ -172,6 +173,9 @@ export function ProvidersSection() {
   function remove(id: string) {
     void run(() => saveEndpoints(basics(endpoints).filter((each) => each.id !== id)));
   }
+  // ChatGPT has one id and one address, so a second one would be refused.
+  const hasChatGpt = endpoints.some((endpoint) => endpoint.kind === "chatgpt");
+  const addable = (providers?.presets ?? []).filter((preset) => !(hasChatGpt && preset.kind === "chatgpt"));
   const canEditList = fileProblem === null;
   const showLinuxNote = onLinux && endpoints.some((endpoint) => isLoopback(endpoint.baseUrl));
   const countOf = (id: string) => models.filter((model) => (model.provider ?? "anthropic") === id).length;
@@ -183,7 +187,9 @@ export function ProvidersSection() {
       {fileProblem && <p className="error">settings.json can't be used, so providers can't be added or removed until it is fixed: {fileProblem}</p>}
       {providers && endpoints.length === 0 && !fileProblem && <p>No other provider added yet.</p>}
       <ul className="providers">
-        {endpoints.map((endpoint) => (
+        {endpoints.map((endpoint) => endpoint.kind === "chatgpt" ? (
+          <ChatGptRow key={endpoint.id} modelCount={countOf(endpoint.id)} busy={busy} canEditList={canEditList} run={run} remove={() => remove(endpoint.id)} />
+        ) : (
           <EndpointRow key={endpoint.id} endpoint={endpoint} preset={providers?.presets.find((each) => each.kind === endpoint.kind)} modelCount={countOf(endpoint.id)} busy={busy} canEditList={canEditList} run={run} remove={() => remove(endpoint.id)} />
         ))}
       </ul>
@@ -194,7 +200,7 @@ export function ProvidersSection() {
             {server.name} is running at {new URL(server.baseUrl).host}. <button disabled={busy || !canEditList} onClick={() => add(server.kind, server.name, server.baseUrl)}>Add it</button>
           </p>
         ))}
-        {providers && <AddForm presets={providers.presets} busy={busy || !canEditList} add={add} />}
+        {providers && <AddForm key={addable.map((preset) => preset.kind).join()} presets={addable} busy={busy || !canEditList} add={add} />}
         <p className="notice">Remove keeps the saved key for its address, so adding it again needs no paste, and chats on it stay readable until it is back. Forget the key first to delete it.</p>
         <button disabled={busy} onClick={() => void run(async () => {})}>Refresh models</button>
       </div>

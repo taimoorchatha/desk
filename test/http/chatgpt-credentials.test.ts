@@ -27,12 +27,6 @@ afterEach(() => {
   fake.restore();
 });
 
-test("the presets leave the chatgpt kind out", async () => {
-  const body = await (await desk.api("/api/providers")).json();
-  expect(body.presets.some((preset: any) => preset.kind === "chatgpt")).toBe(false);
-  expect(body.presets.some((preset: any) => preset.kind === "openai")).toBe(true);
-});
-
 test("forgetting the chatgpt key is refused and leaves the OpenAI key", async () => {
   const res = await fetch(`http://${desk.host}/api/credentials?provider=chatgpt`, { method: "DELETE", headers: { ...desk.headers, "content-type": "application/json" } });
 

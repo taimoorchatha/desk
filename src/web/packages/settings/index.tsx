@@ -3,6 +3,7 @@
 import { definePackage, Slot } from "../../slots.tsx";
 import { AppearanceSection } from "./appearance.tsx";
 import { BrowsersSection } from "./browsers.tsx";
+import { ChatGptBackground } from "./chatgpt-background.tsx";
 import { ConnectionSection } from "./connection.tsx";
 import { NewThreadDefaults } from "./defaults.tsx";
 import { PackagesSection } from "./packages.tsx";
@@ -21,6 +22,6 @@ export const settings = definePackage({
   id: "settings",
   slots: {
     page: { path: "settings", render: SettingsPage },
-    "settings.section": [{ render: ConnectionSection }, { render: ProvidersSection }, { render: AppearanceSection }, { render: NewThreadDefaults }, { render: PackagesSection }, { render: BrowsersSection }],
+    "settings.section": [{ render: ConnectionSection }, { render: ProvidersSection }, { render: ChatGptBackground }, { render: AppearanceSection }, { render: NewThreadDefaults }, { render: PackagesSection }, { render: BrowsersSection }],
   },
 });

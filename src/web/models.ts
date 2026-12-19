@@ -10,7 +10,7 @@ export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 // What /api/providers answers: the kinds Settings can add, and each provider
 // the owner has added, with its state. A key is never part of it, only hasKey.
-export type Preset = { kind: string; name: string; address: string | null; key: "required" | "optional" | "none"; untested: boolean };
+export type Preset = { kind: string; name: string; address: string | null; key: "required" | "optional" | "none" | "signin"; untested: boolean };
 export type Providers = { presets: Preset[]; endpoints: EndpointStatus[] };
 
 let models: ModelInfo[] = [];
@@ -76,6 +76,12 @@ export function providerName(id: string, providers: Providers | null): string {
   const added = providers?.endpoints.find((endpoint) => endpoint.id === id);
   const ofKind = providers?.presets.find((preset) => preset.kind === id.replace(/-\d+$/, ""));
   return added?.name ?? ofKind?.name ?? id;
+}
+
+// OpenAI asks that ChatGPT's models say they run on the plan, and the picker's
+// group name is the only place for it (docs/spec/chatgpt.md, decision 7).
+export function groupLabel(provider: string, name: string): string {
+  return provider === "chatgpt" ? `${name} · Using ChatGPT plan` : name;
 }
 
 // desk lists the fake model only when nothing else works, so a model from
