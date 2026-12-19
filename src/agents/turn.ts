@@ -101,7 +101,9 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       turn.writeText(stopReason);
     }
     const ended = endOf(executionId, profile.name, stopReason, reply.stopped);
-    if (ended.outcome === "done") turn.endUnreported();
+    if (ended.outcome !== "done") return ended;
+    turn.endUnreported();
+    turn.answerIfSilent(stopReason);
     return ended;
   }
 
@@ -130,6 +132,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const calls = new Map<string, CallState>();
     let text = "";
     let parent = firstParent;
+    let wroteReply = false;
 
     // Each run of text answers what came before it: the first the owner's
     // message, each later one the run before, as a model's steps do.
@@ -139,8 +142,18 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       const data = { executionId, provider: profile.id, model: profile.id, content: [{ type: "text", text }], stopReason, usage: NO_USAGE };
       deps.append({ thread, type: "msg.assistant", parent, data });
       parent = deps.eventsOf(thread).findLast((event) => event.type === "msg.assistant")?.id;
+      wroteReply = true;
       text = "";
       reply.text = "";
+    }
+
+    // A turn of tool calls only, or of nothing, still answered the owner's
+    // message. With no reply in the log needsReply stays true, and the loop
+    // would send the same message to the agent again, with no end.
+    function answerIfSilent(stopReason: string | null) {
+      if (wroteReply) return;
+      const data = { executionId, provider: profile.id, model: profile.id, content: [], stopReason, usage: NO_USAGE };
+      deps.append({ thread, type: "msg.assistant", parent, data });
     }
 
     // desk's id is the agent's within this execution, so an agent that
@@ -222,7 +235,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     }
 
     const handlers = { onUpdate: (update: unknown) => readUpdate(update).forEach(onEvent), onPermission };
-    return { handlers, writeText, endUnreported };
+    return { handlers, writeText, endUnreported, answerIfSilent };
   }
 
   return { handles, run, stopAll: () => sessions?.stopAll() };

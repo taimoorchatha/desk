@@ -93,6 +93,23 @@ describe.skipIf(noSandbox)("an agent chat on the reply loop", () => {
     expect(fake.dataOf("checkpoint.created")).toMatchObject([{ step: 1, commit: "commit-1", workspace }]);
   });
 
+  test("a clean end with no text still answers the message, so the loop sends it to the agent once", async () => {
+    const silent = { prompts: [{ steps: [] }] };
+    const toolsOnly = { prompts: [{ steps: [{ update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "Run bun test", kind: "execute", status: "completed", rawOutput: "ok" } }] }] };
+    for (const script of [silent, toolsOnly]) {
+      const fake = agentChat(script);
+      fake.send("Run the tests.");
+      await until(() => fake.dataOf("execution.ended").length > 0);
+      await Bun.sleep(100);
+      expect(fake.dataOf("execution.started")).toHaveLength(1);
+      expect(fake.methods().filter((method) => method === "session/prompt")).toHaveLength(1);
+      const [user] = fake.events().filter((event) => event.type === "msg.user");
+      expect(fake.events().filter((event) => event.type === "msg.assistant")).toMatchObject([{ parent: user!.id, data: { content: [], provider: "fake", stopReason: "end_turn" } }]);
+      expect(needsReply(fake.events())).toBe(false);
+      await fake.replies.stop(fake.thread);
+    }
+  });
+
   test("snapshots() shows the agent's live text, and Stop keeps it and ends the call", async () => {
     const fake = agentChat({ cancelDelayMs: 20, prompts: [{ steps: [
       { update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "Think", kind: "think" } },
