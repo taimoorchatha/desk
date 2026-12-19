@@ -28,6 +28,23 @@ const defaultsSchema = z.looseObject({
 
 const names = z.array(z.string().min(1).max(200)).max(500);
 
+// Long chats (docs/spec/compaction.md, decision 13): every chat's default,
+// read at call time. at and prepareAt are shares of the window and of the
+// trigger; a field left out takes the spec's default.
+const compactionSchema = z.looseObject({
+  auto: z.boolean().optional(),
+  at: z.number().min(0.5).max(0.95).optional(),
+  maxTokens: z.number().int().min(50_000).optional(),
+  prepareAt: z.number().min(0.5).max(0.95).optional(),
+  pauseAfterUndo: z.boolean().optional(),
+  // Any id: one desk doesn't have falls back to the summary, so a file
+  // outlives a removed flavour (decision 18).
+  flavour: z.string().min(1).max(100).optional(),
+  instructions: z.string().optional(),
+  // For a model whose window desk can't learn, such as a local server reporting 0.
+  windows: z.record(z.string().min(1).max(200), z.number().int().positive()).optional(),
+});
+
 // disabledTools names built-in tools and disabledPackages UI package ids; a
 // name desk doesn't have is ignored, so a file outlives a removed tool.
 export const settingsSchema = z.looseObject({
@@ -46,6 +63,7 @@ export const settingsSchema = z.looseObject({
   chatgpt: z.looseObject({ background: z.boolean().optional() }).optional(),
   // "Check for updates once a day", on unless the owner turns it off (docs/spec/update.md).
   updates: z.looseObject({ check: z.boolean().optional() }).optional(),
+  compaction: compactionSchema.optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
