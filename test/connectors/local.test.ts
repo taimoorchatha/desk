@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { config } from "../../src/config.ts";
 import { createLocalServers, type LocalServer, localPolicy, type Loosened } from "../../src/connectors/local.ts";
-import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
+import { isProtected, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 
 // The fake runs as a real local server inside desk's sandbox. It lives in the
@@ -88,6 +88,14 @@ describe("a local server's policy", () => {
     const policy = localPolicy(`t${process.pid}-policy`, program, {});
     expect(policy.readable).not.toContain(home);
   });
+});
+
+// Guard-rail change 4: desk can't edit these unreviewed.
+test("the connectors' guard rails are protected from desk's own edits", () => {
+  const checkout = join(import.meta.dir, "../..");
+  const guardRails = ["src/connectors/net.ts", "src/connectors/oauth.ts", "src/connectors/local.ts", "src/http/oauth-callback.ts"];
+  expect(guardRails.filter((path) => !isProtected(join(checkout, path)))).toEqual([]);
+  expect(isProtected(join(checkout, "src/connectors/tools.ts"))).toBe(false);
 });
 
 describe.skipIf(noSandbox)("a local server", () => {

@@ -53,6 +53,13 @@ const GUARD_RAILS = [
   // decides who may type into it (docs/spec/terminal.md, owner-approved).
   "src/terminal",
   "src/http/terminals.ts",
+  // Connectors: which addresses desk's own process may reach, where tokens
+  // go, a local server's sandbox policy, and the sign-in callback outside the
+  // session check (docs/spec/connectors.md, guard-rail change 4).
+  "src/connectors/net.ts",
+  "src/connectors/oauth.ts",
+  "src/connectors/local.ts",
+  "src/http/oauth-callback.ts",
   // These also spawn outside the sandbox or decide its paths (audit B-10).
   "src/checkpoints/git.ts",
   // These kill processes (procs.ts, watch.ts) or call native code (probe/macos.ts) in desk's own process.
