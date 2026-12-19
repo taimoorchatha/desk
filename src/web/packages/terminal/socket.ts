@@ -26,11 +26,12 @@ export type TerminalStatus =
 
 export type Notice = { kind: "skipped" | "dropped"; bytes: number };
 
+// resync: how many bytes of replay follow ready or skipped, if desk says.
 type DeskFrame =
-  | { type: "ready"; cols: number; rows: number; title: string; state: "running" | "exited" }
+  | { type: "ready"; cols: number; rows: number; title: string; state: "running" | "exited"; resync?: number }
   | { type: "exited"; code: number | null; signal: string | null }
   | { type: "taken" }
-  | { type: "skipped"; bytes: number }
+  | { type: "skipped"; bytes: number; resync?: number }
   | { type: "dropped"; bytes: number };
 
 // What this needs of xterm.js's Terminal, so tests can pass a plain object.
@@ -107,17 +108,28 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
   let socket: WebSocket | null = null;
   let detached = false;
   let failures = 0;
+  // xterm.js answers every terminal query it parses (cursor position, device
+  // attributes, colours), the replayed ones too, and an answer to an old query
+  // would reach the program as if typed. So input waits until this socket's
+  // replay is written: bytes received, written, and where the replay ends.
+  let received = 0;
+  let shown = 0;
+  let replayEnd = 0;
 
   function open(): void {
     const ws = new WebSocket(socketUrl(id));
     ws.binaryType = "arraybuffer";
     socket = ws;
+    received = 0;
+    shown = 0;
+    replayEnd = 0;
     let taken = false;
     // Written into the screen but not yet acknowledged to desk.
     let written = 0;
 
     function onWritten(bytes: number): void {
       if (socket !== ws) return;
+      shown += bytes;
       written += bytes;
       if (written < ACK_EVERY_BYTES) return;
       ws.send(JSON.stringify({ type: "ack", bytes: written }));
@@ -127,6 +139,7 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
     function onFrame(frame: DeskFrame): void {
       if (frame.type === "ready") {
         failures = 0;
+        replayEnd = received + (frame.resync ?? 0);
         if (frame.state === "running") on.status({ kind: "running" });
         // The size belongs to whoever is attached; desk keeps the last page's until told.
         const isResized = frame.cols !== screen.cols || frame.rows !== screen.rows;
@@ -138,12 +151,14 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
         taken = true;
         return on.status({ kind: "taken" });
       }
+      if (frame.type === "skipped") replayEnd = received + (frame.resync ?? 0);
       on.notice({ kind: frame.type, bytes: frame.bytes });
     }
 
     ws.onmessage = (message: MessageEvent) => {
       if (typeof message.data === "string") return onFrame(JSON.parse(message.data) as DeskFrame);
       const bytes = new Uint8Array(message.data as ArrayBuffer);
+      received += bytes.length;
       screen.write(bytes, () => onWritten(bytes.length));
     };
     ws.onclose = (event: CloseEvent) => {
@@ -177,9 +192,11 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
   }
 
   // A paste can be megabytes; desk closes the socket on a frame over 64 KB.
+  // Keys pressed during a replay (well under a second) are dropped with its answers.
   function input(data: string | Uint8Array<ArrayBuffer>): void {
     const isOpen = socket !== null && socket.readyState === WebSocket.OPEN;
-    if (!isOpen) return;
+    const isReplaying = shown < replayEnd;
+    if (!isOpen || isReplaying) return;
     const bytes = typeof data === "string" ? encoder.encode(data) : data;
     for (let at = 0; at < bytes.length; at += FRAME_BYTES) socket!.send(bytes.subarray(at, at + FRAME_BYTES));
   }

@@ -144,6 +144,49 @@ test("skipped and dropped are notices", () => {
   ]);
 });
 
+// A screen that answers a cursor-position query as it parses it, as xterm.js
+// does through onData, before that write's callback.
+function answeringScreen(answer: (reply: string) => void) {
+  const { screen, finish } = fakeScreen();
+  const write = screen.write;
+  screen.write = (bytes, done) => {
+    if (new TextDecoder().decode(bytes).includes("\x1b[6n")) answer("\x1b[1;1R");
+    write(bytes, done);
+  };
+  return { screen, finish };
+}
+const query = (text: string) => ({ data: new TextEncoder().encode(text).buffer });
+const typed = (socket: FakeSocket) => socket.sent.filter((frame) => typeof frame !== "string").map((frame) => new TextDecoder().decode(frame as Uint8Array));
+
+test("xterm.js's answers to queries in desk's replay never reach the program; later ones do", () => {
+  let attached: ReturnType<typeof attachTerminal> | undefined;
+  const { screen, finish } = answeringScreen((reply) => attached?.input(reply));
+  const shown = attach("t1", screen);
+  attached = shown.attached;
+  const { socket } = shown;
+  socket.open();
+  const replay = "\x1bcold prompt \x1b[6n";
+  socket.text({ type: "ready", cols: 80, rows: 24, title: "", state: "running", resync: replay.length });
+  socket.onmessage!(query(replay.slice(0, 10)));
+  socket.onmessage!(query(replay.slice(10)));
+  attached.input("typed mid-replay");
+  finish();
+  expect(typed(socket)).toEqual([]);
+
+  socket.onmessage!(query("\x1b[6n"));
+  finish();
+  expect(typed(socket)).toEqual(["\x1b[1;1R"]);
+
+  // A page that fell behind is resynced, and that replay is quiet too.
+  socket.onmessage!(query("live"));
+  socket.text({ type: "skipped", bytes: 5000, resync: replay.length });
+  socket.onmessage!(query(replay));
+  finish();
+  socket.onmessage!(query("\x1b[6n"));
+  finish();
+  expect(typed(socket)).toEqual(["\x1b[1;1R", "\x1b[1;1R"]);
+});
+
 test("taken by another tab stays taken when desk then closes the socket", () => {
   answerList(() => Response.json([]));
   const { socket, statuses } = attach();
