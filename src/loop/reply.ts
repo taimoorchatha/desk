@@ -367,6 +367,7 @@ export function createReplies(deps: ReplyDeps) {
   }
 
   return {
+    llm: deps.llm,
     start,
     wake,
     stop,

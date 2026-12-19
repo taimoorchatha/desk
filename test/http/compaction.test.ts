@@ -91,7 +91,9 @@ function loopDesk() {
       replies = createReplies({ ...core, node: "node-test", llm, maxTokens: 1000, limits: () => DEFAULT_LIMITS });
       return replies;
     },
-    extraRoutes: (_guard, deps) => createCompactionRoutes({ ...deps, llm }),
+    // No llm here: serve.ts passes none, so the route reaches the model
+    // through the reply loop, as it does in a real desk.
+    extraRoutes: (_guard, deps) => createCompactionRoutes(deps),
   });
   const created = { title: "T", model: "fake", effort: "medium", system: "Be brief.", workspace: desk.deps.defaults.workspace, tools: [] };
   appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "t1", type: "thread.created", data: created });

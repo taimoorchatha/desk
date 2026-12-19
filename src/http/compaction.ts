@@ -77,7 +77,7 @@ export function createCompactionRoutes(deps: HttpDeps) {
     if (typeof body === "string") return badRequest(body);
     const earlier = answered.get(thread);
     if (earlier?.clientId === body.clientId) return Response.json(earlier.answer);
-    const llm = deps.llm;
+    const llm = deps.llm ?? deps.replies.llm;
     if (!llm) return new Response("This desk has no model connection for its routes, so it can't compact.", { status: 503 });
     // Read at call time, so a change to settings.json applies to the next /compact.
     const compactionSettings = readSettings(settingsFile(deps)).settings.compaction;

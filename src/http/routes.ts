@@ -45,6 +45,9 @@ export type Replies = {
   release(thread: string): void;
   untilReleased(thread: string): Promise<void>;
   snapshots(): ServerFrame[];
+  // The model connection the loop answers with, for routes that call it
+  // themselves, such as /compact (docs/spec/compaction.md, decision 5).
+  llm?: Llm;
 };
 
 // Checkpoints as src/checkpoints/git.ts implements them.
