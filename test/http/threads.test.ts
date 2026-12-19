@@ -1,7 +1,21 @@
-// The owner renames and archives threads through the threads routes.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { listThreads, threadEvents } from "../../src/store/events.ts";
+// The owner renames and archives threads, and starts one under another,
+// through the threads routes.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { config } from "../../src/config.ts";
+import { appendEvent, listThreads, threadEvents } from "../../src/store/events.ts";
+import type { EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
+
+// The child-chat limits are read from desk's home: a fake one, never ~/.desk.
+const savedHome = config.home;
+beforeAll(() => {
+  config.home = join(realpathSync(mkdtempSync(join(tmpdir(), "desk-threads-home-"))), ".desk");
+  mkdirSync(config.home);
+});
+afterAll(() => (config.home = savedHome));
 
 let desk: ReturnType<typeof startDesk>;
 
@@ -114,4 +128,54 @@ test("an archive whose body arrives after another archive appends nothing more",
   slow.send();
   expect((await slow.response).status).toBe(200);
   expect(ofType(id, "thread.archived").length).toBe(1);
+});
+
+async function childOf(parent: string): Promise<Response> {
+  return desk.api("/api/threads", { parent });
+}
+const createdOf = (thread: string) => ofType(thread, "thread.created")[0]!.data as EventData["thread.created"];
+
+test("a new chat under another records the owner's link, and its summary carries it", async () => {
+  const parent = await newThread();
+  const res = await childOf(parent);
+  expect(res.status).toBe(200);
+  const child = ((await res.json()) as { id: string }).id;
+  expect(createdOf(child).parent).toEqual({ thread: parent, by: "owner", depth: 1 });
+  const grandchild = ((await (await childOf(child)).json()) as { id: string }).id;
+  expect(createdOf(grandchild).parent).toEqual({ thread: child, by: "owner", depth: 2 });
+
+  const listed = (await (await desk.api("/api/threads")).json()) as Record<string, unknown>[];
+  expect(listed.find((t) => t.id === grandchild)).toMatchObject({ parent: child, childBy: "owner", depth: 2 });
+  expect(listed.find((t) => t.id === parent)).not.toHaveProperty("parent");
+});
+
+test("chats nest at most maxDepth deep, read from permissions.json", async () => {
+  writeFileSync(join(config.home, "permissions.json"), JSON.stringify({ limits: { children: { maxDepth: 1 } } }));
+  try {
+    const parent = await newThread();
+    const child = ((await (await childOf(parent)).json()) as { id: string }).id;
+    const refused = await childOf(child);
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toBe("Chats nest at most 1 deep. Start this one under a chat higher up.");
+  } finally {
+    writeFileSync(join(config.home, "permissions.json"), "{}");
+  }
+});
+
+test("a new chat starts only under a chat that exists and replies", async () => {
+  const before = listThreads(desk.db).length;
+  expect((await childOf("nope")).status).toBe(404);
+  const tools: [] = [];
+  const btw = { title: "Q", model: "fake", effort: "medium", system: "", tools, kind: "btw" };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "side", type: "thread.created", data: btw });
+  const record = { ...btw, kind: "imported", imported: { source: "claude", id: "x", batch: "b", format: 1 } };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "record", type: "thread.created", data: record });
+  const agent = { ...btw, kind: undefined, parent: { thread: "side", by: "workflow", depth: 1 } };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: "agent", type: "thread.created", data: agent });
+  for (const parent of ["side", "record", "agent"]) {
+    const refused = await childOf(parent);
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toBe("A new chat can only start under a chat.");
+  }
+  expect(listThreads(desk.db).length).toBe(before + 3);
 });

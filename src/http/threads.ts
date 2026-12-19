@@ -1,17 +1,18 @@
-// Listing threads, starting new ones, naming one from its first message, and
-// the owner renaming one.
+// Listing threads, starting new ones (under another chat too), naming one
+// from its first message, and the owner renaming one.
 import { dirname } from "node:path";
 import { z } from "zod";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
+import { loadLimits } from "../permissions/limits.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
-import type { EventData } from "../types.ts";
+import type { ChildOf, EventData } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults, newThreadTools, settingsFile } from "./settings.ts";
@@ -34,6 +35,8 @@ const newThreadBody = z.object({
   // instructions, or without saved memories (docs/spec/memory.md, decision 1).
   instructions: z.literal(false).optional(),
   memory: z.literal(false).optional(),
+  // The chat this one starts under (docs/spec/child-chats.md, decision 2).
+  parent: z.string().min(1).max(200).optional(),
 });
 
 const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
@@ -60,6 +63,8 @@ export function autoTitle(deps: HttpDeps, thread: string, text: string): EventDa
 
 export function createThreadRoutes(deps: HttpDeps) {
   const findThread = deps.db.query<{ title: string; archived: number }, [string]>("SELECT title, archived FROM threads WHERE id = ?");
+  type ParentRow = { kind: string | null; parentBy: ChildOf["by"] | null; depth: number };
+  const findParent = deps.db.query<ParentRow, [string]>("SELECT kind, parent_by AS parentBy, depth FROM threads WHERE id = ?");
 
   function append(thread: string, type: keyof EventData, data: unknown) {
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type, data });
@@ -71,10 +76,27 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json(threads);
   }
 
+  // The owner's own chat, placed under another: no budget, no inherited
+  // rules, its own YOLO. Only depth limits it; the other caps brake models.
+  function ownerChildOf(parent: string): ChildOf | Response {
+    const row = findParent.get(parent);
+    if (!row) return new Response("No such parent chat", { status: 404 });
+    const isChat = row.kind === null || row.kind === "chat";
+    // A workflow's agents are the runner's: the owner can't write in them, so nor under them.
+    const isWorkflowAgent = row.parentBy === "workflow";
+    if (!isChat || isWorkflowAgent) return new Response("A new chat can only start under a chat.", { status: 409 });
+    const { maxDepth } = loadLimits().limits.children;
+    const depth = row.depth + 1;
+    if (depth > maxDepth) return new Response(`Chats nest at most ${maxDepth} deep. Start this one under a chat higher up.`, { status: 409 });
+    return { thread: parent, by: "owner", depth };
+  }
+
   // The owner's settings give what the body leaves out.
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
+    const parent = body.parent === undefined ? undefined : ownerChildOf(body.parent);
+    if (parent instanceof Response) return parent;
     const fromSettings = newThreadDefaults(deps);
     const checked = checkFolder(body.workspace ?? fromSettings.workspace);
     if ("problem" in checked) return badRequest(checked.problem);
@@ -112,6 +134,7 @@ export function createThreadRoutes(deps: HttpDeps) {
       ...composed.pinned,
     };
     if (start.provider) data.provider = start.provider;
+    if (parent) data.parent = parent;
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });
     deps.bus.publish({ type: "event", event });
     // A model named in the body is the owner's pick in the New thread panel;
