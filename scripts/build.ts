@@ -35,6 +35,9 @@ export function compileArgs(target: string, outfile: string): string[] {
     // A user's .env or bunfig.toml must not change how the shipped binary behaves.
     "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig",
     `--target=bun-${target}`, `--outfile=${outfile}`, join(root, "src/main.ts"),
+    // Bun bundles a Worker only when it is an entry point; without this the
+    // binary can't start the import's Worker (src/import/job.ts).
+    join(root, "src/import/worker.ts"),
   ];
 }
 

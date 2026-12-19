@@ -43,9 +43,6 @@ test("the compiled binary runs an import in its Worker", () => {
     if (arg === join(repo, "src/main.ts")) return join(copy, "src/entry.ts");
     return arg.startsWith(join(repo, "src/")) ? join(copy, arg.slice(repo.length + 1)) : arg;
   });
-  // scripts/build.ts, a guard rail, doesn't list the worker yet (the todo below).
-  const worker = join(copy, "src/import/worker.ts");
-  if (!args.includes(worker)) args.push(worker);
   const built = Bun.spawnSync(args, { stdout: "ignore", stderr: "pipe" });
   expect(built.stderr.toString()).toBe("");
   expect(built.exitCode).toBe(0);
@@ -56,8 +53,6 @@ test("the compiled binary runs an import in its Worker", () => {
   expect(JSON.parse(ran.stdout.toString())).toEqual({ status: "done", written: 1 });
 }, 60_000);
 
-// Waits for the owner: scripts/build.ts is a guard rail. Until it lists the
-// worker, the shipped binary can't run an import. `bun test --todo` runs it.
-test.todo("the release build lists the import worker as an entry point", () => {
+test("the release build lists the import worker as an entry point", () => {
   expect(compileArgs("linux-x64", "/out/desk")).toContain(join(repo, "src/import/worker.ts"));
 });
