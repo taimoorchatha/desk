@@ -170,7 +170,9 @@ async function fakeAccepts(req: LlmRequest) {
   await createFakeLlm([{ text: "ok" }]).stream(req, () => {}, new AbortController().signal);
 }
 
-test("the effort a compaction hid is restated once, after the first new user-role item, never between kept turns", async () => {
+const low = { role: "system", content: [], output_config: { effort: "low" } } as LlmRequest["messages"][number];
+
+test("the effort a compaction hid is restated once, after the first owner message after the old replies", async () => {
   start();
   exchange("one");
   append("thread.effort_changed", { effort: "low" });
@@ -178,26 +180,59 @@ test("the effort a compaction hid is restated once, after the first new user-rol
   reply(two, [readCall("toolu_1")]);
   const firstResult = result("toolu_1");
   compact(two);
-
-  // The kept result was stored before the compaction, so nothing is restated yet.
-  const kept = build().messages;
-  expect(kept.map((message) => message.role)).toEqual(["assistant", "assistant", "user"]);
-
-  reply(firstResult, [readCall("toolu_2")]);
+  // Compacted between two steps: tool results aren't new input, so no effort
+  // message goes among them.
+  reply(firstResult, [readCall("toolu_2"), readCall("toolu_3")]);
   result("toolu_2");
+  const lastResult = result("toolu_3");
+  expect(build().messages.filter((message) => message.role === "system")).toHaveLength(0);
+
+  reply(lastResult, [{ type: "text", text: "Read both." }]);
+  const three = ask("three");
   const restated = build().messages;
-  expect(restated.slice(3)).toEqual([
-    { role: "assistant", content: [readCall("toolu_2")] },
-    { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_2", content: "read toolu_2" }] },
-    { role: "system", content: [], output_config: { effort: "low" } },
-  ] as LlmRequest["messages"]);
+  expect(restated.slice(-2)).toEqual([{ role: "user", content: [{ type: "text", text: "three" }] }, low]);
   await fakeAccepts(build());
 
-  exchange("three");
+  reply(three, answer("three"));
   ask("four");
   const later = build().messages;
   expectPrefix(restated, later);
   expect(later.filter((message) => message.role === "system")).toHaveLength(1);
+  expect(build(three.id).messages).toEqual(restated);
+});
+
+test("the message that triggered the compaction gets the hidden effort, and endAt rebuilds that request", () => {
+  start();
+  append("thread.effort_changed", { effort: "low" });
+  const one = exchange("one");
+  const two = ask("two");
+  compact(one);
+  const sent = build();
+  expect(sent.messages.slice(-2)).toEqual([{ role: "user", content: [{ type: "text", text: "two" }] }, low]);
+
+  reply(two, answer("two"));
+  expect(JSON.stringify(build(two.id))).toBe(JSON.stringify(sent));
+});
+
+test("an effort change placed after the cut stays where it was sent, kept turns and all", () => {
+  start();
+  exchange("one");
+  const two = exchange("two");
+  append("thread.effort_changed", { effort: "low" });
+  exchange("three");
+  const keptAsSent = build().messages.slice(3);
+  compact(two);
+  expect(build().messages.slice(1)).toEqual(keptAsSent);
+});
+
+test("an effort picked right before the message that triggers a compaction reaches its reply", () => {
+  start();
+  const one = exchange("one");
+  append("thread.effort_changed", { effort: "low" });
+  ask("two");
+  compact(one);
+
+  expect(build().messages.slice(2)).toEqual([low, { role: "user", content: [{ type: "text", text: "two" }] }]);
 });
 
 test("an effort change after the compaction is placed as before, and the hidden effort isn't restated", () => {
