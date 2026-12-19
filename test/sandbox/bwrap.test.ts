@@ -251,5 +251,24 @@ test("a protected symlink inside a hidden folder doesn't bind its target either"
   symlinkSync(target, link);
   const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [link, target], network: false };
   const args = bwrapArgs(["true"], policy, [], ws).join(" ");
-  expect(args).not.toContain(target);
+  expect(args).toContain(`--ro-bind /dev/null ${target}`);
+  expect(args).not.toContain(`--ro-bind ${target} ${target}`);
+});
+
+// The same link with its target inside the chat's own folder: the workspace
+// bind would leave the owner's rules writable unless the target is covered.
+test("a hidden permissions.json link's target inside the workspace is covered, not left writable", () => {
+  const data = join(base, "data-linked-in-ws");
+  mkdirSync(data, { recursive: true });
+  const target = join(ws, "desk-permissions.json");
+  const link = join(data, "permissions.json");
+  writeFileSync(target, "{}");
+  symlinkSync(target, link);
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [link, target], network: false };
+  const args = bwrapArgs(["true"], policy, [ws], ws).join(" ");
+  const workspaceBind = args.indexOf(`--bind ${ws} ${ws}`);
+  const cover = args.indexOf(`--ro-bind /dev/null ${target}`);
+  expect(workspaceBind).toBeGreaterThan(-1);
+  expect(cover).toBeGreaterThan(workspaceBind);
+  rmSync(target);
 });
