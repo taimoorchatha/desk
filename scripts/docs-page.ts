@@ -50,10 +50,14 @@ const docs = [
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
 ];
 
-async function issues(): Promise<Issue[]> {
+// undefined when gh can't list them, such as when it is signed out: the rest
+// of the page is still worth publishing.
+async function issues(): Promise<Issue[] | undefined> {
   const proc = Bun.spawn(["gh", "issue", "list", "-R", "taimoorchatha/desk", "--state", "all", "--limit", "200",
-    "--json", "number,title,state,labels,milestone"]);
-  return JSON.parse(await new Response(proc.stdout).text());
+    "--json", "number,title,state,labels,milestone"], { stderr: "pipe" });
+  const text = await new Response(proc.stdout).text();
+  if ((await proc.exited) !== 0) return undefined;
+  return JSON.parse(text);
 }
 
 function escape(text: string): string {
@@ -80,7 +84,9 @@ if (!out) throw new Error("usage: bun scripts/docs-page.ts <out.html>");
 
 const sections: { id: string; title: string; html: string }[] = [];
 for (const doc of docs) sections.push({ id: doc.id, title: doc.title, html: await marked.parse(await Bun.file(doc.file).text()) });
-sections.push({ id: "issues", title: "Issues", html: issuesSection(await issues()) });
+const list = await issues();
+const unavailable = "<h1>Issues</h1><p class=\"lede\">Not shown: gh couldn't list the issues (signed out?). Until it is signed in, docs/review/followups.md tracks the open work.</p>";
+sections.push({ id: "issues", title: "Issues", html: list ? issuesSection(list) : unavailable });
 
 const template = (await Bun.file("scripts/docs-page.html").text()).replace("<!--LOGO-->", await Bun.file("assets/logo.svg").text());
 const nav = sections.map((s) => `<a href="#${s.id}">${escape(s.title)}</a>`).join("");
