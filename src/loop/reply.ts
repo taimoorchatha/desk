@@ -424,7 +424,7 @@ export function createReplies(deps: ReplyDeps) {
 
   function resume(): void {
     const settleResumed = (thread: string, peer: PeerStart | undefined, goesOn: boolean, takesNext: boolean) => settle(thread, peer, goesOn, takesNext, true);
-    resumeAfterRestart({ db: deps.db, eventsOf: cache.viewOf, append, endOpenCalls, settle: settleResumed, answerUnanswered: peers.answerUnanswered, wake });
+    resumeAfterRestart({ db: deps.db, eventsOf: cache.viewOf, append, endCalls, endOpenCalls, tools: deps.tools ?? builtinTools, settle: settleResumed, answerUnanswered: peers.answerUnanswered, wake });
   }
 
   // Lets running tool calls, a streaming model turn and a rewind restoring
