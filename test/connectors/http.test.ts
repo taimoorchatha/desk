@@ -133,11 +133,13 @@ test("a modern error in a 400 body is an answer, never a reason to fall back", a
 });
 
 test("a 401 gets one fresh token and one retry; a second 401 is Unauthorized with the challenge", async () => {
-  const asked: (string | undefined)[] = [];
-  const token = async (refused?: string) => (asked.push(refused), refused ? "fresh" : "stale");
+  const asked: [string, string | undefined][] = [];
+  const token = async (url: string, refused?: string) => (asked.push([url, refused]), refused ? "fresh" : "stale");
   const { fake, client } = setup({}, { token: "fresh" }, { token });
   await client.connect();
-  expect(asked).toEqual([undefined, "stale"]);
+  const url = asked[0]![0];
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  expect(asked).toEqual([[url, undefined], [url, "stale"]]);
   expect(fake.log.map((entry) => entry.headers.authorization)).toEqual(["present", "present"]);
 
   const refusedAgain = setup({}, { token: "other" }, { token });

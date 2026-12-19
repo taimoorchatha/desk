@@ -114,10 +114,11 @@ export function createConnectorStore(opts: StoreOpts) {
     schedule(id);
   }
 
-  // A token the owner pasted: sent as it is, never refreshed.
-  function saveBearer(id: string, bearer: string): void {
+  // A token the owner pasted for the server at `url`: sent as it is, only
+  // there, never refreshed.
+  function saveBearer(id: string, url: string, bearer: string): void {
     const { tokens: _tokens, ...kept } = read(id) ?? {};
-    write(id, { ...kept, bearer });
+    write(id, { ...kept, resource: url, bearer });
     problems.delete(id);
   }
 
@@ -202,12 +203,15 @@ export function createConnectorStore(opts: StoreOpts) {
     return started;
   }
 
-  // The token for one request, or null when there is none to send. `refused`
-  // is the one the server just answered 401 to: it gets one refresh.
-  async function accessToken(id: string, refused?: string): Promise<string | null> {
+  // The token for one request to `url`, or null when there is none to send
+  // there. `refused` is the one the server just answered 401 to: it gets one refresh.
+  async function accessToken(id: string, url: string, refused?: string): Promise<string | null> {
     const entry = read(id);
-    if (entry?.bearer) return refused === entry.bearer ? null : entry.bearer;
-    const tokens = entry?.tokens;
+    // Decision 7: a token goes only to the URL it was issued for, even when
+    // settings now name another URL for this id (DESK_NOTION_FAKE does).
+    if (!entry || !isSameResource(entry.resource, url)) return null;
+    if (entry.bearer) return refused === entry.bearer ? null : entry.bearer;
+    const tokens = entry.tokens;
     if (!tokens) return null;
     const expiresAt = tokens.expiresAt === null ? Infinity : Date.parse(tokens.expiresAt);
     const isFresh = expiresAt - now() > ON_DEMAND_MS;
@@ -297,3 +301,12 @@ export function createConnectorStore(opts: StoreOpts) {
 }
 
 export type ConnectorStore = ReturnType<typeof createConnectorStore>;
+
+// Same origin and path, as discoverAuth compares a server with its metadata's `resource`.
+function isSameResource(saved: string | undefined, url: string): boolean {
+  if (saved === undefined) return false;
+  const savedUrl = URL.parse(saved);
+  const askedUrl = URL.parse(url);
+  if (savedUrl === null || askedUrl === null) return false;
+  return savedUrl.origin === askedUrl.origin && savedUrl.pathname === askedUrl.pathname;
+}

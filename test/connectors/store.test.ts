@@ -9,6 +9,7 @@ import { createConnectorStore } from "../../src/connectors/store.ts";
 import { createFakeOAuth, FAKE_ORIGIN } from "./fake-oauth.ts";
 
 const SERVER = `${FAKE_ORIGIN}/mcp`;
+const WIKI = "https://wiki.example/mcp";
 const REDIRECT = "http://127.0.0.1:4199/auth/callback";
 const ENDED = "The Fake sign-in has ended. Reconnect Fake in Settings, Connectors.";
 const homes: string[] = [];
@@ -77,31 +78,31 @@ test("a client id is reused only for the same issuer and redirect URI; a new iss
   expect(env.store.savedClientId("fake", "https://other.example", REDIRECT)).toBeNull();
   env.store.saveClient("fake", { resource: SERVER, issuer: "https://other.example", clientId: "other", redirectUri: REDIRECT });
   expect(env.file().connectors.fake).toEqual({ resource: SERVER, issuer: "https://other.example", clientId: "other", redirectUri: REDIRECT });
-  expect(await env.store.accessToken("fake")).toBeNull();
+  expect(await env.store.accessToken("fake", SERVER)).toBeNull();
 });
 
 test("a fresh token is used as it is; near expiry two callers share one refresh, and the rotation is saved", async () => {
   const env = setup();
   await connect(env);
-  expect(await env.store.accessToken("fake")).toBe("fake-access-1");
+  expect(await env.store.accessToken("fake", SERVER)).toBe("fake-access-1");
   expect(env.tokenPosts()).toBe(1);
   env.clock.now += 3600_000 - 30_000;
-  const both = await Promise.all([env.store.accessToken("fake"), env.store.accessToken("fake")]);
+  const both = await Promise.all([env.store.accessToken("fake", SERVER), env.store.accessToken("fake", SERVER)]);
   expect(both).toEqual(["fake-access-2", "fake-access-2"]);
   expect(env.tokenPosts()).toBe(2);
   expect(env.fake.log.at(-1)!.fields).toMatchObject({ grant_type: "refresh_token", refresh_token: "fake-refresh-1", resource: SERVER });
   expect(env.file().connectors.fake.tokens).toMatchObject({ access: "fake-access-2", refresh: "fake-refresh-2" });
   // The next refresh sends the rotated token; the fake would revoke the grant on the old one.
   env.clock.now += 3600_000;
-  expect(await env.store.accessToken("fake")).toBe("fake-access-3");
+  expect(await env.store.accessToken("fake", SERVER)).toBe("fake-access-3");
   expect(env.fake.control.grantRevoked).toBe(false);
 });
 
 test("a token the server refused gets one refresh; asking again with it gets the new one", async () => {
   const env = setup();
   await connect(env);
-  expect(await env.store.accessToken("fake", "fake-access-1")).toBe("fake-access-2");
-  expect(await env.store.accessToken("fake", "fake-access-1")).toBe("fake-access-2");
+  expect(await env.store.accessToken("fake", SERVER, "fake-access-1")).toBe("fake-access-2");
+  expect(await env.store.accessToken("fake", SERVER, "fake-access-1")).toBe("fake-access-2");
   expect(env.tokenPosts()).toBe(2);
 });
 
@@ -109,18 +110,18 @@ test("invalid_grant ends the sign-in: tokens gone, client id kept, the reconnect
   const env = setup();
   const clientId = await connect(env);
   env.fake.control.grantRevoked = true;
-  expect(await failure(env.store.accessToken("fake", "fake-access-1"))).toEqual({ message: ENDED, outcome: "ended" });
+  expect(await failure(env.store.accessToken("fake", SERVER, "fake-access-1"))).toEqual({ message: ENDED, outcome: "ended" });
   expect(env.file().connectors.fake.tokens).toBeUndefined();
   expect(env.store.savedClientId("fake", FAKE_ORIGIN, REDIRECT)).toBe(clientId);
   expect(env.store.status("fake")).toMatchObject({ connected: false, error: ENDED });
-  expect(await env.store.accessToken("fake")).toBeNull();
+  expect(await env.store.accessToken("fake", SERVER)).toBeNull();
 });
 
 test("a 5xx or a lost network keeps the tokens for the next try", async () => {
   const env = setup();
   await connect(env);
   env.fake.routes["POST /token"] = () => Response.json({ error: "temporarily_unavailable" }, { status: 503 });
-  expect((await failure(env.store.accessToken("fake", "fake-access-1"))).outcome).toBe("retry");
+  expect((await failure(env.store.accessToken("fake", SERVER, "fake-access-1"))).outcome).toBe("retry");
   expect(env.file().connectors.fake.tokens.refresh).toBe("fake-refresh-1");
   expect(env.store.status("fake").connected).toBe(true);
 });
@@ -134,7 +135,7 @@ test("a refresh token never goes to an issuer other than the one that issued it"
     now: () => env.clock.now,
     discover: async (url, challenge, ctx) => ({ ...(await discoverAuth(url, challenge, ctx)), issuer: "https://elsewhere.example" }),
   });
-  const error = await failure(moved.accessToken("fake", "fake-access-1"));
+  const error = await failure(moved.accessToken("fake", SERVER, "fake-access-1"));
   expect(error).toEqual({ message: "Fake's sign-in server has changed. Reconnect Fake in Settings, Connectors.", outcome: "refused" });
   expect(env.tokenPosts()).toBe(1);
   expect(env.file().connectors.fake.tokens.refresh).toBe("fake-refresh-1");
@@ -143,7 +144,7 @@ test("a refresh token never goes to an issuer other than the one that issued it"
 test("disconnect revokes the newest refresh token and keeps the client id; unconfirmed says so", async () => {
   const env = setup();
   const clientId = await connect(env);
-  await env.store.accessToken("fake", "fake-access-1");
+  await env.store.accessToken("fake", SERVER, "fake-access-1");
   expect(await env.store.disconnect("fake")).toEqual({ confirmed: true });
   expect(env.fake.revoked).toEqual(["fake-refresh-2"]);
   expect(env.file().connectors.fake.tokens).toBeUndefined();
@@ -159,12 +160,26 @@ test("disconnect revokes the newest refresh token and keeps the client id; uncon
 
 test("a pasted bearer is sent as it is, never refreshed, and deleted on disconnect with nothing sent", async () => {
   const env = setup();
-  env.store.saveBearer("wiki", "pasted-token");
-  expect(await env.store.accessToken("wiki")).toBe("pasted-token");
-  expect(await env.store.accessToken("wiki", "pasted-token")).toBeNull();
+  env.store.saveBearer("wiki", WIKI, "pasted-token");
+  expect(await env.store.accessToken("wiki", WIKI)).toBe("pasted-token");
+  expect(await env.store.accessToken("wiki", WIKI, "pasted-token")).toBeNull();
   expect(await env.store.disconnect("wiki")).toEqual({ confirmed: true });
-  expect(env.file().connectors.wiki).toEqual({});
+  expect(env.file().connectors.wiki).toEqual({ resource: WIKI });
   expect(env.fake.log).toEqual([]);
+});
+
+test("a token goes only to the URL it was issued for, never to another server under the same id", async () => {
+  const env = setup();
+  await connect(env);
+  expect(await env.store.accessToken("fake", `${SERVER}?session=1`)).toBe("fake-access-1");
+  for (const elsewhere of ["http://127.0.0.1:4371/mcp", `${FAKE_ORIGIN}/other`, "https://fake.example/mcp", "not a url"]) {
+    expect(await env.store.accessToken("fake", elsewhere)).toBeNull();
+    expect(await env.store.accessToken("fake", elsewhere, "fake-access-1")).toBeNull();
+  }
+  expect(env.tokenPosts()).toBe(1);
+  env.store.saveBearer("wiki", WIKI, "pasted-token");
+  expect(await env.store.accessToken("wiki", "https://wiki.example/other")).toBeNull();
+  expect(await env.store.accessToken("wiki", SERVER)).toBeNull();
 });
 
 test("secret env and every secret to scrub; remove deletes the whole entry and nothing else", async () => {

@@ -10,9 +10,10 @@ import { isObject, type RpcMessage } from "./rpc.ts";
 export type HttpOptions = {
   url: string;
   net: NetOptions;
-  // The access token to send, or null for none. `refused` is the one the
-  // server just answered 401 to, so the token store refreshes it once.
-  token?: (refused?: string) => Promise<string | null>;
+  // The access token to send to `url`, or null for none. The URL is passed so
+  // the token store can refuse a token issued for another server. `refused` is
+  // the one the server just answered 401 to, so the token store refreshes it once.
+  token?: (url: string, refused?: string) => Promise<string | null>;
 };
 
 // The server wants a sign-in desk doesn't have. Its WWW-Authenticate says where
@@ -51,12 +52,12 @@ export function createHttpTransport(opts: HttpOptions): McpTransport {
 
   // A 401 gets one fresh token and one retry: the call hasn't run, so nothing repeats.
   async function postWithToken(message: RpcMessage, options: SendOptions): Promise<Response> {
-    const token = (await opts.token?.()) ?? null;
+    const token = (await opts.token?.(opts.url)) ?? null;
     const res = await post(message, options, token);
     const mayRetry = res.status === 401 && token !== null && opts.token !== undefined;
     if (!mayRetry) return res;
     void res.body?.cancel();
-    const fresh = await opts.token!(token);
+    const fresh = await opts.token!(opts.url, token);
     return fresh === null ? res : post(message, options, fresh);
   }
 
@@ -123,7 +124,7 @@ export function createHttpTransport(opts: HttpOptions): McpTransport {
     if (session === null) return;
     const headers = new Headers({ "mcp-session-id": session, "mcp-protocol-version": version });
     session = null;
-    const token = await opts.token?.().catch(() => null);
+    const token = await opts.token?.(opts.url).catch(() => null);
     if (token) headers.set("authorization", `Bearer ${token}`);
     const res = await connectorFetch(opts.url, { method: "DELETE", headers }, { ...METADATA_LIMITS, ...opts.net }).catch(() => null);
     void res?.body?.cancel();
