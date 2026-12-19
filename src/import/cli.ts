@@ -187,6 +187,9 @@ function ending(progress: JobProgress, batch: string): string {
   const made = chats.new + chats.changed;
   const added = chats.grown + chats.unfinished;
   if (made + added === 0) return "Nothing new to import.";
+  // Undo finds a batch by the records it made, so messages added to a record
+  // already here go with that record's own batch.
+  if (made === 0) return `Added to ${count(added, "chat")} already here. Undoing the import that made a chat hides what this added to it too.`;
   const addedTo = added > 0 ? `, and added to ${count(added, "chat")} already here` : "";
   return `Imported ${count(made, "chat")}${addedTo}. To undo: desk import undo ${batch}`;
 }

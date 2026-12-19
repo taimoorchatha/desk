@@ -3,7 +3,7 @@
 // while desk runs, and settings.json's file limits. Synthetic files only,
 // under a fake HOME.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
@@ -159,6 +159,18 @@ test("the text after an import names its batch, so it can be undone", async () =
   const created = eventsIn(home, ["thread.created"]);
   const batch = (created[0]!.data as { imported: { batch: string } }).imported.batch;
   expect(shown.out.at(-1)).toBe(`Imported 1 chat. To undo: desk import undo ${batch}`);
+});
+
+// Undo finds records by the batch on their thread.created, so a batch that
+// only added to records already here has nothing of its own to undo.
+test("an import that only adds to records already here offers no undo", async () => {
+  const home = deskHome();
+  const path = importFile("grows.jsonl", 1);
+  await runImportCommand({ verb: "run", source: "desk-import", path }, home, false, capture().io);
+  writeFileSync(path, `${readFileSync(path, "utf8")}\n${JSON.stringify({ type: "message", chat: "c0", role: "user", text: "and one more" })}`);
+  const grown = capture();
+  expect(await runImportCommand({ verb: "run", source: "desk-import", path }, home, false, grown.io)).toBe(0);
+  expect(grown.out.at(-1)).toBe("Added to 1 chat already here. Undoing the import that made a chat hides what this added to it too.");
 });
 
 test("while desk runs, an import and an undo are refused and write nothing; a dry run still works", async () => {
