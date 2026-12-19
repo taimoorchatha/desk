@@ -1,0 +1,264 @@
+// The terminal view (docs/spec/terminal.md, TMI): the panel of kind
+// "terminal", xterm.js loaded only when a terminal is shown, the grid
+// following the box, detaching while hidden, and the bar's states with
+// Restart and "Take it back". xterm.js needs a real browser, so a fake stands
+// in for it; the socket is a fake too.
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { installDom } from "./dom.ts";
+
+class FakeTerm {
+  static all: FakeTerm[] = [];
+  cols = 80;
+  rows = 24;
+  options: Record<string, unknown>;
+  unicode = { activeVersion: "6" };
+  element: unknown = null;
+  focused = false;
+  disposed = false;
+  writes: number[] = [];
+  onDataHandler: (data: string) => void = () => {};
+  constructor(options: Record<string, unknown>) {
+    this.options = options;
+    FakeTerm.all.push(this);
+  }
+  loadAddon() {}
+  open(element: unknown) {
+    this.element = element;
+  }
+  onData(handler: (data: string) => void) {
+    this.onDataHandler = handler;
+  }
+  onBinary() {}
+  focus() {
+    this.focused = true;
+  }
+  resize(cols: number, rows: number) {
+    this.cols = cols;
+    this.rows = rows;
+  }
+  write(bytes: Uint8Array, done: () => void) {
+    this.writes.push(bytes.length);
+    done();
+  }
+  dispose() {
+    this.disposed = true;
+  }
+}
+// The grid the fit addon would measure in the box.
+let proposed: { cols: number; rows: number } | undefined = { cols: 100, rows: 30 };
+mock.module("@xterm/xterm", () => ({ Terminal: FakeTerm }));
+mock.module("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions = () => proposed } }));
+mock.module("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+
+const { TerminalBar, TerminalView } = await import("../../src/web/packages/terminal/view.tsx");
+const { terminal } = await import("../../src/web/packages/terminal/index.ts");
+const { builtinPackages } = await import("../../src/web/packages/index.ts");
+
+class FakeSocket {
+  static OPEN = 1;
+  static all: FakeSocket[] = [];
+  readyState = 0;
+  binaryType = "blob";
+  sent: (string | Uint8Array)[] = [];
+  closedWith: [number, string] | null = null;
+  onmessage?: (message: { data: unknown }) => void;
+  onclose?: (event: { code: number; reason: string }) => void;
+  constructor(public url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(frame: string | Uint8Array) {
+    this.sent.push(frame);
+  }
+  close(code: number, reason: string) {
+    this.closedWith = [code, reason];
+    this.readyState = 3;
+  }
+  text(frame: unknown) {
+    this.onmessage!({ data: JSON.stringify(frame) });
+  }
+}
+
+let observers: (() => void)[] = [];
+const stored = new Map<string, string>();
+let requests: { path: string; method: string; body?: unknown }[] = [];
+const realWebSocket = globalThis.WebSocket;
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  FakeTerm.all = [];
+  FakeSocket.all = [];
+  observers = [];
+  stored.clear();
+  requests = [];
+  proposed = { cols: 100, rows: 30 };
+  globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ path, method: init?.method ?? "GET", body });
+    if (init?.method === "POST") return Response.json({ id: "t9", folder: "/work", shell: "/bin/zsh" });
+    return Response.json({ ok: true });
+  }) as unknown as typeof fetch;
+  Object.assign(globalThis as any, {
+    location: { protocol: "http:", host: "127.0.0.1:4141" },
+    localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) },
+    getComputedStyle: () => ({ getPropertyValue: () => "Menlo, monospace" }),
+    ResizeObserver: class {
+      constructor(fire: () => void) {
+        observers.push(fire);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  });
+});
+afterEach(() => {
+  globalThis.WebSocket = realWebSocket;
+  globalThis.fetch = realFetch;
+  for (const name of ["location", "localStorage", "getComputedStyle", "ResizeObserver"]) delete (globalThis as any)[name];
+});
+
+const propsOf = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+const debounced = () => new Promise((resolve) => setTimeout(resolve, 70));
+
+function find(root: any, matches: (node: any) => boolean): any {
+  if (matches(root)) return root;
+  for (const child of root.childNodes ?? []) {
+    const found = find(child, matches);
+    if (found) return found;
+  }
+  return null;
+}
+const button = (root: any, text: string) => find(root, (node) => node.tagName === "button" && node.textContent === text);
+
+async function mount(props = { id: "t1", folder: "/work", autoFocus: true }) {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () => root.render(<TerminalView {...props} />));
+  const box = find(dom.container, (node) => node.attributes?.["data-desk-terminal"] !== undefined);
+  return { dom, root, box };
+}
+
+test("the terminal package draws the panel of kind terminal and is in desk's package list", () => {
+  expect(terminal.slots!.panel).toEqual({ kind: "terminal", render: TerminalView });
+  expect(builtinPackages).toContain(terminal);
+});
+
+test("xterm.js loads only when a terminal is shown, opens in its box fitted, and attaches", async () => {
+  expect(FakeTerm.all).toEqual([]);
+  const { dom, root, box } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    expect(term.element).toBe(box);
+    expect(term.focused).toBe(true);
+    expect(term.unicode.activeVersion).toBe("11");
+    expect(term.options).toMatchObject({ scrollback: 5000, fontSize: 13, lineHeight: 1, fontFamily: "Menlo, monospace" });
+    expect([term.cols, term.rows]).toEqual([100, 30]);
+    const socket = FakeSocket.all[0]!;
+    expect(socket.url).toContain("/api/terminals/t1/socket");
+
+    socket.readyState = 1;
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "", state: "running" }));
+    expect(socket.sent).toEqual([]);
+    socket.onmessage!({ data: new Uint8Array(5).buffer });
+    expect(term.writes).toEqual([5]);
+    await act(async () => term.onDataHandler("ls\r"));
+    expect(new TextDecoder().decode(socket.sent[0] as Uint8Array)).toBe("ls\r");
+    await act(async () => root.unmount());
+    expect(socket.closedWith).toEqual([1000, "Hidden"]);
+    expect(term.disposed).toBe(true);
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("a new box size resizes the grid and tells desk; a hidden box detaches and a shown one reattaches", async () => {
+  const { dom, root, box } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    const first = FakeSocket.all[0]!;
+    first.readyState = 1;
+    proposed = { cols: 120, rows: 40 };
+    observers[0]!();
+    await act(debounced);
+    expect([term.cols, term.rows]).toEqual([120, 40]);
+    expect(first.sent).toEqual([JSON.stringify({ type: "resize", cols: 120, rows: 40 })]);
+
+    // A box too small for a grid, mid-drag, sends nothing.
+    proposed = undefined;
+    observers[0]!();
+    await act(debounced);
+    expect(first.sent).toHaveLength(1);
+
+    // Set on the box itself: another test file may define clientWidth on the fake element's prototype.
+    Object.defineProperty(box, "clientWidth", { value: 0, configurable: true });
+    observers[0]!();
+    await act(debounced);
+    expect(first.closedWith).toEqual([1000, "Hidden"]);
+    expect(FakeSocket.all).toHaveLength(1);
+
+    Object.defineProperty(box, "clientWidth", { value: 600, configurable: true });
+    observers[0]!();
+    await act(debounced);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(FakeSocket.all[1]!.url).toContain("/api/terminals/t1/socket");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("an exited terminal dims, and Restart starts a new shell in the same folder, in this tab", async () => {
+  const { dom, root } = await mount();
+  try {
+    const first = FakeSocket.all[0]!;
+    await act(async () => first.text({ type: "exited", code: 3, signal: null }));
+    expect(dom.container.textContent).toContain("Exited (code 3) · Restart");
+    expect(find(dom.container, (node) => node.attributes?.class === "terminal dimmed")).not.toBeNull();
+
+    await act(async () => propsOf(button(dom.container, "Restart")).onClick());
+    expect(requests).toEqual([
+      { path: "/api/terminals", method: "POST", body: { folder: "/work", cols: 100, rows: 30 } },
+      { path: "/api/terminals/t1", method: "DELETE", body: undefined },
+    ]);
+    expect(FakeSocket.all.at(-1)!.url).toContain("/api/terminals/t9/socket");
+    expect(FakeTerm.all[0]!.disposed).toBe(true);
+    expect(JSON.parse(stored.get("desk.terminal.restarts")!)).toEqual({ t1: "t9" });
+    expect(find(dom.container, (node) => node.attributes?.class === "terminal")).not.toBeNull();
+    await act(async () => root.unmount());
+
+    // After a reload the tab still names t1, and finds t9.
+    const again = await mount();
+    expect(FakeSocket.all.at(-1)!.url).toContain("/api/terminals/t9/socket");
+    await act(async () => again.root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("taken by another tab, Take it back attaches again", async () => {
+  const { dom, root } = await mount();
+  try {
+    await act(async () => FakeSocket.all[0]!.text({ type: "taken" }));
+    expect(dom.container.textContent).toContain("Open in another tab. Take it back");
+    await act(async () => propsOf(button(dom.container, "Take it back")).onClick());
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(dom.container.textContent).not.toContain("Open in another tab");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("the bar says nothing while running, and desk's own words otherwise", () => {
+  const bar = (status: any, notice: any = null) => renderToStaticMarkup(<TerminalBar status={status} notice={notice} onRestart={() => {}} onTakeBack={() => {}} />);
+  expect(bar({ kind: "running" })).toBe("");
+  expect(bar({ kind: "connecting" })).toBe("");
+  expect(bar({ kind: "exited", code: null, signal: "SIGKILL" })).toContain("Exited (by SIGKILL) · ");
+  expect(bar({ kind: "ended", text: "Ended when desk stopped" })).toContain("Ended when desk stopped · <button");
+  expect(bar({ kind: "signed-out" })).toContain("Signed out.");
+  expect(bar({ kind: "running" }, { kind: "skipped", bytes: 1.5 * (1 << 20) })).toContain("Skipped 1.5 MB of output while this tab fell behind.");
+  expect(bar({ kind: "running" }, { kind: "dropped", bytes: 10 })).toContain("Input dropped: the program isn&#x27;t reading it.");
+});

@@ -1,0 +1,182 @@
+// One terminal, drawn in its tab by xterm.js (docs/spec/terminal.md, decisions
+// 4, 6 and 9). The terminal runs on desk; this view attaches while it is shown
+// and detaches when its pane is minimized or its box has no size, so a terminal
+// nobody looks at costs the page nothing.
+import { useEffect, useRef, useState } from "react";
+import "@xterm/xterm/css/xterm.css";
+import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
+import "./view.css";
+
+type TerminalPanelProps = { id: string; folder: string; autoFocus?: boolean };
+
+// xterm.js is loaded when the first terminal is shown, not with the page.
+type Xterm = {
+  Terminal: typeof import("@xterm/xterm").Terminal;
+  FitAddon: typeof import("@xterm/addon-fit").FitAddon;
+  Unicode11Addon: typeof import("@xterm/addon-unicode11").Unicode11Addon;
+};
+let loading: Promise<Xterm> | null = null;
+
+function loadXterm(): Promise<Xterm> {
+  loading ??= Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-unicode11")]).then(([core, fit, unicode]) => ({
+    Terminal: core.Terminal,
+    FitAddon: fit.FitAddon,
+    Unicode11Addon: unicode.Unicode11Addon,
+  }));
+  return loading;
+}
+
+// A resize is applied once the box has held still this long, as xterm.js advises.
+const RESIZE_DEBOUNCE_MS = 50;
+
+export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps) {
+  const [id, setId] = useState(() => restartedAs(tab));
+  const [status, setStatus] = useState<TerminalStatus>({ kind: "connecting" });
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // Bumped by "Take it back", to attach again.
+  const [attempt, setAttempt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const grid = useRef({ cols: 80, rows: 24 });
+
+  useEffect(() => {
+    let isGone = false;
+    let attached: Attached | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let term: InstanceType<Xterm["Terminal"]> | undefined;
+    let fit: InstanceType<Xterm["FitAddon"]> | undefined;
+    const handlers = { status: setStatus, notice: setNotice };
+
+    // Hidden (a minimized pane, a narrow screen's other panes): detach. Shown:
+    // fit the grid to the box, then attach. A box too small for a grid
+    // (mid-drag) keeps the last one.
+    function follow(): void {
+      if (!term || !fit || !box.current) return;
+      const isHidden = box.current.clientWidth === 0 || box.current.clientHeight === 0;
+      if (isHidden) {
+        attached?.detach();
+        attached = null;
+        return;
+      }
+      const size = fit.proposeDimensions();
+      const fits = size !== undefined && size.cols >= 2 && size.rows >= 1;
+      const isNewGrid = fits && (size.cols !== term.cols || size.rows !== term.rows);
+      if (isNewGrid) {
+        term.resize(size.cols, size.rows);
+        attached?.resize(size.cols, size.rows);
+      }
+      grid.current = { cols: term.cols, rows: term.rows };
+      attached ??= attachTerminal(id, term, handlers);
+    }
+
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(follow, RESIZE_DEBOUNCE_MS);
+    });
+
+    loadXterm().then(
+      (xterm) => {
+        if (isGone || !box.current) return;
+        term = new xterm.Terminal({ allowProposedApi: true, scrollback: 5000, fontSize: 13, lineHeight: 1, fontFamily: monoFont(), cursorBlink: true });
+        fit = new xterm.FitAddon();
+        term.loadAddon(fit);
+        // Unicode 11 widths, so a wide emoji takes the cells a TUI expects.
+        term.loadAddon(new xterm.Unicode11Addon());
+        term.unicode.activeVersion = "11";
+        term.open(box.current);
+        term.onData((data) => {
+          setNotice(null);
+          attached?.input(data);
+        });
+        // Mouse reports that aren't UTF-8 come as one character per byte.
+        term.onBinary((data) => attached?.input(Uint8Array.from(data, (char) => char.charCodeAt(0) & 0xff)));
+        if (autoFocus) term.focus();
+        observer.observe(box.current);
+        follow();
+      },
+      (err: unknown) => setStatus({ kind: "refused", text: `The terminal couldn't load: ${String(err)}` }),
+    );
+
+    return () => {
+      isGone = true;
+      clearTimeout(timer);
+      observer.disconnect();
+      attached?.detach();
+      term?.dispose();
+    };
+  }, [id, attempt]);
+
+  // A new shell in the same folder, in this tab. An exited one is ended on
+  // desk first, so its ring of output doesn't stay behind.
+  async function restart(): Promise<void> {
+    const old = id;
+    try {
+      const created = await startTerminal(folder, grid.current.cols, grid.current.rows);
+      if (status.kind === "exited") void endTerminal(old);
+      rememberRestart(tab, created.id);
+      setStatus({ kind: "connecting" });
+      setId(created.id);
+    } catch (err) {
+      setStatus({ kind: "refused", text: String(err) });
+    }
+  }
+
+  const isDimmed = status.kind !== "running" && status.kind !== "connecting";
+  return (
+    <div className={isDimmed ? "terminal dimmed" : "terminal"}>
+      <TerminalBar status={status} notice={notice} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
+      <div ref={box} className="terminal-screen" data-desk-terminal="" />
+    </div>
+  );
+}
+
+// xterm.js needs a font list, not a CSS variable, so desk's --mono is read once the page has styles.
+function monoFont(): string {
+  const mono = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim();
+  return mono || "ui-monospace, Menlo, monospace";
+}
+
+type BarProps = { status: TerminalStatus; notice: Notice | null; onRestart: () => void; onTakeBack: () => void };
+
+// One line, only when there is something to say. Its words are desk's own;
+// nothing from the program's output is shown here.
+export function TerminalBar({ status, notice, onRestart, onTakeBack }: BarProps) {
+  const restart = (
+    <button className="terminal-action" onClick={onRestart}>
+      Restart
+    </button>
+  );
+  if (status.kind === "exited") {
+    const how = status.signal ? `by ${status.signal}` : `code ${status.code}`;
+    return (
+      <p className="terminal-bar">
+        Exited ({how}) · {restart}
+      </p>
+    );
+  }
+  if (status.kind === "ended" || status.kind === "refused") {
+    return (
+      <p className="terminal-bar">
+        {status.text} · {restart}
+      </p>
+    );
+  }
+  if (status.kind === "taken") {
+    return (
+      <p className="terminal-bar">
+        Open in another tab.{" "}
+        <button className="terminal-action" onClick={onTakeBack}>
+          Take it back
+        </button>
+      </p>
+    );
+  }
+  if (status.kind === "signed-out") return <p className="terminal-bar">Signed out.</p>;
+  if (notice?.kind === "skipped") return <p className="terminal-bar">Skipped {megabytes(notice.bytes)} of output while this tab fell behind.</p>;
+  if (notice?.kind === "dropped") return <p className="terminal-bar">Input dropped: the program isn't reading it.</p>;
+  return null;
+}
+
+function megabytes(bytes: number): string {
+  if (bytes < 1 << 20) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+}

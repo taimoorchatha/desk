@@ -5,7 +5,9 @@ import { afterEach, expect, test } from "bun:test";
 import { Glob } from "bun";
 import { deskFetch } from "../../src/web/api.ts";
 
-const ALLOWED = ["src/web/api.ts", "src/web/socket.ts"];
+// The terminal package opens its own socket per terminal (docs/spec/terminal.md,
+// decision 3), with the page token in ?s= as socket.ts does.
+const ALLOWED = ["src/web/api.ts", "src/web/socket.ts", "src/web/packages/terminal/socket.ts"];
 
 test("no web file but api.ts and socket.ts calls fetch or opens a WebSocket", async () => {
   const offenders: string[] = [];

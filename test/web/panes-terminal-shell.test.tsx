@@ -3,7 +3,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { type Item, type Layout, leaves, minimizePane } from "../../src/web/packages/panes/layout.ts";
-import { register, unregister } from "../../src/web/slots.tsx";
+import { type DeskPackage, packageDefinition, putBack, register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { connectLive } from "../../src/web/socket.ts";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -21,8 +21,18 @@ beforeEach(() => {
 });
 // Stands in for the terminal package, which draws the panel of kind "terminal".
 const fakeTerminal = { id: "fake-terminal", slots: { panel: { kind: "terminal", render: (p: any) => <p>shell {p.id} in {p.folder}</p> } } };
-beforeAll(() => register(fakeTerminal));
-afterAll(() => unregister("fake-terminal"));
+// The real terminal package, turned on by any test file that loads desk's
+// package list, is set aside while the stand-in draws.
+let realTerminal: DeskPackage | undefined;
+beforeAll(() => {
+  if (registeredIds().includes("terminal")) realTerminal = packageDefinition("terminal");
+  unregister("terminal");
+  register(fakeTerminal);
+});
+afterAll(() => {
+  unregister("fake-terminal");
+  if (realTerminal) putBack(realTerminal);
+});
 afterEach(() => {
   delete (globalThis as any).location;
   delete (globalThis as any).history;
