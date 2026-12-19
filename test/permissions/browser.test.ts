@@ -116,14 +116,21 @@ test("a tab opened with a url is a navigation: the network card, the network den
 const loopback = { url: "http://127.0.0.1:8765" };
 const privateHosts = ["http://192.168.1.5/", "http://169.254.169.254/latest", "http://10.0.0.1:8080/", "http://[fe80::1]/"];
 
+// On macOS; Linux's loopback rule is the next test.
 test("a loopback or private address doesn't ask for the network: the tool refuses it, or the owner's port opens it", () => {
-  const deny: PermissionRule = { tool: "run_command", match: "network", effect: "deny" };
-  expect(check([], [], "browser_navigate", loopback, ws).effect).toBe("allow");
-  expect(check([deny], [], "browser_navigate", loopback, ws).effect).toBe("allow");
-  expect(check([], [], "browser_navigate", { url: "http://localhost:5173/" }, ws).effect).toBe("allow");
-  expect(check([], [], "browser_tabs", { action: "new", ...loopback }, ws).effect).toBe("allow");
-  for (const url of privateHosts) expect(check([], [], "browser_navigate", { url }, ws).effect).toBe("allow");
-  expect(check([], [], "browser_navigate", { url: "http://8.8.8.8/" }, ws).asks).toEqual(["network"]);
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    const deny: PermissionRule = { tool: "run_command", match: "network", effect: "deny" };
+    expect(check([], [], "browser_navigate", loopback, ws).effect).toBe("allow");
+    expect(check([deny], [], "browser_navigate", loopback, ws).effect).toBe("allow");
+    expect(check([], [], "browser_navigate", { url: "http://localhost:5173/" }, ws).effect).toBe("allow");
+    expect(check([], [], "browser_tabs", { action: "new", ...loopback }, ws).effect).toBe("allow");
+    for (const url of privateHosts) expect(check([], [], "browser_navigate", { url }, ws).effect).toBe("allow");
+    expect(check([], [], "browser_navigate", { url: "http://8.8.8.8/" }, ws).asks).toEqual(["network"]);
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
 });
 
 test("on Linux a loopback port opens only with the network on, so its page asks for the network", () => {
