@@ -12,7 +12,7 @@ import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import { fieldKind, type FieldInfo } from "./fields.ts";
 import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
-import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab } from "./tabs.ts";
+import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab, tabTitle } from "./tabs.ts";
 import { addressAllowed, CLOSED, checkUrl, isRefused, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
@@ -299,7 +299,7 @@ async function type(session: Session, args: z.infer<typeof typeArgs>) {
 async function describeTab(session: Session, tab: Tab) {
   const url = tab.page.url();
   if (isRefused(url, session.rules)) return { id: tab.id, url: "(a local or private address, closed to the browser)", title: "" };
-  return { id: tab.id, url: cleanUrl(url), title: cleanTitle(await tab.page.title().catch(() => "")) };
+  return { id: tab.id, url: cleanUrl(url), title: cleanTitle(await tabTitle(tab)) };
 }
 
 const tabNumber = (tab: Tab) => Number(tab.id.slice(1));
@@ -374,6 +374,8 @@ const FRAME_MS = 1_000;
 const FRAME_QUALITY = 40;
 // desk refuses a line over 1 MB, which would close the browser.
 const FRAME_CAP = 500_000;
+// A frame that takes longer is dropped, so a stuck page can't stop the frames.
+const FRAME_LIMIT_MS = 3_000;
 
 async function liveFrame(session: Session) {
   const tab = session.tabs.find((t) => t.id === session.current);
@@ -416,7 +418,7 @@ export async function runHost(io: HostIo): Promise<void> {
     if (!session || capturing) return;
     capturing = true;
     // A page that is navigating or closing misses a frame; the next one comes in a second.
-    const frame = await liveFrame(session).catch(() => undefined);
+    const frame = await Promise.race([liveFrame(session).catch(() => undefined), sleep(FRAME_LIMIT_MS).then(() => undefined)]);
     capturing = false;
     if (frame) send(frame);
   };

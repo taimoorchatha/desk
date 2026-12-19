@@ -216,3 +216,23 @@ test("watching sends a masked frame a second with the tabs, and nothing once wat
   const masks = seen.shots[0]!.options.mask as unknown as { frame: string }[];
   expect(masks.map((mask) => mask.frame)).toEqual(["main", "card"]);
 });
+
+// An untrusted page can hang its own script, but must not blind the owner's view.
+const liveParts = (screenshot: () => Promise<Buffer>) => ({ frames: () => [{ url: () => "about:blank", locator: (selector: string) => ({ selector }) }], screenshot });
+const framesOf = (replies: unknown[]) => replies.filter((reply) => (reply as { event?: string }).event === "frame") as { tabs: unknown[] }[];
+
+test("a tab whose page never gives its title doesn't stop the frames, and shows no title", async () => {
+  const fake = standIn(null, liveParts(async () => Buffer.alloc(10, 1)));
+  const stuck = () => void fake.popup({ title: () => new Promise(() => {}) });
+  const replies = await run(fake, [START, stuck, { id: 2, op: "watch", args: { on: true } }, () => Bun.sleep(3_400), { id: 3, op: "watch", args: { on: false } }]);
+  const frames = framesOf(replies);
+  expect(frames.length).toBeGreaterThanOrEqual(2);
+  expect(frames[0]!.tabs).toEqual([{ id: "t1", url: "about:blank", title: "Title" }, { id: "t2", url: "about:blank", title: "" }]);
+});
+
+test("a screenshot that never comes back costs a few frames, not the rest", async () => {
+  let shots = 0;
+  const shoot = () => ((shots += 1) === 1 ? new Promise<Buffer>(() => {}) : Promise.resolve(Buffer.alloc(10, 1)));
+  const replies = await run(standIn(null, liveParts(shoot)), [START, { id: 2, op: "watch", args: { on: true } }, () => Bun.sleep(5_600), { id: 3, op: "watch", args: { on: false } }]);
+  expect(framesOf(replies).length).toBeGreaterThanOrEqual(1);
+}, 15_000);

@@ -39,6 +39,8 @@ export interface Tab {
   console: ConsoleEntry[];
   network: NetworkEntry[];
   seq: number; // numbers both lists, so `after` picks up where a call left off
+  title: string; // the last title the page gave
+  titleRead?: Promise<void>;
 }
 export interface DownloadEntry {
   id: string;
@@ -118,6 +120,22 @@ function addDownload(session: Session, download: Download): void {
     .catch((err: Error) => void fail(err.message.split("\n")[0]!));
 }
 
+// A page stuck in a script loop never answers page.title(), which would hang
+// the owner's live view and the agent's tab list. So a read waits a little,
+// then the tab keeps the last title it gave; one read per tab at a time, so a
+// stuck page doesn't pile them up.
+const TITLE_WAIT_MS = 500;
+
+export async function tabTitle(tab: Tab): Promise<string> {
+  tab.titleRead ??= tab.page
+    .title()
+    .then((title) => void (tab.title = title))
+    .catch(() => undefined)
+    .finally(() => (tab.titleRead = undefined));
+  await Promise.race([tab.titleRead, sleep(TITLE_WAIT_MS)]);
+  return tab.title;
+}
+
 export function closeTab(session: Session, tab: Tab): void {
   session.tabs = session.tabs.filter((t) => t !== tab);
   if (session.current === tab.id) session.current = session.tabs.at(-1)?.id ?? "";
@@ -135,7 +153,7 @@ export function addTab(session: Session, page: Page): Tab | undefined {
   const used = new Set(session.tabs.map((t) => t.id));
   let number = 1;
   while (used.has(`t${number}`)) number += 1;
-  const tab: Tab = { id: `t${number}`, page, console: [], network: [], seq: 0 };
+  const tab: Tab = { id: `t${number}`, page, console: [], network: [], seq: 0, title: "" };
   session.tabs.push(tab);
   // A refused frame's scripts wrote these, or a script it loaded from an allowed
   // site, so while any frame is refused nothing is kept.
