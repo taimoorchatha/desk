@@ -13,6 +13,7 @@ import type { AgentProfile } from "./profile.ts";
 const INVALID_PARAMS = -32602;
 const DENIED_BY_OWNER = "The owner denied this.";
 const MAX_TITLE = 500;
+const MAX_SUMMARY = 2000;
 
 export type PermissionOption = { optionId: string; kind: string };
 export type PermissionAnswer = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
@@ -92,6 +93,15 @@ function onlyPathInside(locations: string[], workspace: string): string | undefi
   return isInside(workspace, real) ? relative(workspace, real) || "." : undefined;
 }
 
+// The card shows the agent's title, then where and with what the call acts:
+// the title is the agent's own words, and the owner approves the call, not
+// the words (decision 4). The card shows the summary as plain text.
+function directSummary(call: AgentCall): string {
+  const lines = [call.title, ...call.locations];
+  if (call.input !== undefined) lines.push(JSON.stringify(call.input, null, 2));
+  return lines.join("\n").slice(0, MAX_SUMMARY);
+}
+
 // Asks desk's rules, and the owner when they say to, then picks the agent's
 // option. A deny ends the call at once; the agent's later `failed` update for
 // it is then dropped, since each call's result is written once.
@@ -109,7 +119,7 @@ export async function answerPermission(deps: PermissionDeps, chat: AgentChatRef,
   if (mapped) allowed = await deps.asks.mayRun(thread, reply, { id: call.callId, ...mapped }, workspace, { unrewindable: false });
   else {
     const reason = `${profile.name} asks before this, and desk can't tell what it does, so it asks every time.`;
-    const request = { tool: call.name, reason, summary: call.title, once: true };
+    const request = { tool: call.name, reason, summary: directSummary(call), once: true };
     allowed = await deps.asks.askForTool(thread, reply, { id: call.callId, name: call.name, input: call.input }, request);
   }
   if (allowed) return chooseOption(options, true);
