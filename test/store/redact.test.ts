@@ -178,3 +178,17 @@ test("a summary is redacted from the log: its text, the owner's focus line, and 
   expect(dataOf(prepared).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
   expect(secretInLog()).toBe(false);
 });
+
+test("redacting an applied compaction blanks the prepared summary it copied, and the other way round", () => {
+  const summary = [{ type: "text", text: `<summary>the key is ${SECRET}</summary>`, citations: null }];
+  const shared = { through: "x", how: "desk", model: "m", content: summary, stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } };
+  for (const redactedFirst of ["compacted", "prepared"]) {
+    const prepared = append("context.prepared", shared);
+    const compacted = append("context.compacted", { ...shared, by: "auto", prepared: prepared.id });
+    redact(db, "node-a", clock, redactedFirst === "compacted" ? compacted : prepared, "leaked key");
+
+    expect(dataOf(prepared).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
+    expect(dataOf(compacted).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
+  }
+  expect(secretInLog()).toBe(false);
+});

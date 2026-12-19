@@ -118,6 +118,15 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
   const fields = redactFields[target.type];
   if (fields) rewrites.set(target.id, blanked(target.data, fields));
 
+  // A compaction that applied a prepared summary holds a copy of its content,
+  // and the prepared one has no place in the timeline: the two go together.
+  for (const event of events) {
+    const isSourceOfTarget = event.id === (target.data as { prepared?: string }).prepared;
+    const isCopyOfTarget = (event.data as { prepared?: string }).prepared === target.id;
+    const isPair = event.type.startsWith("context.") && (isSourceOfTarget || isCopyOfTarget);
+    if (isPair) rewrites.set(event.id, blanked(event.data, redactFields[event.type] ?? []));
+  }
+
   let redactedCalls = new Set<string>();
   if (target.type === "msg.assistant") {
     const reply = target.data as Reply;
