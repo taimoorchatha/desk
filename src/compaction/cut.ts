@@ -59,23 +59,51 @@ function pinnedChars(events: StoredEvent[]): number {
   return system.length + JSON.stringify(tools ?? []).length;
 }
 
+// Replies stored while a compaction was in force that was later undone or
+// redacted: their usage sized a request under its summary, but the builder
+// now rebuilds the whole history there, so they size no cut or estimate.
+// The same rule as request.ts's for their thinking. events: in thread order.
+function repliesUnderWithdrawnCompactions(events: StoredEvent[]): Set<string> {
+  const withdrawals = new Map<string, StoredEvent>();
+  for (const event of events) {
+    let target: string | undefined;
+    if (event.type === "context.compaction_undone") target = (event.data as EventData["context.compaction_undone"]).compaction;
+    if (event.type === "event.redacted") target = (event.data as EventData["event.redacted"]).target;
+    if (target !== undefined && !withdrawals.has(target)) withdrawals.set(target, event);
+  }
+  const unsized = new Set<string>();
+  for (const compaction of events) {
+    const withdrawal = withdrawals.get(compaction.id);
+    if (compaction.type !== "context.compacted" || !withdrawal) continue;
+    for (const reply of events) {
+      const wasWrittenUnderIt = reply.type === "msg.assistant" && isBefore(compaction, reply) && isBefore(reply, withdrawal);
+      if (wasWrittenUnderIt) unsized.add(reply.id);
+    }
+  }
+  return unsized;
+}
+
 // The chat's size now: the newest reply's request plus what it added, then
 // what was stored since, by its characters. It walks back only as far as
 // that reply, so its cost grows with what came since, not with history.
 // The pinned system prompt and tools are in every reply's request, so they
 // count only when no reply has: a branch's own thread.created comes after
-// the replies it inherits. events: in thread order.
-export function estimateTokens(events: StoredEvent[]): number {
+// the replies it inherits. An unsized reply is walked past, counting what
+// it added. events: in thread order.
+export function estimateTokens(events: StoredEvent[], unsized = new Set<string>()): number {
   let chars = 0;
+  let added = 0;
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!;
     if (event.type === "msg.assistant") {
       const { output } = (event.data as EventData["msg.assistant"]).usage;
-      return requestTokens(event) + output + Math.ceil(chars / CHARS_PER_TOKEN);
+      added += output;
+      if (unsized.has(event.id)) continue;
+      return requestTokens(event) + added + Math.ceil(chars / CHARS_PER_TOKEN);
     }
     chars += charsOf(event);
   }
-  return Math.ceil((chars + pinnedChars(events)) / CHARS_PER_TOKEN);
+  return added + Math.ceil((chars + pinnedChars(events)) / CHARS_PER_TOKEN);
 }
 
 function pinnedTokens(events: StoredEvent[]): number {
@@ -98,7 +126,7 @@ function firstOfTurn(reply: StoredEvent, byId: Map<string, StoredEvent>): Stored
 // A cut at the end of the request `reply` answered, refused when that is
 // at or before the active compaction's own cut.
 // events: in thread order.
-export function cutAt(events: StoredEvent[], reply: StoredEvent): CutResult {
+export function cutAt(events: StoredEvent[], reply: StoredEvent, unsized: Set<string>): CutResult {
   const byId = new Map(events.map((event) => [event.id, event]));
   const answered = firstOfTurn(reply, byId);
   const order = conversationOrder(events);
@@ -110,17 +138,19 @@ export function cutAt(events: StoredEvent[], reply: StoredEvent): CutResult {
   const lastSummarised = order.findIndex((item) => item.id === activeThrough);
   if (at <= lastSummarised) return { refused: NOTHING_NEW };
 
-  return { through: answered.parent!, before: estimateTokens(events), summarised: requestTokens(answered), pinned: pinnedTokens(events) };
+  return { through: answered.parent!, before: estimateTokens(events, unsized), summarised: requestTokens(answered), pinned: pinnedTokens(events) };
 }
 
-// Decision 3's cut: everything up to the newest request the chat sent.
+// Decision 3's cut: everything up to the newest request the chat sent that
+// the builder still rebuilds.
 export function wholeCut(view: StoredEvent[]): CutResult {
   const events = threadOrder(view);
   const refused = refusal(events);
   if (refused) return { refused };
-  const newest = events.findLast((event) => event.type === "msg.assistant");
+  const unsized = repliesUnderWithdrawnCompactions(events);
+  const newest = events.findLast((event) => event.type === "msg.assistant" && !unsized.has(event.id));
   if (!newest) return { refused: NOTHING_YET };
-  return cutAt(events, newest);
+  return cutAt(events, newest, unsized);
 }
 
 // The chat's size once the summary stands in for the request it summarised:
@@ -131,9 +161,9 @@ export function tokensAfter(cut: Cut, summaryOutput: number): number {
 
 // Where /compact N% may cut: the end of each request sent since the active
 // compaction, which its reply's usage sizes exactly. A reply whose parent is
-// a reply shares its turn, so it would split one; a reply with no usage has
-// no size. events: in thread order.
-export function candidates(events: StoredEvent[]): StoredEvent[] {
+// a reply shares its turn, so it would split one; a reply with no usage, or
+// an unsized one, has no size. events: in thread order.
+export function candidates(events: StoredEvent[], unsized = repliesUnderWithdrawnCompactions(events)): StoredEvent[] {
   const order = conversationOrder(events);
   const position = new Map(order.map((item, index) => [item.id, index]));
   const active = activeCompaction(events, order);
@@ -146,7 +176,7 @@ export function candidates(events: StoredEvent[]): StoredEvent[] {
     if (parent === undefined) return false;
     const splitsATurn = order[parent]!.type === "msg.assistant";
     const isSince = parent > lastSummarised && (!active || isBefore(active, event));
-    const hasSize = requestTokens(event) > 0;
+    const hasSize = requestTokens(event) > 0 && !unsized.has(event.id);
     return isSince && hasSize && !splitsATurn;
   });
 }
@@ -160,14 +190,15 @@ export function percentCut(view: StoredEvent[], percent: number): CutResult {
   const whole = wholeCut(view);
   if ("refused" in whole) return whole;
   const events = threadOrder(view);
-  const options = candidates(events);
+  const unsized = repliesUnderWithdrawnCompactions(events);
+  const options = candidates(events, unsized);
   if (options.length === 0) return { ...whole, percent };
 
   const condensable = Math.max(1, whole.before - whole.pinned);
   const condenses = (reply: StoredEvent) => requestTokens(reply) - whole.pinned;
   const fitting = options.findLast((reply) => condenses(reply) * 100 <= percent * condensable);
   const picked = fitting ?? options[0]!;
-  const cut = cutAt(events, picked);
+  const cut = cutAt(events, picked, unsized);
   if ("refused" in cut) return cut;
   if (fitting) return { ...cut, percent };
   return { ...cut, percent, share: Math.round((condenses(picked) * 100) / condensable) };

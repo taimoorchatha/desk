@@ -89,3 +89,27 @@ test("a refused whole cut refuses N% too", () => {
 
   expect(percentCut(chat.view(), 40)).toEqual(wholeCut(chat.view()));
 });
+
+test("after an Undo, a reply written under the undone summary sizes no cut: its request is no longer rebuilt", () => {
+  const { chat, replies } = fiveExchanges();
+  const tokens = { before: 510, after: 50 };
+  const undone = chat.append("context.compacted", { how: "desk", by: "owner", through: replies[4]!.parent!, model: "fake", content: [{ type: "text", text: "S." }], stopReason: "end_turn", usage, tokens });
+  // Two small requests under the summary, then the owner's Undo.
+  const six = chat.exchange("six", 20);
+  const seven = chat.exchange("seven", 30);
+  chat.append("context.compaction_undone", { compaction: undone.id });
+  // Five's request and output, six's and seven's output, and "six" and "seven" by their characters.
+  const before = 500 + 10 + 10 + 10 + Math.ceil(8 / 3.5);
+
+  const ids = candidates(threadOrder(chat.view())).map((reply) => reply.id);
+  const whole = wholeCut(chat.view());
+  const half = percentCut(chat.view(), 50);
+
+  expect(ids).not.toContain(six.id);
+  expect(ids).not.toContain(seven.id);
+  expect(whole).toEqual({ through: replies[4]!.parent!, before, summarised: 500, pinned });
+  // 50% of 512 condensable is 256: the second request (196) fits, the third (296) doesn't.
+  expect(half).toEqual({ through: replies[1]!.parent!, before, summarised: 200, pinned, percent: 50 });
+  const rebuilt = buildRequest(chat.view(), { maxTokens: SUMMARY_MAX_TOKENS, endAt: replies[4]!.parent! });
+  expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(chat.sent.get(replies[4]!.id)));
+});
