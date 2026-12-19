@@ -140,12 +140,17 @@ test.skipIf(!chromium)("a refused page reached by a redirect or a prefetch never
 }, 60_000);
 
 // The same unrouted redirect hops, through the ops that don't read the page:
-// a download from a refused address is never named or saved.
+// a download from a refused address is never named or saved, and what a
+// refused frame logged or loaded stays out of the console and the network.
 test.skipIf(!chromium)("what a refused address serves through a redirect never comes back through the other ops", async () => {
+  const frame = '<script>console.log("SECRET-CONSOLE"); throw new Error("SECRET-PAGEERROR")</script><img src="/SECRET-PATH.png">';
   const refused = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => new Response("SECRET-BODY", { headers: { "content-disposition": 'attachment; filename="SECRET-NAME.txt"' } }),
+    fetch: (req) => {
+      if (new URL(req.url).pathname === "/frame") return new Response(`<!doctype html>${frame}`, { headers: { "content-type": "text/html" } });
+      return new Response("SECRET-BODY", { headers: { "content-disposition": 'attachment; filename="SECRET-NAME.txt"' } });
+    },
   });
   const site = Bun.serve({
     hostname: "127.0.0.1",
@@ -153,7 +158,9 @@ test.skipIf(!chromium)("what a refused address serves through a redirect never c
     fetch: (req) => {
       const path = new URL(req.url).pathname;
       if (path === "/go-download") return Response.redirect(`http://127.0.0.1:${refused.port}/secret.txt`, 302);
-      return new Response('<!doctype html><a href="/go-download">report</a>', { headers: { "content-type": "text/html" } });
+      if (path === "/go-frame") return Response.redirect(`http://127.0.0.1:${refused.port}/frame`, 302);
+      const body = path === "/framed" ? '<p>outer</p><iframe src="/go-frame"></iframe>' : '<a href="/go-download">report</a>';
+      return new Response(`<!doctype html>${body}`, { headers: { "content-type": "text/html" } });
     },
   });
   const ws = join(base, "ws");
@@ -168,6 +175,15 @@ test.skipIf(!chromium)("what a refused address serves through a redirect never c
     expect(replies.map((reply) => reply.ok)).toEqual([true, true, false, false]);
     expect(JSON.stringify(replies)).not.toContain("SECRET");
     expect(readdirSync(ws)).toEqual([]);
+
+    await host.call("navigate", { url: `http://127.0.0.1:${site.port}/framed` });
+    await Bun.sleep(1_500);
+    expect((await host.call("read", { as: "text" })).result?.content).toBe("outer");
+    const logs = [await host.call("console", {}), await host.call("network", {})];
+    expect(JSON.stringify(logs)).not.toContain("SECRET");
+    const network = (logs[1]!.result as unknown as { entries: { url: string; status: number | null; size: number | null }[] }).entries;
+    const fromRefused = network.filter((entry) => entry.url.includes(`:${refused.port}/`));
+    expect(fromRefused.map(({ status, size }) => ({ status, size }))).toEqual(fromRefused.map(() => ({ status: null, size: null })));
   } finally {
     host.proc.stdin.end();
     await host.proc.exited;

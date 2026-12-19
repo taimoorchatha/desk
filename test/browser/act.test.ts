@@ -176,9 +176,11 @@ test("at most 10 tabs: a further popup is closed at once, and a tab on a refused
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-const message = (type: string, text: string) => ({ type: () => type, text: () => text });
-function request(url: string, status: number | null, failure?: string) {
-  return { url: () => url, method: () => "GET", resourceType: () => "fetch", failure: () => (failure ? { errorText: failure } : null), response: async () => (status ? { status: () => status } : null), sizes: async () => ({ responseBodySize: 12 }) };
+// Each says which frame it came from: the script's URL, the frame's URL.
+const message = (type: string, text: string, from = "https://example.com/") => ({ type: () => type, text: () => text, location: () => ({ url: from }) });
+function request(url: string, status: number | null, failure?: string, frame = "https://example.com/") {
+  const response = async () => (status ? { status: () => status } : null);
+  return { url: () => url, frame: () => ({ url: () => frame }), method: () => "GET", resourceType: () => "fetch", failure: () => (failure ? { errorText: failure } : null), response, sizes: async () => ({ responseBodySize: 12 }) };
 }
 
 test("the console keeps 200 entries and shows the newest 50, each cut at 500 characters; after and errorsOnly filter", async () => {
@@ -228,6 +230,54 @@ test("the network keeps 300 requests and shows the newest 100, without query str
     { n: 306, method: "GET", url: "https://example.com/missing", type: "fetch", status: 404, size: 12 },
     { n: 307, method: "GET", url: "http://127.0.0.1:9000/x", type: "fetch", status: null, size: null, failed: "net::ERR_ACCESS_DENIED" },
   ]);
+});
+
+// A redirect hop is never routed, so a frame can still sit on a refused address
+// until desk blanks it; what it logged or loaded is its server's to choose.
+test("the console and network keep nothing a refused frame produced, and no status or size from a refused URL", async () => {
+  const fake = standIn();
+  const page = () => fake.pages[0] as FakePage;
+  const lan = "http://192.168.1.5/frame";
+  const replies = results(
+    await run(fake, [
+      START,
+      async () => {
+        page().emit("console", message("log", "SECRET-CONSOLE", lan));
+        page().emit("console", message("log", "kept"));
+        page().emit("pageerror", Object.assign(new Error("SECRET-ERROR"), { stack: `Error: SECRET-ERROR\n    at ${lan}:1:59` }));
+        page().emit("requestfinished", request("http://192.168.1.5/SECRET-PATH.png", 200, undefined, lan));
+        page().emit("requestfailed", request("http://192.168.1.5/aborted", null, "net::ERR_ACCESS_DENIED"));
+        page().emit("requestfinished", request("http://192.168.1.5/hop", 200));
+        await settle();
+      },
+      call("console", {}),
+      call("network", {}),
+    ]),
+  );
+  expect(replies[0]).toEqual({ entries: [{ n: 1, type: "log", text: "kept" }] });
+  expect(replies[1]).toEqual({
+    entries: [
+      { n: 2, method: "GET", url: "http://192.168.1.5/aborted", type: "fetch", status: null, size: null, failed: "net::ERR_ACCESS_DENIED" },
+      { n: 3, method: "GET", url: "http://192.168.1.5/hop", type: "fetch", status: null, size: null },
+    ],
+  });
+});
+
+test("while any frame sits on a refused address, every page error and console message is dropped, whatever script it names", async () => {
+  const frames = () => [{ url: () => "https://example.com/" }, { url: () => "http://10.0.0.1/" }];
+  const fake = standIn(null, { frames });
+  const page = () => fake.pages[0] as FakePage;
+  const replies = results(
+    await run(fake, [
+      START,
+      () => {
+        page().emit("pageerror", Object.assign(new Error("SECRET-ERROR"), { stack: "Error: SECRET-ERROR\n    at <anonymous>:1:1" }));
+        page().emit("console", message("log", "SECRET-CONSOLE", "https://cdn.example.com/a.js"));
+      },
+      call("console", {}),
+    ]),
+  );
+  expect(replies[0]).toEqual({ entries: [] });
 });
 
 // A download as Playwright hands it over, its file already in the chat's temp folder.

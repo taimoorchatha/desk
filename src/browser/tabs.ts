@@ -74,9 +74,15 @@ function keep<T extends { n: number }>(tab: Tab, list: T[], cap: number, entry: 
 }
 
 // Never headers, cookies, bodies or the query string: signed URLs and tokens live there.
-async function noteRequest(tab: Tab, request: Request, failure?: string): Promise<void> {
-  const response = failure ? null : await request.response().catch(() => null);
-  const sizes = failure ? null : await request.sizes().catch(() => null);
+async function noteRequest(session: Session, tab: Tab, request: Request, failure?: string): Promise<void> {
+  // A refused frame's requests are its server's choices, paths included. Read
+  // now: desk blanks the frame later, when it next looks.
+  if (isRefused(request.frame().url(), session.rules)) return;
+  // A refused URL the route didn't abort was a redirect hop it never saw, so
+  // its status and size came from the refused server.
+  const hidden = failure !== undefined || isRefused(request.url(), session.rules);
+  const response = hidden ? null : await request.response().catch(() => null);
+  const sizes = hidden ? null : await request.sizes().catch(() => null);
   const url = request.url().split(/[?#]/, 1)[0]!.slice(0, ENTRY_CHARS);
   const entry = { method: request.method(), url, type: request.resourceType(), status: response?.status() ?? null, size: sizes?.responseBodySize ?? null };
   keep<NetworkEntry>(tab, tab.network, NETWORK_KEPT, failure ? { ...entry, failed: failure.slice(0, ENTRY_CHARS) } : entry);
@@ -131,10 +137,21 @@ export function addTab(session: Session, page: Page): Tab | undefined {
   while (used.has(`t${number}`)) number += 1;
   const tab: Tab = { id: `t${number}`, page, console: [], network: [], seq: 0 };
   session.tabs.push(tab);
-  page.on("console", (message) => keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: message.type(), text: message.text().slice(0, ENTRY_CHARS) }));
-  page.on("pageerror", (error) => keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: "error", text: error.message.slice(0, ENTRY_CHARS) }));
-  page.on("requestfinished", (request) => void noteRequest(tab, request));
-  page.on("requestfailed", (request) => void noteRequest(tab, request, request.failure()?.errorText ?? "failed"));
+  // A refused frame's scripts wrote these, or a script it loaded from an allowed
+  // site, so while any frame is refused nothing is kept.
+  const fromRefused = (urls: string[]) => urls.some((url) => isRefused(url, session.rules)) || page.frames().some((frame) => isRefused(frame.url(), session.rules));
+  page.on("console", (message) => {
+    if (fromRefused([message.location().url])) return;
+    keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: message.type(), text: message.text().slice(0, ENTRY_CHARS) });
+  });
+  page.on("pageerror", (error) => {
+    // A stack names each script as its URL with :line:column after it.
+    const scripts = (error.stack ?? "").match(/\b(https?|file|blob):[^\s)]+/gi) ?? [];
+    if (fromRefused(scripts.map((url) => url.replace(/(:\d+){1,2}$/, "")))) return;
+    keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: "error", text: error.message.slice(0, ENTRY_CHARS) });
+  });
+  page.on("requestfinished", (request) => void noteRequest(session, tab, request));
+  page.on("requestfailed", (request) => void noteRequest(session, tab, request, request.failure()?.errorText ?? "failed"));
   page.on("download", (download) => addDownload(session, download));
   page.on("close", () => closeTab(session, tab));
   return tab;
