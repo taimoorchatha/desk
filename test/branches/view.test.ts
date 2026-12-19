@@ -72,8 +72,8 @@ test("a later redaction reaches a branch that kept its target, at its own place"
   const last = c.log.findLast((event) => event.type === "msg.user")!;
   const branch = fork(c, { after: next.id, through: next.id });
   appendEvent(c.db, "node-a", c.clock, { thread: branch, type: "msg.user", data: { text: "in the branch", clientId: "c1" } });
-  const kept = redact(c.db, "node-a", c.clock, next, "a secret");
-  const notKept = redact(c.db, "node-a", c.clock, last, "another");
+  const kept = redact(c.db, "node-a", c.clock, next, "a secret")[0]!;
+  const notKept = redact(c.db, "node-a", c.clock, last, "another")[0]!;
 
   const view = viewOf(c, branch);
   expect(view.at(-1)!.id).toBe(kept.id);

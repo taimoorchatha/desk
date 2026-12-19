@@ -16,3 +16,12 @@
 .tangent-panel.sheet { top: auto; left: 0; width: auto; max-height: 50%; border-left: 0; border-top: 1px solid var(--border); }
 .tangent-discarded { flex-basis: 100%; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .tangent-chip { display: block; margin: 0 0 8px 24px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+/* The "btw" button by a selection in a message: small, over the messages, out of the flow. */
+.btw-select { position: absolute; z-index: 4; padding: 1px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; line-height: 20px; cursor: pointer; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+.btw-select:hover { border-color: var(--accent); }
+.tangent-quote { margin: 0 0 4px; padding: 0 0 0 8px; border-left: 2px solid var(--accent); color: var(--muted); white-space: pre-wrap; max-height: 6.5em; overflow-y: auto; }
+.tangent-quote-draft { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 6px; }
+.tangent-quote-draft > .tangent-quote { flex: 1; margin: 0; }
+.tangent-quote-draft > button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+/* The quoted words in their message, while the side question about them is open. */
+::highlight(btw-quote) { background-color: color-mix(in srgb, var(--accent) 28%, transparent); }

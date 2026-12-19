@@ -199,8 +199,7 @@ export function createRoutes(deps: HttpDeps) {
     // old text too. No await from here to the write, so none starts between.
     const isRunningElsewhere = sharedBy(db, thread, target.id).some((holder) => deps.replies.isRunning(holder.id));
     if (isRunningElsewhere) return new Response("Stop the replies in this chat's branches before redacting.", { status: 409 });
-    const event = redact(db, deps.node, deps.clock, target, body.reason);
-    deps.bus.publish({ type: "event", event });
+    for (const event of redact(db, deps.node, deps.clock, target, body.reason)) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
   }
 

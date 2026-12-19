@@ -63,7 +63,8 @@ export type EventData = {
   // delivery is new in M2: "steer" joins the running reply at its next step,
   // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
   // fixed line for a message released from another chat: never the owner's.
-  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string } };
+  // `quote`: on a /btw's first question only; see BtwQuote.
+  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string }; quote?: BtwQuote };
   // Chats talking to chats (docs/spec/chats.md). A message waits in its target
   // as peer.pending, which the conversation order ignores, until reply.ts
   // releases it; its text reaches the model only through read_message.
@@ -194,6 +195,11 @@ export type BranchPoint = {
   how: "after" | "edit" | "btw" | "subtask" | "promote";
   clientId?: string; // the creating request's, so a retried POST finds it
 };
+
+// A /btw asked about part of one message: that message's event id, the words
+// the owner selected and where they start in its text as shown. It rides on
+// the question, not thread.created, so redacting the question removes it too.
+export type BtwQuote = { event: string; text: string; offset?: number };
 
 // ---------- Chats talking to chats ----------
 

@@ -51,7 +51,7 @@ const secretInLog = () => JSON.stringify(eventsAfter(db, 0)).includes(SECRET);
 
 test("a user message keeps clientId and delivery, and the redaction is logged", () => {
   const message = append("msg.user", { text: `my key is ${SECRET}`, clientId: "c1", delivery: "queue" });
-  const redaction = redact(db, "node-a", clock, message, "leaked key");
+  const redaction = redact(db, "node-a", clock, message, "leaked key")[0]!;
 
   expect(dataOf(message)).toEqual({ text: "[redacted]", clientId: "c1", delivery: "queue" });
   expect(redaction).toMatchObject({ type: "event.redacted", data: { target: message.id, reason: "leaked key" } });

@@ -6,6 +6,7 @@ import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { threadLabel, type ClientState, type Store } from "../../store.ts";
+import { quoteOf, shortQuote } from "./quote.ts";
 import { statusOf, topicsOf, type Topic } from "./topics.ts";
 
 // A click on a chip opens the topic's panel, or for a question that was
@@ -30,8 +31,10 @@ function anchorOf(order: StoredEvent[], after: string | null | undefined): strin
 
 function chipFor(state: ClientState, topic: Topic, status: string): Chip {
   const title = threadLabel(state, topic.thread.id);
+  const quote = topic.kind === "btw" ? quoteOf(state.events.get(topic.thread.id) ?? []) : undefined;
   const what = topic.kind === "btw" ? "By the way" : "Subtask";
-  return { label: `${what}: ${title} · ${status}`, topic: topic.thread.id };
+  const about = quote ? ` on “${shortQuote(quote.text)}”` : "";
+  return { label: `${what}${about}: ${title} · ${status}`, topic: topic.thread.id };
 }
 
 function compute(store: Store, tab: string): Map<string, Chip[]> {
@@ -50,7 +53,10 @@ function compute(store: Store, tab: string): Map<string, Chip[]> {
     // A subtask continued from a question forked the question's thread: it sits where the question sat.
     const parent = state.threads.get(topic.thread.branchFrom ?? "");
     const forkedAt = parent?.kind === "btw" ? parent.branchAfter : topic.thread.branchAfter;
-    add(forkedAt, chipFor(state, topic, statusOf(store, topic)));
+    // A question about part of a message sits under that message.
+    const quoted = quoteOf(state.events.get(topic.thread.id) ?? [])?.event;
+    const isQuoteShown = quoted !== undefined && order.some((item) => item.id === quoted);
+    add(isQuoteShown ? quoted : forkedAt, chipFor(state, topic, statusOf(store, topic)));
   }
   // A question carried on as a branch is archived; its chip points at the branch.
   for (const question of discarded) {

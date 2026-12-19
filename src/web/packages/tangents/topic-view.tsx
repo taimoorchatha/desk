@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { branchOf } from "../../../branches/view.ts";
 import { Markdown, StreamingMarkdown } from "../../markdown.tsx";
+import type { EventData, StoredEvent } from "../../../types.ts";
 import { Slot } from "../../slots.tsx";
 import { TabThreadContext, useLive, useThread, type Store } from "../../store.ts";
+import { questionOf } from "./quote.ts";
 import { failureOf, stateOf, turnsOf, usageLine, type Topic } from "./topics.ts";
 
 // An event's time is a clock string that starts with its milliseconds.
@@ -22,6 +24,19 @@ function Thinking({ since }: { since: number }) {
   return <p className="notice">Thinking… {Math.max(0, Math.floor((now - since) / 1000))}s</p>;
 }
 
+// A question about part of a message shows that part above the question,
+// so it is in the panel even when the message no longer holds it.
+function Asked({ text, event }: { text: string; event: StoredEvent }) {
+  const { quote } = event.data as EventData["msg.user"];
+  if (!quote) return <span className="tangent-asked">{text}</span>;
+  return (
+    <>
+      <blockquote className="tangent-quote">{quote.text}</blockquote>
+      <span className="tangent-asked">{questionOf(text, quote)}</span>
+    </>
+  );
+}
+
 export function TopicView({ store, topic }: { store: Store; topic: Topic }) {
   const own = useThread(store, topic.thread.id);
   const live = useLive(store, topic.thread.id);
@@ -35,7 +50,7 @@ export function TopicView({ store, topic }: { store: Store; topic: Topic }) {
       {turnsOf(own).map((turn) => (
         <div key={turn.id} className="tangent-turn">
           <strong>{turn.who === "you" ? "You" : "desk"}</strong>
-          {turn.who === "you" ? <span className="tangent-asked">{turn.text}</span> : <Markdown text={turn.text} />}
+          {turn.who === "you" ? <Asked text={turn.text} event={own.find((event) => event.id === turn.id)!} /> : <Markdown text={turn.text} />}
           {turn.who === "you" && (
             <TabThreadContext.Provider value={topic.thread.id}>
               <Slot name="event.action" props={{ event: own.find((event) => event.id === turn.id)!, events: own }} />

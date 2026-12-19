@@ -10,7 +10,7 @@ import { replyText } from "../llm/content.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
-import type { AppendInput, BranchPoint, EventData, PeerPending, StoredEvent } from "../types.ts";
+import type { AppendInput, BranchPoint, BtwQuote, EventData, PeerPending, StoredEvent } from "../types.ts";
 import { currentWorkspace } from "../workspace/current.ts";
 import { holdFolder, restoreFiles, sameFiles, unsafeCheckpointFolder } from "./rewind.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
@@ -29,6 +29,10 @@ const branchBody = z.object({
 });
 const text = z.string().min(1).max(20000);
 const topicBody = z.object({ text, clientId: id });
+// A /btw about part of one message (docs/spec/branches.md, "/btw").
+const QUOTE_MAX = 2000;
+const quoteBody = z.object({ event: id, text: z.string().trim().min(1).max(QUOTE_MAX), offset: z.number().int().min(0).max(1_000_000).optional() });
+const btwBody = topicBody.extend({ quote: quoteBody.optional() });
 const promoteBody = z.object({ text: text.optional(), subtask: z.boolean().optional(), clientId: id });
 const sendResultBody = z.object({});
 
@@ -43,7 +47,24 @@ const SUBTASK_NOTE =
   "The owner started this branch as a side task while the main conversation goes on. Do the task above, then end with a short report. The main conversation may be changing files in the same folder at the same time.";
 const PROMOTE_NOTE =
   "The owner turned the side question above into a branch of its own. Your tools work again from here, and this branch continues separately from the main conversation.";
+const NOT_QUOTABLE = "The quoted message isn't in this chat before this point.";
 const NOT_FROM_A_SIDE_QUESTION = "A side question can't be branched. Continue it as a branch instead.";
+
+// The quote goes into the question's own text, so the model reads it as the
+// owner's words and the request builder needs nothing new. The panel takes
+// this prefix off again to show the quote apart (tangents/quote.ts).
+function aboutQuote(quote: string, question: string): string {
+  const quoted = quote.split("\n").map((line) => `> ${line}`).join("\n");
+  return `About this part:\n${quoted}\n\n${question}`;
+}
+
+// Only the owner's own messages and the model's replies can be quoted, and
+// only ones the side question's view holds.
+function isQuotable(view: StoredEvent[], event: string): boolean {
+  const found = view.find((each) => each.id === event);
+  if (found?.type === "msg.assistant") return true;
+  return found?.type === "msg.user" && !(found.data as EventData["msg.user"]).from;
+}
 
 // How many side questions answer at once in one chat is the owner's
 // btw.maxAtOnce: why one more may not start now, or undefined.
@@ -125,14 +146,20 @@ export function createBranchRoutes(deps: HttpDeps) {
   // text as its first message, which names the topic as a first message
   // names any thread, and whose clientId a retried message finds. `archive`
   // is a side question a promoted branch carries on, archived in one write.
-  type Topic = { how: BranchPoint["how"]; notes: string[]; text: string; clientId: string; archive?: string };
+  type Topic = { how: BranchPoint["how"]; notes: string[]; text: string; clientId: string; archive?: string; quote?: BtwQuote };
   const storeTopic = db.transaction((thread: string, created: EventData["thread.created"], topic: Topic) => {
     const add = (input: AppendInput) => appendEvent(db, deps.node, deps.clock, input);
     const events = [add({ thread, type: "thread.created", data: created })];
     for (const text of topic.notes) events.push(add({ thread, type: "msg.system", data: { text } }));
+    // Named from the question alone, so the title never starts "About this part".
     const rename = autoTitle(deps, thread, topic.text);
     if (rename) events.push(add({ thread, type: "thread.renamed", data: rename }));
-    const first = add({ thread, type: "msg.user", data: { text: topic.text, clientId: topic.clientId } });
+    const asked: EventData["msg.user"] = { text: topic.text, clientId: topic.clientId };
+    if (topic.quote) {
+      asked.text = aboutQuote(topic.quote.text, topic.text);
+      asked.quote = topic.quote;
+    }
+    const first = add({ thread, type: "msg.user", data: asked });
     rememberClientId.run(thread, topic.clientId, first.id);
     events.push(first);
     if (topic.archive) events.push(add({ thread: topic.archive, type: "thread.archived", data: { archived: true } }));
@@ -279,7 +306,9 @@ export function createBranchRoutes(deps: HttpDeps) {
     if ("refused" in point) return badRequest(point.refused);
     const branch: BranchPoint = { chat, from, ...point, how: topic.how, clientId: topic.clientId };
     const throughIndex = view.findIndex((event) => event.id === point.through);
-    const created = createdFor(view.slice(0, throughIndex + 1), branch);
+    const seen = view.slice(0, throughIndex + 1);
+    if (topic.quote && !isQuotable(seen, topic.quote.event)) return badRequest(NOT_QUOTABLE);
+    const created = createdFor(seen, branch);
     if (topic.how === "btw") created.kind = "btw";
     const thread = Bun.randomUUIDv7();
     for (const event of storeTopic.immediate(thread, created, topic)) deps.bus.publish({ type: "event", event });
@@ -294,14 +323,16 @@ export function createBranchRoutes(deps: HttpDeps) {
     const from = req.params.id;
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
-    const body = await readBody(req, topicBody);
+    const body = await readBody(req, btwBody);
     if (typeof body === "string") return badRequest(body);
     await untilChatReleased(row.chat);
     // A client retrying after a dropped response must not get a second topic.
     const earlier = findByClientId.get(row.chat, body.clientId);
     if (earlier) return Response.json({ thread: earlier.thread });
     if (row.kind === "btw") return new Response(NOT_FROM_A_SIDE_QUESTION, { status: 409 });
-    const topic = { how, text: body.text, clientId: body.clientId };
+    // A subtask works on the whole chat, so it ignores a quote.
+    const quote = how === "btw" ? body.quote : undefined;
+    const topic = { how, text: body.text, clientId: body.clientId, quote };
     if (how === "subtask") return startTopic(from, row.chat, { ...topic, notes: [SUBTASK_NOTE] });
     // No await from here to the write, so no other side question starts between.
     const busy = answeringAtOnce(deps, row.chat);

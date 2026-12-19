@@ -138,7 +138,7 @@ test("a backup that can't be rewritten is kept, with a warning naming it", () =>
   const message = appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: SECRET, clientId: "c1" } });
   const warn = spyOn(console, "warn").mockImplementation(() => {});
 
-  const redaction = redact(db, "node-a", clock, message, "leaked key");
+  const redaction = redact(db, "node-a", clock, message, "leaked key")[0]!;
 
   expect(redaction.type).toBe("event.redacted");
   expect(warn).toHaveBeenCalledTimes(1);

@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { redactedContent, replyCalls, withoutCallInput } from "../llm/content.ts";
 import { peerRedactFields } from "../peers/seam.ts";
 import type { EventData, StoredEvent } from "../types.ts";
-import { appendEvent, threadEvents } from "./events.ts";
+import { appendEvent, quotesOf, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
 // The text fields of packages' events, by type; a dotted name reaches inside.
@@ -247,26 +247,39 @@ function retryEmptyingWal(db: Database): void {
   setTimeout(retry, WAL_RETRY_MS);
 }
 
+// A /btw about part of a message copied the quoted words into its first
+// question (storeTopic in src/http/branches.ts), so that question goes with
+// the message: redacted in its own thread, by its own event.redacted, which
+// blanks it and its auto title in browsers as any redaction does.
+function quotingQuestions(db: Database, target: StoredEvent): StoredEvent[] {
+  const isQuotable = target.type === "msg.user" || target.type === "msg.assistant";
+  return isQuotable ? quotesOf(db, target.id) : [];
+}
+
 // Rewrites the target's stored data (and its tool call's partner) in the same
-// transaction as the event.redacted append, which it returns. Then no copy of
-// the old text stays on disk.
+// transaction as the event.redacted appends, which it returns: the target's
+// first, then one per side question that quoted it. Then no copy of the old
+// text stays on disk.
 export function redact(
   db: Database,
   node: string,
   clock: { tick(): string },
   target: StoredEvent,
   reason: string,
-): StoredEvent {
-  const write = db.transaction(() => {
-    rewriteRows(db, target);
-    const data: EventData["event.redacted"] = { target: target.id, reason };
-    return appendEvent(db, node, clock, { thread: target.thread, type: "event.redacted", data });
-  });
-  const redaction = write.immediate();
+): StoredEvent[] {
+  const targets = [target, ...quotingQuestions(db, target)];
+  const write = db.transaction(() =>
+    targets.map((each) => {
+      rewriteRows(db, each);
+      const data: EventData["event.redacted"] = { target: each.id, reason };
+      return appendEvent(db, node, clock, { thread: each.thread, type: "event.redacted", data });
+    }),
+  );
+  const redactions = write.immediate();
   if (!emptyWal(db)) {
     console.warn(`desk: ${db.filename}-wal still holds the redacted text, because another program has the database open; desk retries until it closes`);
     retryEmptyingWal(db);
   }
-  redactBackup(db, target);
-  return redaction;
+  for (const each of targets) redactBackup(db, each);
+  return redactions;
 }

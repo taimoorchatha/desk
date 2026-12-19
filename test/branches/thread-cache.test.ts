@@ -59,7 +59,7 @@ test("a redaction in the parent builds the view again, also when the parent left
   const cache = createThreadCache(db, bus);
   expect(texts(cache.viewOf("b1"))).toEqual(["the key is sk-1"]);
   for (let i = 0; i < CACHED_THREADS; i++) cache.eventsOf(`other-${i}`);
-  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "leak") });
+  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "leak")[0]! });
 
   const view = cache.viewOf("b1");
   expect(texts(view)).toEqual(["[redacted]"]);

@@ -2,6 +2,8 @@
 // rebind it; the command tells the panel of its chat, which holds the topic.
 import { isTextField } from "../../keys.ts";
 import type { Command, CommandContext, Keybinding } from "../../slots.tsx";
+import { ASK_SELECTION } from "./ask-selection.tsx";
+import { askAbout, rememberedPick } from "./selection.ts";
 import { showPanel } from "./state.ts";
 
 export const PANEL_ACTION = "desk:tangent-action";
@@ -18,6 +20,16 @@ function actionCommand(action: PanelAction, title: string): Command {
 
 const open: Command = { id: "tangents.open", title: "Ask on the side", run: async ({ thread }) => void (thread && showPanel(thread, { focus: true })) };
 const focusInput: Command = { id: "tangents.focus", title: "Write a follow-up on the side", run: open.run };
+// The words selected in a message, or picked before the palette took the caret.
+const askSelection: Command = {
+  id: "tangents.selection",
+  title: ASK_SELECTION,
+  run: async () => {
+    const picked = rememberedPick();
+    if (!picked) return "Select some words in a message first.";
+    askAbout(picked);
+  },
+};
 const previous = actionCommand("previous", "Previous side topic");
 const next = actionCommand("next", "Next side topic");
 const copy = actionCommand("copy", "Copy the side answer");
@@ -25,7 +37,7 @@ const carryOn = actionCommand("continue", "Continue the side question as a branc
 const subtask = actionCommand("subtask", "Run the side question as a subtask");
 const discard = actionCommand("discard", "Discard the side topic");
 
-export const panelCommands = [open, focusInput, previous, next, copy, carryOn, subtask, discard];
+export const panelCommands = [open, askSelection, focusInput, previous, next, copy, carryOn, subtask, discard];
 
 const isInPanel = (target: EventTarget | null) => (target as Element | null)?.closest?.(".tangent-panel") != null;
 // Letters belong to the panel only while focus is on it but not in its input, where they type.
@@ -38,6 +50,7 @@ const isSteppable = (_: CommandContext, target: EventTarget | null) => {
 
 export const panelKeys: Keybinding[] = [
   { keys: "Alt+/", command: open.id, inInputs: true, winsOnMac: true },
+  { keys: "Alt+Shift+/", command: askSelection.id },
   { keys: "Shift+ArrowLeft", command: previous.id, inInputs: true, when: isSteppable },
   { keys: "Shift+ArrowRight", command: next.id, inInputs: true, when: isSteppable },
   { keys: "c", command: copy.id, when: isInPanelOutsideInput },

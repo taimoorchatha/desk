@@ -17,9 +17,11 @@ export function TopicChips({ event }: EventActionProps) {
   const snapshot = () => JSON.stringify(tab ? chipsAt(store, tab, event.id) : []);
   const chips: ReturnType<typeof chipsAt> = JSON.parse(useSyncExternalStore(subscribe, snapshot, snapshot));
   if (!tab) return null;
-  return chips.map((chip) => (
+  // How a selection in this message finds its event and chat (selection.ts).
+  const mark = <span key="btw-mark" hidden data-btw-event={event.id} data-btw-tab={tab} />;
+  return [mark, ...chips.map((chip) => (
     <button key={chip.label} className="tangent-chip" onClick={() => (chip.topic ? showPanel(tab, { topic: chip.topic, focus: true }) : openThreadFrom({ from: tab, thread: chip.branch!, beside: false }))}>
       ↳ {chip.label}
     </button>
-  ));
+  ))];
 }

@@ -251,6 +251,12 @@ export function threadEvents(db: Database, thread: string): StoredEvent[] {
   return rows.map(toStored);
 }
 
+// The side questions' first questions that quote part of `event` (BtwQuote), in log order.
+export function quotesOf(db: Database, event: string): StoredEvent[] {
+  const sql = "SELECT cursor, raw FROM events WHERE type = 'msg.user' AND json_extract(raw, '$.data.quote.event') = ? ORDER BY cursor";
+  return db.query<EventRow, [string]>(sql).all(event).map(toStored);
+}
+
 // Events of the given types in log order: in one thread, or in every thread.
 export function eventsOfTypes(db: Database, types: string[], thread?: string): StoredEvent[] {
   const marks = types.map(() => "?").join(", ");

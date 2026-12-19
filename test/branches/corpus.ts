@@ -102,7 +102,7 @@ export async function buildCorpus() {
   write("peer.pending", { message: "m1", kind: "send", from: { thread: "t2" }, sender, text: "hello", origin: "o1", originThread: "t2", hops: 1 });
   replies.wake("t1");
   await idle();
-  bus.publish({ type: "event", event: redact(db, NODE, clock, first, "a secret") });
+  bus.publish({ type: "event", event: redact(db, NODE, clock, first, "a secret")[0]! });
   write("thread.workspace_changed", { workspace: folder(), previous: workspace, by: "owner" });
   write("thread.renamed", { title: "Renamed" });
   write("file.claimed", { path: "a.txt", thread: "t1", workspace });

@@ -1,5 +1,6 @@
 // /btw and /subtask, typed in the composer or run from the palette. Each posts
 // to its own route, so the words never reach the chat's own history.
+import type { BtwQuote } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import type { Command, CommandContext } from "../../slots.tsx";
 import { showPanel } from "./state.ts";
@@ -20,12 +21,12 @@ export function forgetUnsent(): void {
   unsent = null;
 }
 
-export async function startTopic(route: "btw" | "subtask", thread: string, text: string): Promise<void> {
-  const clientId = clientIdFor(`${route}:${thread}:${text}`);
-  const started = await postJson(`/api/threads/${thread}/${route}`, { text, clientId });
+export async function startTopic(route: "btw" | "subtask", thread: string, text: string, quote?: BtwQuote): Promise<void> {
+  const clientId = clientIdFor(`${route}:${thread}:${text}:${JSON.stringify(quote ?? null)}`);
+  const started = await postJson(`/api/threads/${thread}/${route}`, { text, clientId, quote });
   forgetUnsent();
   // The caret stays where it was, in the composer: the owner keeps talking to the chat.
-  showPanel(thread, { topic: started.thread });
+  showPanel(thread, { topic: started.thread, quote: undefined });
 }
 
 const btw: Command = {

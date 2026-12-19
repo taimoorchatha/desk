@@ -408,6 +408,8 @@ Enter open · Mod+Enter beside · F2 rename · Del archive · Esc close
   | Alt+, and Alt+. | Step the switcher at this branch's own fork point (‹ and ›). On the root, the lowest switcher in the view; with none, nothing. |
   | Alt+P | Go to the parent branch, at the fork point. |
   | Alt+/ | Open the tangent panel and focus its input. |
+  | Alt+T | Same as `/tree`: open the tree popover, focused. |
+  | Alt+F | Same as `/fork` with no text. |
 
   Keys are matched by `KeyboardEvent.code`, so macOS's Option characters (≤, ≥, π, ÷) aren't typed. ES's Alt+[ and Alt+] still cycle tabs.
 - **The sidebar row** stays one per chat (`chat` column), under the chat's title:
@@ -481,6 +483,10 @@ Enter open · Mod+Enter beside · F2 rename · Del archive · Esc close
 - **Composer.**
   - `/btw` alone reopens the panel on the newest topic, or, with none, shows the hint "Type /btw and a question to ask on the side."
   - `/subtask` alone shows "Type /subtask and a task to run it in a branch beside this chat."
+  - **`/tree` and `/fork`** are pi's two, as `command` contributions of the `branches` package (`src/web/packages/branches/slash.ts`), so they are in the palette and in the composer's hint, and are gone when the package is off.
+    - `/tree` opens the tree popover with the list focused, so ↑ ↓ ← → and Enter jump to a branch. Unlike Alt+B it only opens, never closes.
+    - `/fork` posts the branch route with `how: "after"` at the chat's last message or reply: "Branch from here" on the last item, keeping files as they are. `/fork some words` then sends the words as the new branch's first message; the branch opens either way. Both requests keep their `clientId` after a failure, so sending again makes one branch and one message. Nothing to fork says "Send a message first, then /fork branches from it."
+    - Alt+T and Alt+F run them, and both are rebindable like every key.
   - The composer's hint gains a line while you type a slash: "/btw asks on the side · /subtask works on the side".
 
 **Chips in the main timeline.** Each topic shows as one muted line at its fork point. These are display only, rendered from btw and subtask threads whose `branch.from` is this thread and whose `after` is this item:

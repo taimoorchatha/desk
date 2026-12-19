@@ -68,7 +68,7 @@ test("a redaction drops the thread, so the next read has the rewritten event", (
   const cache = createThreadCache(db, bus);
   const secret = write({ thread: "t1", type: "msg.user", data: { text: "my key is hunter2", clientId: "k" } });
   cache.eventsOf("t1");
-  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "a key") });
+  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "a key")[0]! });
   expect(JSON.stringify(cache.eventsOf("t1"))).not.toContain("hunter2");
   expect(cache.eventsOf("t1")).toEqual(threadEvents(db, "t1"));
 });
@@ -139,7 +139,7 @@ test("through a steer, a queued message, a redaction and a rewind, each request 
   onProbe = () => (say("steer"), say("queued", "queue"));
   const first = say("u1");
   await run(replies);
-  bus.publish({ type: "event", event: redact(db, "node-a", clock, first, "secret") });
+  bus.publish({ type: "event", event: redact(db, "node-a", clock, first, "secret")[0]! });
   write({ thread: "t1", type: "checkpoint.restored", data: { checkpointEventId: first.id, files: ["a.txt"], commitBefore: "c1" } });
   write({ thread: "t1", type: "msg.system", data: { text: "The owner rewound workspace files." } });
   say("u2");

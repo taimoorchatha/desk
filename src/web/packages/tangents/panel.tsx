@@ -5,9 +5,12 @@ import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useStore, useThreads, type Store } from "../../store.ts";
 import { TopicActions } from "./actions.tsx";
+import { AskSelection } from "./ask-selection.tsx";
 import { clientIdFor, forgetUnsent, startTopic } from "./commands.ts";
 import { closeToComposer, PanelHeader } from "./header.tsx";
+import { useQuoteHighlight } from "./highlight.ts";
 import { PANEL_ACTION, type PanelActionDetail } from "./keys.ts";
+import { quoteOf } from "./quote.ts";
 import { focused, showPanel, usePanel } from "./state.ts";
 import { SubtaskView } from "./subtask.tsx";
 import { TopicView } from "./topic-view.tsx";
@@ -23,7 +26,8 @@ function isSend(e: KeyboardEvent): boolean {
 
 type InputProps = { thread: string; topic: Topic | undefined; text: string; setText: (text: string) => void };
 
-// A follow-up while the topic still answers waits for the answer instead of steering it.
+// A follow-up while the topic still answers waits for the answer instead of
+// steering it. With a quote above it, the input asks a new question about that.
 function TopicInput({ thread, topic, text, setText }: InputProps) {
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -40,7 +44,8 @@ function TopicInput({ thread, topic, text, setText }: InputProps) {
     setError(null);
     try {
       const asksNew = NEW_TOPIC.exec(message);
-      if (asksNew || !topic) await startTopic("btw", thread, asksNew?.[1] ?? message);
+      const quote = panel.quote;
+      if (quote || asksNew || !topic) await startTopic("btw", thread, asksNew?.[1] ?? message, quote);
       else await postFollowUp(topic, message);
       setText("");
     } catch (err) {
@@ -48,13 +53,20 @@ function TopicInput({ thread, topic, text, setText }: InputProps) {
     }
   }
 
+  const label = panel.quote ? "Ask about this part" : topic ? "Ask a follow-up" : "Ask on the side";
   return (
     <div className="tangent-input">
       {error && <p className="error">{error}</p>}
+      {panel.quote && (
+        <div className="tangent-quote-draft">
+          <blockquote className="tangent-quote">{panel.quote.text}</blockquote>
+          <button aria-label="Don't quote this" onClick={() => showPanel(thread, { quote: undefined, focus: true })}>×</button>
+        </div>
+      )}
       <textarea
         ref={box}
-        aria-label={topic ? "Ask a follow-up" : "Ask on the side"}
-        placeholder={topic ? "Ask a follow-up" : "Ask on the side"}
+        aria-label={label}
+        placeholder={label}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -107,9 +119,12 @@ function Panel({ store, thread }: { store: Store; thread: string }) {
   useThreads(store);
   const [draft, setDraft] = useState("");
   const { ref, isSheet } = usePlacement();
-  const { topic: shown } = usePanel(thread);
+  const { topic: shown, quote: asking } = usePanel(thread);
   const topics = topicsOf(store, thread);
   const topic = topics.find((each) => each.thread.id === shown) ?? topics.at(-1);
+  // The quote about to be asked, or else the one the shown question asked about.
+  const shownQuote = topic?.kind === "btw" ? quoteOf(store.get().events.get(topic.thread.id) ?? []) : undefined;
+  useQuoteHighlight(ref, asking ?? shownQuote);
   const at = topics.findIndex((each) => each === topic);
   const keepFocus = () => ref.current?.focus();
   useEffect(() => {
@@ -140,9 +155,15 @@ function Panel({ store, thread }: { store: Store; thread: string }) {
   );
 }
 
-// Closed, it costs one state read, so a chat that never opens it pays nothing more.
+// Closed, it costs one state read and the selection's button, so a chat that
+// never opens it pays nothing more.
 export function Tangents({ thread }: ChatHeaderProps) {
   const store = useStore();
   const { open } = usePanel(thread);
-  return open ? <Panel store={store} thread={thread} /> : null;
+  return (
+    <>
+      <AskSelection thread={thread} />
+      {open && <Panel store={store} thread={thread} />}
+    </>
+  );
 }

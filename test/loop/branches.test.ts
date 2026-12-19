@@ -206,7 +206,7 @@ test("a secret redacted in the parent leaves both threads' next requests, with t
   expect(JSON.stringify(requests.at(-1))).toContain("the key is sk-1, noted");
 
   const secret = threadEvents(db, "t1").find((event) => event.type === "msg.user")!;
-  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "leak") });
+  bus.publish({ type: "event", event: redact(db, "node-a", clock, secret, "leak")[0]! });
   const start = requests.length;
   say("t1", "after");
   say("b1", "after");
