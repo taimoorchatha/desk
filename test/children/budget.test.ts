@@ -1,7 +1,7 @@
 // A started chat's token budget: its children spend from it, it stops once
 // spent, and the owner's message lifts it.
-import { expect, test } from "bun:test";
-import { BUDGET_NOTE } from "../../src/children/budget.ts";
+import { expect, spyOn, test } from "bun:test";
+import { BUDGET_NOTE, later } from "../../src/children/budget.ts";
 import { createChildren, reportText } from "../../src/children/report.ts";
 import { childDesk, tempFolders } from "./kit.ts";
 
@@ -97,4 +97,16 @@ test("when the budgeted chat is idle, the note goes in each chat under it that d
   expect(desk.events(chat, "msg.system")).toEqual([]);
   const note = `${BUDGET_NOTE} last of the 1k-token budget chat a gave chat ${chat}, which this chat works under. Send a message to go on; what you ask for yourself isn't counted.`;
   expect(desk.events(under, "msg.system")).toEqual([{ text: note, shown: true }]);
+});
+
+// A closed database at shutdown must not throw out of a timer, where no one
+// catches it and, in a test run, it breaks the files that run after.
+test("a check on the next tick logs its error instead of throwing it", async () => {
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  later(() => {
+    throw new Error("Cannot use a closed database");
+  });
+  await new Promise((done) => setTimeout(done, 5));
+  expect(logged).toHaveBeenCalledWith("desk: a child-chat check failed", expect.any(Error));
+  logged.mockRestore();
 });

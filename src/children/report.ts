@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { replyText } from "../llm/content.ts";
 import { countedTokens, eventsOfTypes } from "../store/events.ts";
 import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
-import { BUDGET_NOTE, thousands, watchBudgets } from "./budget.ts";
+import { BUDGET_NOTE, later, thousands, watchBudgets } from "./budget.ts";
 import { type ChildrenDeps, createChild, startedFrom } from "./create.ts";
 
 type Work = { steps: number; tokens: number; last?: EventData["msg.assistant"]; ended?: EventData["execution.ended"]; ownerJoined: boolean; overBudget: boolean };
@@ -89,8 +89,8 @@ export function createChildren(deps: ChildrenDeps) {
   deps.bus.subscribe((frame) => {
     if (frame.type !== "event") return;
     const { type, thread } = frame.event;
-    if (type === "execution.ended") setTimeout(() => wentIdle(thread), 0);
-    if (type === "execution.drained") setTimeout(() => waiters.get(thread)?.forEach((done) => done()), 0);
+    if (type === "execution.ended") later(() => wentIdle(thread));
+    if (type === "execution.drained") later(() => waiters.get(thread)?.forEach((done) => done()));
   });
 
   function wentIdle(chat: string) {

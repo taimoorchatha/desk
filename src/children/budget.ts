@@ -81,6 +81,18 @@ export function watchBudgets(deps: ChildrenDeps): () => void {
   // Off the append that published the reply: the check reads the usage rows.
   return deps.bus.subscribe((frame) => {
     const isReply = frame.type === "event" && frame.event.type === "msg.assistant";
-    if (isReply) setTimeout(() => check(frame.event.thread), 0);
+    if (isReply) later(() => check(frame.event.thread));
   });
+}
+
+// A check run on the next tick has no caller to throw to: an error there,
+// such as the database closing at shutdown, is logged, never left to crash desk.
+export function later(work: () => void): void {
+  setTimeout(() => {
+    try {
+      work();
+    } catch (err) {
+      console.error("desk: a child-chat check failed", err);
+    }
+  }, 0);
 }
