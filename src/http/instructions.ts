@@ -128,6 +128,12 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     const now = surveyNow(workspace);
     if (!now) return new Response(`${workspace} can't be read`, { status: 409 });
     const { text, refs } = isOff() ? { text: "", refs: [] } : composeInstructions(now);
+    // A double click, a retried POST or a stale tab would add another full
+    // copy of the text to a history that can't be edited.
+    const pinned = pinnedRefs(thread).refs;
+    const isSame = (ref: InstructionRef, i: number) => ref.path === pinned[i]?.path && ref.hash === pinned[i].hash && ref.state === pinned[i].state;
+    const isUnchanged = refs.length === pinned.length && refs.every(isSame);
+    if (isUnchanged) return Response.json({ ok: true });
     const data: ReloadNote = { text: reloadText(text), shown: true, instructions: refs };
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data });
     deps.bus.publish({ type: "event", event });

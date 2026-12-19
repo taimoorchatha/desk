@@ -26,6 +26,8 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
   const [status, setStatus] = useState<Status | null>(null);
   const [toAsk, setToAsk] = useState<ToAsk | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // From the click until the reload's POST ends, so a double click reloads once.
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     const res = await deskFetch(`/api/threads/${thread}/instructions`).catch(() => null);
@@ -42,17 +44,22 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
   async function reload() {
     setToAsk(null);
     setError(null);
+    setBusy(true);
     try {
       await postJson(`/api/threads/${thread}/instructions/reload`, {});
       await load();
     } catch (err) {
       setError(String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
   // A file not approved in its current content is reviewed before it loads.
   async function reviewThenReload() {
+    setBusy(true);
     const ask = await instructionsToAsk(status?.workspace);
+    setBusy(false);
     if (ask) setToAsk(ask);
     else await reload();
   }
@@ -77,7 +84,7 @@ export function InstructionsHeader({ thread }: ChatHeaderProps) {
       {changed.length > 0 && (
         <span>
           {changed.map((file) => file.label).join(", ")} changed since this chat began ·{" "}
-          <button type="button" className="link" disabled={running} title={waitFirst} onClick={() => void reviewThenReload()}>Reload</button>
+          <button type="button" className="link" disabled={running || busy} title={waitFirst} onClick={() => void reviewThenReload()}>Reload</button>
         </span>
       )}
       {toAsk && <InstructionsQuestion toAsk={toAsk} onUse={() => void reload()} onNotNow={() => setToAsk(null)} />}

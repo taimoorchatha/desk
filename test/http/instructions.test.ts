@@ -111,6 +111,8 @@ test("a branch's header names the files its chat loaded, and shows when one chan
 
 test("instructions: false in settings lists nothing to ask, loads nothing, and the header says off", async () => {
   const { root, file } = repo("switch", "Use tabs.");
+  await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.") });
+  const before = await newThread(root);
   writeFileSync(desk.deps.settingsFile!, JSON.stringify({ instructions: false }));
   try {
     const listed = await json(`/api/instructions?workspace=${encodeURIComponent(root)}`);
@@ -118,10 +120,22 @@ test("instructions: false in settings lists nothing to ask, loads nothing, and t
     const thread = await newThread(root);
     expect(created(thread).instructions).toEqual([]);
     expect((await json(`/api/threads/${thread}/instructions`)).body).toEqual({ workspace: root, off: true, files: [] });
-    await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.") });
-    expect((await json(`/api/threads/${thread}/instructions/reload`, {})).status).toBe(200);
-    expect(threadEvents(desk.db, thread).at(-1)!.data).toMatchObject({ instructions: [] });
+    expect((await json(`/api/threads/${before}/instructions/reload`, {})).status).toBe(200);
+    const none = "The owner reloaded the project instructions. From here on, there are none.";
+    expect(threadEvents(desk.db, before).at(-1)!.data).toEqual({ text: none, shown: true, instructions: [] });
   } finally {
     rmSync(desk.deps.settingsFile!);
   }
+});
+
+test("a second Reload of the same change appends nothing", async () => {
+  const { root, file } = repo("twice", "Use tabs.");
+  await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.") });
+  const thread = await newThread(root);
+  appendFileSync(file, "\nUse 2 spaces in YAML.");
+  await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.\nUse 2 spaces in YAML.") });
+  const reload = () => desk.api(`/api/threads/${thread}/instructions/reload`, {});
+  const statuses = (await Promise.all([reload(), reload()])).map((res) => res.status);
+  expect(statuses).toEqual([200, 200]);
+  expect(threadEvents(desk.db, thread).filter((event) => event.type === "msg.system")).toHaveLength(1);
 });

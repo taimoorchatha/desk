@@ -72,6 +72,24 @@ test("a changed file offers Reload, which posts once it is approved", async () =
   expect(posted).toEqual(["/api/instructions/approve", "/api/threads/t1/instructions/reload"]);
 });
 
+test("Reload stays disabled from the click until its POST ends", async () => {
+  status = { workspace: "/r/pkg", off: false, files: [file("../AGENTS.md", "loaded", true)] };
+  let finish = () => {};
+  const answered = new Promise<void>((resolve) => (finish = resolve));
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") await answered;
+    return plain(url, init);
+  }) as typeof fetch;
+  await mount();
+  const reloadButton = () => propsOf(find(dom.container, (node) => node.tagName === "button" && node.textContent === "Reload"));
+  await act(async () => void reloadButton().onClick());
+  expect(reloadButton().disabled).toBe(true);
+  await act(async () => finish());
+  expect(posted).toEqual(["/api/threads/t1/instructions/reload"]);
+  expect(reloadButton().disabled).toBe(false);
+});
+
 test("a chat started without instructions says so, and one with none shows nothing", async () => {
   status = { workspace: "/r/pkg", off: true, files: [] };
   await mount();
