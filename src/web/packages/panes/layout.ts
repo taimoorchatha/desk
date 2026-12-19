@@ -4,7 +4,8 @@
 // by their thread.
 
 export type Item = { kind: "chat"; thread: string };
-export type Leaf = { type: "leaf"; id: string; tabs: Item[]; active: number };
+// A minimized leaf keeps its place in its split but shows only as a thin bar.
+export type Leaf = { type: "leaf"; id: string; tabs: Item[]; active: number; minimized?: boolean };
 // "row" puts the two panes side by side, "column" one above the other, as in
 // CSS flex-direction. ratio is the first pane's share of the space.
 export type Split = { type: "split"; id: string; direction: "row" | "column"; ratio: number; first: Pane; second: Pane };
@@ -40,8 +41,14 @@ function replace(pane: Pane, id: string, change: (pane: Pane) => Pane): Pane {
   return { ...pane, first: replace(pane.first, id, change), second: replace(pane.second, id, change) };
 }
 
+// A pane that is shown or given a tab opens, so the tab shows. One that is
+// already open is left as it was, with no minimized field.
+function opened(leaf: Leaf): Leaf {
+  return leaf.minimized ? { ...leaf, minimized: false } : leaf;
+}
+
 function addTab(leaf: Leaf, thread: string): Leaf {
-  return { ...leaf, tabs: [...leaf.tabs, { kind: "chat", thread }], active: leaf.tabs.length };
+  return { ...opened(leaf), tabs: [...leaf.tabs, { kind: "chat", thread }], active: leaf.tabs.length };
 }
 
 function splitOff(old: Pane, added: Leaf, edge: Edge): Split {
@@ -69,23 +76,57 @@ function removeTab(pane: Pane | null, thread: string): Pane | null {
 }
 
 // When the main or focused pane is gone, the first pane left takes its role.
-function settle(root: Pane | null, main: string, focused: string): Layout {
-  const ids = leaves(root).map((leaf) => leaf.id);
+// Focus never rests on a minimized pane but goes to the first open one; with
+// none open, the pane it would have rested on opens again.
+export function settle(root: Pane | null, main: string, focused: string): Layout {
+  const all = leaves(root);
+  const ids = all.map((leaf) => leaf.id);
   const first = ids[0] ?? "";
-  return { root, main: ids.includes(main) ? main : first, focused: ids.includes(focused) ? focused : first };
+  const firstOpen = all.find((leaf) => !leaf.minimized)?.id;
+  const focusedLeaf = all.find((leaf) => leaf.id === focused);
+  const canFocus = focusedLeaf !== undefined && !focusedLeaf.minimized;
+  const settled = { root, main: ids.includes(main) ? main : first, focused: canFocus ? focused : (firstOpen ?? first) };
+  return firstOpen ? settled : restorePane(settled, settled.focused);
 }
 
+// A minimized pane can't take focus: it has to be restored first.
 export function focusPane(layout: Layout, id: string): Layout {
-  const exists = leaves(layout.root).some((leaf) => leaf.id === id);
-  if (!exists || layout.focused === id) return layout;
+  const leaf = leaves(layout.root).find((each) => each.id === id);
+  if (!leaf || leaf.minimized || layout.focused === id) return layout;
   return { ...layout, focused: id };
+}
+
+export function restorePane(layout: Layout, id: string): Layout {
+  const leaf = leaves(layout.root).find((each) => each.id === id);
+  if (!leaf || !layout.root) return layout;
+  return { ...layout, root: replace(layout.root, id, () => opened(leaf)), focused: id };
+}
+
+// The last open pane can't be minimized, so something always shows. Focus
+// leaves a minimized pane for its neighbour if that is open, or the first open pane.
+export function minimizePane(layout: Layout, id: string): Layout {
+  const open = leaves(layout.root).filter((leaf) => !leaf.minimized);
+  const isOpen = open.some((leaf) => leaf.id === id);
+  if (!isOpen || open.length === 1) return layout;
+  const root = replace(layout.root!, id, (leaf) => ({ ...(leaf as Leaf), minimized: true }));
+  if (layout.focused !== id) return { ...layout, root };
+  const neighbour = neighbourOf(layout.root!, id);
+  const next = open.find((leaf) => leaf.id === neighbour) ?? open.find((leaf) => leaf.id !== id)!;
+  return { ...layout, root, focused: next.id };
+}
+
+export function restoreAll(layout: Layout): Layout {
+  const minimized = leaves(layout.root).filter((leaf) => leaf.minimized);
+  if (minimized.length === 0 || !layout.root) return layout;
+  const root = minimized.reduce((pane, leaf) => replace(pane, leaf.id, () => opened(leaf)), layout.root);
+  return { ...layout, root };
 }
 
 export function selectThread(layout: Layout, thread: string): Layout {
   const holder = leafWith(layout, thread);
   if (!holder || !layout.root) return layout;
   const active = holder.tabs.findIndex((tab) => tab.thread === thread);
-  const root = replace(layout.root, holder.id, () => ({ ...holder, active }));
+  const root = replace(layout.root, holder.id, () => ({ ...opened(holder), active }));
   return { ...layout, root, focused: holder.id };
 }
 
@@ -109,7 +150,7 @@ export function switchThread(layout: Layout, leaf: string, from: string, to: str
   const at = target?.tabs.findIndex((tab) => tab.thread === from) ?? -1;
   if (!target || at === -1) return openThread(layout, to);
   const tabs = target.tabs.map((tab, index): Item => (index === at ? { kind: "chat", thread: to } : tab));
-  return { ...layout, root: replace(layout.root!, leaf, () => ({ ...target, tabs })), focused: leaf };
+  return { ...layout, root: replace(layout.root!, leaf, () => ({ ...opened(target), tabs })), focused: leaf };
 }
 
 // Opens a chat in a new pane to the right of the focused one. A chat that's
@@ -177,10 +218,11 @@ export function cycleTab(layout: Layout): Layout {
   return { ...layout, root: replace(layout.root, leaf.id, () => ({ ...leaf, active })) };
 }
 
-// Panes are numbered in reading order, from 0.
+// Panes are numbered in reading order, from 0. Focusing a minimized one restores it.
 export function focusNth(layout: Layout, index: number): Layout {
   const leaf = leaves(layout.root)[index];
-  return leaf ? focusPane(layout, leaf.id) : layout;
+  if (!leaf) return layout;
+  return leaf.minimized ? restorePane(layout, leaf.id) : focusPane(layout, leaf.id);
 }
 
 // Narrow screens show every tab in one pane, under the focused pane's id so
@@ -194,28 +236,68 @@ export function collapsed(layout: Layout): Leaf | null {
   return { ...focused, tabs, active: tabs.findIndex((tab) => tab.thread === shown) };
 }
 
-// A place on screen, in percent of the whole pane area.
-export type Box = { left: number; top: number; width: number; height: number };
-const WHOLE: Box = { left: 0, top: 0, width: 100, height: 100 };
+// A place on screen: percent of the whole pane area plus pixels, because a
+// minimized pane's bar is as thick at any window size.
+export type Length = { pct: number; px: number };
+export type Box = { left: Length; top: Length; width: Length; height: Length };
+const ZERO: Length = { pct: 0, px: 0 };
+const FULL: Length = { pct: 100, px: 0 };
+const WHOLE: Box = { left: ZERO, top: ZERO, width: FULL, height: FULL };
+export const BAR_PX = 28;
+
+// A pane is a bar when every leaf in it is minimized.
+export function isBar(pane: Pane): boolean {
+  return leaves(pane).every((leaf) => leaf.minimized === true);
+}
+
+// How many bars a minimized pane lines up along a direction: bars side by
+// side along it add up, bars stacked across it share one thickness.
+function barsAlong(pane: Pane, direction: Split["direction"]): number {
+  if (pane.type === "leaf") return 1;
+  const first = barsAlong(pane.first, direction);
+  const second = barsAlong(pane.second, direction);
+  return pane.direction === direction ? first + second : Math.max(first, second);
+}
+
+// Cuts a stretch from start in two; each side brings its count of bars, or 0
+// when it is open. A bar side beside an open one gets its bars' thickness and
+// the open side the rest. Two bar sides share by their counts, so every bar
+// is as thick; two open sides share by the ratio.
+function cut(start: Length, size: Length, ratio: number, firstBars: number, secondBars: number): [Length, Length, Length, Length] {
+  const firstIsBar = firstBars > 0;
+  const secondIsBar = secondBars > 0;
+  const bothBars = firstIsBar && secondIsBar;
+  const [part, whole] = bothBars ? [firstBars, firstBars + secondBars] : [ratio, 1];
+  let first: Length = { pct: (size.pct * part) / whole, px: (size.px * part) / whole };
+  if (firstIsBar && !secondIsBar) first = { pct: 0, px: BAR_PX * firstBars };
+  if (secondIsBar && !firstIsBar) first = { pct: size.pct, px: size.px - BAR_PX * secondBars };
+  const second = { pct: size.pct - first.pct, px: size.px - first.px };
+  return [start, first, { pct: start.pct + first.pct, px: start.px + first.px }, second];
+}
 
 function divide(box: Box, split: Split): [Box, Box] {
+  const barsOf = (pane: Pane) => (isBar(pane) ? barsAlong(pane, split.direction) : 0);
+  const bars = [barsOf(split.first), barsOf(split.second)] as const;
   if (split.direction === "row") {
-    const width = box.width * split.ratio;
-    return [{ ...box, width }, { ...box, left: box.left + width, width: box.width - width }];
+    const [left1, width1, left2, width2] = cut(box.left, box.width, split.ratio, ...bars);
+    return [{ ...box, left: left1, width: width1 }, { ...box, left: left2, width: width2 }];
   }
-  const height = box.height * split.ratio;
-  return [{ ...box, height }, { ...box, top: box.top + height, height: box.height - height }];
+  const [top1, height1, top2, height2] = cut(box.top, box.height, split.ratio, ...bars);
+  return [{ ...box, top: top1, height: height1 }, { ...box, top: top2, height: height2 }];
 }
 
 // Where every pane and split sits, so the shell can draw the panes as one flat
-// list rather than nesting them the way the tree does.
+// list rather than nesting them the way the tree does. Only a split with an
+// open pane on both sides can be resized, so only it is listed for a divider.
 export function arrange(pane: Pane | null, box = WHOLE): { leaves: [Leaf, Box][]; splits: [Split, Box][] } {
   if (!pane) return { leaves: [], splits: [] };
   if (pane.type === "leaf") return { leaves: [[pane, box]], splits: [] };
   const [firstBox, secondBox] = divide(box, pane);
   const first = arrange(pane.first, firstBox);
   const second = arrange(pane.second, secondBox);
-  return { leaves: [...first.leaves, ...second.leaves], splits: [[pane, box], ...first.splits, ...second.splits] };
+  const resizable = !isBar(pane.first) && !isBar(pane.second);
+  const own: [Split, Box][] = resizable ? [[pane, box]] : [];
+  return { leaves: [...first.leaves, ...second.leaves], splits: [...own, ...first.splits, ...second.splits] };
 }
 
 // Where a tab dropped at (x, y) goes: the nearest edge when within a quarter

@@ -2,9 +2,10 @@
 // core key listener runs. The mounted shell lends its layout here; with no
 // pane shell on the page, the keys stay the browser's.
 import type { Command, Keybinding } from "../../slots.tsx";
-import { activeThread, closeThread, cycleTab, focusNth, leaves, moveThread, type Layout } from "./layout.ts";
+import { activeThread, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, restoreAll, type Layout } from "./layout.ts";
 
-type Shell = { layout: () => Layout; change: (next: Layout) => void };
+// narrow: whether the splits have collapsed into one pane of tabs.
+type Shell = { layout: () => Layout; change: (next: Layout) => void; narrow?: () => boolean };
 let shell: Shell | null = null;
 
 export function attachShell(next: Shell | null): void {
@@ -39,6 +40,13 @@ function previousTab(layout: Layout): Layout {
   return next;
 }
 
+// Below 700 px every tab shares one pane, so there is nothing to minimize.
+// The last open pane stays open, and minimizePane returns it unchanged.
+function minimizeFocused(layout: Layout): Layout | null {
+  if (shell?.narrow?.()) return null;
+  return minimizePane(layout, layout.focused);
+}
+
 const PANE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export const paneCommands: Command[] = [
@@ -46,6 +54,8 @@ export const paneCommands: Command[] = [
   paneCommand("panes.split-right", "Move tab to a new pane on the right", splitRight),
   paneCommand("panes.next-tab", "Next tab", cycleTab),
   paneCommand("panes.previous-tab", "Previous tab", previousTab),
+  paneCommand("panes.minimize", "Minimize pane", minimizeFocused),
+  paneCommand("panes.restore-all", "Restore minimized panes", restoreAll),
   ...PANE_NUMBERS.map((n) => paneCommand(`panes.focus-${n}`, `Focus pane ${n}`, (layout) => focusNth(layout, n - 1))),
 ];
 
@@ -54,8 +64,8 @@ const hasTab = () => shell !== null && activeThread(shell.layout()) !== null;
 
 // The Alt keys are for the browsers that keep Mod+W and Mod+1..9 for
 // themselves. Every pane key works from the message box too, except Alt on a
-// Mac, where Option types characters; Ctrl+1..9 and Ctrl+\ type nothing
-// there and Chrome leaves them alone. Off a Mac they are Mod's own keys again.
+// Mac, where Option types characters; Ctrl+1..9, Ctrl+\ and Ctrl+M type
+// nothing there and Chrome leaves them alone. Off a Mac they are Mod's own keys again.
 function bind(keys: string, command: string, when: () => boolean): Keybinding {
   return { keys, command, inInputs: true, when };
 }
@@ -68,6 +78,9 @@ export const paneKeys: Keybinding[] = [
   bind("Ctrl+Tab", "panes.next-tab", shellIsOn),
   bind("Alt+]", "panes.next-tab", shellIsOn),
   bind("Alt+[", "panes.previous-tab", shellIsOn),
+  bind("Ctrl+M", "panes.minimize", shellIsOn),
+  bind("Alt+M", "panes.minimize", shellIsOn),
+  bind("Alt+Shift+M", "panes.restore-all", shellIsOn),
   ...PANE_NUMBERS.map((n) => bind(`Mod+${n}`, `panes.focus-${n}`, shellIsOn)),
   ...PANE_NUMBERS.map((n) => bind(`Alt+${n}`, `panes.focus-${n}`, shellIsOn)),
   ...PANE_NUMBERS.map((n) => bind(`Ctrl+${n}`, `panes.focus-${n}`, shellIsOn)),

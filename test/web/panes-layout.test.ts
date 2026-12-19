@@ -142,10 +142,11 @@ test("arranging the tree gives each pane and split its box, in percent of the wh
   const outer = layout.root as Split;
   const placed = arrange(resize(layout, outer.id, 0.6).root);
   const boxOf = (thread: string) => placed.leaves.find(([leaf]) => leaf.tabs[0]!.thread === thread)![1];
-  expect(boxOf("a")).toEqual({ left: 0, top: 0, width: 60, height: 100 });
-  expect(boxOf("b")).toEqual({ left: 60, top: 0, width: 20, height: 100 });
-  expect(boxOf("c")).toEqual({ left: 80, top: 0, width: 20, height: 100 });
-  expect(placed.splits.map(([split, box]) => [split.id === outer.id, box.left, box.width])).toEqual([[true, 0, 100], [false, 60, 40]]);
+  const pct = (pct: number) => ({ pct, px: 0 });
+  expect(boxOf("a")).toEqual({ left: pct(0), top: pct(0), width: pct(60), height: pct(100) });
+  expect(boxOf("b")).toEqual({ left: pct(60), top: pct(0), width: pct(20), height: pct(100) });
+  expect(boxOf("c")).toEqual({ left: pct(80), top: pct(0), width: pct(20), height: pct(100) });
+  expect(placed.splits.map(([split, box]) => [split.id === outer.id, box.left.pct, box.width.pct])).toEqual([[true, 0, 100], [false, 60, 40]]);
   expect(arrange(null)).toEqual({ leaves: [], splits: [] });
 });
 

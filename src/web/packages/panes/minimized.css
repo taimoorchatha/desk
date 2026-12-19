@@ -1,0 +1,22 @@
+/* A minimized pane shows only its bar. The chat under it stays mounted but
+   undrawn, so its draft is there when the pane is restored. */
+.pane.minimized > :not(.pane-bar) { display: none; }
+.pane-bar { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 4px 6px; border: 0; background: var(--sunken); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; }
+/* In a row the bar stands upright, its text running down it. */
+.pane-bar.vertical { writing-mode: vertical-rl; padding: 6px 4px; }
+.pane-bar:hover, .pane-bar:focus-visible { background: var(--bg); color: var(--text); }
+.pane-bar-title { min-width: 0; min-height: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-bar-glyph { flex: none; font-weight: 600; }
+.pane-bar.running .pane-bar-glyph { color: var(--accent); }
+.pane-bar.done .pane-bar-glyph { color: var(--ok); }
+/* Something waiting for the owner stands out even in a bar. */
+.pane-bar.needs { color: var(--text); }
+.pane-bar.needs .pane-bar-glyph { color: var(--danger); }
+/* The pane's own minimize button, at the end of its tab strip. It's faded
+   rather than hidden, so Tab still reaches it; it shows on hover or focus. */
+.pane-minimize { flex: none; margin-left: auto; align-self: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 14px; line-height: 20px; cursor: pointer; opacity: 0; }
+.pane:hover .pane-minimize, .pane-minimize:focus-visible { opacity: 1; }
+.pane-minimize:hover { background: var(--border); color: var(--text); }
+@media (hover: none) {
+  .pane-minimize { opacity: 1; }
+}

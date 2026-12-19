@@ -30,18 +30,22 @@ import {
   edgeAt,
   leaves as leavesOf,
   focusPane,
+  minimizePane,
   moveThread,
   openBeside,
   openThread,
   resize,
+  restorePane,
   selectThread,
   switchThread,
   type Box,
   type Edge,
   type Layout,
   type Leaf,
+  type Length,
   type Split,
 } from "./layout.ts";
+import { MinimizedBar } from "./minimized.tsx";
 import { loadLayout, saveLayout } from "./saved.ts";
 import "./panes.css";
 import "./tab-close.css";
@@ -94,6 +98,8 @@ function PaneShell({ store, status, banner }: ShellProps) {
   // The pane keys are attached once, so they read the layout through a ref.
   const latest = useRef(layout);
   latest.current = layout;
+  const isNarrow = useRef(narrow);
+  isNarrow.current = narrow;
 
   useEffect(() => {
     saveLayout(layout);
@@ -152,7 +158,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
       setLayout(next);
       focusComposer(next.focused);
     };
-    attachShell({ layout: () => latest.current, change });
+    attachShell({ layout: () => latest.current, change, narrow: () => isNarrow.current });
     return () => attachShell(null);
   }, []);
 
@@ -192,13 +198,19 @@ function PaneArea({ ctx, narrow }: { ctx: Ctx; narrow: boolean }) {
   const added = ids.filter((id) => !kept.includes(id));
   seen.current = [...kept, ...added];
   const inOrder = seen.current.map((id) => leaves.find(([leaf]) => leaf.id === id)!);
-  const showsSplits = !narrow && splits.length > 0;
+  const showsSplits = !narrow && leaves.length > 1;
+  // Minimizing applies only where the splits show, and never to the last open pane.
+  const openCount = leaves.filter(([leaf]) => !leaf.minimized).length;
+  const canMinimize = !narrow && openCount > 1;
   return (
     <div className={showsSplits ? "panes split" : "panes"}>
       {inOrder.map(([leaf, box]) => {
         const isFocused = leaf.id === ctx.layout.focused;
         const shown = narrow && isFocused ? collapsed(ctx.layout)! : leaf;
-        return <LeafView key={leaf.id} leaf={shown} ctx={ctx} style={paneStyle(box, narrow, isFocused)} />;
+        // A bar squeezed to no width in its split stands upright; one squeezed to no height runs across.
+        const bar = !narrow && leaf.minimized ? (box.width.pct === 0 ? "vertical" : "horizontal") : null;
+        const style = paneStyle(box, narrow, isFocused);
+        return <LeafView key={leaf.id} leaf={shown} ctx={ctx} style={style} bar={bar} canMinimize={canMinimize && !bar} />;
       })}
       {showsSplits &&
         splits.map(([split, box]) => (
@@ -213,10 +225,14 @@ function PaneArea({ ctx, narrow }: { ctx: Ctx; narrow: boolean }) {
   );
 }
 
+function css(length: Length, shiftPx = 0): string {
+  return `calc(${length.pct}% + ${length.px + shiftPx}px)`;
+}
+
 // Narrow screens show only the focused pane, holding every tab; the others
 // stay mounted but hidden, so their drafts are there when the window widens.
 function paneStyle(box: Box, narrow: boolean, isFocused: boolean): CSSProperties {
-  if (!narrow) return { left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` };
+  if (!narrow) return { left: css(box.left), top: css(box.top), width: css(box.width), height: css(box.height) };
   if (isFocused) return { left: 0, top: 0, width: "100%", height: "100%" };
   return { display: "none" };
 }
@@ -224,11 +240,11 @@ function paneStyle(box: Box, narrow: boolean, isFocused: boolean): CSSProperties
 // A divider straddles the line between its split's two panes.
 function dividerStyle(split: Split, box: Box): CSSProperties {
   if (split.direction === "row") {
-    const x = box.left + box.width * split.ratio;
-    return { left: `calc(${x}% - 2px)`, top: `${box.top}%`, height: `${box.height}%` };
+    const x = { pct: box.left.pct + box.width.pct * split.ratio, px: box.left.px + box.width.px * split.ratio };
+    return { left: css(x, -2), top: css(box.top), height: css(box.height) };
   }
-  const y = box.top + box.height * split.ratio;
-  return { top: `calc(${y}% - 2px)`, left: `${box.left}%`, width: `${box.width}%` };
+  const y = { pct: box.top.pct + box.height.pct * split.ratio, px: box.top.px + box.height.px * split.ratio };
+  return { top: css(y, -2), left: css(box.left), width: css(box.width) };
 }
 
 // Dragging a divider sets its split's ratio from where the pointer is in the
@@ -236,10 +252,10 @@ function dividerStyle(split: Split, box: Box): CSSProperties {
 function startResize(e: PointerEvent<HTMLElement>, split: Split, box: Box, setLayout: Ctx["setLayout"]) {
   e.preventDefault();
   const area = e.currentTarget.parentElement!.getBoundingClientRect();
-  const left = area.left + (area.width * box.left) / 100;
-  const top = area.top + (area.height * box.top) / 100;
-  const width = (area.width * box.width) / 100;
-  const height = (area.height * box.height) / 100;
+  const left = area.left + (area.width * box.left.pct) / 100 + box.left.px;
+  const top = area.top + (area.height * box.top.pct) / 100 + box.top.px;
+  const width = (area.width * box.width.pct) / 100 + box.width.px;
+  const height = (area.height * box.height.pct) / 100 + box.height.px;
   const onMove = (move: { clientX: number; clientY: number }) => {
     const ratio = split.direction === "row" ? (move.clientX - left) / width : (move.clientY - top) / height;
     setLayout((now) => resize(now, split.id, ratio));
@@ -254,7 +270,9 @@ function startResize(e: PointerEvent<HTMLElement>, split: Split, box: Box, setLa
 
 const DRAG_TYPE = "application/x-desk-tab";
 
-function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProperties }) {
+type LeafProps = { leaf: Leaf; ctx: Ctx; style: CSSProperties; bar: "vertical" | "horizontal" | null; canMinimize: boolean };
+
+function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   const { store, layout, setLayout } = ctx;
   const [dropEdge, setDropEdge] = useState<Edge | null>(null);
   const shown = leaf.tabs[leaf.active]!.thread;
@@ -287,6 +305,16 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
     setLayout(next);
     focusComposer(next.focused);
   }
+  // Focus moves to an open pane, and back here when this pane is restored.
+  function minimize() {
+    const next = minimizePane(layout, leaf.id);
+    setLayout(next);
+    focusComposer(next.focused);
+  }
+  function restore() {
+    setLayout((now) => restorePane(now, leaf.id));
+    focusComposer(leaf.id);
+  }
   // auxclick also fires for the right button, so only the middle one closes.
   function onAuxClick(e: MouseEvent, thread: string) {
     if (e.button === 1) close(thread);
@@ -295,7 +323,7 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
   return (
     <section
       data-pane={leaf.id}
-      className={isFocused ? "pane focused" : "pane"}
+      className={`pane${isFocused ? " focused" : ""}${bar ? " minimized" : ""}`}
       style={style}
       onMouseDown={() => setLayout((now) => focusPane(now, leaf.id))}
       onFocus={() => setLayout((now) => focusPane(now, leaf.id))}
@@ -303,6 +331,7 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
       onDragLeave={onDragLeave}
       onDrop={(e) => onDrop(e, edgeOf(e))}
     >
+      {bar && <MinimizedBar store={store} leaf={leaf} direction={bar} onRestore={restore} />}
       {dropEdge && <div className={`drop-hint ${dropEdge}`} />}
       <div className="tabs" role="tablist" onDragOver={(e) => onDragOver(e, "middle")} onDrop={(e) => onDrop(e, "middle")}>
         {leaf.tabs.map(({ thread }, index) => (
@@ -323,6 +352,11 @@ function LeafView({ leaf, ctx, style }: { leaf: Leaf; ctx: Ctx; style: CSSProper
             <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
           </div>
         ))}
+        {canMinimize && (
+          <button className="pane-minimize" aria-label="Minimize pane" title="Minimize this pane to a bar (Ctrl+M)" onClick={minimize}>
+            –
+          </button>
+        )}
       </div>
       {/* Only the focused pane's composer takes the caret, so keyboard focus and the focused pane agree. */}
       <Slot key={shown} name="panel" keyedBy="chat" props={{ store, thread: shown, autoFocus: isFocused }} />
