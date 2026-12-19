@@ -6,7 +6,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
 import { lastModelFile, readLastModel, withLastModel } from "../settings/last-model.ts";
-import { builtinTools } from "../tools/registry.ts";
+import { builtinTools, toolSources } from "../tools/registry.ts";
 import type { ToolDef } from "../types.ts";
 import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 
@@ -25,8 +25,17 @@ export function newThreadDefaults(deps: HttpDeps): Defaults {
   return effectiveDefaults(readSettings(settingsFile(deps)).settings, deps.defaults);
 }
 
-export function newThreadTools(deps: HttpDeps): ToolDef[] {
-  return enabledTools(readSettings(settingsFile(deps)).settings, builtinTools);
+// The built-ins the owner left on, then each tool source's for this chat, with
+// what the sources pin beside them. `chosen`: the connectors the owner picked.
+export function newThreadTools(deps: HttpDeps, chosen?: string[]): { tools: ToolDef[]; pinned: Record<string, unknown> } {
+  const tools = enabledTools(readSettings(settingsFile(deps)).settings, builtinTools);
+  let pinned: Record<string, unknown> = {};
+  for (const source of toolSources) {
+    const forChat = source.forNewChat(chosen);
+    tools.push(...forChat.tools);
+    pinned = { ...pinned, ...forChat.pinned };
+  }
+  return { tools, pinned };
 }
 
 export function createSettingsRoutes(deps: HttpDeps) {

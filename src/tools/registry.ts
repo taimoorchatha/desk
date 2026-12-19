@@ -5,7 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { deskHelpTool } from "../awareness/tool.ts";
 import { childTools } from "../children/tools.ts";
 import { peerTools } from "../peers/tools.ts";
-import type { ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
+import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
 import { editFileTool } from "./edit-file.ts";
 import { listFilesTool } from "./list_files.ts";
@@ -31,6 +31,45 @@ export const builtinTools: ToolDef[] = [
   deskHelpTool,
   ...childTools,
 ];
+
+// Tools that don't live in desk's code, such as a connector's
+// (docs/spec/connectors.md, decision 4). forNewChat gives a new chat its tools
+// and what to pin beside them in thread.created; `chosen` names the connectors
+// the owner picked for it, absent for every one that is on. forPinned remakes
+// a chat's tools from its own pinned copy, so a later change never reaches it.
+export type ToolSource = {
+  forNewChat(chosen?: string[]): { tools: ToolDef[]; pinned: Record<string, unknown> };
+  forPinned(created: EventData["thread.created"]): ToolDef[];
+};
+
+// One list, as builtinTools is; a source taken out is off. The connectors
+// package registers its source here once it is built (connectors.md, CNK).
+export const toolSources: ToolSource[] = [];
+
+// The tools a chat can run: the built-ins (or a test's), then each source's.
+// A pinned connector tool that no source gives any more, because connectors
+// were taken out, is refused in plain words rather than as an unknown tool.
+export function runnableTools(created: EventData["thread.created"], base: ToolDef[] = builtinTools): ToolDef[] {
+  const defs = [...base, ...toolSources.flatMap((source) => source.forPinned(created))];
+  const given = new Set(defs.map((def) => def.name));
+  const pinnedNames = (created.connectors ?? []).flatMap((server) => server.tools.map((tool) => tool.name));
+  const orphans = pinnedNames.filter((name) => !given.has(name));
+  return [...defs, ...orphans.map(connectorsOff)];
+}
+
+function connectorsOff(name: string): ToolDef {
+  return {
+    name,
+    description: "",
+    inputSchema: { type: "object" },
+    parse: (input) => input,
+    kind: "other",
+    parallel: false,
+    checkpoint: false,
+    title: () => name,
+    run: async () => ({ output: "Connectors are off in this desk.", isError: true }),
+  };
+}
 
 // Sorted by name with a plain code-unit compare (not locale-aware), and with a
 // fixed key order, so the same tools always give the same request bytes.

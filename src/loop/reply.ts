@@ -16,7 +16,7 @@ import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
 import { appendEvent, chatImages, threadMode } from "../store/events.ts";
-import { builtinTools } from "../tools/registry.ts";
+import { builtinTools, runnableTools } from "../tools/registry.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolDef } from "../types.ts";
 import { createWorkspaceContexts } from "../workspace/context.ts";
 import { type YoloEnd, yoloEndAfterStep } from "../yolo/cap.ts";
@@ -149,7 +149,7 @@ export function createReplies(deps: ReplyDeps) {
 
     // Only the thread's pinned tools run; a call to any other is an unknown tool.
     const pinned = new Set((data.tools ?? []).map((tool) => tool.name));
-    const defs = (deps.tools ?? builtinTools).filter((def) => pinned.has(def.name));
+    const defs = runnableTools(data, deps.tools).filter((def) => pinned.has(def.name));
     // An execution the owner started is its own origin.
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });

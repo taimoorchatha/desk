@@ -79,7 +79,12 @@ export type EventData = ContextEventData & {
     // chats. instructions: [] or memory.off: the owner started it without them.
     instructions?: InstructionRef[];
     memory?: { ids: string[]; unreviewed: number; askAlways?: true } | { off: true };
+    // The connector tools pinned with this chat (docs/spec/connectors.md,
+    // decision 4). The request builder never reads it; `tools` is what's sent.
+    connectors?: PinnedConnector[];
   };
+  // The owner turned a connector off or on in this chat (connectors.md, decision 6).
+  "connector.toggled": { id: string; on: boolean };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };
   // The owner moved the thread out of the list, or back. Only while it is idle.
@@ -258,6 +263,10 @@ export type BranchPoint = {
 // the owner selected and where they start in its text as shown. It rides on
 // the question, not thread.created, so redacting the question removes it too.
 export type BtwQuote = { event: string; text: string; offset?: number };
+
+// A server's tools as a chat pinned them. readOnly is the server's word, shown,
+// never obeyed; headers maps a parameter's JSON pointer to its x-mcp-header name.
+export type PinnedConnector = { id: string; name: string; tools: { name: string; mcpName: string; readOnly: boolean; headers?: Record<string, string> }[] };
 
 // Present on a chat that was started under another (docs/spec/child-chats.md).
 // The parent is any thread that can reply: a chat, a branch or another child.

@@ -38,6 +38,9 @@ const newThreadBody = z.object({
   memory: z.literal(false).optional(),
   // The chat this one starts under (docs/spec/child-chats.md, decision 2).
   parent: z.string().min(1).max(200).optional(),
+  // The connectors the new-chat panel picked; absent, every one that is on
+  // (docs/spec/connectors.md, decision 6).
+  connectors: z.array(z.string().regex(/^[a-z0-9-]{1,20}$/)).max(50).optional(),
 });
 
 const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
@@ -124,14 +127,17 @@ export function createThreadRoutes(deps: HttpDeps) {
     const dataDir = dirname(settingsFile(deps));
     const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir };
     const composed = composeSystem(builtinSections, sectionInput);
+    const forChat = newThreadTools(deps, body.connectors);
     const data: EventData["thread.created"] = {
+      // First, so a source's pins never replace a field desk sets.
+      ...forChat.pinned,
       title: body.title ?? defaults.title,
       model,
       effort: body.effort ?? effortFor(defaults, model, levels),
       system: composed.system,
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
-      tools: toApiTools(newThreadTools(deps)),
+      tools: toApiTools(forChat.tools),
       ...composed.pinned,
     };
     if (start.provider) data.provider = start.provider;
