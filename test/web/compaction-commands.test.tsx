@@ -170,6 +170,8 @@ test("a message typed while /compact runs never becomes its focus after a reload
   await first.done();
   try {
     expect(stored.get("desk.draft.t1")).toBe("please carry on with the parser tests");
+    // Taken by desk, so a later /compact 40% is a new one.
+    expect(stored.has("desk.compact.t1")).toBe(false);
     const second = await composer(store);
     await second.enter();
     await second.done();

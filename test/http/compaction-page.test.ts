@@ -12,7 +12,8 @@ import { createReplies } from "../../src/loop/reply.ts";
 import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { Llm, LlmRequest } from "../../src/types.ts";
-import { stopCompact } from "../../src/web/packages/compaction/commands.ts";
+import { compactCommand, stopCompact } from "../../src/web/packages/compaction/commands.ts";
+import { createStore } from "../../src/web/store.ts";
 import { type Core, startDesk } from "./server.ts";
 
 // Limits and permissions are read from desk's home: a temp one, never the owner's.
@@ -33,6 +34,7 @@ let replies: ReturnType<typeof createReplies>;
 let summaryGate: PromiseWithResolvers<void> | undefined;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete (globalThis as any).sessionStorage;
   summaryGate?.resolve();
   summaryGate = undefined;
   desk.stop();
@@ -106,4 +108,31 @@ test("Stop on the live row passes the guard and stops the compaction", async () 
 
   expect(await (await running).json()).toEqual({ outcome: "stopped" });
   expect(ofType("context.compacted")).toHaveLength(0);
+});
+
+test("/compact pressed again after its answer was lost gets that answer, not a second compaction", async () => {
+  loopDesk();
+  for (const text of ["one", "two", "three", "four"]) await say(text);
+  // The page's store holds what desk holds; no live frames reach it.
+  const store = createStore();
+  for (const event of threadEvents(desk.db, "t1")) store.apply({ type: "event", event });
+  store.apply({ type: "synced", cursor: 1e9 });
+  const stored = new Map<string, string>();
+  (globalThis as any).sessionStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) };
+
+  pageReachesDesk();
+  const reachesDesk = globalThis.fetch;
+  const sent: string[] = [];
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    const res = await reachesDesk(path, init);
+    sent.push(JSON.parse(String(init?.body)).clientId);
+    if (sent.length === 1) throw new TypeError("network connection was lost");
+    return res;
+  }) as typeof fetch;
+  expect(String(await compactCommand.run({ store, thread: "t1" }, "50%").catch((err) => err))).toBe("Can't reach desk. Is it running?");
+  await compactCommand.run({ store, thread: "t1" }, "50%");
+
+  expect(sent[1]).toBe(sent[0]!);
+  expect(ofType("context.compacted")).toHaveLength(1);
+  expect(stored.size).toBe(0);
 });

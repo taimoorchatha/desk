@@ -148,6 +148,25 @@ export function overShareOf(thread: string): number | undefined {
 
 type Answer = { outcome: "compacted" | "failed" | "stopped"; share?: number };
 
+// One clientId per thread and typed share and focus, kept for the tab as the
+// composer keeps a message's, until desk has taken the compaction or
+// answered. Pressing /compact again after a lost answer, or after a reload,
+// then gets desk's first answer rather than compacting twice.
+// Tests render without a browser, where there is no sessionStorage.
+function clientIdFor(thread: string, asked: string): string {
+  if (typeof sessionStorage === "undefined") return crypto.randomUUID();
+  const earlier = JSON.parse(sessionStorage.getItem(`desk.compact.${thread}`) ?? "null");
+  if (earlier?.asked === asked) return earlier.clientId;
+  const clientId = crypto.randomUUID();
+  sessionStorage.setItem(`desk.compact.${thread}`, JSON.stringify({ asked, clientId }));
+  return clientId;
+}
+
+function forgetClientId(thread: string) {
+  if (typeof sessionStorage === "undefined") return;
+  sessionStorage.removeItem(`desk.compact.${thread}`);
+}
+
 // Answers once desk has taken the compaction: its live frames say it is
 // running, or desk answered first (a refusal throws with desk's words). It
 // doesn't wait for the summary, which can take minutes: the composer stays
@@ -156,7 +175,8 @@ type Answer = { outcome: "compacted" | "failed" | "stopped"; share?: number };
 export async function startCompact(store: Store, thread: string, args: CompactArgs): Promise<string | undefined> {
   const share = args.percent === undefined ? undefined : planCompact(store.viewOf(thread), args.percent)?.share;
   const focus = args.focus.trim();
-  const body = { ...(focus ? { instructions: focus } : {}), ...(args.percent === undefined ? {} : { percent: args.percent }), clientId: crypto.randomUUID() };
+  const asked = { ...(focus ? { instructions: focus } : {}), ...(args.percent === undefined ? {} : { percent: args.percent }) };
+  const body = { ...asked, clientId: clientIdFor(thread, JSON.stringify(asked)) };
   // A compaction already running isn't this one: desk refuses this one at once.
   const wasRunning = store.get().compacting.has(thread);
   const started = Promise.withResolvers<"started">();
@@ -168,10 +188,15 @@ export async function startCompact(store: Store, thread: string, args: CompactAr
     overShares.delete(thread);
     unsubscribe();
   });
-  // Once desk has taken it, the timeline shows how it ended, a lost answer included.
-  answered.catch(() => {});
+  // A refusal or a lost answer keeps the clientId: desk keeps no answer for
+  // a refused one, so the next press starts afresh. Once desk has taken it,
+  // the timeline shows how it ended, a lost answer included.
+  answered.then(() => forgetClientId(thread), () => {});
   const first = await Promise.race([answered, started.promise]);
-  if (first === "started") return undefined;
+  if (first === "started") {
+    forgetClientId(thread);
+    return undefined;
+  }
   if (first.outcome === "stopped") return "Stopped. Nothing was compacted.";
   if (first.outcome === "compacted" && first.share !== undefined) return `Condensed the oldest ${first.share}%: the first turn alone was that long.`;
   return undefined;
