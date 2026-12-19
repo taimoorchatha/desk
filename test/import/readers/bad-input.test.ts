@@ -4,6 +4,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync, zstdCompressSync } from "node:zlib";
+import { MAX_CHAT_CHARS } from "../../../src/import/form.ts";
 import { createdEvent } from "../../../src/import/events.ts";
 import { claudeCodeReader } from "../../../src/import/readers/claude-code.ts";
 import { codexReader } from "../../../src/import/readers/codex.ts";
@@ -114,3 +116,24 @@ test("a reader's chat has a short title, model and cwd and no made-up times, so 
   expect(chats[0]!.createdAt).toBeUndefined();
   expect(chats[0]!.items[0]!.at).toBeUndefined();
 });
+
+test("codex: a small .zst that unpacks past the chat limit gives a chat cut at it", async () => {
+  const dir = folder("sessions");
+  const line = `{"timestamp":"2026-01-01T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"${"A".repeat(1024 * 1024)}"}]}}\n`;
+  const file = join(dir, "rollout-bomb.jsonl.zst");
+  writeFileSync(file, zstdCompressSync(line.repeat(70)));
+  const { chats } = await readAll(codexReader, join(dir, ".."));
+  const chars = chats[0]!.items.reduce((total, item) => total + (item.kind === "message" ? item.text.length : 0), 0);
+  expect(chars).toBeLessThanOrEqual(MAX_CHAT_CHARS);
+  expect(chats[0]!.skipped).toEqual({ "over the chat limit": 6 });
+});
+
+test("pi: a .gz that unpacks past the source limit is read up to it, with a problem", async () => {
+  const dir = folder("sessions", "--w--");
+  const message = (i: number) => `{"type":"message","id":"e${i}","parentId":${i === 0 ? "null" : `"e${i - 1}"`},"message":{"role":"user","content":"${"A".repeat(1024 * 1024)}"}}`;
+  const lines = [`{"type":"session","version":3,"id":"b","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`, ...Array.from({ length: 270 }, (_, i) => message(i))];
+  writeFileSync(join(dir, "s.jsonl.gz"), gzipSync(lines.join("\n") + "\n"));
+  const { chats, problems } = await readAll(piReader, join(dir, ".."));
+  expect(problems).toEqual([expect.objectContaining({ problem: "file is over 256 MB once unpacked, so the rest of it is not read" })]);
+  expect(chats[0]!.skipped).toEqual({ "over the chat limit": expect.any(Number) });
+}, 60_000);

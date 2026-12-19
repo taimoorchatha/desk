@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import type { ChatReader, Env, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { entryItems, type Entry } from "./pi-items.ts";
-import { asString, count, failAlone, isObject, finishChat, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, finishChat, MAX_SOURCE_BYTES, overUnpacked, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
 
 type Flavor = { id: string; name: string; sessions: (home: string, env: Env) => string; hasBlobs: boolean };
 
@@ -53,7 +53,11 @@ async function* readSession(file: string, flavor: Flavor, blobs: string | undefi
 
   let header: Entry | undefined;
   const entries: Entry[] = [];
-  for await (const { n, text } of readLines(file, signal)) {
+  for await (const { n, text, overBudget } of readLines(file, signal, MAX_SOURCE_BYTES)) {
+    if (overBudget) {
+      yield overUnpacked(file, n);
+      break;
+    }
     if (text === undefined) {
       yield { problem: "line is over 16 MB", file, line: n };
       continue;

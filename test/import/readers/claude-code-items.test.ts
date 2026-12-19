@@ -43,3 +43,12 @@ test("the shared helpers count, title and cap", () => {
   expect(big.items).toHaveLength(100_000);
   expect(big.skipped).toEqual({ "over the chat limit": 2 });
 });
+
+test("a chat is cut where its characters pass the limit, with the rest counted", () => {
+  const big = chat();
+  const megabyte = "A".repeat(1024 * 1024);
+  big.items = Array.from({ length: 70 }, () => ({ kind: "message", role: "user", text: megabyte }));
+  finishChat(big);
+  expect(big.items).toHaveLength(64);
+  expect(big.skipped).toEqual({ "over the chat limit": 6 });
+});

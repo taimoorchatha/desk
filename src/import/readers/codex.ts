@@ -11,7 +11,7 @@ import { foreignRows } from "../../store/foreign.ts";
 import type { ChatReader, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { addResponseItem, flushThinking } from "./codex-items.ts";
-import { asString, countNamed, failAlone, isObject, finishChat, titleFrom, tooBig } from "./shared.ts";
+import { asString, countNamed, failAlone, isObject, finishChat, MAX_SOURCE_BYTES, overUnpacked, titleFrom, tooBig } from "./shared.ts";
 
 const isRollout = (name: string) => /^rollout-.*\.jsonl(\.zst)?$/.test(name);
 
@@ -65,7 +65,11 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
   const state = { thinking: "" };
   let lastAt: string | undefined;
   let sawMeta = false;
-  for await (const { n, text } of readLines(file, signal)) {
+  for await (const { n, text, overBudget } of readLines(file, signal, MAX_SOURCE_BYTES)) {
+    if (overBudget) {
+      yield overUnpacked(file, n);
+      break;
+    }
     if (text === undefined) {
       yield { problem: "line is over 16 MB", file, line: n };
       continue;

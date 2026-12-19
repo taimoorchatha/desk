@@ -1,11 +1,15 @@
 // Small helpers every reader uses: the same counting and limits, so a reader
 // says only what is particular to its source.
 import { readdir, stat } from "node:fs/promises";
-import { MAX_CHAT_ITEMS, tidyChat, type ImportedChat, type ReadProblem } from "../form.ts";
+import { MAX_CHAT_CHARS, MAX_CHAT_ITEMS, tidyChat, type ImportedChat, type ImportedItem, type ReadProblem } from "../form.ts";
 
 // A source file is held in memory while it is read, so a huge one is refused
 // with a problem instead of taking desk down with it.
 export const MAX_SOURCE_BYTES = 256 * 1024 * 1024;
+
+export function overUnpacked(file: string, line: number): ReadProblem {
+  return { problem: `file is over ${MAX_SOURCE_BYTES / 1024 / 1024} MB once unpacked, so the rest of it is not read`, file, line };
+}
 
 export function count(skipped: Record<string, number>, reason: string): void {
   skipped[reason] = (skipped[reason] ?? 0) + 1;
@@ -98,11 +102,26 @@ export async function tooBig(path: string, limit = MAX_SOURCE_BYTES): Promise<Re
   return undefined;
 }
 
-// What every reader does last, before it yields a chat.
+function charsOf(item: ImportedItem): number {
+  if (item.kind === "call") return item.name.length + item.input.length;
+  if (item.kind === "result") return item.output.length;
+  const files = (item.files ?? []).map((file) => file.name.length + ("base64" in file.from ? file.from.base64.length : 0));
+  return item.text.length + (item.thinking?.length ?? 0) + files.reduce((total, size) => total + size, 0);
+}
+
+// What every reader does last, before it yields a chat: one chat is held in memory
+// whole, so it is cut at the item and character limits, as desk-import does.
 export function finishChat(chat: ImportedChat): void {
-  const over = chat.items.length - MAX_CHAT_ITEMS;
+  let kept = 0;
+  let chars = 0;
+  for (const item of chat.items) {
+    chars += charsOf(item);
+    if (kept >= MAX_CHAT_ITEMS || chars > MAX_CHAT_CHARS) break;
+    kept++;
+  }
+  const over = chat.items.length - kept;
   if (over > 0) {
-    chat.items.length = MAX_CHAT_ITEMS;
+    chat.items.length = kept;
     chat.skipped["over the chat limit"] = over;
   }
   tidyChat(chat);

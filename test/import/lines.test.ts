@@ -80,3 +80,13 @@ test("a zstd file reads the same as the plain one", async () => {
     { n: 2, text: "two" },
   ]);
 });
+
+test("a file that unpacks past maxChars ends with an overBudget line, however small it is packed", async () => {
+  const path = join(scratch, "bomb.jsonl.gz");
+  writeFileSync(path, gzipSync(("x".repeat(999) + "\n").repeat(500)));
+  const lines = [];
+  for await (const line of readLines(path, undefined, 10_000)) lines.push(line);
+  expect(lines.at(-1)).toMatchObject({ text: undefined, overBudget: true });
+  expect(lines.length).toBeLessThan(30);
+  expect(lines.slice(0, -1).every((line) => line.text?.length === 999)).toBe(true);
+});
