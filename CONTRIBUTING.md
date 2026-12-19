@@ -40,6 +40,8 @@ The second line turns on the pre-commit hook, which refuses a commit over the si
 
 Contributions are licensed under Apache-2.0, like the rest of desk.
 
+Everyone taking part is expected to follow `CODE_OF_CONDUCT.md`.
+
 ## Security problems
 
 Don't open an issue; follow `SECURITY.md`.

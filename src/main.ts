@@ -76,6 +76,13 @@ if (command.action === "uninstall") {
   process.exit(await runUninstall({ home: config.home, data: command.data === true, port: config.port }));
 }
 
+// `desk update` (docs/spec/update.md, issue #70): swaps in the newest release
+// after a hash check. Only the owner typing it runs it; desk never calls it.
+if (command.action === "update") {
+  const { runUpdate } = await import("./update/command.ts");
+  process.exit(await runUpdate({ home: config.home, mode: command.update! }));
+}
+
 // `desk service` (cloud.md, Increment 2, approved by the owner): keeps desk
 // running on a box the owner reaches through an SSH tunnel.
 if (command.action === "service") {

@@ -36,6 +36,7 @@ export type ServiceStatus = PlatformStatus & { version: string };
 type Platform = {
   install: (host: Host, options: InstallOptions, wasInstalled: boolean) => number;
   uninstall: (host: Host) => number;
+  restart: (host: Host) => number;
   status: (host: Host) => PlatformStatus;
 };
 
@@ -86,6 +87,13 @@ export function serviceStatus(host: Host): ServiceStatus | null {
   const platform = platformFor(host.platform);
   if (!platform) return null;
   return { ...platform.status(host), version: packageJson.version };
+}
+
+// After `desk update` or its rollback has swapped the binary the service runs.
+export function restartService(host: Host): "none" | "restarted" | "failed" {
+  const platform = platformFor(host.platform);
+  if (!platform || !platform.status(host).installed) return "none";
+  return platform.restart(host) === 0 ? "restarted" : "failed";
 }
 
 function isPortFree(port: number): Promise<boolean> {

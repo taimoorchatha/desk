@@ -4,7 +4,7 @@
 // binary is still here, so the owner can fix what stopped it and run it again.
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { defaultStoreRoot } from "../checkpoints/git.ts";
 import { linkSocketPath } from "../http/link.ts";
 import { runService, thisHost } from "../service/index.ts";
@@ -48,9 +48,17 @@ export async function runUninstall(options: { home: string; data: boolean; port:
     }
   }
   // From a checkout desk runs as bun itself, which isn't desk's to remove.
+  // `desk update` keeps the binary it replaced as desk.previous beside this
+  // one, and a swap cut short leaves a .swapping copy there too.
   if (host.compiled) {
     rmSync(host.execPath, { force: true });
     host.print(`desk: removed ${host.execPath}`);
+    for (const name of ["desk.previous", ".desk.swapping", ".desk.previous.swapping"]) {
+      const path = join(dirname(host.execPath), name);
+      if (!existsSync(path)) continue;
+      rmSync(path, { force: true });
+      host.print(`desk: removed ${path}`);
+    }
   }
   const snapshots = `rewind's snapshots stay in ${defaultStoreRoot()}, which every desk on this account shares`;
   const hasData = existsSync(options.home);

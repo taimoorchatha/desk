@@ -29,9 +29,17 @@ desk service install          # optional: run desk as your login service (on Lin
 
 **On Linux,** install bubblewrap (`apt install bubblewrap`). Without a sandbox, desk refuses to run commands. To get the sign-in window (see "Signing in"), also install `zenity` or `kdialog`. On Linux, `desk service install` (and so `install.sh`) sets up no service until you run `sudo loginctl enable-linger $USER` once. It says so, and `install.sh` then leaves desk installed but not running: run that line, then run `install.sh` again.
 
-**Upgrading** is running `install.sh` again. If the service is already installed, it keeps the port and folder you gave it and says that it runs the old version until it restarts; run `desk service install` again, with the same `--port` and `--workspace`, to restart it.
+**Upgrading:** run `desk update` (see "Updating" below), or run `install.sh` again. If the service is already installed, `install.sh` keeps the port and folder you gave it and says that it runs the old version until it restarts; run `desk service install` again, with the same `--port` and `--workspace`, to restart it.
 
-**Uninstalling:** `desk uninstall` stops the service and removes the binary, and keeps your data in `~/.desk`. `desk uninstall --data` also deletes the data folder, after you type `delete`. Rewind's snapshots in `~/.desk-checkpoints` stay either way, because every desk on the account shares them.
+**Uninstalling:** `desk uninstall` stops the service and removes the binary, with the `desk.previous` that `desk update` keeps beside it, and keeps your data in `~/.desk`. `desk uninstall --data` also deletes the data folder, after you type `delete`. Rewind's snapshots in `~/.desk-checkpoints` stay either way, because every desk on the account shares them.
+
+## Updating
+
+- **`desk update`** installs the newest release in place of the binary you run. It downloads this computer's build, refuses it unless its hash matches the release's `SHASUMS256.txt` and it starts and names that release's version, keeps the binary it replaces as `desk.previous` beside it, and restarts the login service on the same port and folder. It prints the old and new version.
+- **`desk update --check`** only says whether a newer release exists. **`desk update --rollback`** puts `desk.previous` back; running it again undoes that. If the new `desk` won't start, run `~/.local/bin/desk.previous update --rollback` instead.
+- **While the repository is private,** it finds and downloads the release with the GitHub CLI, signed in with `gh auth login`. Once it is public, it needs nothing.
+- **From a source checkout** it changes nothing: run `git pull` there.
+- **desk never updates itself.** Once a day it asks GitHub for the newest version number and shows "Update available" at the top of the page. Turn that off in Settings with "Check for updates once a day". While the repo is private that check sees no release; `desk update --check` asks through `gh`.
 
 ## Before the first run
 

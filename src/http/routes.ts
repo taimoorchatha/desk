@@ -27,6 +27,7 @@ import { createSettingsRoutes, settingsFile } from "./settings.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { listModelsQuickly, modelRefusal } from "./thread-provider.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
+import { createUpdateRoutes } from "./update.ts";
 import { createWorkspaceRoutes } from "./workspace.ts";
 import { createYoloRoutes } from "./yolo.ts";
 
@@ -292,5 +293,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createSearchRoutes(deps),
     ...createMetricsRoutes(deps),
     ...createActivityRoutes(deps),
+    ...createUpdateRoutes(deps),
   };
 }

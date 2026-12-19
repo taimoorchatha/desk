@@ -41,6 +41,8 @@ export const settingsSchema = z.looseObject({
   endpoints: endpointsSchema.optional(),
   // "Let ChatGPT chats run in the background", off unless the owner turns it on (docs/spec/chatgpt.md).
   chatgpt: z.looseObject({ background: z.boolean().optional() }).optional(),
+  // "Check for updates once a day", on unless the owner turns it off (docs/spec/update.md).
+  updates: z.looseObject({ check: z.boolean().optional() }).optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

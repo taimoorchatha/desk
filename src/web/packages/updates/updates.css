@@ -1,0 +1,6 @@
+/* One muted line at the right above the main area, like the pool's meter; the popover opens under it. */
+.update-available { font-size: 12px; color: var(--muted); text-align: right; padding: 2px var(--gap); }
+.update-available summary { cursor: pointer; list-style: none; }
+.update-available summary::-webkit-details-marker { display: none; }
+.update-available summary:hover, .update-available summary:focus-visible { text-decoration: underline; }
+.update-available p { margin: 4px 0 0; color: var(--text); text-align: left; max-width: 40em; margin-left: auto; }

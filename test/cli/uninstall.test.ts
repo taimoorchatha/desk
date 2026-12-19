@@ -44,6 +44,15 @@ test("with no data folder, uninstall doesn't claim to have kept data there", asy
   expect(mac.printed.at(-1)).not.toContain("kept your data");
 });
 
+test("uninstall also removes desk.previous and any swap left half done by desk update", async () => {
+  const mac = installedMac();
+  const leftovers = ["desk.previous", ".desk.swapping", ".desk.previous.swapping"].map((name) => join(mac.base, name));
+  leftovers.forEach((path) => writeFileSync(path, "an older binary"));
+  expect(await runUninstall({ home: mac.data, data: false, port: 4999 }, mac.host, () => expect.unreachable())).toBe(0);
+  expect([mac.host.execPath, ...leftovers].filter((path) => existsSync(path))).toEqual([]);
+  for (const path of leftovers) expect(mac.printed).toContain(`desk: removed ${path}`);
+});
+
 test("uninstall stops and removes the service and the binary, and names the data it kept", async () => {
   const mac = installedMac();
   expect(await runUninstall({ home: mac.data, data: false, port: 4999 }, mac.host, () => expect.unreachable())).toBe(0);

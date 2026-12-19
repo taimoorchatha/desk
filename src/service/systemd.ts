@@ -68,6 +68,13 @@ export function install(host: Host, options: InstallOptions, wasInstalled: boole
   return 0;
 }
 
+// For `desk update`: the unit is unchanged, so the port and workspace stay.
+export function restart(host: Host): number {
+  const result = host.run([SYSTEMCTL, "--user", "restart", UNIT]);
+  if (result.code !== 0) host.print(`desk: systemctl --user restart ${UNIT} failed: ${result.stderr.trim()}`);
+  return result.code;
+}
+
 export function uninstall(host: Host): number {
   const path = unitPath(host.env);
   if (!existsSync(path)) {

@@ -69,6 +69,14 @@ export function install(host: Host, options: InstallOptions, wasInstalled: boole
   return 0;
 }
 
+// For `desk update`: -k stops the running desk first, and launchd starts the
+// new binary from the same plist, so the port and workspace stay.
+export function restart(host: Host): number {
+  const result = host.run([LAUNCHCTL, "kickstart", "-k", `${domain(host)}/${LABEL}`]);
+  if (result.code !== 0) host.print(`desk: launchctl kickstart failed: ${result.stderr.trim()}`);
+  return result.code;
+}
+
 export function uninstall(host: Host): number {
   const path = plistPath(host.env);
   if (!existsSync(path)) {

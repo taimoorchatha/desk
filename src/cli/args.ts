@@ -3,7 +3,8 @@
 // It imports nothing of desk's, so it runs before config.ts reads the environment.
 
 export type Command = {
-  action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "help" | "version";
+  action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "update" | "help" | "version";
+  update?: "update" | "check" | "rollback";
   service?: "install" | "uninstall" | "status";
   remote?: { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
   json?: boolean;
@@ -25,6 +26,8 @@ Commands:
   open               open the running desk in your browser, signed in
   uninstall          remove desk's service and this binary, and keep its data
                      (--data: delete its data folder too, once you type delete)
+  update             install the newest release in place of this binary, keeping it as desk.previous
+                     (--check: only say whether there is one; --rollback: put desk.previous back)
   service install    keep desk running as your user service, through logouts and reboots
   service uninstall  stop the service and remove it
   service status     say whether the service is installed and running (--json for a machine)
@@ -49,7 +52,7 @@ export function parseArgs(args: string[]): Command | string {
     if (arg === "--help" || arg === "-h") return { action: "help" };
     if (arg === "--version" || arg === "-v") return { action: "version" };
 
-    const isPlainCommand = arg === "doctor" || arg === "link" || arg === "open" || arg === "uninstall";
+    const isPlainCommand = arg === "doctor" || arg === "link" || arg === "open" || arg === "uninstall" || arg === "update";
     if (isPlainCommand) {
       if (command.action !== "serve") return `give one command at a time, not both ${command.action} and ${arg}`;
       command.action = arg;
@@ -103,6 +106,12 @@ export function parseArgs(args: string[]): Command | string {
       continue;
     }
 
+    if (arg === "--check" || arg === "--rollback") {
+      if (command.update !== undefined) return "give --check or --rollback, not both";
+      command.update = arg === "--check" ? "check" : "rollback";
+      continue;
+    }
+
     if (arg === "--json") {
       command.json = true;
       continue;
@@ -140,5 +149,7 @@ export function parseArgs(args: string[]): Command | string {
   if (command.revokeAll && command.action !== "link") return "--revoke-all goes only with link";
   if (command.revokeAll && command.tunnel) return "give --revoke-all or --tunnel, not both";
   if (command.data && command.action !== "uninstall") return "--data goes only with uninstall";
+  if (command.update && command.action !== "update") return `--${command.update} goes only with update`;
+  if (command.action === "update") command.update ??= "update";
   return command;
 }
