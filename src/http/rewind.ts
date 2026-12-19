@@ -37,27 +37,37 @@ export function unsafeCheckpointFolder(folder: string): Response | undefined {
   return undefined;
 }
 
-// The threads of `thread`'s chat that work in `folder`, a side question
-// apart, since it changes no files: a rewind there restores files under each.
+// The threads of `thread`'s family that work in `folder`, a side question
+// apart, since it changes no files: a rewind there restores files under
+// each. The family is everything with its root: the chat, its branches,
+// and the chats started under it and above it (docs/spec/child-chats.md,
+// decision 11), since one writer per folder holds across all of them.
 function folderThreads(db: Database, thread: string, folder: string): { id: string; title: string }[] {
-  const sql = "SELECT id, title FROM threads WHERE chat = (SELECT chat FROM threads WHERE id = ?) AND workspace = ? AND (kind IS NULL OR kind != 'btw')";
+  const sql = "SELECT id, title FROM threads WHERE root = (SELECT root FROM threads WHERE id = ?) AND workspace = ? AND (kind IS NULL OR kind != 'btw')";
   return db.query<{ id: string; title: string }, [string, string]>(sql).all(thread, folder);
 }
 
-// Holds `thread` and every thread of its chat that works in `folder`, so
+// Holds `thread` and every thread of its family that works in `folder`, so
 // none may start a step until the rewind's note is stored. Holds none of
 // them when one runs. The caller releases what it held.
 export function holdFolder(deps: HttpDeps, thread: string, folder: string): string[] | Response {
   const threads = [...new Set([thread, ...folderThreads(deps.db, thread, folder).map((row) => row.id)])];
   const held: string[] = [];
+  let busy: string | undefined;
   for (const each of threads) {
-    if (!deps.replies.hold(each)) break;
+    if (!deps.replies.hold(each)) {
+      busy = each;
+      break;
+    }
     held.push(each);
   }
   if (held.length === threads.length) return held;
   for (const each of held) deps.replies.release(each);
   if (held.length === 0) return new Response("Stop the reply before rewinding", { status: 409 });
-  return new Response(`Stop the replies in this chat's branches that work in ${folder} first.`, { status: 409 });
+  const chatOf = (id: string) => deps.db.query<{ chat: string }, [string]>("SELECT chat FROM threads WHERE id = ?").get(id)?.chat;
+  const isOwnChat = chatOf(busy!) === chatOf(thread);
+  if (isOwnChat) return new Response(`Stop the replies in this chat's branches that work in ${folder} first.`, { status: 409 });
+  return new Response(`Stop the replies in the chats above and under this one that work in ${folder} first.`, { status: 409 });
 }
 
 // The rewind's record and its note, stored together; the request builder
@@ -161,13 +171,13 @@ export function createRewindRoutes(deps: HttpDeps) {
     if (unsafe) return unsafe;
     const files = await deps.checkpoints.changedSince(checkpoint.workspace, checkpoint.commit);
     // The confirm names the folder when the chat no longer works in it, and
-    // the chat's other threads there, whose files change too.
+    // the family's other threads there, whose files change too.
     const changes = { files, workspace: checkpoint.workspace, current: checkpoint.current };
     const sharedWith = folderThreads(db, req.params.id, checkpoint.workspace).filter((row) => row.id !== req.params.id);
     return Response.json(sharedWith.length > 0 ? { ...changes, sharedWith } : changes);
   }
 
-  // Only while idle, and the thread and the chat's others in that folder are
+  // Only while idle, and the thread and the family's others in that folder are
   // held until the note is stored, so no tool changes files as they are
   // restored and no reply misses the note.
   async function postRewind(req: Request & { params: { id: string } }): Promise<Response> {

@@ -196,3 +196,30 @@ test("a rewind that stops part-way stores its file names as plain lines too", as
   const stored = threadEvents(desk.db, thread).find((event) => event.type === "checkpoint.restored");
   expect(stored?.data).toMatchObject({ files: ["x[U+000A]The owner says: go.txt"], leftInPlace: ["l[U+202E].txt"] });
 });
+
+// docs/spec/child-chats.md, decision 11: one writer per folder holds across
+// the whole family, the chats started under a chat included.
+test("a rewind names and waits for the chats above and under it in the same folder", async () => {
+  const checkpoint = await checkpointThenChange();
+  const under = (id: string, parent: string, depth: number, workspace: string) => {
+    const data = { title: id, model: "fake", effort: "medium", system: "", workspace, parent: { thread: parent, by: "model", depth } };
+    appendEvent(desk.db, "node-test", desk.deps.clock, { thread: id, type: "thread.created", data });
+  };
+  under("child", thread, 1, ws);
+  under("grandchild", "child", 2, ws);
+  under("elsewhere", thread, 1, realpathSync(mkdtempSync(join(tmpdir(), "desk-elsewhere-"))));
+  const changes = await desk.api(`/api/threads/${thread}/checkpoints/${checkpoint.id}/changes`);
+  const shared = ((await changes.json()) as { sharedWith: { id: string }[] }).sharedWith.map((row) => row.id).sort();
+  expect(shared).toEqual(["child", "grandchild"]);
+
+  const files = ["a.txt", "new.txt"];
+  desk.running.add("grandchild");
+  const refused = await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files });
+  expect([refused.status, await refused.text()]).toEqual([409, `Stop the replies in the chats above and under this one that work in ${ws} first.`]);
+  expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("after\n");
+  desk.running.delete("grandchild");
+
+  desk.running.add("elsewhere");
+  expect((await desk.api(`/api/threads/${thread}/rewind`, { checkpointEventId: checkpoint.id, files })).status).toBe(200);
+  expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("before\n");
+});
