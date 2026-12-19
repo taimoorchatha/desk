@@ -385,9 +385,13 @@ test("a navigation that turns into a download reports the download, not Playwrig
 test("an action's own error still fails the call when a download starts in its window", async () => {
   const { fake } = formPage({});
   const page = () => fake.pages[0] as FakePage;
-  // As a page that starts a download every 100 ms would.
-  const soon = () => void setTimeout(() => page().emit("download", download("x.txt", "x").fake), 50);
+  // As a page that starts a download every 100 ms would. The test waits for
+  // each one, so none fires after the file's temp folder is gone, where its
+  // error would land in whichever test runs next.
+  const fired: Promise<void>[] = [];
+  const soon = () => void fired.push(new Promise((done) => setTimeout(() => (page().emit("download", download("x.txt", "x").fake), done()), 50)));
   const replies = results(await run(fake, [START, soon, call("navigate", { url: "http://10.0.0.1/" }), soon, call("click", { ref: "e999" })]));
+  await Promise.all(fired);
   expect(replies).toEqual([
     { id: 2, ok: false, error: expect.stringMatching(/^localhost and private addresses/) },
     { id: 2, ok: false, error: "e999 isn't on the current page. Read the page again (browser_read) for fresh refs." },
