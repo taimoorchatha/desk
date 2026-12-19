@@ -277,3 +277,32 @@ test("a flavour that fails at the trigger falls back to the summary once; the ow
   expect(contextEvents(chat).map((event) => event.type)).toEqual(["context.compaction_failed", "context.compaction_failed", "context.compacted"]);
   expect(contextEvents(chat).at(-1)!.data).not.toHaveProperty("flavour");
 });
+
+// The first call answers with a tool call (billed); every later call meets `trouble`.
+function billedThenFailing(trouble: LlmError): { llm: Llm; calls: () => number } {
+  const fake = createFakeLlm([{ text: "Let me look.", toolCalls: [read], usage: { input: 5000, output: 300, cacheRead: 0, cacheWrite: 0 } }]);
+  let calls = 0;
+  const llm: Llm = {
+    ...fake,
+    stream(request, onEvent, abort) {
+      calls++;
+      if (calls === 1) return fake.stream(request, onEvent, abort);
+      return Promise.reject(trouble);
+    },
+  };
+  return { llm, calls: () => calls };
+}
+
+test("when the try without tools fails, the first call's cost is kept and the billed attempt is never repeated", async () => {
+  const tools = [{ name: "read", input_schema: { type: "object" } }];
+  const billed = { input: 5000, output: 300, cacheRead: 0, cacheWrite: 0 };
+  for (const trouble of [new LlmError("invalid request", { status: 400, retryable: false }), new LlmError("overloaded", { status: 529, retryable: true })]) {
+    const chat = createChat({ tools });
+    chat.exchange("one");
+    const { llm, calls } = billedThenFailing(trouble);
+
+    expect(await runCompaction(runner(chat, llm).deps, { thread: "t1", by: "owner", signal: signal() })).toEqual({ outcome: "failed" });
+    expect(calls()).toBe(2);
+    expect(contextEvents(chat).map((event) => event.data)).toEqual([{ by: "owner", model: "fake", reason: trouble.message, usage: billed }]);
+  }
+});

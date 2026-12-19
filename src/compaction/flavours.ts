@@ -87,7 +87,14 @@ async function deskSummary(run: FlavourRun, prompt: string): Promise<Written | F
   let reason = notASummary(result);
   const worthAnotherTry = reason === CALLED_TOOL || reason === NO_TEXT;
   if (worthAnotherTry) {
-    result = await run.llm.stream(withPrompt({ ...run.request, tools: [] }, prompt), ignoreDeltas, run.signal);
+    // The first call was billed, so an error here is a failure that keeps
+    // its cost: thrown, the runner would retry from scratch and lose it.
+    try {
+      result = await run.llm.stream(withPrompt({ ...run.request, tools: [] }, prompt), ignoreDeltas, run.signal);
+    } catch (err) {
+      if (run.signal.aborted) throw err;
+      return { failed: err instanceof Error ? err.message : String(err), usage };
+    }
     usage = addUsage(usage, result.usage);
     reason = notASummary(result);
   }
