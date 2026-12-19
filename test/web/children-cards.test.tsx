@@ -53,6 +53,15 @@ test("a follow-up names the chat it gave the task to, and one that asks says it 
   expect(html).toContain("Gave &quot;Count lines&quot; its next task · glm-5.4 · needs you");
 });
 
+test("a refused follow-up says it failed and why, though the chat is found", () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines", "c0"), event("b", "execution.started", { executionId: "y" })]);
+  const refusal = "Chat b is still working. Read its reply with read_chat {wait: true}, then give it the next task.";
+  const html = draw(store, <StartChatCard started={started("start_chat", { task: "again", chat: "b" })} ended={ended(refusal, "error")} />);
+  expect(html).toBe('<div class="step child-card failed">↳ Couldn&#x27;t give &quot;Count lines&quot; its next task: Chat b is still working. Read its reply with read_chat {wait: true}, then give it the next task.</div>');
+  const foreign = draw(store, <StartChatCard started={started("start_chat", { task: "do it", chat: "z" })} ended={ended("This chat didn't start chat z.", "error")} />);
+  expect(foreign).toContain("↳ Couldn&#x27;t give chat z its next task: This chat didn&#x27;t start chat z.");
+});
+
 test("read_chat's card folds the report under how the chat ended", () => {
   const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines")]);
   const report = 'Reply from chat "Count lines" (b): done, 2 steps, 3k tokens\n\n42 lines';

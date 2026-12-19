@@ -76,12 +76,16 @@ const firstLine = (text: string) => text.split("\n")[0] ?? "";
 export function StartChatCard({ started, ended }: ToolRendererProps) {
   const store = useStore();
   const chat = useChatFacts(store, started);
-  const isFollowUp = typeof (started.input as { chat?: unknown } | null)?.chat === "string";
-  if (!chat) {
-    const why = ended ? firstLine(ended.output) : "starting";
-    const isFailed = ended !== undefined && ended.status !== "completed";
-    return <div className={isFailed ? "step child-card failed" : "step child-card"}>↳ {started.title} · {why}</div>;
+  const named = (started.input as { chat?: unknown } | null)?.chat;
+  const isFollowUp = typeof named === "string";
+  // A failed step stays in view when the timeline folds, so it must say it failed and why.
+  const isFailed = ended !== undefined && ended.status !== "completed";
+  if (isFailed && isFollowUp) {
+    const name = chat ? `"${chat.label}"` : `chat ${named}`;
+    return <div className="step child-card failed">↳ Couldn't give {name} its next task: {firstLine(ended.output)}</div>;
   }
+  if (isFailed) return <div className="step child-card failed">↳ {started.title} · {firstLine(ended.output)}</div>;
+  if (!chat) return <div className="step child-card">↳ {started.title} · {ended ? firstLine(ended.output) : "starting"}</div>;
   return (
     <div className="step child-card">
       ↳ {isFollowUp ? "Gave" : "Started"} "{chat.label}"{isFollowUp ? " its next task" : ""} · {chat.model} · {chat.state} · <a href={`#t-${chat.id}`}>Open</a>
