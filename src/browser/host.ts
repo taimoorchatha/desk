@@ -146,7 +146,8 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
   return { url: page.url(), content: renderSnapshot(nodes, fields) };
 }
 
-// Password fields already draw as dots; payment and one-time-code fields are painted over.
+// Password fields already draw as dots; payment and one-time-code fields are
+// painted over, in every frame, since card fields usually live in an iframe.
 const MASKED = '[autocomplete*="cc-" i], [autocomplete*="one-time-code" i], input[type="password" i]';
 const IMAGE_CAP = 150_000;
 
@@ -154,7 +155,7 @@ const IMAGE_CAP = 150_000;
 async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>) {
   const { page } = session;
   for (const quality of [70, 50, 35]) {
-    const options = { type: "jpeg" as const, quality, mask: [page.locator(MASKED)] };
+    const options = { type: "jpeg" as const, quality, mask: page.frames().map((frame) => frame.locator(MASKED)) };
     const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
     if (image.length <= IMAGE_CAP) return { url: page.url(), jpeg: image.toString("base64") };
   }

@@ -153,6 +153,7 @@ function formPage(sizes: Record<number, number> = {}, document: object = { body:
     getByRef,
     evaluate: async (read: () => unknown) => new Function("document", `return (${read})()`)(document),
     locator: (selector: string) => ({ selector }),
+    frames: () => ["main", "card"].map((frame) => ({ locator: (selector: string) => ({ frame, selector }) })),
     screenshot: shoot("page"),
   };
   return { fake: standIn(null, parts), seen };
@@ -169,12 +170,14 @@ test("a snapshot read hides a password field's value and keeps the rest; a text 
   expect(replies[3]).toMatchObject({ ok: false, error: expect.stringMatching(/^bad args for read: ref:/) });
 });
 
-test("a screenshot steps its JPEG quality down until it fits, and masks credential fields", async () => {
+test("a screenshot steps its JPEG quality down until it fits, and masks credential fields in every frame", async () => {
   const { fake, seen } = formPage({ 70: 200_000, 50: 150_000 });
   const replies = results(await run(fake, [START, { id: 2, op: "screenshot", args: {} }, { id: 3, op: "screenshot", args: { ref: "e3" } }]));
   expect(replies[0]).toEqual({ url: "about:blank", jpeg: Buffer.alloc(150_000, 1).toString("base64") });
   expect(seen.shots.map((shot) => [shot.from, shot.options.quality])).toEqual([["page", 70], ["page", 50], ["e3", 70], ["e3", 50]]);
-  const mask = seen.shots[0]!.options.mask[0]!.selector;
+  const masks = seen.shots[0]!.options.mask as unknown as { frame: string; selector: string }[];
+  expect(masks.map((mask) => mask.frame)).toEqual(["main", "card"]);
+  const mask = masks[1]!.selector;
   for (const field of ['[autocomplete*="cc-" i]', '[autocomplete*="one-time-code" i]', 'input[type="password" i]']) expect(mask).toContain(field);
 });
 
