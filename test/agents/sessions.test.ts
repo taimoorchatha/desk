@@ -100,6 +100,17 @@ describe.skipIf(noSandbox)("an agent chat's sessions", () => {
     await expect(open(fake.chat)).rejects.toThrow("Fake agent speaks ACP version 2, and desk speaks version 1.");
   });
 
+  test("an agent's version reaches the turn's error cut short", async () => {
+    const fake = fakeChat({ protocolVersion: "9".repeat(1_000_000) });
+    await expect(open(fake.chat)).rejects.toThrow(`Fake agent speaks ACP version ${"9".repeat(20)}, and desk speaks version 1.`);
+  });
+
+  test("a session id too long to record in the chat's log is refused", async () => {
+    const fake = fakeChat({ sessionId: "s".repeat(1_000_000) });
+    await expect(open(fake.chat)).rejects.toThrow(/^Fake agent gave no usable session id\.$/);
+    expect(await open(fakeChat({ sessionId: "s".repeat(200) }).chat)).toMatchObject({ isNew: true });
+  });
+
   test("signed out: the turn ends with the sign-in words, and desk never calls authenticate", async () => {
     const fake = fakeChat({ authStatus: "unauthenticated" });
     await expect(open(fake.chat)).rejects.toThrow("Fake agent isn't signed in. Run `fake login` in a terminal, then send again.");

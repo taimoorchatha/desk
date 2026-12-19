@@ -14,6 +14,8 @@ const CANCELLED = { outcome: { outcome: "cancelled" } };
 // Issue #52 measured about 520 MB per Kiro chat.
 const DEFAULT_MAX_LIVE = 3;
 const DEFAULT_IDLE_MINUTES = 5;
+// desk records the id in the chat's log and resends it on every prompt.
+const MAX_SESSION_ID = 200;
 
 // The turn can't go on, and the message says why in the owner's words.
 export class AgentFailed extends Error {}
@@ -113,13 +115,14 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     const clientInfo = { name: "desk", version: packageJson.version };
     const init = await call(entry, "initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities, clientInfo });
     if (init?.protocolVersion !== PROTOCOL_VERSION) {
-      throw new AgentFailed(`${name} speaks ACP version ${init?.protocolVersion}, and desk speaks version ${PROTOCOL_VERSION}.`);
+      throw new AgentFailed(`${name} speaks ACP version ${String(init?.protocolVersion).slice(0, 20)}, and desk speaks version ${PROTOCOL_VERSION}.`);
     }
     await checkSignedIn(entry);
     const isReopened = await reopen(entry, chat, init.agentCapabilities ?? {});
     if (!isReopened) {
       const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers: [] });
-      if (typeof created?.sessionId !== "string") throw new AgentFailed(`${name} gave no session id.`);
+      const isUsableId = typeof created?.sessionId === "string" && created.sessionId.length <= MAX_SESSION_ID;
+      if (!isUsableId) throw new AgentFailed(`${name} gave no usable session id.`);
       entry.sessionId = created.sessionId;
     }
     await setAskingMode(entry);

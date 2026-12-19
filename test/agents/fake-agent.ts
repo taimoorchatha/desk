@@ -7,12 +7,13 @@ import { AcpError, createAcpClient } from "../../src/agents/acp/client.ts";
 
 type Step = Record<string, any>;
 type Script = {
-  protocolVersion?: number;
+  protocolVersion?: unknown;
   authStatus?: string; // answers auth/status; left out, the method is unknown
   capabilities?: { loadSession?: boolean; resume?: boolean };
   savedSessions?: Record<string, object[]>; // session id to the updates session/load replays
   cancelDelayMs?: number; // how slowly a cancelled prompt answers
   newSessionError?: { code: number; message: string };
+  sessionId?: string; // what session/new answers; left out, fake-session-N
   hangOn?: string; // a method the agent never answers
   prompts?: { steps: Step[]; stopReason?: string }[]; // the Nth prompt runs the Nth; the last repeats
 };
@@ -46,7 +47,7 @@ const requests: Record<string, (params: any) => unknown> = {
   },
   "session/new": () => {
     if (script.newSessionError) throw new AcpError(script.newSessionError.code, script.newSessionError.message);
-    return { sessionId: `fake-session-${++sessions}` };
+    return { sessionId: script.sessionId ?? `fake-session-${++sessions}` };
   },
   "session/load": (params) => {
     const replay = script.savedSessions?.[params.sessionId];
