@@ -3,26 +3,43 @@
 // read_chat's report folded. While a call waits on a chat that asks the owner,
 // that chat's ask cards show under the call, so a folded timeline never hides
 // them. Every word a model wrote is drawn as text.
-import { useSyncExternalStore } from "react";
+import { useContext, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { HiddenNote, Shown } from "../../hidden.tsx";
 import { Slot, type MessageRendererProps, type ToolRendererProps } from "../../slots.tsx";
-import { threadLabel, useStore, useThread, type ClientState, type Store } from "../../store.ts";
+import { TabThreadContext, threadLabel, useStore, useThread, type ClientState, type Store } from "../../store.ts";
 import { hasOpenAsk } from "./tree.ts";
 
 type Started = EventData["tool.started"];
 type Asked = EventData["perm.asked"];
 
+function parentOf(state: ClientState, chat: string) {
+  const first = state.events.get(chat)?.[0];
+  return first?.type === "thread.created" ? (first.data as EventData["thread.created"]).parent : undefined;
+}
+
+// Whether this timeline's model started the chat, as the server's
+// startedFrom (src/children/create.ts) reads it: a model's call made it, in
+// this thread or in the part of the view a branch inherits. A model can name
+// any chat, and that chat's asks must not show here with answer buttons.
+function isStartedHere(state: ClientState, chat: string, tab: string, view: () => StoredEvent[]): boolean {
+  const parent = parentOf(state, chat);
+  if (!parent || parent.by !== "model") return false;
+  if (parent.thread === tab) return true;
+  const isTheCall = (event: StoredEvent) => event.type === "tool.started" && event.thread === parent.thread && (event.data as Started).callId === parent.call;
+  return view().some(isTheCall);
+}
+
 // The chat a call is about: a read or a follow-up names it, and a new chat
-// names the call that made it in its thread.created.
-export function chatOfCall(state: ClientState, started: Started): string | undefined {
+// names the call that made it in its thread.created. `tab` is the thread
+// whose timeline shows the call, and `view` that timeline's events.
+export function chatOfCall(state: ClientState, started: Started, tab: string | null, view: () => StoredEvent[]): string | undefined {
   const named = (started.input as { chat?: unknown } | null)?.chat;
-  if (typeof named === "string") return named;
+  if (typeof named === "string") return tab !== null && isStartedHere(state, named, tab, view) ? named : undefined;
   if (started.name !== "start_chat") return undefined;
   for (const summary of state.threads.values()) {
     if (summary.childBy !== "model") continue;
-    const first = state.events.get(summary.id)?.[0];
-    const parent = first?.type === "thread.created" ? (first.data as EventData["thread.created"]).parent : undefined;
+    const parent = parentOf(state, summary.id);
     const isFromCall = parent?.call === started.callId && parent.execution === started.executionId;
     if (isFromCall) return summary.id;
   }
@@ -39,10 +56,16 @@ function factsOf(state: ClientState, chat: string): ChatFacts | null {
   return { id: chat, label: threadLabel(state, chat) ?? summary.title, model: summary.model, state: doing };
 }
 
-// A string snapshot, so the card redraws when its chat changes and not for every other chat.
-function useChatFacts(store: Store, started: Started): ChatFacts | null {
+// A string snapshot, so the card redraws when its chat changes and not for
+// every other chat. A tool card knows its timeline only from the tab it is
+// drawn in; a timeline row is given its thread and view.
+type Timeline = { tab: string; view: StoredEvent[] };
+function useChatFacts(store: Store, started: Started, timeline?: Timeline): ChatFacts | null {
+  const tabShown = useContext(TabThreadContext);
+  const tab = timeline?.tab ?? tabShown;
   const snapshot = () => {
-    const chat = chatOfCall(store.get(), started);
+    const view = () => timeline?.view ?? (tab ? store.viewOf(tab) : []);
+    const chat = chatOfCall(store.get(), started, tab, view);
     return JSON.stringify(chat ? factsOf(store.get(), chat) : null);
   };
   return JSON.parse(useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot));
@@ -112,16 +135,17 @@ export function WaitingAsk({ event, events, index }: MessageRendererProps) {
   if (!WAITS.has(started.name)) return null;
   const isEnded = index ? index.endedByCall.has(started.callId) : events.some((each) => each.type === "tool.ended" && (each.data as { callId: string }).callId === started.callId);
   if (isEnded) return null;
-  return <AsksOfChat call={event} />;
+  return <AsksOfChat call={event} view={events} />;
 }
 
 // Each ask is drawn by the cards that draw it in that chat's own timeline, so
 // its buttons say what they do there: the pair card for a message to another
 // chat, "Always allow network" for a network ask. They answer through that
 // chat's route.
-function AsksOfChat({ call }: { call: StoredEvent }) {
+function AsksOfChat({ call, view }: { call: StoredEvent; view: StoredEvent[] }) {
   const store = useStore();
-  const chat = useChatFacts(store, call.data as Started);
+  const tab = useContext(TabThreadContext) ?? call.thread;
+  const chat = useChatFacts(store, call.data as Started, { tab, view });
   const events = useThread(store, chat?.id ?? "");
   const asks = asksDuring(events, call.cursor);
   if (!chat || asks.length === 0) return null;

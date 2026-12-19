@@ -7,7 +7,7 @@ import { ReadChatCard, StartChatCard, WaitingAsk } from "../../src/web/packages/
 import { peers } from "../../src/web/packages/peers/package.ts";
 import { approvals } from "../../src/web/packages/safety/approvals.tsx";
 import { registerPackages } from "../../src/web/slots.tsx";
-import { createStore, StoreContext } from "../../src/web/store.ts";
+import { createStore, StoreContext, TabThreadContext } from "../../src/web/store.ts";
 import { answered, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
 
@@ -29,7 +29,9 @@ const modelChild = (id: string, title: string, call = "c1") =>
 const askIn = (thread: string, askId: string, tool = "run_command", once?: true) =>
   event(thread, "perm.asked", { executionId: "y", callId: "k", askId, tool, reason: "It needs the network.", summary: "curl -sI https://example.com", asks: [], once });
 
-const draw = (store: Store, node: React.ReactNode) => renderToStaticMarkup(<StoreContext.Provider value={store}>{node}</StoreContext.Provider>);
+// Drawn in chat a's tab, as the chat view draws a tool card.
+const draw = (store: Store, node: React.ReactNode, tab = "a") =>
+  renderToStaticMarkup(<StoreContext.Provider value={store}><TabThreadContext.Provider value={tab}>{node}</TabThreadContext.Provider></StoreContext.Provider>);
 
 test("start_chat's card names the chat it started, its model and that it runs, with a link to open it", () => {
   const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), event("b", "execution.started", { executionId: "y" })]);
@@ -58,6 +60,40 @@ test("read_chat's card folds the report under how the chat ended", () => {
   expect(html).toContain("<summary>↳ Read &quot;Count lines&quot; · done, 2 steps, 3k tokens</summary>");
   expect(html).toContain("42 lines</pre>");
   expect(draw(store, <ReadChatCard started={started("read_chat", { chat: "b", wait: true })} />)).toContain("↳ Waiting for &quot;Count lines&quot;…");
+});
+
+test("a chat this one never started is named by its id only, with no link and no ask", async () => {
+  const store = storeWith([created("a", "Parent"), created("z", "Owner's private chat"), askIn("z", "kz")]);
+  const read = started("read_chat", { chat: "z", wait: true });
+  const html = draw(store, <ReadChatCard started={read} />);
+  expect(html).toContain("Waiting for chat z…");
+  expect(html).not.toContain("private");
+  expect(html).not.toContain("#t-z");
+
+  const call = event("a", "tool.started", read);
+  await mountAsk(store, call, [call]);
+  expect(dom.container.textContent).toBe("");
+});
+
+test("a branch's timeline knows the chats a call it inherited started, and no other branch's", () => {
+  const parent = created("a", "Parent");
+  const ask = event("a", "msg.user", { text: "count", clientId: "m1" });
+  const reply = event("a", "msg.assistant", { executionId: "x0", content: [{ type: "tool_use", id: "c0", name: "start_chat", input: { task: "count" } }] });
+  const call = event("a", "tool.started", started("start_chat", { task: "count" }, "c0"));
+  const end = event("a", "tool.ended", { ...ended("Started chat"), callId: "c0" });
+  const store = storeWith([
+    parent,
+    ask,
+    reply,
+    call,
+    end,
+    created("a2", "Branch", { branch: { chat: "a", from: "a", after: reply.id, through: end.id } }),
+    created("a3", "Other branch", { branch: { chat: "a", from: "a", after: ask.id, through: ask.id } }),
+    modelChild("b", "Count lines", "c0"),
+  ]);
+  const read = <ReadChatCard started={started("read_chat", { chat: "b", wait: true })} />;
+  expect(draw(store, read, "a2")).toContain("Waiting for &quot;Count lines&quot;…");
+  expect(draw(store, read, "a3")).toContain("Waiting for chat b…");
 });
 
 let dom: ReturnType<typeof installDom>;
