@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
+import type { LlmRequest } from "../../src/types.ts";
 import { tempFolders } from "../children/kit.ts";
 import { peerDesk } from "./desk.ts";
 
@@ -35,6 +36,25 @@ test("a model starts a chat under its own, waits for its report, and list_chats 
   expect(listed).toContain(`${id}  "Lines (started by this chat)"`);
   // A waiting call took the report, so the parent gets no note.
   expect(desk.events("a", "msg.system")).toEqual([]);
+});
+
+test("a drain doesn't wait its whole grace for a parent waiting on a child that sits on a card", async () => {
+  const parent: FakeTurn[] = [{ text: "", toolCalls: [{ name: "start_chat", input: { task: "Run it", title: "Runner", wait: true } }] }];
+  const child: FakeTurn[] = [{ text: "", toolCalls: [{ name: "run_command", input: { command: "echo hi" } }] }];
+  const isChild = (req: LlmRequest) => JSON.stringify(req.messages[0]).includes("started this chat and gave it the task below");
+  const llm = createFakeLlm((req) => (isChild(req) ? child : parent).shift() ?? { text: "ok" });
+  const owner = [{ tool: "*", effect: "allow" as const }, { tool: "run_command", effect: "ask" as const }];
+  const desk = peerDesk({ llm, ownerRules: () => owner });
+  desk.chat("a", ws, "Parent");
+  desk.say("a", "start one");
+  const childId = () => desk.db.query<{ id: string }, []>("SELECT id FROM threads WHERE parent = 'a'").get()?.id;
+  await desk.until(() => childId() !== undefined && desk.events(childId()!, "perm.asked").length === 1);
+
+  const started = performance.now();
+  await desk.replies().drain(3000);
+  expect(performance.now() - started).toBeLessThan(2000);
+  const [ended] = desk.events("a", "tool.ended");
+  expect(ended.output).toBe(`desk is restarting while this waits for chat ${childId()}. That chat goes on after the restart; read its reply with read_chat.`);
 });
 
 test("reply.ts grows by the seam line's comment and import only (docs/spec/child-chats.md, CCE)", () => {

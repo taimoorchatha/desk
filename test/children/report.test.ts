@@ -65,6 +65,18 @@ test("start_chat with wait returns the report; Stop ends the wait at once and le
   expect(desk.running.has(chat)).toBe(true);
 });
 
+test("a drain of the chat ends a wait at once with a restart line, and leaves no note", async () => {
+  const { desk, children, chat } = await family();
+  let output = "";
+  void children.readChat({ chat, wait: true }, desk.ctx("a", ws)).then((result) => (output = result.output));
+  // As reply.ts's releaseDrained does: the execution stays open for the next desk.
+  desk.append({ thread: chat, type: "execution.drained", data: { executionId: "e-c" } });
+  desk.running.delete(chat);
+  await tick();
+  expect(output).toBe(`desk is restarting while this waits for chat ${chat}. That chat goes on after the restart; read its reply with read_chat.`);
+  expect(desk.events("a", "msg.system")).toEqual([]);
+});
+
 test("a chat that goes idle with nobody waiting leaves one ids-only note in its parent per task", async () => {
   const { desk, chat, reply, end } = await family();
   reply("secret words");

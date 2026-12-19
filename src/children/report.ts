@@ -4,7 +4,7 @@
 // The child may have read a hostile file, so its words reach the parent only
 // as a tool result, and the note carries ids alone.
 import { replyText } from "../llm/content.ts";
-import { countedTokens } from "../store/events.ts";
+import { countedTokens, eventsOfTypes } from "../store/events.ts";
 import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
 import { BUDGET_NOTE, thousands, watchBudgets } from "./budget.ts";
 import { type ChildrenDeps, createChild, startedFrom } from "./create.ts";
@@ -68,9 +68,14 @@ export function createChildren(deps: ChildrenDeps) {
 
   // reply.ts publishes an end before it releases the thread and goes on with
   // what arrived meanwhile, so whether the chat is idle is asked a tick later.
+  // A drain ends nothing: it leaves the chat's execution open for the next
+  // desk. Its waiting calls return then, or they would hold the drain to its
+  // whole grace period.
   deps.bus.subscribe((frame) => {
-    const isEnd = frame.type === "event" && frame.event.type === "execution.ended";
-    if (isEnd) setTimeout(() => wentIdle(frame.event.thread), 0);
+    if (frame.type !== "event") return;
+    const { type, thread } = frame.event;
+    if (type === "execution.ended") setTimeout(() => wentIdle(thread), 0);
+    if (type === "execution.drained") setTimeout(() => waiters.get(thread)?.forEach((done) => done()), 0);
   });
 
   function wentIdle(chat: string) {
@@ -109,6 +114,8 @@ export function createChildren(deps: ChildrenDeps) {
   async function waitThenReport(chat: string, title: string, signal: AbortSignal): Promise<ToolResult> {
     await waitForChat(chat, signal);
     if (signal.aborted) return { output: `Stopped waiting. Chat ${chat} goes on unless the owner stopped it too; read its reply later with read_chat.` };
+    const isDrained = eventsOfTypes(deps.db, ["execution.ended", "execution.drained"], chat).at(-1)?.type === "execution.drained";
+    if (isDrained) return { output: `desk is restarting while this waits for chat ${chat}. That chat goes on after the restart; read its reply with read_chat.` };
     return { output: reportText(deps.viewOf(chat), chat, title) };
   }
 
