@@ -42,6 +42,22 @@ export function ancestors(db: Database, thread: string): string[] {
   return found;
 }
 
+// The chats above a thread along links a model or a workflow made, nearest
+// first. The climb stops at a chat the owner started under another: the
+// owner chose to start it there, so nothing above it binds it. A branch has
+// no link of its own: it sits where its chat sits.
+export function startedAbove(db: Database, thread: string): string[] {
+  const sql = "SELECT parent, parent_by FROM threads WHERE id = (SELECT chat FROM threads WHERE id = ?)";
+  const linkOf = (id: string) => db.query<{ parent: string | null; parent_by: ChildOf["by"] | null }, [string]>(sql).get(id);
+  const found: string[] = [];
+  let link = linkOf(thread);
+  while (link?.parent && link.parent_by !== "owner") {
+    found.push(link.parent);
+    link = linkOf(link.parent);
+  }
+  return found;
+}
+
 // Every thread below this one: its children, theirs, and the branches of
 // each, since a child's branch is part of that child's chat. Not this
 // thread's own branches, which sit beside it rather than under it.

@@ -2,9 +2,9 @@
 // when the rules say to ask, and taking the owner's answer. Every write goes
 // through the reply loop's single writer, which it is given.
 import type { Database } from "bun:sqlite";
-import { inheritedRules } from "../children/rules.ts";
+import { effectAbove, inheritedRules } from "../children/rules.ts";
 import type { ToolCall } from "../llm/content.ts";
-import { alwaysRule, check, devCheckoutProblem, type PeerMode, threadRules, type Yolo, YOLO_DEFAULTS, type YoloSetting } from "../permissions/rules.ts";
+import { alwaysRule, check, decide, devCheckoutProblem, type PeerMode, threadRules, type Yolo, YOLO_DEFAULTS, type YoloSetting } from "../permissions/rules.ts";
 import { sandboxStatus } from "../sandbox/index.ts";
 import { eventsOfTypes, threadMode } from "../store/events.ts";
 import type { AppendInput, EventData, OwnerAsk, PeerPending, PeerStart, PermissionDecision, PermissionRule, StoredEvent } from "../types.ts";
@@ -22,6 +22,7 @@ const OWNER_ONLY = new Map([
   ["change_workspace", "Only the owner's own messages can move this chat to another folder."],
   ["start_chat", "Only the owner's own messages can start chats under this one."],
 ]);
+const ASKED_ABOVE = "The owner's rules ask about this path as seen from the folder of a chat above this one.";
 const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";
 const WANTS_NETWORK = "The command asks for network access.";
 // Fixed, with no page in it: redaction blanks an ask's summary but not its
@@ -149,10 +150,17 @@ export function createAsks(deps: AskDeps) {
     const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : ownRules() };
     const yolo = yoloFor(thread, reply, workspace, unrecorded);
     const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace, yolo);
-    const { summary, asks } = verdict;
+    const { summary } = verdict;
+    // An ask the owner's rules make from a folder above is answered here, so
+    // this chat's "Always" for the path settles it.
+    const above = verdict.effect === "deny" ? "allow" : effectAbove(deps.db, rules.owner, { tool: call.name, input: call.input }, thread, workspace);
+    const isAllowedHere = decide(rules.thread, { tool: call.name, resource: summary }) === "allow";
+    const asksAbove = above === "ask" && verdict.effect === "allow" && !isAllowedHere;
+    const asks = asksAbove ? [summary] : verdict.asks;
     const asksForPeer = peer !== undefined && verdict.effect === "allow" && !READS.has(call.name);
     const asksUnrewindable = yolo !== undefined && about.unrewindable && verdict.effect !== "deny";
-    const effect = asksForPeer || asksUnrewindable ? "ask" : verdict.effect;
+    let effect = asksForPeer || asksUnrewindable || asksAbove ? "ask" : verdict.effect;
+    if (above === "deny") effect = "deny";
     if (effect === "allow") return true;
     if (effect === "deny") {
       refuse(DENIED_BY_RULE);
@@ -164,6 +172,7 @@ export function createAsks(deps: AskDeps) {
     const networkReason = call.name === "run_command" ? WANTS_NETWORK : BROWSER_WANTS_NETWORK;
     const ruleReason = verdict.reason ?? (wantsNetwork ? networkReason : undefined);
     let reason = ruleReason ?? `No rule allows ${call.name} here.`;
+    if (asksAbove) reason = ASKED_ABOVE;
     if (asksForPeer) reason = `A message from another chat caused this ${call.name}.`;
     // Allowing the call also gives it the network, or runs what the risk
     // check flagged, so the card still says that.

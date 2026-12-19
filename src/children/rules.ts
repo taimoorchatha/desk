@@ -3,30 +3,48 @@
 // The owner gave them for that folder; a chat above in another folder passes
 // nothing down. The walk climbs only links a model or a workflow made: a chat
 // the owner started under another reads only its own rules, like any new
-// chat, so nothing above it reaches the chats under it either.
+// chat, so nothing above it reaches the chats under it either. The owner's
+// rules on paths bind it as the chats above it see them, too (effectAbove).
 import type { Database } from "bun:sqlite";
-import { threadRules } from "../permissions/rules.ts";
+import { resolve } from "node:path";
+import { check, threadRules } from "../permissions/rules.ts";
 import { threadWorkspace } from "../store/events.ts";
-import type { ChildOf, PermissionRule, StoredEvent } from "../types.ts";
+import { startedAbove } from "../store/lineage.ts";
+import type { PermissionEffect, PermissionRule, StoredEvent } from "../types.ts";
 import { sinceWorkspaceChange } from "../workspace/current.ts";
-
-type Link = { parent: string | null; parent_by: ChildOf["by"] | null };
-
-// A branch has no link of its own: it sits where its chat sits.
-function linkOf(db: Database, thread: string): Link | null {
-  const sql = "SELECT parent, parent_by FROM threads WHERE id = (SELECT chat FROM threads WHERE id = ?)";
-  return db.query<Link, [string]>(sql).get(thread);
-}
 
 // viewOf is the reply loop's thread cache, so a branch above reads the rules
 // it inherited from its chat too. At most the depth limit of views.
 export function inheritedRules(db: Database, viewOf: (thread: string) => StoredEvent[], thread: string, workspace: string): PermissionRule[] {
-  const rules: PermissionRule[] = [];
-  let link = linkOf(db, thread);
-  while (link?.parent && link.parent_by !== "owner") {
-    const above = link.parent;
-    if (threadWorkspace(db, above) === workspace) rules.push(...threadRules(sinceWorkspaceChange(viewOf(above))));
-    link = linkOf(db, above);
-  }
-  return rules;
+  const sameFolder = startedAbove(db, thread).filter((above) => threadWorkspace(db, above) === workspace);
+  return sameFolder.flatMap((above) => threadRules(sinceWorkspaceChange(viewOf(above))));
+}
+
+// The call's paths made absolute, so they read the same from another folder.
+// start_chat's folder is its own; one under `~` is already absolute.
+function absolutePaths(input: unknown, workspace: string): Record<string, unknown> {
+  const fields = { ...(typeof input === "object" && input !== null ? input : {}) } as Record<string, unknown>;
+  fields.path = resolve(workspace, typeof fields.path === "string" ? fields.path : ".");
+  const folder = typeof fields.folder === "string" ? fields.folder : ".";
+  if (!folder.startsWith("~")) fields.folder = resolve(workspace, folder);
+  if (Array.isArray(fields.paths)) fields.paths = fields.paths.map((path) => (typeof path === "string" ? resolve(workspace, path) : path));
+  return fields;
+}
+
+// The owner's rules match a path relative to the chat's folder, so a deny on
+// secrets/* would not bind a chat a model started in secrets/, where the same
+// file is just key.txt. So a call of such a chat is also checked, by the
+// owner's and desk's rules, as each chat above it would see it from its own
+// folder, and the strictest verdict holds: never looser than the chats above
+// (docs/spec/child-chats.md, decision 5). A command line reads the same from
+// any folder, so only path calls are checked again.
+export function effectAbove(db: Database, owner: PermissionRule[], call: { tool: string; input: unknown }, thread: string, workspace: string): PermissionEffect {
+  if (call.tool === "run_command") return "allow";
+  const folders = startedAbove(db, thread).map((above) => threadWorkspace(db, above));
+  const elsewhere = folders.filter((folder): folder is string => folder !== undefined && folder !== workspace);
+  if (elsewhere.length === 0) return "allow";
+  const absolute = absolutePaths(call.input, workspace);
+  const effects = elsewhere.map((folder) => check(owner, [], call.tool, absolute, folder).effect);
+  if (effects.includes("deny")) return "deny";
+  return effects.includes("ask") ? "ask" : "allow";
 }
