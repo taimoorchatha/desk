@@ -19,7 +19,7 @@ export const OWNER_TITLE = "The owner's own instructions:";
 // key: the path from the stop point, as trust.json names it; label: the path
 // from the chat's folder, as the chat and the owner see it.
 export type FolderFile = FoundFile & { key: string; label: string; state: "approved" | "new" | "changed" };
-export type Survey = { stop: string; owner?: FoundFile; files: FolderFile[]; skipped: SkippedFile[] };
+export type Survey = { workspace: string; stop: string; owner?: FoundFile; files: FolderFile[]; skipped: SkippedFile[] };
 
 export const ownerFilePath = (dataDir: string) => join(dataDir, "AGENTS.md");
 export const trustFilePath = (dataDir: string) => join(dataDir, "trust.json");
@@ -54,7 +54,7 @@ export function surveyInstructions(workspace: string, dataDir: string): Survey {
     const state = pinned === undefined ? "new" : pinned === file.hash ? "approved" : "changed";
     return { ...file, key, label: relative(workspace, file.path), state };
   });
-  return { stop: found.stop, owner: readOwnerFile(dataDir), files, skipped: found.skipped };
+  return { workspace, stop: found.stop, owner: readOwnerFile(dataDir), files, skipped: found.skipped };
 }
 
 // The section's text and the refs thread.created pins, in prompt order.

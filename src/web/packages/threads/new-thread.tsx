@@ -8,12 +8,15 @@ import { deskFetch, postJson } from "../../api.ts";
 import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
+import { instructionsToAsk, InstructionsQuestion, type ToAsk } from "../instructions/question.tsx";
 import "./new-thread.css";
 
 const RECENT_KEY = "desk.recentFolders";
 const RECENT_LIMIT = 8;
 
 type Defaults = { model: string; provider?: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
+// What New thread posts; anything left out is the server's default.
+type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string };
 // An empty model or effort is left to the server; serverPicks offers that as a
 // choice when the default model isn't known or isn't listed.
 type Panel = { defaults: Defaults | null; folders: string[]; folder: string; model: string; effort: string; serverPicks: boolean; top: number };
@@ -65,6 +68,8 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   const caretRef = useRef<HTMLButtonElement>(null);
   const starting = useRef(false);
   const [startsWith, setStartsWith] = useState<string | undefined>();
+  // A chat waiting on the owner's answer about the folder's instruction files.
+  const [asking, setAsking] = useState<{ body: NewBody; folder: string; toAsk: ToAsk } | null>(null);
   const isOpen = panel !== null;
 
   // Read each time the owner points at the button, so a model picked in a
@@ -87,11 +92,18 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   }, [isOpen]);
 
   // A thread can't be deleted, so a second press while one is starting must not
-  // leave a stray empty thread behind.
-  async function start(body: object, folder = "") {
+  // leave a stray empty thread behind. Unless the owner has just answered, a
+  // folder with instruction files not yet approved asks first.
+  async function start(body: NewBody, folder = "", answered = false) {
     if (starting.current) return;
     starting.current = true;
     try {
+      const toAsk = answered ? null : await instructionsToAsk(body.workspace);
+      if (toAsk) {
+        setPanel(null);
+        setAsking({ body, folder, toAsk });
+        return;
+      }
       const { id } = await postJson("/api/threads", body);
       if (folder) rememberFolder(folder);
       setError(null);
@@ -127,6 +139,13 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
     const folders = [...new Set([...defaultFolder, ...recentFolders()])];
     const effort = effortFor(model, defaults, models);
     setPanel({ defaults, folders, folder: defaults?.workspace ?? "", model, effort, serverPicks: !listed, top });
+  }
+
+  // Use and Not now both start the chat: the server loads what is approved.
+  function startAnswered() {
+    if (!asking) return;
+    setAsking(null);
+    void start(asking.body, asking.folder, true);
   }
 
   function startChosen() {
@@ -199,6 +218,7 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
           <button type="button" className="nt-start" onClick={startChosen}>Start</button>
         </div>
       )}
+      {asking && <InstructionsQuestion toAsk={asking.toAsk} onUse={startAnswered} onNotNow={startAnswered} />}
       {error && <p className="error">{error}</p>}
     </div>
   );

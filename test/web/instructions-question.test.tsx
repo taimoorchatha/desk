@@ -1,0 +1,94 @@
+// New thread in a folder with instruction files the owner hasn't approved asks
+// first: Use approves each file's hash then starts, Not now starts without,
+// Review shows the text plain (docs/spec/memory.md, decision 4).
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
+import { installDom } from "./dom.ts";
+
+const file = { path: "/home/me/work/AGENTS.md", label: "AGENTS.md", hash: "a".repeat(64), state: "new", bytes: 2150 };
+const realFetch = globalThis.fetch;
+let listing: object;
+let calls: { path: string; body?: any }[];
+let dom: ReturnType<typeof installDom>;
+let root: any;
+
+beforeEach(async () => {
+  calls = [];
+  listing = { workspace: "/home/me/work", folder: "/home/me/work", owner: null, files: [file], skipped: [] };
+  (globalThis as any).location = { hash: "" };
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (path.startsWith("/api/instructions/file")) return Response.json({ label: "AGENTS.md", hash: file.hash, state: "new", text: "<b>Use tabs.</b>" });
+    if (path.startsWith("/api/instructions/approve")) return Response.json({ ok: true });
+    if (path.startsWith("/api/instructions")) return Response.json(listing);
+    if (path === "/api/models") return Response.json([]);
+    return Response.json({ id: "t9" });
+  }) as any;
+  dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  root = createRoot(dom.container);
+  await act(async () => root.render(<NewThread defaultWorkspace="/home/me" />));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  dom.uninstall();
+  globalThis.fetch = realFetch;
+  delete (globalThis as any).location;
+});
+
+const reactProps = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+function find(match: (node: any) => boolean, at: any = dom.container): any {
+  if (match(at)) return at;
+  for (const child of at.childNodes ?? []) {
+    const found = find(match, child);
+    if (found) return found;
+  }
+}
+const button = (text: string) => find((node) => node.tagName === "button" && node.textContent === text);
+const click = (node: any) => act(async () => reactProps(node).onClick({ detail: 1 }));
+const question = () => find((node) => node.attributes?.["aria-label"] === "Project instructions");
+const posted = () => calls.filter((call) => call.body !== undefined).map((call) => [call.path, call.body]);
+
+test("a folder with a new AGENTS.md asks once, and Use approves its hash before the chat starts", async () => {
+  await click(button("New thread"));
+  expect(question().textContent).toBe("This folder has AGENTS.md (2.1 KB). Use it in chats here? Use · Review · Not now");
+  expect(posted()).toEqual([]);
+  await click(button("Use"));
+  expect(posted()).toEqual([
+    ["/api/instructions/approve", { workspace: "/home/me/work", path: file.path, hash: file.hash }],
+    ["/api/threads", {}],
+  ]);
+  expect(question()).toBeUndefined();
+  expect((globalThis as any).location.hash).toBe("#t-t9");
+});
+
+test("Not now starts the chat without approving anything", async () => {
+  await click(button("New thread"));
+  await click(button("Not now"));
+  expect(posted()).toEqual([["/api/threads", {}]]);
+});
+
+test("Review shows the file's text as plain text, never as HTML", async () => {
+  await click(button("New thread"));
+  await click(button("Review"));
+  const pre = find((node) => node.tagName === "pre");
+  expect(pre.textContent).toBe("<b>Use tabs.</b>");
+  expect(find((node) => node.tagName === "b")).toBeUndefined();
+});
+
+test("a changed file asks to use the new one", async () => {
+  listing = { ...listing, files: [{ ...file, state: "changed" }] };
+  await click(button("New thread"));
+  expect(question().textContent).toBe("AGENTS.md changed since you approved it. Use the new one · Review · Not now");
+});
+
+test("a folder whose files are all approved, or a listing that fails, starts at once", async () => {
+  listing = { ...listing, files: [{ ...file, state: "approved" }] };
+  await click(button("New thread"));
+  listing = { error: "nope" };
+  await click(button("New thread"));
+  expect(question()).toBeUndefined();
+  expect(posted()).toEqual([["/api/threads", {}], ["/api/threads", {}]]);
+});

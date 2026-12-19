@@ -1,0 +1,12 @@
+/* The new-chat question and the chat header's instructions line: one quiet
+   line each, with links rather than buttons (the owner's minimal UI). The
+   sidebar boxes every button, so the question's links undo that. */
+.iq { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 13px; }
+.iq p { margin: 0; }
+.sidebar .iq button.link { width: auto; padding: 0; border: none; background: none; color: var(--accent); }
+.sidebar .iq button.link:disabled { color: var(--muted); }
+.iq .iq-use { font-weight: 600; }
+.iq-file { margin: 8px 0 0; }
+.iq-file figcaption { color: var(--muted); font-size: 12px; }
+.iq-file pre { max-height: 40dvh; overflow: auto; margin: 3px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--sunken); font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.instructions-header .dim { opacity: 0.6; }

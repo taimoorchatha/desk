@@ -41,7 +41,7 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     if (found instanceof Response) return found;
     const files = found.files.map(({ path, label, hash, state, text }) => ({ path, label, hash, state, bytes: Buffer.byteLength(text) }));
     const owner = found.owner ? { bytes: Buffer.byteLength(found.owner.text) } : null;
-    return Response.json({ folder: found.stop, owner, files, skipped: found.skipped });
+    return Response.json({ workspace: found.workspace, folder: found.stop, owner, files, skipped: found.skipped });
   }
 
   // Only a file the walk finds now, so this never reads an arbitrary path.
