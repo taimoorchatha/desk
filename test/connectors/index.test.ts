@@ -4,11 +4,12 @@
 // broken stream never sent again, and status with no secret in it.
 import { afterEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectorTools, createConnectors, type Connectors, useConnectors } from "../../src/connectors/index.ts";
 import { createConnectorStore } from "../../src/connectors/store.ts";
+import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import type { ConnectorServer } from "../../src/settings/file.ts";
 import { readSettings } from "../../src/settings/file.ts";
 import { createClock } from "../../src/node/clock.ts";
@@ -16,6 +17,7 @@ import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations } from "../../src/store/events.ts";
 import { runnableTools, toolSources } from "../../src/tools/registry.ts";
 import type { EventData, ToolCtx, ToolDef } from "../../src/types.ts";
+import { skipWithoutSandbox } from "../sandbox/required.ts";
 import { fakeMcpHttp, type FakeHttpOptions, type FakeScript } from "./fake-mcp.ts";
 
 const clock = createClock();
@@ -261,3 +263,36 @@ test("registered as the running desk's, connectorTools gives new chats their too
   expect(connectorTools.forNewChat()).toEqual({ tools: [], pinned: {} });
   expect((await run(runnableTools(created, []), "wiki__notion-search", thread)).output).toBe("Connectors are off in this desk.");
 });
+
+// The fake as a real local server inside desk's sandbox, under a fake HOME so
+// its program's folder isn't inside home (local.ts refuses that).
+test.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("a local server gets only the secret env settings name, and its output is scrubbed of it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "desk-connectors-local-"));
+  homes.push(home);
+  const savedHome = process.env.HOME;
+  process.env.HOME = join(home, "fake-home");
+  mkdirSync(process.env.HOME);
+  const id = `l${process.pid}`;
+  homes.push(join(realpathSync(tmpdir()), `desk-connector-${id}`));
+  try {
+    const settingsFile = join(home, "settings.json");
+    const command = [process.execPath, join(import.meta.dir, "fake-mcp.ts"), "--stdio"];
+    writeFileSync(settingsFile, JSON.stringify({ connectors: { servers: [{ id, name: "Notes", kind: "local", command, secretEnv: ["KEEP"] }] } }));
+    const db = openDb(":memory:");
+    migrate(db, coreMigrations);
+    const manager = createConnectors({ db, settingsFile, deskPort: 1, limits: { connectMs: 10_000, callMs: 10_000 } });
+    managers.push(manager);
+    manager.store.saveSecretEnv(id, { KEEP: "kept-secret-value", DROP: "dropped-secret-value" });
+    await manager.refresh(id);
+    expect(manager.list()[0]).toMatchObject({ connected: true, running: true, error: null });
+    const { thread, created } = newChat(db, manager);
+    const result = await run(manager.forPinned(created), `${id}__env`, thread);
+    expect(result.output).toContain('"KEEP":"[key]"');
+    expect(result.output).not.toContain("kept-secret-value");
+    expect(result.output).not.toContain("DROP");
+    manager.forget(id);
+    expect(manager.list()[0]).toMatchObject({ connected: false, running: false });
+  } finally {
+    process.env.HOME = savedHome;
+  }
+}, 30_000);
