@@ -131,7 +131,10 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   }
   // A bind mount moves with its folder, so renaming a parent can't free the file.
   const hiddenEnv = hiddenEnvFiles(policy);
-  const bound = [...policy.protected, ...envFiles(policy.workspace)].filter(isRealEntry);
+  // A protected file inside a hidden folder is already out of reach under its
+  // tmpfs; binding it back from the host would make it readable again.
+  const isInHidden = (path: string) => policy.hidden.some((hidden) => isInside(hidden, path));
+  const bound = [...policy.protected, ...envFiles(policy.workspace)].filter((path) => isRealEntry(path) && !isInHidden(path));
   for (const folder of foldersAbove(bound, roots)) args.push("--bind", folder, folder);
   for (const path of bound.filter((path) => !hiddenEnv.includes(path))) args.push("--ro-bind", path, path);
   for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);

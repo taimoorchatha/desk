@@ -224,3 +224,16 @@ test("a cover a workspace holds is left out, so the workspace stays writable", (
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+// permissions.json sits in the hidden data folder: binding it back read-only
+// would lay the host's file over the tmpfs and let a command read it.
+test("a protected file inside a hidden folder is not bound back", () => {
+  const data = join(base, "data-hidden");
+  const rules = join(data, "permissions.json");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(rules, "{}");
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [rules], network: false };
+  const args = bwrapArgs(["true"], policy, [], ws).join(" ");
+  expect(args).toContain(`--tmpfs ${data}`);
+  expect(args).not.toContain(rules);
+});

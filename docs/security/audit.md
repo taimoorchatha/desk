@@ -161,6 +161,12 @@ Found in TMB's review (2026-12-19). T-1 to T-8, listed in terminal.md, join this
 |---|---|---|---|---|
 | T-9 | On macOS a sandboxed command (`run_command`, through `sandboxedSpawn` and `defaultPolicy`) can open a terminal's tty device and read what the owner types. The profile's `(allow file-read* (require-all (require-not (subpath home))))` covers `/dev/ttysNNN`, which belongs to the owner with mode 620. The keys it reads never reach the shell. Writes and ioctls on the device are refused, so the reach is keystroke theft and dropped keys. The owner's other terminal apps' ttys have the same mode, so they are likely readable today too (inferred, not tested, so no real keystrokes were read). Linux is unaffected: bwrap runs with `--dev /dev`, `--unshare-pid` and `--new-session`. | With the fake shell on a PTY, a sandboxed `head -c 64 /dev/ttysNNN` printed part of a password typed into the PTY, and the shell received only the rest. With desk's profile plus the deny below, the read gets "Operation not permitted" and `/dev/null` still works. `test/sandbox/spawn.test.ts` "a command can't read a terminal's tty" fails today (a todo under seatbelt). | One rule in `src/sandbox/seatbelt.ts`: `(deny file-read* file-write* (regex #"^/dev/(ttys[0-9]+\|pty[p-w][0-9a-f]\|tty[p-w][0-9a-f])$"))`, leaving `/dev/tty` and `/dev/null` alone; then the test becomes a plain test. A guard-rail edit, so the owner's signed approval (terminal.md, "Needs the owner", item 7). | fixed 2026-12-19: seatbelt.ts denies the tty devices; test/sandbox/spawn.test.ts checks it. A security fix that only tightens, so it went in without waiting for the owner, who was told. |
 
+## Linux: protected files under the hidden data folder (2026-12-19)
+
+| Id | Finding | How shown | Status |
+|---|---|---|---|
+| MI-1 | On Linux, bwrap bound every protected file back read-only after the tmpfs over the hidden data folder, so a sandboxed command could read `$DESK_HOME/permissions.json` (found in MIA's review, 2026-12-19; trust.json would have joined it). | `bwrapArgs` with a protected file inside a hidden folder listed `--ro-bind` for it after `--tmpfs` of the folder. | fixed 2026-12-19: protected files inside a hidden folder aren't bound back; test/sandbox/bwrap.test.ts checks it. Only tightens. |
+
 ## Not yet audited
 
 - **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.
