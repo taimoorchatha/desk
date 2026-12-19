@@ -72,11 +72,11 @@ function addTab(leaf: Leaf, item: Item): Leaf {
   return { ...opened(leaf), tabs: [...leaf.tabs, item], active: leaf.tabs.length };
 }
 
-function splitOff(old: Pane, added: Leaf, edge: Edge): Split {
+function splitOff(old: Pane, added: Leaf, edge: Edge, ratio = 0.5): Split {
   const direction = edge === "left" || edge === "right" ? "row" : "column";
   const addedFirst = edge === "left" || edge === "top";
   const [first, second] = addedFirst ? [added, old] : [old, added];
-  return { type: "split", id: crypto.randomUUID(), direction, ratio: 0.5, first, second };
+  return { type: "split", id: crypto.randomUUID(), direction, ratio, first, second };
 }
 
 // A pane whose last tab goes is removed, and its split gives its place to the other pane.
@@ -185,6 +185,25 @@ export function openBeside(layout: Layout, thread: string): Layout {
   if (!layout.root || holder) return openThread(layout, thread);
   const leaf = newLeaf({ kind: "chat", thread });
   const root = replace(layout.root, layout.focused, (old) => splitOff(old, leaf, "right"));
+  return { ...layout, root, focused: leaf.id };
+}
+
+// A terminal opens below the focused pane, or as a tab when that pane already
+// shows a terminal. One that is already open gets focus.
+export function openTerminal(layout: Layout, id: string, folder: string): Layout {
+  const item: Item = { kind: "terminal", id, folder };
+  const key = itemKey(item);
+  if (leafWith(layout, key)) return selectThread(layout, key);
+  if (!layout.root) {
+    const leaf = newLeaf(item);
+    return { root: leaf, main: leaf.id, focused: leaf.id };
+  }
+  const focused = leaves(layout.root).find((leaf) => leaf.id === layout.focused)!;
+  if (focused.tabs[focused.active]?.kind === "terminal") {
+    return { ...layout, root: replace(layout.root, focused.id, (leaf) => addTab(leaf as Leaf, item)) };
+  }
+  const leaf = newLeaf(item);
+  const root = replace(layout.root, focused.id, (old) => splitOff(old, leaf, "bottom", 0.65));
   return { ...layout, root, focused: leaf.id };
 }
 

@@ -364,6 +364,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
         name="panel"
         keyedBy={shown.kind}
         props={shown.kind === "chat" ? { store, thread: shown.thread, autoFocus: isFocused } : { id: shown.id, folder: shown.folder, autoFocus: isFocused }}
+        fallback={shown.kind === "terminal" ? TerminalOff : undefined}
       />
     </section>
   );
@@ -406,6 +407,11 @@ function TerminalTabLabel({ folder, selected, onSelect, onClose }: Omit<TabLabel
       </button>
     </>
   );
+}
+
+// Shown where the terminal package's panel would draw, when that package is off.
+function TerminalOff() {
+  return <p className="empty">The terminal is off.</p>;
 }
 
 type TabMenuProps = { tab: string; leaf: string; setLayout: Ctx["setLayout"] };

@@ -1,9 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
-import { type Item, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { type Item, type Layout, leaves, minimizePane } from "../../src/web/packages/panes/layout.ts";
 import { register, unregister } from "../../src/web/slots.tsx";
+import { connectLive } from "../../src/web/socket.ts";
 import { createStore, type Store } from "../../src/web/store.ts";
+import { installDom } from "./dom.ts";
 
 const saved = new Map<string, string>();
 const realFetch = globalThis.fetch;
@@ -12,13 +15,17 @@ beforeEach(() => {
   (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
   (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  // A terminal in focus leaves no chat for the URL, so the shell clears the hash.
+  (globalThis as any).history = { replaceState() {} };
   globalThis.fetch = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
 });
 // Stands in for the terminal package, which draws the panel of kind "terminal".
-beforeAll(() => register({ id: "fake-terminal", slots: { panel: { kind: "terminal", render: (p: any) => <p>shell {p.id} in {p.folder}</p> } } }));
+const fakeTerminal = { id: "fake-terminal", slots: { panel: { kind: "terminal", render: (p: any) => <p>shell {p.id} in {p.folder}</p> } } };
+beforeAll(() => register(fakeTerminal));
 afterAll(() => unregister("fake-terminal"));
 afterEach(() => {
   delete (globalThis as any).location;
+  delete (globalThis as any).history;
   delete (globalThis as any).localStorage;
   delete (globalThis as any).matchMedia;
   globalThis.fetch = realFetch;
@@ -48,4 +55,71 @@ test("a terminal tab shows its folder and its panel comes from the terminal pack
   expect(html).toContain('aria-label="Close terminal desk"');
   expect(html).toContain("shell a1 in /work/desk");
   expect(html).toContain("Title t1");
+});
+
+test("only chats go in the open frame, and closing a terminal tab leaves the chat", async () => {
+  const sent: string[] = [];
+  class FakeSocket {
+    onopen?: () => void;
+    onmessage?: (message: { data: string }) => void;
+    send(frame: string) {
+      sent.push(frame);
+    }
+    close() {}
+  }
+  const realWebSocket = globalThis.WebSocket;
+  let socket: FakeSocket | undefined;
+  globalThis.WebSocket = class extends FakeSocket {
+    constructor() {
+      super();
+      socket = this;
+    }
+  } as unknown as typeof WebSocket;
+  const store = storeWithChat("t1");
+  const live = connectLive("ws://x/api/live", store);
+  socket!.onopen!();
+  saved.set("desk.panes", JSON.stringify(chatAboveTerminal()));
+
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={store} />));
+    expect(sent.filter((frame) => frame.includes('"open"'))).toEqual(['{"type":"open","threads":["t1"]}']);
+
+    const close = findByLabel(dom.container, "Close terminal desk");
+    await act(async () => close[Object.keys(close).find((key) => key.startsWith("__reactProps"))!].onClick());
+    const after: Layout = JSON.parse(saved.get("desk.panes")!);
+    expect(leaves(after.root).map((each) => each.tabs)).toEqual([[chat("t1")]]);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+    live.close();
+    globalThis.WebSocket = realWebSocket;
+  }
+});
+
+function findByLabel(root: any, label: string): any {
+  if (root.attributes?.["aria-label"] === label) return root;
+  for (const child of root.childNodes ?? []) {
+    const found = findByLabel(child, label);
+    if (found) return found;
+  }
+  return null;
+}
+
+test("a minimized terminal pane is a bar named for its folder", () => {
+  const layout = minimizePane(chatAboveTerminal(), "x");
+  saved.set("desk.panes", JSON.stringify({ ...layout, focused: "c" }));
+  const html = renderToStaticMarkup(<App store={storeWithChat("t1")} />);
+  expect(html).toMatch(/class="pane-bar [^"]*" aria-label="Restore terminal desk"[^>]*><span class="pane-bar-title">&gt;_ desk</);
+});
+
+test("a terminal tab shows that the terminal is off when no package draws it", () => {
+  unregister("fake-terminal");
+  saved.set("desk.panes", JSON.stringify(chatAboveTerminal()));
+  const html = renderToStaticMarkup(<App store={storeWithChat("t1")} />);
+  register(fakeTerminal);
+  expect(html).toContain("The terminal is off.");
 });

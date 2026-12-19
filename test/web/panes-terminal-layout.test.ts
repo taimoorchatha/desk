@@ -5,13 +5,16 @@ import {
   closeThread,
   collapsed,
   dropMissing,
+  EMPTY_LAYOUT,
   itemKey,
   leaves,
   moveThread,
+  openTerminal,
   selectThread,
   type Item,
   type Layout,
 } from "../../src/web/packages/panes/layout.ts";
+import { attachShell, showTerminal } from "../../src/web/packages/panes/keys.ts";
 import { parseLayout } from "../../src/web/packages/panes/saved.ts";
 
 const chat = (thread: string): Item => ({ kind: "chat", thread });
@@ -65,4 +68,40 @@ test("a terminal tab without an id or a folder reads as an empty layout", () => 
   expect(parseLayout(withTab({ kind: "terminal", id: "a1" })).root).toBeNull();
   expect(parseLayout(withTab({ kind: "terminal", folder: "/w" })).root).toBeNull();
   expect(parseLayout(withTab({ kind: "other", thread: "t1" })).root).toBeNull();
+});
+
+const opened = (layout: Layout, id = "a1") => openTerminal(layout, id, "/work/desk");
+
+test("a terminal opens below the focused pane, 65/35, with focus", () => {
+  const layout = opened(paneOf(chat("t1")));
+  expect(layout.root).toMatchObject({ type: "split", direction: "column", ratio: 0.65 });
+  expect(keysOf(layout)).toEqual([["t1"], ["terminal:a1"]]);
+  expect(layout.focused).toBe(leaves(layout.root)[1]!.id);
+  expect(layout.main).toBe("p");
+});
+
+test("a terminal opens as a tab when the focused pane shows one", () => {
+  const layout = opened(opened(paneOf(chat("t1"))), "b2");
+  expect(keysOf(layout)).toEqual([["t1"], ["terminal:a1", "terminal:b2"]]);
+  expect(activeKey(layout)).toBe("terminal:b2");
+});
+
+test("a terminal that is open gets focus instead of a second tab", () => {
+  const layout = opened(paneOf(chat("t1")));
+  const back = opened(selectThread(layout, "t1"));
+  expect(keysOf(back)).toEqual([["t1"], ["terminal:a1"]]);
+  expect(activeKey(back)).toBe("terminal:a1");
+});
+
+test("with no panes a terminal opens as the only pane", () => {
+  expect(keysOf(opened(EMPTY_LAYOUT))).toEqual([["terminal:a1"]]);
+});
+
+test("showTerminal opens a terminal in the mounted shell's layout, and does nothing with no shell", () => {
+  let layout = paneOf(chat("t1"));
+  showTerminal("a1", "/work/desk");
+  attachShell({ layout: () => layout, change: (next) => (layout = next) });
+  showTerminal("a1", "/work/desk");
+  attachShell(null);
+  expect(keysOf(layout)).toEqual([["t1"], ["terminal:a1"]]);
 });

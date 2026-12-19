@@ -2,7 +2,7 @@
 // core key listener runs. The mounted shell lends its layout here; with no
 // pane shell on the page, the keys stay the browser's.
 import type { Command, Keybinding } from "../../slots.tsx";
-import { activeKey, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, restoreAll, type Layout } from "./layout.ts";
+import { activeKey, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, openTerminal, restoreAll, type Layout } from "./layout.ts";
 
 // narrow: whether the splits have collapsed into one pane of tabs.
 type Shell = { layout: () => Layout; change: (next: Layout) => void; narrow?: () => boolean };
@@ -30,6 +30,11 @@ function closeTab(layout: Layout): Layout | null {
 function splitRight(layout: Layout): Layout | null {
   const key = activeKey(layout);
   return key ? moveThread(layout, key, layout.focused, "right") : null;
+}
+
+// For the terminal package: shows a terminal below the focused pane.
+export function showTerminal(id: string, folder: string): void {
+  if (shell) shell.change(openTerminal(shell.layout(), id, folder));
 }
 
 // Going forward round the focused pane's tabs, one short of a full turn.
