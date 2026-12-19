@@ -8,7 +8,7 @@ import { sandboxStatus } from "../sandbox/index.ts";
 import { readSettings } from "../settings/file.ts";
 import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
-import { BUILTIN_RULES, decide, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
+import { BUILTIN_RULES, decide, loadBrowserPorts, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
 import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
 // "fixed" has no switch in v0.1; its detail says why.
@@ -100,15 +100,22 @@ function named(rules: PermissionRule[], rule: PermissionRule): string {
 function networkRail(file: string, rules: PermissionRule[]): GuardRail {
   const rail = {
     id: "network",
-    title: "Network for commands",
-    howToChange: `A rule in permissions.json: {"tool": "run_command", "match": "network", "effect": "allow"} stops the asking, and "deny" refuses. "Always" on a card allows it in one chat.`,
+    title: "Network for commands and the browser",
+    howToChange: `A rule in permissions.json: {"tool": "run_command", "match": "network", "effect": "allow"} stops the asking, and "deny" refuses. "Always" on a card allows it in one chat, for commands and the agent's browser.`,
   };
   const effect = decide([...BUILTIN_RULES, ...rules], NETWORK);
   const deciding = rules.findLast((rule) => matches(rule, NETWORK));
   const source = deciding ? `${file}, ${named(rules, deciding)}` : BUILT_IN;
-  if (effect === "allow") return { ...rail, state: "loosened", detail: "A command gets the network when it asks for it, with no card.", source };
-  if (effect === "deny") return { ...rail, state: "tightened", detail: "A command that asks for the network is refused.", source };
-  return { ...rail, state: "default", detail: "A command that asks for the network waits for your answer.", source };
+  if (effect === "allow") return { ...rail, state: "loosened", detail: "A command gets the network when it asks for it, and the agent's browser opens web pages, with no card.", source };
+  if (effect === "deny") return { ...rail, state: "tightened", detail: "A command that asks for the network is refused, and so is the agent's browser opening a web page.", source };
+  return { ...rail, state: "default", detail: "A command that asks for the network, or the agent's browser opening a web page, waits for your answer.", source };
+}
+
+function browserPortsRail(file: string, ports: number[]): GuardRail {
+  const rail = { id: "browser-ports", title: "Local ports the browser can reach", howToChange: "browser.localPorts in permissions.json: at most 10 ports, each from 1024 to 65535, never desk's own." };
+  if (ports.length === 0) return { ...rail, state: "default", detail: "None: the agent's browser can't reach anything running on this machine.", source: BUILT_IN };
+  const detail = `The agent's browser can reach ${count(ports.length, "port")} on this machine: ${ports.join(", ")}.`;
+  return { ...rail, state: "loosened", detail, source: `${file}, browser` };
 }
 
 // Tools desk's own rows let run with no card. Every other tool asks first.
@@ -152,7 +159,7 @@ function peersRail(file: string, setting: { mode: PeerMode; workspaces: Record<s
 function ownerFileRails(file: string): GuardRail[] {
   try {
     const rules = loadRules(file);
-    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file))];
+    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), browserPortsRail(file, loadBrowserPorts(file))];
   } catch (err) {
     const problem = err instanceof Error ? err.message : String(err);
     const detail = `Tool calls fail until this is fixed: ${problem}`;
@@ -298,6 +305,7 @@ const FIXED = [
   { id: "fixed-identity", title: "Who counts as you", detail: "The Host, Origin and session checks on every request, the check of which program opened a sign-in link (unless desk's start-up test of it failed, which the \"Sign-in program check\" row then says), localhost refused, sessions that end after 30 days, and the sign-in rate limits. They decide who the owner is, so loosening them would let someone else loosen everything here." },
   { id: "fixed-protected-files", title: "Protected files", detail: "Tools and commands can't write git's control files, desk's guard-rail files, permissions.json or ~/.desk. Only DESK_UNSANDBOXED=1 lifts this." },
   { id: "fixed-workspace-folders", title: "Folders a chat can't work in", detail: `/, your home folder and ~/.desk are refused. A chat that asks to change its folder asks every time, with no "Always"; you can deny the tool, or move the chat yourself.` },
+  { id: "fixed-credential-fields", title: "Typing into credential fields", detail: "The agent's browser never types into a password, one-time-code or payment field, and asks before it types into any other field that looks like a credential, even under YOLO." },
   { id: "fixed-ssh", title: "SSH to your other machines", detail: "Host keys are always checked, and desk's ssh never forwards your agent or X11 and refuses forwards set in your ssh config. Your own ssh does anything else." },
   { id: "fixed-headers", title: "Security headers", detail: "Every answer from desk's routes carries the no-framing header, nosniff and no-store, refusals included. The page itself holds no data and is served without them, so it refuses to run inside a frame, so another page can't show desk under a click of its own, and it carries a Content-Security-Policy in a tag: scripts, styles, images and connections only from desk's own address, no plugins, no forms. One exception, until xterm.js fixes it: style elements written inside the page are allowed, because the terminal's renderer draws its colours with them; style attributes and scripts stay locked. In dev mode a script edit reloads the whole page instead of swapping in place, because Bun's hot reload loads updates from an address the policy blocks, and Bun's own inline script, which tells its dev server a tab is hidden, is blocked." },
   { id: "fixed-linked-folder", title: "A chat folder that became a link", detail: "Refused, because a link can point anywhere. Move the chat to the real folder instead." },

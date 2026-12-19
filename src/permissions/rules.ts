@@ -459,6 +459,12 @@ export const yoloSection = z.strictObject({
   inDevCheckout: z.boolean().optional(),
 });
 
+// The local ports the agent's browser may reach (docs/spec/browser.md, "The
+// owner's local ports"): at most 10, none below 1024, never desk's own, which
+// holds the owner's session. Strict, so a misspelt key is reported.
+const browserPort = z.number().int().min(1024).max(65535).refine((port) => port !== config.port, "desk's own port");
+const browserSection = z.strictObject({ localPorts: z.array(browserPort).max(10).optional() });
+
 // `rules` is required: zod drops unknown keys, so a misspelt one would
 // otherwise load as no rules and silently drop a deny.
 const rulesFile = z.object({
@@ -475,6 +481,7 @@ const rulesFile = z.object({
   // Off unless the owner sets it here or in Settings (docs/principles.md 6).
   readEnvFiles: z.record(z.string(), z.boolean()).optional(),
   yolo: yoloSection.optional(),
+  browser: browserSection.optional(),
 });
 
 // The owner's rules, `{"rules": [...]}`. A missing file means none. A broken
@@ -514,6 +521,11 @@ export function envFilesReadable(file: string, workspace: string): boolean {
 // one schema, so no call runs until the owner fixes the file.
 export function loadYoloSetting(file: string): YoloSetting {
   return { ...YOLO_DEFAULTS, ...readOwnerFile(file).yolo };
+}
+
+// A broken file throws, as for YOLO: a port that isn't allowed is never opened.
+export function loadBrowserPorts(file: string): number[] {
+  return readOwnerFile(file).browser?.localPorts ?? [];
 }
 
 // Whether this folder is desk's own checkout, or holds it, while dev mode

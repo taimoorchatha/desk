@@ -127,7 +127,7 @@ test("Settings lists every guard rail with its state, where it comes from and ho
     expect(row).toContain(rail.howToChange);
     if (rail.state !== "fixed") expect(row).toContain(`Set by ${rail.source}.`);
   }
-  const network = rows.find((each) => each.startsWith("Network for commands loosened"))!;
+  const network = rows.find((each) => each.startsWith("Network for commands and the browser loosened"))!;
   expect(network).toContain(`Set by ${file}, rule 1 ${JSON.stringify(networkAllow)}.`);
   expect(rows.some((each) => each.startsWith("Steps in one reply as shipped"))).toBe(true);
   await ui.done();
@@ -180,7 +180,7 @@ test("Restore asks first; the yes posts the chosen version's stamp and loads the
   const versions = ["2026-12-16T10:00:00.000Z", "2026-12-15T09:00:00.000Z"];
   const server = serve({ rails: railsFor({ rules: [networkAllow] }), versions });
   const ui = await render(<GuardRailsSection />);
-  expect(ui.text()).toContain("Network for commands loosened");
+  expect(ui.text()).toContain("Network for commands and the browser loosened");
   expect(ui.all("button").filter((button) => button.textContent === "Restore")).toHaveLength(2);
 
   server.answerWith({ rails: railsFor({ rules: [] }), versions: ["2026-12-16T11:00:00.000Z", ...versions] });
@@ -198,7 +198,7 @@ test("Restore asks first; the yes posts the chosen version's stamp and loads the
   // restore is now a version too, and the notice sits under the list.
   await ui.show(null);
   await ui.show(<GuardRailsSection />);
-  expect(ui.text()).toContain("Network for commands as shipped");
+  expect(ui.text()).toContain("Network for commands and the browser as shipped");
   expect(versionRows(ui)[0].textContent).toContain("2026-12-16T11:00:00.000Z");
   expect(ui.text().endsWith(`Restored the version from ${versions[1]}.`)).toBe(true);
   // The notice is for that one load: the next has nothing to say.
@@ -383,7 +383,7 @@ test("each loosened guard rail counts in the badge, and a tightened one doesn't"
   server.answerWith({ rails: railsFor(permissions), versions: [] });
   await act(async () => reloadGuardRails());
   expect(ui.text()).toContain("Guard rails loosened: 6.");
-  expect(ui.all("div")[1].attributes.title).toContain("Network for commands; ");
+  expect(ui.all("div")[1].attributes.title).toContain("Network for commands and the browser; ");
   await ui.done();
 });
 

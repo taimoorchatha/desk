@@ -117,9 +117,9 @@ test("a file desk can't read gets one row that says tool calls fail, and the she
 });
 
 test("every guard rail in the plan has a row, and with nothing changed none reads as loosened", () => {
-  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work", "peer-limits", "reply-steps", "branch-limits", "child-limits"];
+  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work", "browser-ports", "peer-limits", "reply-steps", "branch-limits", "child-limits"];
   const yoloRows = ["yolo", "yolo-risk-check", "yolo-caps", "yolo-always-ask", "yolo-dev-checkout"];
-  const fixed = ["identity", "protected-files", "workspace-folders", "ssh", "headers", "linked-folder", "yolo-sandbox", "dev-environment"];
+  const fixed = ["identity", "protected-files", "workspace-folders", "credential-fields", "ssh", "headers", "linked-folder", "yolo-sandbox", "dev-environment"];
   const all = rails();
   expect(all.map((row) => row.id)).toEqual([...switched, ...yoloRows, "terminal", "remote-setup", "turned-off", ...fixed.map((id) => `fixed-${id}`)]);
   expect(new Set(all.map((row) => row.state))).toEqual(new Set(["default", "fixed"]));
