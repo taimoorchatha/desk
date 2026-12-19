@@ -112,4 +112,16 @@ if (command.action === "remote") {
   }
 }
 
+// `desk import` and `desk export` (docs/spec/import.md, IMK, approved by the
+// owner on 2026-12-18). Only dispatch: an import refuses while desk runs, and
+// an export only reads desk.db.
+if (command.action === "import") {
+  const { runImportCommand } = await import("./import/cli.ts");
+  process.exit(await runImportCommand(command.importing!, config.home, command.json === true));
+}
+if (command.action === "export") {
+  const { runExport } = await import("./import/export.ts");
+  process.exit(runExport(command.exporting!, config.home));
+}
+
 await import("./serve.ts");

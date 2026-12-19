@@ -11,7 +11,7 @@ import { linkSocketPath } from "../../src/http/link.ts";
 import { runImportCommand } from "../../src/import/cli.ts";
 import { openDb } from "../../src/store/db.ts";
 import { eventsOfTypes } from "../../src/store/events.ts";
-import { freePort, leash, tempHome } from "../cli/run.ts";
+import { freePort, leash, runDesk, tempHome } from "../cli/run.ts";
 
 // Short, because the link socket's path must fit in about 100 bytes.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "dk-imk-")));
@@ -325,4 +325,26 @@ test("an unknown source, and a source with no path and nothing found, are refuse
   const pathless = capture();
   expect(await runImportCommand({ verb: "run", source: "desk-import" }, deskHome(), false, pathless.io)).toBe(1);
   expect(pathless.err).toEqual(["desk: desk found no desk-import file chats here; give their path: desk import desk-import PATH"]);
+});
+
+test("the desk command runs import, undo and export end to end", () => {
+  const { base, env: home } = tempHome();
+  // Never desk's own port, should a command ever fall through to serving.
+  const env = { ...home, DESK_PORT: String(freePort()) };
+  try {
+    const fixture = join(import.meta.dir, "fixtures", "desk-import", "work-harness.jsonl");
+    const imported = runDesk(["import", "desk-import", fixture, "--json"], env);
+    expect(imported.code).toBe(0);
+    const { batch, chats } = JSON.parse(imported.stdout);
+    expect(chats.new).toBe(2);
+
+    const exported = runDesk(["export", "--all"], env);
+    expect(exported.code).toBe(0);
+    expect(exported.stdout.split("\n")[1]).toContain('"source":"work-harness","id":"ws-0412"');
+
+    expect(runDesk(["import", "undo", batch], env).stdout).toBe(`Hid 2 chats of batch ${batch}. To show them again: desk import restore ${batch}\n`);
+    expect(runDesk(["export", "--all"], env).stdout.trim().split("\n")).toHaveLength(1);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
