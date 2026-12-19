@@ -13,10 +13,14 @@ const MAX_FILE_READ = 256 * 1024;
 const MAX_FROM_ONE_FILE = 16 * 1024;
 const MAX_IN_ALL = 32 * 1024;
 
-export type FoundFile = { path: string; text: string; hash: string };
+// path: the real file, to read, de-duplicate and approve; link: the name it has in its
+// folder, which is how desk names it. A link's target can be any file under that folder,
+// so its path is anyone's text, newlines included.
+export type FoundFile = { path: string; link: string; text: string; hash: string };
 export type SkippedFile = { path: string; reason: string };
 export type Found = { stop: string; files: FoundFile[]; skipped: SkippedFile[] };
 
+// path: the name the cut note gives for the rest of the file.
 export type Loadable = { path: string; text: string; source: "owner" | "folder" };
 export type Loaded = Loadable & { bytes: number; cut: boolean };
 
@@ -40,7 +44,7 @@ export function findInstructionFiles(folder: string, home: string): Found {
       seen.add(real);
       const read = readText(dir, real);
       if ("reason" in read) skipped.push({ path, reason: read.reason });
-      else files.push({ path: real, text: read.text, hash: read.hash });
+      else files.push({ path: real, link: path, text: read.text, hash: read.hash });
     } catch {
       skipped.push({ path, reason: "can't be read" });
     }

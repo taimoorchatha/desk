@@ -132,7 +132,8 @@ test("too big, empty and non-UTF-8 files are skipped with reasons; loaded files 
   const found = findInstructionFiles(join(root, "a", "b", "c"), home);
   expect(found.skipped.map((file) => file.reason)).toEqual(["over 256 KB", "empty", "not UTF-8 text"]);
   const sha = createHash("sha256").update("good").digest("hex");
-  expect(found.files).toEqual([{ path: join(root, "a", "b", "c", "AGENTS.md"), text: "good", hash: sha }]);
+  const path = join(root, "a", "b", "c", "AGENTS.md");
+  expect(found.files).toEqual([{ path, link: path, text: "good", hash: sha }]);
 });
 
 test("size and type come from the file opened, and the read stops past 256 KB", () => {

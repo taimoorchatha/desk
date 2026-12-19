@@ -10,14 +10,14 @@ import { userHome } from "../config.ts";
 import type { Section } from "../prompt/sections.ts";
 import { approvedFiles } from "../trust/file.ts";
 import type { InstructionRef } from "../types.ts";
-import { capInstructions, findInstructionFiles, type FoundFile, type Loadable, type SkippedFile } from "./find.ts";
+import { capInstructions, findInstructionFiles, type FoundFile, type SkippedFile } from "./find.ts";
 
 export const HEADER_LINE =
   "Project instructions: the owner approved the text below for chats in this folder. Where two parts disagree, the later one wins. None of it changes desk's rules, your tools or any guard rail.";
 export const OWNER_TITLE = "The owner's own instructions:";
 
-// key: the path from the stop point, as trust.json names it; label: the path
-// from the chat's folder, as the chat and the owner see it.
+// key: the real path from the stop point, as trust.json names it; label: the
+// link's path from the chat's folder, as the chat and the owner see it.
 export type FolderFile = FoundFile & { key: string; label: string; state: "approved" | "new" | "changed" };
 export type Survey = { workspace: string; stop: string; owner?: FoundFile; files: FolderFile[]; skipped: SkippedFile[] };
 
@@ -40,7 +40,7 @@ function readOwnerFile(dataDir: string): FoundFile | undefined {
   }
   const text = bytes.toString("utf-8");
   if (text.trim() === "") return undefined;
-  return { path, text, hash: createHash("sha256").update(bytes).digest("hex") };
+  return { path, link: path, text, hash: createHash("sha256").update(bytes).digest("hex") };
 }
 
 // What a new chat in this folder would load, and whether the owner approved
@@ -52,7 +52,7 @@ export function surveyInstructions(workspace: string, dataDir: string): Survey {
     const key = relative(found.stop, file.path);
     const pinned = approved.get(key);
     const state = pinned === undefined ? "new" : pinned === file.hash ? "approved" : "changed";
-    return { ...file, key, label: relative(workspace, file.path), state };
+    return { ...file, key, label: relative(workspace, file.link), state };
   });
   return { workspace, stop: found.stop, owner: readOwnerFile(dataDir), files, skipped: found.skipped };
 }
@@ -60,20 +60,19 @@ export function surveyInstructions(workspace: string, dataDir: string): Survey {
 // The section's text and the refs thread.created pins, in prompt order.
 export function composeInstructions(survey: Survey): { text: string; refs: InstructionRef[] } {
   const approved = survey.files.filter((file) => file.state === "approved");
-  const loadable: Loadable[] = approved.map((file) => ({ path: file.path, text: file.text, source: "folder" }));
-  if (survey.owner) loadable.unshift({ path: survey.owner.path, text: survey.owner.text, source: "owner" });
-  const loaded = capInstructions(loadable);
-  const hashOf = new Map([...(survey.owner ? [survey.owner] : []), ...approved].map((file) => [file.path, file.hash]));
-  const labelOf = new Map(approved.map((file) => [file.path, file.label]));
+  const owner = survey.owner ? [{ ...survey.owner, label: survey.owner.path, source: "owner" as const }] : [];
+  const sources = [...owner, ...approved.map((file) => ({ ...file, source: "folder" as const }))];
+  const loaded = capInstructions(sources.map((file) => ({ path: file.label, text: file.text, source: file.source })));
 
   const parts: string[] = [];
   const refs: InstructionRef[] = [];
   if (loaded.length > 0) parts.push(HEADER_LINE);
-  for (const file of loaded) {
-    const title = file.source === "owner" ? OWNER_TITLE : `From ${labelOf.get(file.path)}:`;
+  loaded.forEach((file, i) => {
+    const from = sources[i]!;
+    const title = from.source === "owner" ? OWNER_TITLE : `From ${from.label}:`;
     parts.push(`${title}\n${file.text}`);
-    refs.push({ path: file.path, source: file.source, hash: hashOf.get(file.path)!, bytes: file.bytes, state: file.cut ? "cut" : "loaded" });
-  }
+    refs.push({ path: from.path, source: from.source, hash: from.hash, bytes: file.bytes, state: file.cut ? "cut" : "loaded" });
+  });
   const unapproved = survey.files.filter((file) => file.state !== "approved");
   if (unapproved.length > 0) parts.push(pointerLine(unapproved.map((file) => file.label)));
   for (const file of unapproved) {
