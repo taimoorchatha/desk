@@ -48,6 +48,36 @@ const compactionSchema = z.looseObject({
   windows: z.record(z.string().min(1).max(200), z.number().int().positive()).optional(),
 });
 
+// A connector's id is 1 to 20 of a-z, 0-9 and single hyphens, so it can never
+// hold `__` and no tool name `<id>__<tool>` can shadow desk's or another's.
+export const connectorId = z.string().max(20).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "1 to 20 of a-z, 0-9 and single hyphens");
+
+// One MCP server (docs/spec/connectors.md, decision 3). Its secrets are never
+// here: secretEnv names variables whose values sit in credentials.json.
+const connectorServer = z.looseObject({
+  id: connectorId,
+  name: z.string().min(1).max(100),
+  kind: z.enum(["remote", "local"]),
+  url: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+  command: z.array(z.string().min(1).max(4000)).min(1).max(100).optional(),
+  env: z.record(z.string().min(1).max(200), z.string().max(4000)).optional(),
+  secretEnv: names.optional(),
+  on: z.boolean().optional(),
+  // Server tool names, as the server lists them; a name it no longer lists is ignored.
+  toolsOff: z.array(z.string().min(1).max(500)).max(1000).optional(),
+});
+
+const connectorsSchema = z.looseObject({
+  servers: z
+    .array(connectorServer)
+    .max(50)
+    .refine((servers) => new Set(servers.map((server) => server.id)).size === servers.length, "two servers have the same id")
+    .refine((servers) => servers.every((server) => (server.kind === "remote" ? server.url : server.command)), "a remote server needs a url, a local one a command")
+    .optional(),
+  maxLocal: z.number().int().min(1).max(32).optional(),
+  idleMinutes: z.number().int().min(1).max(1440).optional(),
+});
+
 // disabledTools names built-in tools and disabledPackages UI package ids; a
 // name desk doesn't have is ignored, so a file outlives a removed tool.
 export const settingsSchema = z.looseObject({
@@ -71,9 +101,13 @@ export const settingsSchema = z.looseObject({
   // it on (docs/spec/acp.md, decision 6). Lazy because src/agents/ reads this
   // file: whichever of the two loads first, both are ready before a parse.
   agents: z.lazy(() => agentsSettingSchema).optional(),
+  // MCP servers whose tools new chats get (docs/spec/connectors.md). Their
+  // tokens are in credentials.json, their loosened guard rails in permissions.json.
+  connectors: connectorsSchema.optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
+export type ConnectorServer = z.infer<typeof connectorServer>;
 export type BuiltinDefaults = { title: string; model: string; effort: Effort; system: string; workspace: string };
 export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort>; provider?: string; followLastModel: boolean };
 
