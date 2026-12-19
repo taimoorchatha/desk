@@ -93,7 +93,10 @@ await import(${JSON.stringify(join(import.meta.dir, "fake-agent.ts"))});`);
       await expect(prompt).rejects.toThrow("the agent exited");
       expect(await agent.exited).toBe("Fake agent exited (code 1): panic: down");
     } finally {
-      if (existsSync(pidPath)) process.kill(Number(readFileSync(pidPath, "utf8")));
+      // On Linux the pid is from the sandbox's own pid namespace, so it names
+      // some other process out here; the namespace ends with the agent and
+      // takes the child with it. Only macOS needs the child killed by hand.
+      if (process.platform === "darwin" && existsSync(pidPath)) process.kill(Number(readFileSync(pidPath, "utf8")));
     }
   });
 
