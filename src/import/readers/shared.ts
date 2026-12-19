@@ -26,6 +26,13 @@ export function titleFrom(text: string | undefined): string | undefined {
   return line.length > 80 ? line.slice(0, 80) : line;
 }
 
+// A JSON number can lie far outside what Date holds (1e13 seconds, or 1e999), and toISOString throws there.
+export function secondsToIso(seconds: unknown): string | undefined {
+  if (typeof seconds !== "number") return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 export function toJson(value: unknown): string {
   return JSON.stringify(value ?? {});
 }

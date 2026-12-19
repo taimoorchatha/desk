@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chatgptReader } from "../../../src/import/readers/chatgpt.ts";
 import { readAll } from "./helpers.ts";
@@ -47,4 +49,18 @@ test("numbered files are all read, an export without current_node ends at its ne
 test("one json file by its path reads on its own", async () => {
   const { chats } = await readAll(chatgptReader, join(folder, "conversations-001.json"));
   expect(chats.map((chat) => chat.items.length)).toEqual([1]);
+});
+
+test("a time past what Date holds is left out, and the conversations after it are still read", async () => {
+  const node = (id: string, parent: string | null, role: string, text: string, time: number) => ({ id, parent, message: { id, author: { role }, create_time: time, content: { content_type: "text", parts: [text] }, metadata: {} } });
+  const conversation = (id: string, time: number, messageTime: number) => ({ id, create_time: time, current_node: "n2", mapping: { n1: node("n1", null, "user", "Hi", messageTime), n2: node("n2", "n1", "assistant", "Hello", messageTime) } });
+  const dir = mkdtempSync(join(tmpdir(), "desk-chatgpt-date-"));
+  const json = JSON.stringify([conversation("bad-chat", 1e13, 1.7e9), conversation("bad-message", 1.7e9, 1e300), conversation("good", 1.7e9, 1.7e9)]);
+  writeFileSync(join(dir, "conversations.json"), json.replace("1e+300", "1e999"));
+  const { chats, problems } = await readAll(chatgptReader, dir);
+  expect(chats.map((chat) => chat.id)).toEqual(["bad-chat", "bad-message", "good"]);
+  expect(chats[0]!.createdAt).toBeUndefined();
+  expect(chats[1]!.items[0]!.at).toBeUndefined();
+  expect(chats[2]!.createdAt).toBe("2023-11-14T22:13:20.000Z");
+  expect(problems).toEqual([]);
 });

@@ -3,7 +3,7 @@
 // found in real exports (spec import.md, sources CG1 to CG3), so each is checked.
 import { extname } from "node:path";
 import type { FileRef, ImportedChat, ImportedItem } from "../form.ts";
-import { asString, count, isObject, toJson } from "./shared.ts";
+import { asString, count, isObject, secondsToIso, toJson } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -37,8 +37,7 @@ export function nodeItems(message: Rec, chat: ImportedChat, walk: Walk): Importe
     return [];
   }
   const id = asString(message.id) ?? `node-${chat.items.length}`;
-  const seconds = typeof message.create_time === "number" ? message.create_time : undefined;
-  const at = seconds === undefined ? undefined : new Date(seconds * 1000).toISOString();
+  const at = secondsToIso(message.create_time);
   const parts = Array.isArray(content.parts) ? content.parts : [];
   const texts = parts.filter((part) => typeof part === "string") as string[];
   const text = (type === "text" || type === "multimodal_text" ? texts.join("\n") : asString(content.text)) ?? "";

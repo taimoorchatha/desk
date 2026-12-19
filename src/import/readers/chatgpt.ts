@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import type { ChatReader, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { nodeItems, type Walk } from "./chatgpt-items.ts";
-import { asString, count, isObject, limitItems, listFiles, listFolders, tooBig } from "./shared.ts";
+import { asString, count, isObject, limitItems, listFiles, listFolders, secondsToIso, tooBig } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -44,17 +44,13 @@ function newestNode(mapping: Rec): string | undefined {
   return newest?.id;
 }
 
-function toIso(seconds: unknown): string | undefined {
-  return typeof seconds === "number" && Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : undefined;
-}
-
 function readConversation(conversation: Rec, files: Map<string, string>): ImportedChat | string {
   const mapping = conversation.mapping;
   if (!isObject(mapping)) return "it has no mapping of messages";
   const id = asString(conversation.id) ?? asString(conversation.conversation_id);
   if (!id) return "it has no id";
 
-  const chat: ImportedChat = { source: "chatgpt", id, title: asString(conversation.title), createdAt: toIso(conversation.create_time), updatedAt: toIso(conversation.update_time), items: [], skipped: {} };
+  const chat: ImportedChat = { source: "chatgpt", id, title: asString(conversation.title), createdAt: secondsToIso(conversation.create_time), updatedAt: secondsToIso(conversation.update_time), items: [], skipped: {} };
   const start = asString(conversation.current_node) ?? newestNode(mapping);
   const chain = start ? walkUp(mapping, start) : [];
   const walk: Walk = { thinking: "", lastCall: undefined, files };
