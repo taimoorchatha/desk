@@ -6,6 +6,7 @@ import { refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
 import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
 import { installDom } from "./dom.ts";
+import { modelButton, pickModel } from "./model-picker-kit.ts";
 import { emptyModelLists } from "./models-kit.ts";
 
 const models = [
@@ -53,8 +54,7 @@ function find(match: (node: any) => boolean, at: any = dom.container): any {
   }
 }
 const button = (text: string) => find((node) => node.tagName === "button" && node.textContent === text);
-const field = (label: string) => find((node) => node.tagName === "select", find((node) => node.tagName === "label" && node.textContent.startsWith(label)));
-const choose = (node: any, value: string) => act(async () => reactProps(node).onChange({ target: { value } }));
+const modelShown = () => modelButton(dom.container).attributes["aria-label"];
 
 async function mount(element: any) {
   Object.assign(Object.getPrototypeOf(dom.container), { getBoundingClientRect: () => ({ bottom: 0 }), contains: () => true });
@@ -66,7 +66,7 @@ async function mount(element: any) {
 test("the panel starts on the default model's provider, and posts that provider with the bare model id", async () => {
   await mount(<NewThread defaultWorkspace="/w" />);
   await act(async () => reactProps(find((node) => node.attributes?.["aria-label"] === "New thread options" && node.tagName === "button")).onClick());
-  expect(reactProps(field("Model")).value).toBe("ollama/gpt-oss");
+  expect(modelShown()).toBe("Model: gpt-oss");
   await act(async () => reactProps(button("Start")).onClick());
   expect(posted[0]!.body).toEqual({ workspace: "/w", model: "gpt-oss", provider: "ollama", effort: "high" });
 });
@@ -74,9 +74,9 @@ test("the panel starts on the default model's provider, and posts that provider 
 test("a Claude model in the panel names no provider, and a model's note shows under the picker", async () => {
   await mount(<NewThread defaultWorkspace="/w" />);
   await act(async () => reactProps(find((node) => node.attributes?.["aria-label"] === "New thread options" && node.tagName === "button")).onClick());
-  await choose(field("Model"), "ollama/tiny");
+  await pickModel(dom.container, "tiny");
   expect(dom.container.textContent).toContain("Ollama loads 4k of context unless told otherwise.");
-  await choose(field("Model"), "claude-opus-5-5");
+  await pickModel(dom.container, "Claude Opus 5.5");
   expect(dom.container.textContent).not.toContain("Ollama loads 4k");
   await act(async () => reactProps(button("Start")).onClick());
   expect(posted[0]!.body).toEqual({ workspace: "/w", model: "claude-opus-5-5", effort: "high" });
@@ -84,11 +84,11 @@ test("a Claude model in the panel names no provider, and a model's note shows un
 
 test("Settings saves the default model with its provider, and Claude's without one", async () => {
   await mount(<NewThreadDefaults />);
-  expect(reactProps(field("Model")).value).toBe("ollama/gpt-oss");
-  await choose(field("Model"), "ollama/tiny");
+  expect(modelShown()).toBe("Model: gpt-oss");
+  await pickModel(dom.container, "tiny");
   await act(async () => reactProps(button("Save")).onClick());
   expect(posted.at(-1)!.body.settings.defaults).toMatchObject({ model: "tiny", provider: "ollama" });
-  await choose(field("Model"), "claude-opus-5-5");
+  await pickModel(dom.container, "Claude Opus 5.5");
   await act(async () => reactProps(button("Save")).onClick());
   const saved = posted.at(-1)!.body.settings.defaults;
   expect(saved.model).toBe("claude-opus-5-5");

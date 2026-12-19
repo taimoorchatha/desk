@@ -1,0 +1,26 @@
+/* The model picker: a quiet button, and a list floating over the page. */
+.mp { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.mp .mp-button { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 260px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: 12px var(--font); cursor: pointer; }
+.mp .mp-button:hover:not(:disabled), .mp .mp-button[aria-expanded="true"] { background: var(--sunken); }
+.mp .mp-button:disabled { opacity: 0.6; cursor: default; }
+.mp .mp-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.mp .mp-button svg { flex: none; color: var(--muted); }
+/* The model keeps its width; the provider gives way first, so a narrow button still shows the model. */
+.mp-name { flex: none; max-width: calc(100% - 16px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mp-provider { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.mp-block, .mp-block .mp-button { display: flex; width: 100%; max-width: none; }
+.mp-block .mp-button { margin-top: 3px; padding: 5px 8px; font-size: 13px; }
+.mp-block .mp-button svg { margin-left: auto; }
+
+.mp-pop { position: fixed; z-index: 50; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); font: 13px var(--font); color: var(--text); overflow: hidden; }
+/* Ahead of the New thread panel's and Settings' own input rules. */
+.mp .mp-pop input, .mp .mp-pop input:focus-visible { flex: none; margin: 0; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--text); font: 13px var(--font); outline: none; }
+.mp-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; overscroll-behavior: contain; }
+.mp-group { padding: 6px 8px 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.mp-note { padding: 2px 8px 4px; color: var(--muted); font-size: 11px; }
+.mp-row { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+.mp-row[data-active] { background: var(--sunken); }
+.mp-row[aria-selected="true"] .mp-row-name { color: var(--accent); }
+.mp-row[aria-disabled] { color: var(--muted); opacity: 0.6; cursor: default; }
+.mp-row-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mp-meta { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }

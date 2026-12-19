@@ -7,6 +7,7 @@ import { App } from "../../src/web/app.tsx";
 import { refreshModels } from "../../src/web/models.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
+import { modelRows, openModels, pickModel } from "./model-picker-kit.ts";
 
 const realFetch = globalThis.fetch;
 const all = ["low", "medium", "high", "xhigh", "max"];
@@ -51,21 +52,20 @@ function storeWith(events: StoredEvent[]) {
 const created = (model: string, effort: string) => event("thread.created", { title: "T", model, effort, system: "s" });
 const render = (events: StoredEvent[]) => renderToStaticMarkup(<App store={storeWith(events)} />);
 
-test("the pickers show the thread's model and effort, the listed models, and that model's levels", () => {
+test("the pickers show the thread's model and effort, and that model's levels", () => {
   const html = render([created("claude-sonnet-4-6", "medium")]);
-  expect(html).toContain('<option value="claude-opus-5-5">Claude Opus 5.5</option>');
-  expect(html).toContain('<option value="claude-sonnet-4-6" selected="">Claude Sonnet 4.6</option>');
+  expect(html).toContain('aria-label="Model: Claude Sonnet 4.6"');
   expect(html).toContain('<option value="medium" selected="">medium</option>');
   expect(html).not.toContain(">xhigh</option>");
 });
 
 test("a model the list doesn't hold still shows as the thread's", () => {
-  expect(render([created("fake", "low")])).toContain('<option value="fake" selected="">fake</option>');
+  expect(render([created("fake", "low")])).toContain('aria-label="Model: fake"');
 });
 
 test("both pickers are disabled while a reply runs", () => {
   const html = render([created("claude-opus-5-5", "medium"), event("execution.started", { executionId: "x1" })]);
-  expect(html).toContain('<select aria-label="Model" disabled="">');
+  expect(html).toMatch(/<button [^>]*disabled=""[^>]*aria-label="Model: Claude Opus 5.5"/);
   expect(html).toContain('<select aria-label="Effort" disabled="">');
 });
 
@@ -84,14 +84,16 @@ function picker(root: any, label: string): any {
   }
 }
 
-async function choose(events: StoredEvent[], label: string, value: string) {
+async function choose(events: StoredEvent[], label: string, value: string, look?: (container: any) => Promise<void>) {
   (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const dom = installDom();
   try {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(dom.container);
     await act(async () => root.render(<App store={storeWith(events)} />));
-    await act(async () => picker(dom.container, label).onChange({ target: { value } }));
+    if (look) await look(dom.container);
+    else if (label === "Model") await pickModel(dom.container, value);
+    else await act(async () => picker(dom.container, label).onChange({ target: { value } }));
     await act(async () => root.unmount());
   } finally {
     dom.uninstall();
@@ -107,7 +109,16 @@ test("choosing an effort posts it for that thread only", async () => {
 });
 
 test("a model that doesn't take the thread's effort starts at high", async () => {
-  await choose([created("claude-opus-5-5", "xhigh")], "Model", "claude-sonnet-4-6");
+  await choose([created("claude-opus-5-5", "xhigh")], "Model", "Claude Sonnet 4.6");
   expect(posted).toContainEqual({ path: "/api/threads/t1/settings", body: { model: "claude-sonnet-4-6", effort: "high" } });
   expect(saved.has("desk.choice")).toBe(false);
+});
+
+test("the open picker lists the models, and a pick is remembered for Recent", async () => {
+  await choose([created("claude-opus-5-5", "high")], "Model", "", async (container) => {
+    await openModels(container);
+    expect(modelRows(container)).toEqual([["Claude Opus 5.5", false], ["Claude Sonnet 4.6", false]]);
+  });
+  await choose([created("claude-opus-5-5", "high")], "Model", "Claude Sonnet 4.6");
+  expect(saved.get("desk.recentModels")).toBe('["claude-sonnet-4-6"]');
 });

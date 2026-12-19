@@ -71,8 +71,8 @@ test("Save sends the defaults, drops an emptied field, and leaves unswitched lis
   const file = { defaults: { model: "opus", title: "Scratch" }, disabledTools: ["x"] };
   const server = fakeServer({ effective: { defaults: EFFECTIVE }, file, problem: null, versions: [] });
   const ui = await renderSection();
-  const [model, effort] = ui.find("select");
-  expect(ui.props(model).value).toBe("opus");
+  const [effort] = ui.find("select");
+  expect(ui.find("button")[0].attributes["aria-label"]).toBe("Model: Opus");
   expect(ui.props(effort).value).toBe("");
   const [workspace, title] = ui.find("input").filter((input) => ui.props(input).type !== "checkbox");
   // A field the file leaves unset shows what applies instead; a set one doesn't.
@@ -114,13 +114,13 @@ test("an effort per model offers only that model's levels, and a model without l
   const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: null, problem: null, versions: [] });
   const ui = await renderSection();
   const selects = ui.find("select");
-  // Model, default effort, then one select for Opus only.
-  expect(selects).toHaveLength(3);
+  // The default effort, then one select for Opus only.
+  expect(selects).toHaveLength(2);
   expect(ui.text()).toContain("Effort for Opus");
   expect(ui.text()).not.toContain("Effort for Plain");
-  const options = ui.props(selects[2]).children[1].map((option: any) => option.props.value);
+  const options = ui.props(selects[1]).children[1].map((option: any) => option.props.value);
   expect(options).toEqual(["low", "high", "max"]);
-  await act(async () => ui.props(selects[2]).onChange({ target: { value: "max" } }));
+  await act(async () => ui.props(selects[1]).onChange({ target: { value: "max" } }));
   const save = ui.find("button").find((button) => ui.props(button).children === "Save");
   await act(async () => ui.props(save).onClick());
   await ui.done();
@@ -296,7 +296,7 @@ test("a saved per-model effort the model doesn't take stays visible", async () =
   const file = { defaults: { efforts: { opus: "medium" } } };
   fakeServer({ effective: { defaults: EFFECTIVE }, file, problem: null, versions: [] });
   const ui = await renderSection();
-  const select = ui.find("select")[2];
+  const select = ui.find("select")[1];
   const options = ui.find("option").filter((option) => option.parentNode === select);
   const values = options.map((option) => ui.props(option).value);
   expect(ui.props(select).value).toBe("medium");

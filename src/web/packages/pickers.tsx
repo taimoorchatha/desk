@@ -6,7 +6,7 @@ import { useState } from "react";
 import { threadProvider, threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";
 import { deskFetch } from "../api.ts";
-import { ModelOptions } from "../model-options.tsx";
+import { ModelPicker } from "../model-picker.tsx";
 import { EFFORTS, modelValue, useModels } from "../models.ts";
 import { definePackage, type ComposerActionProps, type MessageRendererProps } from "../slots.tsx";
 
@@ -48,9 +48,7 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
 
   return (
     <span className="pickers">
-      <select aria-label="Model" value={nowValue} disabled={running} onChange={(e) => changeModel(e.target.value)}>
-        <ModelOptions models={modelOptions} pinned={pinned} />
-      </select>
+      <ModelPicker label="Model" models={modelOptions} value={nowValue} pinned={pinned} disabled={running} onChange={changeModel} />
       {levels.length > 0 && (
         <select aria-label="Effort" value={now.effort} disabled={running} onChange={(e) => void change({ effort: e.target.value as Effort })}>
           {effortOptions.map((level) => (

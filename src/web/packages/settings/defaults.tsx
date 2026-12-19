@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { NOT_OFFERED, switchPackage } from "../../disabled-packages.ts";
-import { ModelOptions } from "../../model-options.tsx";
+import { ModelPicker } from "../../model-picker.tsx";
 import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds, useRegistry } from "../../slots.tsx";
 import "./defaults.css";
@@ -119,6 +119,8 @@ export function NewThreadDefaults() {
   const packageIds = [...new Set([...registeredIds(), ...(answer.file?.disabledPackages ?? [])])].filter((id) => !NOT_OFFERED.includes(id));
   const draftValue = draft.model ? modelValue({ id: draft.model, provider: draft.provider }) : "";
   const modelListed = models.some((model) => modelValue(model) === draftValue);
+  // A saved model the list doesn't hold, such as one that went away, still shows as chosen.
+  const unlisted = { id: draft.model ?? "", name: draft.model ?? "", contextWindow: 0, efforts: [], provider: draft.provider };
   const withEfforts = models.filter((model) => model.efforts.length > 0);
 
   return (
@@ -129,11 +131,7 @@ export function NewThreadDefaults() {
       {error && <p className="error">{error}</p>}
       <label>
         Model{" "}
-        <select value={draftValue} onChange={(e) => changeModel(e.target.value)}>
-          <option value="">Desk's default</option>
-          {draft.model && !modelListed && <option value={draftValue}>{draft.model}</option>}
-          <ModelOptions models={models} />
-        </select>
+        <ModelPicker label="Model" models={draft.model && !modelListed ? [unlisted, ...models] : models} value={draftValue} empty="Desk's default" onChange={changeModel} />
       </label>
       {/* Absent means on: the owner asked for it (docs/spec/new-thread.md, 2026-12-18). */}
       <label className="switch">

@@ -9,6 +9,7 @@ import { App } from "../../src/web/app.tsx";
 import { modelBadges, refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
+import { modelButton, modelRows, openModels, pickModel } from "./model-picker-kit.ts";
 import { emptyModelLists } from "./models-kit.ts";
 
 const realFetch = globalThis.fetch;
@@ -53,18 +54,41 @@ function render(event: StoredEvent): string {
   return renderToStaticMarkup(<App store={store} />);
 }
 
-test("in an OpenAI chat its models come first and can be picked, and the others are greyed out with why", () => {
-  const html = render(created("gpt-6-sol", "openai"));
-  expect(html).toContain('<optgroup label="OpenAI"><option value="openai/gpt-6-sol" selected="">GPT-6.2 Sol (images, thinking, 400k context)</option></optgroup>');
-  expect(html).toContain('<optgroup label="Start a new chat to use Anthropic"><option value="claude-opus-5-5" disabled="">Claude Opus 5.5</option></optgroup>');
-  expect(html).toContain('<optgroup label="Start a new chat to use Ollama"><option value="ollama/llama3" disabled="">llama3 (weak at tools, 32k context)</option></optgroup>');
-  expect(html.indexOf('label="OpenAI"')).toBeLessThan(html.indexOf("Start a new chat to use Anthropic"));
+// Opens the chat's model picker on the fake DOM and hands it to look.
+async function inChat(event: StoredEvent, look: (container: any) => Promise<void>) {
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    const store = createStore();
+    store.apply({ type: "event", event });
+    (globalThis as any).location = { hash: "#t-t1", pathname: "/", search: "" };
+    await act(async () => root.render(<App store={store} />));
+    await look(dom.container);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+    delete (globalThis as any).matchMedia;
+  }
+}
+
+test("in an OpenAI chat its models come first and can be picked, and the others are greyed out with why", async () => {
+  await inChat(created("gpt-6-sol", "openai"), async (container) => {
+    expect(modelButton(container).textContent).toBe("GPT-6.2 SolOpenAI");
+    await openModels(container);
+    expect(modelRows(container)).toEqual([["GPT-6.2 Sol", false], ["Claude Opus 5.5", true], ["llama3", true]]);
+    expect(container.textContent).toContain("Start a new chat to use AnthropicClaude Opus 5.5");
+    expect(container.textContent).toContain("Start a new chat to use Ollamallama3weak at tools · 32k");
+  });
 });
 
-test("in a Claude chat the other providers' models are greyed out the same way", () => {
-  const html = render(created("claude-opus-5-5"));
-  expect(html).toContain('<optgroup label="Anthropic"><option value="claude-opus-5-5" selected="">Claude Opus 5.5</option></optgroup>');
-  expect(html).toContain('<optgroup label="Start a new chat to use OpenAI"><option value="openai/gpt-6-sol" disabled="">');
+test("in a Claude chat the other providers' models are greyed out the same way", async () => {
+  await inChat(created("claude-opus-5-5"), async (container) => {
+    await openModels(container);
+    expect(modelRows(container)).toEqual([["Claude Opus 5.5", false], ["GPT-6.2 Sol", true], ["llama3", true]]);
+    expect(container.textContent).toContain("Start a new chat to use OpenAI");
+  });
 });
 
 test("a model that takes no effort levels hides the effort picker and shows its note", () => {
@@ -80,30 +104,13 @@ test("badges say what a model can do, and Claude's get none", () => {
   expect(modelBadges(claude as any)).toEqual([]);
 });
 
-const reactProps = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
-function picker(root: any, label: string): any {
-  if (root.attributes?.["aria-label"] === label) return reactProps(root);
-  for (const child of root.childNodes ?? []) {
-    const found = picker(child, label);
-    if (found) return found;
-  }
-}
-
-test("picking a model posts its bare id, never the provider-prefixed value of the select", async () => {
-  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  const dom = installDom();
-  try {
-    const { createRoot } = await import("react-dom/client");
-    const root = createRoot(dom.container);
-    const store = createStore();
-    store.apply({ type: "event", event: created("gpt-6-sol", "openai") });
-    (globalThis as any).location = { hash: "#t-t1", pathname: "/", search: "" };
-    await act(async () => root.render(<App store={store} />));
-    await act(async () => picker(dom.container, "Model").onChange({ target: { value: "openai/gpt-6-sol" } }));
-    await act(async () => root.unmount());
-  } finally {
-    dom.uninstall();
-    delete (globalThis as any).matchMedia;
-  }
-  expect(posted).toEqual([{ path: "/api/threads/t1/settings", body: { model: "gpt-6-sol" } }]);
+test("picking a model posts its bare id, never the provider-prefixed value", async () => {
+  const other = { ...gpt, id: "gpt-6-luna", name: "GPT-6 Luna" };
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (init?.body) posted.push({ path, body: JSON.parse(String(init.body)) });
+    return Response.json(path === "/api/models" ? [claude, gpt, other] : path === "/api/providers" ? { presets: [], endpoints } : { ok: true });
+  }) as any;
+  await refreshModels();
+  await inChat(created("gpt-6-sol", "openai"), (container) => pickModel(container, "GPT-6 Luna"));
+  expect(posted).toEqual([{ path: "/api/threads/t1/settings", body: { model: "gpt-6-luna" } }]);
 });

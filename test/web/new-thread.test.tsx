@@ -5,6 +5,7 @@ import { act } from "react";
 import { refreshModels } from "../../src/web/models.ts";
 import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
 import { installDom } from "./dom.ts";
+import { modelButton, pickModel } from "./model-picker-kit.ts";
 
 const models = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1, efforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -78,7 +79,6 @@ const panel = () => find((node) => node.attributes?.role === "dialog");
 const field = (label: string) => find((node) => node.tagName === "label" && node.textContent.startsWith(label))?.childNodes[1];
 const click = (node: any) => act(async () => reactProps(node).onClick({ detail: 1 }));
 const enter = (target: any, isComposing = false) => ({ key: "Enter", target, nativeEvent: { isComposing }, preventDefault() {} });
-const choose = (node: any, value: string) => act(async () => reactProps(node).onChange({ target: { value } }));
 
 test("one click on New thread posts no folder, model or effort, and opens the thread", async () => {
   await click(button("New thread"));
@@ -113,11 +113,11 @@ test("Start pressed twice while the first is in flight starts one thread", async
 test("the panel starts from Settings' defaults, with the model's own effort, and posts all three", async () => {
   await click(caret());
   expect(reactProps(field("Folder")).value).toBe("/home/me/work");
-  expect(reactProps(field("Model")).value).toBe("claude-sonnet-4-6");
+  expect(modelButton(dom.container).attributes["aria-label"]).toBe("Model: Claude Sonnet 4.6");
   // The default effort, max, isn't one Sonnet 4.6 takes, so it falls back to high.
   expect(reactProps(field("Effort")).value).toBe("high");
 
-  await choose(field("Model"), "claude-opus-5-5");
+  await pickModel(dom.container, "Claude Opus 5.5");
   expect(reactProps(field("Effort")).value).toBe("xhigh");
   await click(button("Start"));
   expect(posted).toEqual([{ path: "/api/threads", body: { workspace: "/home/me/work", model: "claude-opus-5-5", effort: "xhigh" } }]);
@@ -126,7 +126,7 @@ test("the panel starts from Settings' defaults, with the model's own effort, and
 
 test("Effort hides for a model that takes no levels, and none is posted", async () => {
   await click(caret());
-  await choose(field("Model"), "plain");
+  await pickModel(dom.container, "Plain");
   expect(field("Effort")).toBeUndefined();
   await click(button("Start"));
   expect(posted[0]!.body).toEqual({ workspace: "/home/me/work", model: "plain" });
@@ -159,7 +159,7 @@ test("Enter on a select starts; Enter on a button is left to the button", async 
   const folderButton = find((node) => node.tagName === "button" && node.attributes.title === "/home/me/work");
   await act(async () => reactProps(panel()).onKeyDown(enter(folderButton)));
   expect(posted).toEqual([]);
-  await act(async () => reactProps(panel()).onKeyDown(enter(field("Model"))));
+  await act(async () => reactProps(panel()).onKeyDown(enter(field("Effort"))));
   expect(posted).toEqual([{ path: "/api/threads", body: { workspace: "/home/me/work", model: "claude-sonnet-4-6", effort: "high" } }]);
 });
 

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Effort, ModelInfo } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
-import { ModelOptions } from "../../model-options.tsx";
+import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import "./new-thread.css";
 
@@ -188,10 +188,7 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
           )}
           <label>
             Model
-            <select value={panel.model} onChange={(e) => setPanel({ ...panel, model: e.target.value, effort: effortFor(e.target.value, panel.defaults, models) })}>
-              {panel.serverPicks && <option value="">Default</option>}
-              <ModelOptions models={models} />
-            </select>
+            <ModelPicker label="Model" models={models} value={panel.model} empty={panel.serverPicks ? "Default" : undefined} block onChange={(value) => setPanel({ ...panel, model: value, effort: effortFor(value, panel.defaults, models) })} />
           </label>
           {chosenModel?.note && <p className="notice">{chosenModel.note}</p>}
           {levels.length > 0 && (
