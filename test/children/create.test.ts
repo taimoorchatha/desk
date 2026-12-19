@@ -1,6 +1,9 @@
 // start_chat's new chat: what it is given, the ask for a folder outside, the refusals.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { createChild, taskText } from "../../src/children/create.ts";
+import * as sandbox from "../../src/sandbox/index.ts";
 import { childId } from "../../src/store/lineage.ts";
 import type { OwnerAsk } from "../../src/types.ts";
 import { childDesk, tempFolders } from "./kit.ts";
@@ -194,4 +197,18 @@ test("the limits are checked again after the owner's ask, and Stop during the mo
   stop.abort();
   expect(await started).toEqual({ refused: "Stopped; no chat was started." });
   expect(desk.started).toEqual([inside.chat]);
+});
+
+test("a folder only the owner may use is refused in start_chat's words, not change_workspace's", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  const config = join(process.env.HOME!, ".config");
+  mkdirSync(config, { recursive: true });
+  expect(await createChild(desk.deps, { task: TASK, folder: config }, desk.ctx("a", ws))).toEqual({
+    refused: `${config} holds settings or programs that run outside desk's sandbox, so a model can't start a chat there. No chat was started.`,
+  });
+  spyOn(sandbox, "sharedFolders").mockReturnValueOnce([elsewhere]);
+  expect(await createChild(desk.deps, { task: TASK, folder: elsewhere }, desk.ctx("a", ws))).toEqual({
+    refused: `${elsewhere} is shared with other programs or chats (temp files, sockets, devices, processes, disks), so a model can't start a chat there. No chat was started.`,
+  });
 });

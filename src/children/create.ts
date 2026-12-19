@@ -140,7 +140,11 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   // A child given 0 tokens would still run one step before the watcher stops it.
   if (budgetLeft(deps.db, ctx.thread) === 0) return { refused: "This chat has used its token budget, so it has none to give a new chat." };
   const checked = checkFolder(input.folder ?? ".", ctx.workspace, { forModel: true });
-  if ("problem" in checked) return { refused: `${checked.problem.replace(/\.$/, "")}. No chat was started.` };
+  if ("problem" in checked) {
+    // checkFolder words its model refusals for change_workspace, where only the owner may make the move.
+    const problem = checked.problem.replace(/, so only the owner can move this chat there, from the chat header\.$/, ", so a model can't start a chat there");
+    return { refused: `${problem.replace(/\.$/, "")}. No chat was started.` };
+  }
   const folder = checked.folder;
 
   const current = currentOf(deps.viewOf(ctx.thread));
