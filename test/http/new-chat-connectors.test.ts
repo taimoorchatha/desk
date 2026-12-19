@@ -15,7 +15,11 @@ let desk: ReturnType<typeof startDesk>;
 let home: string;
 let asked: (string[] | undefined)[];
 
+// The registered sources (connectorTools) step aside for the stand-in, and come back after.
+const registered = [...toolSources];
+
 beforeEach(() => {
+  toolSources.length = 0;
   desk = startDesk();
   // A fake desk home, so no test reads the owner's settings.
   home = realpathSync(mkdtempSync(join(tmpdir(), "desk-new-chat-connectors-")));
@@ -24,7 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toolSources.length = 0;
+  toolSources.splice(0, toolSources.length, ...registered);
   desk.stop();
   rmSync(home, { recursive: true, force: true });
 });

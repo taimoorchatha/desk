@@ -31,7 +31,11 @@ let db: Database;
 let workspace: string;
 let connected = true;
 
+// The registered sources (connectorTools) step aside for the stand-in, and come back after.
+const registered = [...toolSources];
+
 beforeEach(() => {
+  toolSources.length = 0;
   db = openDb(":memory:");
   migrate(db, coreMigrations);
   workspace = realpathSync(mkdtempSync(join(tmpdir(), "desk-connector-loop-")));
@@ -39,7 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toolSources.length = 0;
+  toolSources.splice(0, toolSources.length, ...registered);
 });
 
 // A stand-in for the connectors package's source: one server, its client on

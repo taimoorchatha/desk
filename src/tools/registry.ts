@@ -5,6 +5,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { deskHelpTool } from "../awareness/tool.ts";
 import { browserTools } from "../browser/tools.ts";
 import { childTools } from "../children/tools.ts";
+import { connectorTools } from "../connectors/index.ts";
 import { peerTools } from "../peers/tools.ts";
 import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
@@ -44,9 +45,8 @@ export type ToolSource = {
   forPinned(created: EventData["thread.created"]): ToolDef[];
 };
 
-// One list, as builtinTools is; a source taken out is off. The connectors
-// package registers its source here once it is built (connectors.md, CNK).
-export const toolSources: ToolSource[] = [];
+// One list, as builtinTools is; a source taken out is off.
+export const toolSources: ToolSource[] = [connectorTools];
 
 // The tools a chat can run: the built-ins (or a test's), then each source's.
 // A pinned connector tool that no source gives any more, because connectors

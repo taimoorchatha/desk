@@ -1,7 +1,7 @@
 // A fork or child of a connector chat keeps its parent's pinned connector
 // tools (docs/spec/connectors.md, decision 5), so its calls still reach the
 // server, through a stand-in tool source on the real routes and reply loop.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createMcpClient } from "../../src/connectors/mcp/client.ts";
 import { boundTools, pinnedToolDefs, pinServer, type LiveConnectors } from "../../src/connectors/tools.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
@@ -32,8 +32,13 @@ const source: ToolSource = {
 
 let desk: ReturnType<typeof startDesk>;
 let replies: ReturnType<typeof createReplies>;
-afterEach(() => {
+// The registered sources (connectorTools) step aside for the stand-in, and come back after.
+const registered = [...toolSources];
+beforeEach(() => {
   toolSources.length = 0;
+});
+afterEach(() => {
+  toolSources.splice(0, toolSources.length, ...registered);
   desk.stop();
 });
 
