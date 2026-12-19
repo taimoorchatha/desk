@@ -1,0 +1,123 @@
+// Where a compaction cuts, and the token estimates around it
+// (docs/spec/compaction.md, decisions 3 and 7). The rule: summarise exactly
+// the messages of a request the chat already sent, and keep that request's
+// reply and everything after it word for word. That request fit the window
+// once, so it fits again, and its prefix may still be in the prompt cache.
+// Pure: it reads only the chat's events.
+import { agentProfiles } from "../agents/index.ts";
+import { activeCompaction } from "../loop/compacted.ts";
+import { threadOrder } from "../loop/order.ts";
+import { conversationOrder } from "../loop/request.ts";
+import type { EventData, StoredEvent } from "../types.ts";
+
+// For text no reply has counted yet. Rough on purpose: the 20% headroom
+// below the window covers it (decision 6).
+const CHARS_PER_TOKEN = 3.5;
+
+export const NOTHING_YET = "Nothing to compact yet.";
+export const NOTHING_NEW = "Nothing new since the last compaction.";
+export const NOT_COMPACTED = "Side questions, imported records and agent chats aren't compacted.";
+
+// through: the last item summarised, the end of a request already sent.
+// before: the chat's estimated size now. summarised: that request's size,
+// which the summary replaces. pinned: the system prompt and tools, which are
+// never summarised.
+export type Cut = { through: string; before: number; summarised: number; pinned: number };
+export type CutResult = Cut | { refused: string };
+
+// Side questions stay small, a record is never sent to a model, and an agent
+// keeps and compacts its own history.
+function refusal(events: StoredEvent[]): string | undefined {
+  const created = events.find((event) => event.type === "thread.created");
+  const data = created?.data as EventData["thread.created"] | undefined;
+  if (!data) return NOTHING_YET;
+  const isSideQuestion = data.kind === "btw";
+  const isRecord = data.kind === "imported" || data.imported !== undefined;
+  const isAgentChat = agentProfiles.some((profile) => profile.id === data.provider);
+  if (isSideQuestion || isRecord || isAgentChat) return NOT_COMPACTED;
+  return undefined;
+}
+
+// What the request a reply answered cost: all of it was input.
+export function requestTokens(reply: StoredEvent): number {
+  const { usage } = reply.data as EventData["msg.assistant"];
+  return usage.input + usage.cacheRead + usage.cacheWrite;
+}
+
+function charsOf(event: StoredEvent): number {
+  if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text.length;
+  if (event.type === "msg.system") return (event.data as EventData["msg.system"]).text.length;
+  if (event.type === "tool.ended") return (event.data as EventData["tool.ended"]).output.length;
+  if (event.type !== "thread.created") return 0;
+  const { system, tools } = event.data as EventData["thread.created"];
+  return system.length + JSON.stringify(tools ?? []).length;
+}
+
+// The chat's size now: the newest reply's request plus what it added, then
+// what was stored since, by its characters. It walks back only as far as
+// that reply, so its cost grows with what came since, not with history.
+// events: in thread order.
+export function estimateTokens(events: StoredEvent[]): number {
+  let chars = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.type === "msg.assistant") {
+      const { output } = (event.data as EventData["msg.assistant"]).usage;
+      return requestTokens(event) + output + Math.ceil(chars / CHARS_PER_TOKEN);
+    }
+    chars += charsOf(event);
+  }
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+
+function pinnedTokens(events: StoredEvent[]): number {
+  const created = events.find((event) => event.type === "thread.created");
+  return created ? Math.ceil(charsOf(created) / CHARS_PER_TOKEN) : 0;
+}
+
+// The reply whose request a cut ends: two replies in a row share an
+// assistant turn, so a reply whose parent is a reply answered the same
+// request, and the cut walks back to the first of them.
+function firstOfTurn(reply: StoredEvent, byId: Map<string, StoredEvent>): StoredEvent {
+  let first = reply;
+  let parent = byId.get(first.parent ?? "");
+  while (parent?.type === "msg.assistant") {
+    first = parent;
+    parent = byId.get(first.parent ?? "");
+  }
+  return first;
+}
+
+// A cut at the end of the request `reply` answered, refused when that is
+// at or before the active compaction's own cut.
+// events: in thread order.
+export function cutAt(events: StoredEvent[], reply: StoredEvent): CutResult {
+  const byId = new Map(events.map((event) => [event.id, event]));
+  const answered = firstOfTurn(reply, byId);
+  const order = conversationOrder(events);
+  const at = order.findIndex((item) => item.id === answered.parent);
+  if (at === -1) return { refused: NOTHING_YET };
+
+  const active = activeCompaction(events, order);
+  const activeThrough = (active?.data as EventData["context.compacted"] | undefined)?.through;
+  const lastSummarised = order.findIndex((item) => item.id === activeThrough);
+  if (at <= lastSummarised) return { refused: NOTHING_NEW };
+
+  return { through: answered.parent!, before: estimateTokens(events), summarised: requestTokens(answered), pinned: pinnedTokens(events) };
+}
+
+// Decision 3's cut: everything up to the newest request the chat sent.
+export function wholeCut(view: StoredEvent[]): CutResult {
+  const events = threadOrder(view);
+  const refused = refusal(events);
+  if (refused) return { refused };
+  const newest = events.findLast((event) => event.type === "msg.assistant");
+  if (!newest) return { refused: NOTHING_YET };
+  return cutAt(events, newest);
+}
+
+// The chat's size once the summary stands in for the request it summarised:
+// the pinned part is counted again, since that request held it too.
+export function tokensAfter(cut: Cut, summaryOutput: number): number {
+  return Math.max(0, cut.before - cut.summarised + summaryOutput + cut.pinned);
+}
