@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { NOTION_URL, useConnectors } from "../../src/connectors/index.ts";
 import { readSettings } from "../../src/settings/file.ts";
 import { threadEvents } from "../../src/store/events.ts";
-import type { EventData } from "../../src/types.ts";
+import { runnableTools } from "../../src/tools/registry.ts";
+import type { EventData, ToolCtx } from "../../src/types.ts";
 import { fakeMcpHttp } from "../connectors/fake-mcp.ts";
 import { startDesk } from "./server.ts";
 
@@ -167,6 +168,27 @@ test("the per-chat toggle appends the switch and a shown note, only for a pinned
   expect((await send(`/api/threads/${id}/connectors`, { id: "wiki", on: true })).status).toBe(200);
   expect(toggles().slice(2)).toEqual([{ id: "wiki", on: true }, { text: "The owner turned Wiki on again in this chat. Its tools can be used.", shown: true }]);
   expect((await send("/api/threads/nope/connectors", { id: "wiki", on: true })).status).toBe(404);
+});
+
+test("a branch or subtask made after the owner turned a connector off keeps it off until turned on there", async () => {
+  await send("/api/connectors", wiki());
+  const { id } = await newChat();
+  await send(`/api/threads/${id}/messages`, { text: "first", clientId: "c1" });
+  await send(`/api/threads/${id}/connectors`, { id: "wiki", on: false });
+  const first = threadEvents(desk.db, id).find((event) => event.type === "msg.user")!;
+  const branch = (await (await send(`/api/threads/${id}/branch`, { at: first.id, how: "after", clientId: "b1" })).json()).thread;
+  const subtask = (await (await send(`/api/threads/${id}/subtask`, { text: "sub", clientId: "s1" })).json()).thread;
+  const created = (thread: string) => threadEvents(desk.db, thread)[0]!.data as EventData["thread.created"];
+  const search = (thread: string) => runnableTools(created(thread), []).find((def) => def.name === "wiki__search")!.run({ query: "q" }, { thread, signal: new AbortController().signal } as ToolCtx);
+  const calls = () => fake.log.filter((entry) => entry.message?.method === "tools/call").length;
+  for (const fork of [branch, subtask]) expect((await search(fork)).output).toBe("The owner turned Wiki off in this chat. Its tools will be refused.");
+  expect(calls()).toBe(0);
+
+  expect((await send(`/api/threads/${branch}/connectors`, { id: "wiki", on: true })).status).toBe(200);
+  expect(threadEvents(desk.db, branch).filter((event) => event.type === "connector.toggled").map((event) => event.data)).toEqual([{ id: "wiki", on: true }]);
+  expect((await search(branch)).isError).toBe(false);
+  expect(calls()).toBe(1);
+  expect((await search(id)).output).toContain("off in this chat");
 });
 
 test("remove takes the server out of settings and its secrets out of credentials.json", async () => {

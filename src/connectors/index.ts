@@ -14,7 +14,7 @@ import { type ConnectorServer, readSettings, settingsSchema, writeSettings } fro
 import { scrubKey } from "../llm/endpoints.ts";
 import { eventsOfTypes } from "../store/events.ts";
 import { startedAbove } from "../store/lineage.ts";
-import type { EventData, ToolDef } from "../types.ts";
+import type { EventData, StoredEvent, ToolDef } from "../types.ts";
 import type { ToolSource } from "../tools/registry.ts";
 import { keptTools, textHash, type ToolText } from "./listing.ts";
 import { createLocalServers } from "./local.ts";
@@ -411,11 +411,25 @@ export function createConnectors(opts: ConnectorsOpts) {
 
 export type Connectors = ReturnType<typeof createConnectors>;
 
-// The newest toggle of this connector in this chat says whether it is off.
-// Indexed by type and thread, so the cost is the toggles, never the history.
+// The newest toggle of this connector in this chat says whether it is off. A
+// fork (a branch, a /subtask, a rewind) with no toggle of its own has the
+// state of the chat it forked as it was when the fork was made, so an off
+// switch carries into it, as the note saying so does. The climb is as long
+// as the chain of forks, which branches.maxDepth bounds; each step is indexed
+// by type and thread, so the cost is the toggles, never the history.
 export function toggledOff(db: Database, thread: string, id: string): boolean {
-  const toggles = eventsOfTypes(db, ["connector.toggled"], thread).map((event) => event.data as EventData["connector.toggled"]);
-  return toggles.filter((toggle) => toggle.id === id).at(-1)?.on === false;
+  let chat: string | undefined = thread;
+  let madeAt = Infinity;
+  while (chat !== undefined) {
+    const toggles = eventsOfTypes(db, ["connector.toggled"], chat).filter((event) => event.cursor < madeAt);
+    const newest = toggles.map((event) => event.data as EventData["connector.toggled"]).findLast((toggle) => toggle.id === id);
+    if (newest) return newest.on === false;
+    const created: StoredEvent | undefined = eventsOfTypes(db, ["thread.created"], chat)[0];
+    if (!created) return false;
+    chat = (created.data as EventData["thread.created"]).branch?.from;
+    madeAt = created.cursor;
+  }
+  return false;
 }
 
 // Changes the servers in settings.json through its versioned writer. A broken
