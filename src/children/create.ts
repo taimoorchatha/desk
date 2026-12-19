@@ -3,6 +3,7 @@
 // chat's thread.created and its task in one transaction, and the start.
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
+import { agentName } from "../agents/names.ts";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import type { Bus } from "../bus.ts";
@@ -154,6 +155,10 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const view = deps.viewOf(ctx.thread);
   const current = currentOf(view);
   const provider = input.provider ?? providerOf(current.created);
+  // An agent turn records no tokens, so no budget can hold an agent child, and
+  // an agent chat takes only the owner's messages (docs/spec/acp.md, decisions 4 and 8).
+  const agent = agentName(provider);
+  if (agent) return { refused: `A model can't start a chat on ${agent}: it reports no tokens, so no budget can hold it, and it takes only the owner's messages.` };
   const model = input.model ?? current.model;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so

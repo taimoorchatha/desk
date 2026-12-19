@@ -85,6 +85,19 @@ test("each refusal says why in one line and writes nothing", async () => {
   expect(desk.started).toEqual([]);
 });
 
+test("a model can't start a chat on an agent, even one the model list shows", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  const listed = await desk.deps.llm.listModels();
+  desk.deps.llm.listModels = async () => [...listed, { id: "kiro", name: "Kiro", provider: "kiro", contextWindow: 1000, efforts: [] }];
+  const threadsBefore = desk.db.query("SELECT id FROM threads").all();
+  const started = await createChild(desk.deps, { task: TASK, provider: "kiro", model: "kiro" }, desk.ctx("a", ws));
+  const refused = "A model can't start a chat on Kiro: it reports no tokens, so no budget can hold it, and it takes only the owner's messages.";
+  expect(started).toEqual({ refused });
+  expect(desk.db.query("SELECT id FROM threads").all()).toEqual(threadsBefore);
+  expect(desk.started).toEqual([]);
+});
+
 test("the limits: depth, chats per chat and chats running at once in a family", async () => {
   const desk = childDesk();
   desk.chat("a", ws);
