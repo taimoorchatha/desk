@@ -55,6 +55,8 @@ export const kiro: AgentProfile = {
   // The rest of ~/.kiro (agents, hooks, steering, skills, settings) stays
   // read-only, so a chat can't change what later Kiro sessions run. With all
   // of it read-only Kiro stalled 15 s at start (issue #52).
+  // Its shell folder holds the scripts the owner's .bashrc sources.
+  readOnly: [".local/share/kiro-cli/shell"],
   writable: [
     ".local/share/kiro-cli",
     ...["sessions", "session-index", "session-leases", "logs", "enterprise-management", "cloud-cache", "identities"].map(

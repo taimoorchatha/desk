@@ -167,6 +167,13 @@ Found in TMB's review (2026-12-19). T-1 to T-8, listed in terminal.md, join this
 |---|---|---|---|
 | MI-1 | On Linux, bwrap bound every protected file back read-only after the tmpfs over the hidden data folder, so a sandboxed command could read `$DESK_HOME/permissions.json` (found in MIA's review, 2026-12-19; trust.json would have joined it). | `bwrapArgs` with a protected file inside a hidden folder listed `--ro-bind` for it after `--tmpfs` of the folder. | fixed 2026-12-19: protected files inside a hidden folder aren't bound back; test/sandbox/bwrap.test.ts checks it. Only tightens. A review the same day found that a `permissions.json` symlinked elsewhere was still bound at its target; fixed 2026-12-19 by skipping the target too. |
 
+## Review sweep (2026-12-19)
+
+| Id | Finding | How shown | Status |
+|---|---|---|---|
+| SW-1 | On Linux, the fix for MI-1 skipped binding a hidden permissions.json link's target, which also dropped its read-only cover: a target inside a chat's folder became writable by commands (review sweep, 2026-12-19). | bwrapArgs with the target inside the workspace gave `--bind ws ws` and nothing for the target. | fixed 2026-12-19: the target is covered with /dev/null; test/sandbox/bwrap.test.ts. |
+| SW-2 | ACP agent profiles made folders writable that the owner's unsandboxed programs load: Claude's `~/.claude/shell-snapshots` (sourced before every command of the owner's Claude Code) and `~/.claude/projects` (every project's memory and transcripts), and on Linux Kiro's `~/.local/share/kiro-cli/shell` (sourced by .bashrc). Latent: ACP wasn't wired yet (review sweep, 2026-12-19). | agentPolicy listed them in policy.writable. | fixed 2026-12-19: Claude's two folders are no longer writable; profiles gain `readOnly`, made by desk and protected, for Kiro's shell folder; test/agents/readonly.test.ts runs the real sandbox. The real test must confirm the Claude adapter still works without them. |
+
 ## Not yet audited
 
 - **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.

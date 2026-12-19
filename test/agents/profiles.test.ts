@@ -243,3 +243,23 @@ test("only a system shell is unwrapped to its script; any other program shows as
   expect(commandFromInput({ command: ["/tmp/x/sh", "-c", "ls"] })).toBe("/tmp/x/sh -c ls");
   expect(commandFromInput({ command: ["echo", "it's", "a b"] })).toBe("echo 'it'\\''s' 'a b'");
 });
+
+// Code or memory the owner's own shell or agent loads outside any sandbox.
+const loadedOutside = [".claude/shell-snapshots", ".claude/projects", ".claude/settings.json", ".bashrc", ".zshrc", ".profile"];
+
+test("no agent can write a folder the owner's shell or agent loads code or memory from", () => {
+  for (const agent of [claudeAgent, codex, kiro]) {
+    const tmp = threadTempDir(`t-profiles-loaded-${agent.id}-${process.pid}`);
+    const policy = agentPolicy(agent, { program: "x", folders: [] }, ws, tmp);
+    for (const path of loadedOutside) expect(policy.writable).not.toContain(join(home, path));
+  }
+});
+
+test("Kiro's shell folder stays read-only inside its writable data folder, and exists before Kiro starts", () => {
+  const tmp = threadTempDir(`t-profiles-kiro-shell-${process.pid}`);
+  const policy = agentPolicy(kiro, { program: "x", folders: [] }, ws, tmp);
+  const shell = join(home, ".local", "share", "kiro-cli", "shell");
+  expect(policy.writable).toContain(join(home, ".local", "share", "kiro-cli"));
+  expect(policy.protected).toContain(shell);
+  expect(existsSync(shell)).toBe(true);
+});

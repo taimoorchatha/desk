@@ -25,6 +25,9 @@ export type AgentProfile = {
   env(found: Found): Record<string, string>; // added to allowedEnv() and TMPDIR
   readable: string[]; // home-relative, read-only
   writable: string[]; // home-relative, read-write; created when missing, when the agent starts
+  // home-relative folders inside a writable one that stay read-only: code or
+  // memory the owner's own shell or agent loads outside any sandbox
+  readOnly?: string[];
   askingMode?: { configId?: string; modeId: string }; // the agent's mode that asks
   commandOf(rawInput: unknown): string | undefined; // the command line of an execute call
   beforeLoad?(sessionId: string): void;
@@ -95,10 +98,17 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
     const problem = workspaceProblem(folder);
     if (problem) throw new Error(problem);
   }
+  // Made now, by desk, so the agent can't create one the owner's shell would
+  // then source; protected, so it can't write inside an existing one.
+  const readOnly = inHome(profile.readOnly ?? []).flatMap((folder) => {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return [folder, realish(folder)];
+  });
   return {
     ...policy,
     readable: [...new Set([...policy.readable, ...readable])],
     writable: [...policy.writable, ...writable],
+    protected: [...new Set([...policy.protected, ...readOnly])],
   };
 }
 
