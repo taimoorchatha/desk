@@ -1,0 +1,123 @@
+// Settings, "Agents": a row per agent, what is known about it, and a switch
+// that saves through the settings route without losing the owner's other keys.
+import { afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { emptyModelLists } from "./models-kit.ts";
+import { AgentsSection } from "../../src/web/packages/settings/agents.tsx";
+import { ProvidersSection } from "../../src/web/packages/settings/providers.tsx";
+import { settings } from "../../src/web/packages/settings/index.tsx";
+import { installDom } from "./dom.ts";
+
+const realFetch = globalThis.fetch;
+afterEach(async () => {
+  await emptyModelLists();
+  globalThis.fetch = realFetch;
+});
+
+const kiro = { id: "kiro", name: "Kiro", found: true, version: null, signedIn: null, on: false, personalOnly: false };
+const codex = { id: "codex", name: "Codex", found: false, version: null, signedIn: null, on: false, personalOnly: false };
+const claude = { id: "claude-code", name: "Claude Agent", found: true, version: null, signedIn: null, on: false, personalOnly: true };
+
+// Answers /api/agents from `agents`, /api/settings from `file`, and records every call.
+function fakeServer(agents: object[], file: object = {}) {
+  const calls: { method: string; url: string; body?: any }[] = [];
+  const state = { agents, file };
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method: init?.method ?? "GET", url, body });
+    if (url === "/api/models") return Response.json([]);
+    if (url === "/api/agents") return Response.json({ agents: state.agents });
+    if (url === "/api/settings" && init?.method === "PUT") {
+      state.file = { ...state.file, ...body.settings };
+      return Response.json({ file: state.file });
+    }
+    return Response.json({ file: state.file });
+  }) as typeof fetch;
+  return { calls, state };
+}
+
+async function render() {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () => root.render(<AgentsSection />));
+  const walk = (match: (node: any) => boolean) => {
+    const found: any[] = [];
+    const visit = (node: any) => {
+      if (node.nodeType === 1 && match(node)) found.push(node);
+      node.childNodes?.forEach(visit);
+    };
+    visit(dom.container);
+    return found;
+  };
+  const props = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+  const switches = () => walk((node) => node.tagName === "input");
+  const done = async () => {
+    await act(async () => root.unmount());
+    dom.uninstall();
+  };
+  return { text: () => dom.container.textContent as string, switches, props, done };
+}
+
+test("each agent is a row; a missing one says how to install and can't be switched on", async () => {
+  fakeServer([kiro, codex]);
+  const ui = await render();
+  expect(ui.text()).toContain("Kiro");
+  expect(ui.text()).toContain("Codex");
+  expect(ui.text()).toContain("Not found. Install it and sign in in a terminal, then reopen Settings.");
+  const [kiroSwitch, codexSwitch] = ui.switches();
+  expect(ui.props(kiroSwitch).disabled).toBe(false);
+  expect(ui.props(codexSwitch).disabled).toBe(true);
+  await ui.done();
+});
+
+test("a version and sign-in state show only once desk knows them; a signed-out agent says how to sign in", async () => {
+  fakeServer([{ ...kiro, version: "kiro-cli 3.11.2", signedIn: true }, { ...codex, found: true, signedIn: false }]);
+  const ui = await render();
+  expect(ui.text()).toContain("kiro-cli 3.11.2 · signed in");
+  expect(ui.text()).toContain("Not signed in. Run codex login in a terminal.");
+  await ui.done();
+
+  fakeServer([kiro]);
+  const unknown = await render();
+  expect(unknown.text()).not.toContain("· signed in");
+  expect(unknown.text()).not.toContain("Not signed in");
+  await unknown.done();
+});
+
+test("Claude Agent is off, says it is personal use only, and gives the spec's reason beside its switch", async () => {
+  fakeServer([claude]);
+  const ui = await render();
+  expect(ui.props(ui.switches()[0]).checked).toBe(false);
+  expect(ui.text()).toContain("personal use only");
+  expect(ui.text()).toContain("Anthropic's terms don't let an app offer Claude sign-in to other people, so desk keeps this off for anyone but you and never turns it on in a desk hosted for others.");
+  await ui.done();
+});
+
+test("a switch saves its agent with the owner's other agent keys kept, then the row and the model list reload", async () => {
+  const file = { agents: { kiro: { path: "/opt/kiro-cli" }, maxLive: 2 }, defaults: { title: "x" } };
+  const server = fakeServer([kiro], file);
+  const ui = await render();
+  server.calls.length = 0;
+  await act(async () => ui.props(ui.switches()[0]).onChange({ target: { checked: true } }));
+  const put = server.calls.find((call) => call.method === "PUT");
+  expect(put?.body).toEqual({ settings: { agents: { kiro: { path: "/opt/kiro-cli", on: true }, maxLive: 2 } } });
+  expect(server.calls.map((call) => call.url)).toContain("/api/agents");
+  expect(server.calls.map((call) => call.url)).toContain("/api/models");
+  await ui.done();
+});
+
+test("a refused save shows the server's words", async () => {
+  fakeServer([kiro]);
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => (init?.method === "PUT" ? new Response("settings.json can't be used", { status: 400 }) : real(url, init))) as typeof fetch;
+  const ui = await render();
+  await act(async () => ui.props(ui.switches()[0]).onChange({ target: { checked: true } }));
+  expect(ui.text()).toContain("settings.json can't be used");
+  await ui.done();
+});
+
+test("the Settings page lists Agents after the model providers", () => {
+  const sections = (settings.slots?.["settings.section"] as { render: unknown }[]).map((each) => each.render);
+  expect(sections.indexOf(AgentsSection)).toBeGreaterThan(sections.indexOf(ProvidersSection));
+});

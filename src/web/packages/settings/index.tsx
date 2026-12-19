@@ -1,6 +1,7 @@
 // The Settings page at #settings. Each package adds a section through the
 // settings.section slot; this package adds its own sections the same way.
 import { definePackage, Slot } from "../../slots.tsx";
+import { AgentsSection } from "./agents.tsx";
 import { AppearanceSection } from "./appearance.tsx";
 import { BrowsersSection } from "./browsers.tsx";
 import { ChatGptBackground } from "./chatgpt-background.tsx";
@@ -22,6 +23,6 @@ export const settings = definePackage({
   id: "settings",
   slots: {
     page: { path: "settings", render: SettingsPage },
-    "settings.section": [{ render: ConnectionSection }, { render: ProvidersSection }, { render: ChatGptBackground }, { render: AppearanceSection }, { render: NewThreadDefaults }, { render: PackagesSection }, { render: BrowsersSection }],
+    "settings.section": [{ render: ConnectionSection }, { render: ProvidersSection }, { render: ChatGptBackground }, { render: AgentsSection }, { render: AppearanceSection }, { render: NewThreadDefaults }, { render: PackagesSection }, { render: BrowsersSection }],
   },
 });
