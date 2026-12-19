@@ -148,3 +148,41 @@ test("redacting in a hidden record keeps it out of search after a restore of oth
   index.catchUp();
   expect(index.search("damson", 50)).toEqual([]);
 });
+
+test("hiding a record leaves its rows in place, so it costs nothing in proportion to its size", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "tamarind note" }, { role: "assistant", text: "tamarind reply" }]);
+  const index = indexed();
+  const countRows = () => (db.query("SELECT count(*) AS n FROM search.search_index").get() as { n: number }).n;
+  const before = countRows();
+
+  hide("r1", "b1", true);
+  index.catchUp();
+
+  expect(countRows()).toBe(before);
+  expect(index.search("tamarind", 50)).toEqual([]);
+});
+
+test("a rename after a hide does not bring the hidden record back, and a restore finds it", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "ordinary words" }]);
+  const index = indexed();
+  hide("r1", "b1", true);
+  index.catchUp();
+
+  append("r1", "thread.renamed", { title: "mangosteen", auto: false });
+  index.catchUp();
+  expect(index.search("mangosteen", 50)).toEqual([]);
+
+  hide("r1", "b1", false);
+  index.catchUp();
+  expect(index.search("mangosteen", 50)).toMatchObject([{ thread: "r1" }]);
+});
+
+test("a hidden record's hits are skipped without hiding a limit's worth of others", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "papaya one" }]);
+  importRecord("r2", "b2", [{ role: "user", text: "papaya two" }]);
+  const index = indexed();
+  hide("r2", "b2", true);
+  index.catchUp();
+
+  expect(index.search("papaya", 1).map((hit) => hit.thread)).toEqual(["r1"]);
+});

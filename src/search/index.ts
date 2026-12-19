@@ -87,21 +87,29 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   }
   const hasSecureDelete = turnOnSecureDelete(db);
   db.run("CREATE TABLE IF NOT EXISTS search.search_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS search.search_hidden (thread TEXT PRIMARY KEY)");
   const readCursor = db.query<{ cursor: number }, []>("SELECT cursor FROM search.search_cursor WHERE id = 1");
   const saveCursor = db.query("INSERT INTO search.search_cursor (id, cursor) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET cursor = excluded.cursor");
   const storedText = db.query<{ text: string }, [number]>("SELECT text FROM search.search_index WHERE rowid = ?");
   const removeRow = db.query("DELETE FROM search.search_index WHERE rowid = ?");
   const addRow = db.query("INSERT INTO search.search_index (rowid, text, thread, event) VALUES (?, ?, ?, ?)");
+  // Hiding an imported batch only marks its thread. Deleting its rows would cost
+  // time in proportion to the history imported (secure-delete rewrites every
+  // row), and the rows of a hidden thread's later events would come back.
+  const markHidden = db.query("INSERT OR IGNORE INTO search.search_hidden (thread) VALUES (?)");
+  const unmarkHidden = db.query("DELETE FROM search.search_hidden WHERE thread = ?");
   const find = db.query<SearchHit, [string, number]>(
     // Newest first: bm25 ranking reads every match, which freezes desk on a common word.
     `SELECT thread, event AS eventId, substr(snippet(search_index, 0, '', '', '…', 16), 1, ${SNIPPET_CHARS}) AS snippet
-     FROM search.search_index WHERE search_index MATCH ? ORDER BY rowid DESC LIMIT ?`,
+     FROM search.search_index
+     WHERE search_index MATCH ? AND thread NOT IN (SELECT thread FROM search.search_hidden)
+     ORDER BY rowid DESC LIMIT ?`,
   );
 
   // Rows whose text is unchanged are left alone: with secure-delete, replacing
   // a row costs a rewrite of its words, and a redaction touches few of them.
-  function indexEvent(event: StoredEvent, isHidden = false): void {
-    const text = isHidden ? "" : textOf(event);
+  function indexEvent(event: StoredEvent): void {
+    const text = textOf(event);
     const hasText = text.trim() !== "" && text !== REDACTED;
     const newText = hasText ? text : "";
     const oldText = storedText.get(event.cursor)?.text ?? "";
@@ -110,15 +118,10 @@ export function createSearchIndex(db: Database): SearchIndex | null {
     if (hasText) addRow.run(event.cursor, text, event.thread, event.id);
   }
 
-  // A redaction rewrites earlier events in place, and hiding an imported batch
-  // (or restoring it) changes what its records show, so the rows of the whole
-  // thread are made again from what the log holds now. A hidden record keeps
-  // no rows: nothing is deleted, so a restore finds its words again.
+  // A redaction rewrites earlier events in place, so the rows of the whole
+  // thread are made again from what the log holds now.
   function reindexThread(thread: string): void {
-    const events = threadEvents(db, thread);
-    const lastHide = events.findLast((event) => event.type === "import.hidden");
-    const isHidden = lastHide !== undefined && (lastHide.data as EventData["import.hidden"]).hidden;
-    for (const event of events) indexEvent(event, isHidden);
+    for (const event of threadEvents(db, thread)) indexEvent(event);
   }
 
   // The old text stays in freed pages until the WAL reaches the file, so a
@@ -143,7 +146,9 @@ export function createSearchIndex(db: Database): SearchIndex | null {
       db.transaction(() => {
         for (const event of events) {
           if (event.type === "import.hidden") {
-            reindexThread(event.thread);
+            const { hidden } = event.data as EventData["import.hidden"];
+            if (hidden) markHidden.run(event.thread);
+            else unmarkHidden.run(event.thread);
             continue;
           }
           if (event.type !== "event.redacted") {
