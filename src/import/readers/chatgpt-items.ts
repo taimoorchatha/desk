@@ -3,7 +3,7 @@
 // found in real exports (spec import.md, sources CG1 to CG3), so each is checked.
 import { extname } from "node:path";
 import type { FileRef, ImportedChat, ImportedItem } from "../form.ts";
-import { asString, count, isObject, secondsToIso, toJson } from "./shared.ts";
+import { asString, count, countNamed, isObject, secondsToIso, toJson } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -56,7 +56,7 @@ export function nodeItems(message: Rec, chat: ImportedChat, walk: Walk): Importe
     return [{ kind: "call", id: `browse-${id}`, name: "browse", input: "{}", at }, { kind: "result", call: `browse-${id}`, status: "completed", output, at }];
   }
   if (type !== "text" && type !== "multimodal_text") {
-    count(chat.skipped, `${type ?? "unknown"} content`);
+    countNamed(chat.skipped, type, "unknown content", "content");
     return [];
   }
 

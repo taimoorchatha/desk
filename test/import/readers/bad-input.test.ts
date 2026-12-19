@@ -82,3 +82,20 @@ test("pi: a line over 16 MB is a problem with its line number", async () => {
   const { problems } = await readAll(piReader, join(dir, ".."));
   expect(problems).toEqual([{ problem: "line is over 16 MB", file: join(dir, "s.jsonl"), line: 3 }]);
 });
+
+test("skipped reasons are fixed or short plain names, never the source's own text or a long list of them", async () => {
+  const key = "sk-ant-api03-" + "Zx9".repeat(12);
+  const dir = folder("sessions");
+  const lines = [`{"timestamp":"2026-01-01T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"q"}]}}`, `{"type":"${key}","payload":{}}`];
+  for (let i = 0; i < 2000; i++) lines.push(`{"type":"t${i}-${"x".repeat(500)}","payload":{}}`);
+  for (const name of ["alpha", "beta", "gamma"]) lines.push(`{"type":"${name}","payload":{}}`);
+  const many = Array.from({ length: 100 }, (_, i) => String.fromCharCode(97 + (i % 26)).repeat(1 + Math.floor(i / 26)));
+  for (const name of many) lines.push(`{"type":"${name}","payload":{}}`);
+  writeFileSync(join(dir, "rollout-x.jsonl"), lines.join("\n") + "\n");
+  const { chats } = await readAll(codexReader, join(dir, ".."));
+  const { skipped } = chats[0]!;
+  expect(JSON.stringify(skipped)).not.toContain(key);
+  expect(Object.keys(skipped).length).toBeLessThanOrEqual(50);
+  expect(skipped.alpha).toBe(1);
+  expect(Object.values(skipped).reduce((total, n) => total + n, 0)).toBe(1 + 2000 + 3 + 100);
+});

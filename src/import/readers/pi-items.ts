@@ -3,7 +3,7 @@
 // oh-my-pi's blob references: https://github.com/can1357/oh-my-pi/blob/main/docs/blob-artifact-architecture.md
 import { join } from "node:path";
 import type { FileRef, ImportedChat, ImportedItem } from "../form.ts";
-import { asString, count, isObject, toJson } from "./shared.ts";
+import { asString, count, countNamed, isObject, toJson } from "./shared.ts";
 
 export type Entry = Record<string, unknown>;
 type Block = Record<string, unknown>;
@@ -45,7 +45,7 @@ export function entryItems(entry: Entry, chat: ImportedChat, blobs: string | und
   if (type === "branch_summary") return [summaryNote(`Summary of another branch of this chat:\n${asString(entry.summary) ?? ""}`, at)];
   if (type === "session_info") return []; // its name is the chat's title, read by the caller
   if (type !== "message" || !isObject(entry.message)) {
-    count(chat.skipped, type ?? "unknown entry");
+    countNamed(chat.skipped, type, "unknown entry");
     return [];
   }
 
@@ -75,6 +75,6 @@ export function entryItems(entry: Entry, chat: ImportedChat, blobs: string | und
     ];
   }
   if (role === "compactionSummary" || role === "branchSummary") return [summaryNote(asString(message.summary) ?? "", at)];
-  count(chat.skipped, `${role ?? "unknown"} message`);
+  countNamed(chat.skipped, role, "unknown message", "message");
   return [];
 }

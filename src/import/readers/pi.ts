@@ -73,11 +73,11 @@ async function* readSession(file: string, flavor: Flavor, blobs: string | undefi
     if (json.type === "title") continue; // oh-my-pi's fixed-width title line
     if (json.type === "session") header = json;
     else if (typeof json.id === "string") entries.push(json);
-    else yield { problem: `${json.type} entry has no id`, file, line: n };
+    else yield { problem: "entry has no id", file, line: n };
   }
   if (signal?.aborted) return;
   if (!header) return yield { problem: "no session header, so this is not a pi session", file };
-  if (header.version !== 3) yield { problem: `session version ${String(header.version)}, not 3; read as version 3`, file };
+  if (header.version !== 3) yield { problem: "session version is not 3; read as version 3", file };
 
   const chat: ImportedChat = { source: flavor.id, id: asString(header.id) ?? file, createdAt: asString(header.timestamp), cwd: asString(header.cwd), items: [], skipped: {} };
   const chain = walkToRoot(entries);

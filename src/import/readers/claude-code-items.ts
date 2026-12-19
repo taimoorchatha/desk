@@ -1,7 +1,7 @@
 // A Claude Code chain turned into the common form's items: the owner's messages,
 // one assistant message per reply (its split records merged), calls and results.
 import type { ImportedChat, ImportedItem } from "../form.ts";
-import { asString, count, isObject, toJson } from "./shared.ts";
+import { asString, countNamed, isObject, toJson } from "./shared.ts";
 
 export type Rec = Record<string, unknown>;
 type Block = Record<string, unknown>;
@@ -47,7 +47,7 @@ export function userItems(record: Rec, chat: ImportedChat): ImportedItem[] {
       items.push({ kind: "result", call: asString(block.tool_use_id) ?? "", status: block.is_error === true ? "error" : "completed", output: resultText(block.content), at });
     } else if (block.type === "image" && isObject(block.source) && typeof block.source.data === "string") {
       files.push({ name: "image", mime: asString(block.source.media_type) ?? "image/png", from: { base64: block.source.data } });
-    } else count(chat.skipped, `${asString(block.type) ?? "unknown"} block`);
+    } else countNamed(chat.skipped, block.type, "unknown block", "block");
   }
   flush();
   return items;
@@ -65,7 +65,7 @@ export function assistantItems(group: Rec[], chat: ImportedChat): ImportedItem[]
       if (block.type === "text") text += (text ? "\n" : "") + (asString(block.text) ?? "");
       else if (block.type === "thinking") thinking += asString(block.thinking) ?? "";
       else if (block.type === "tool_use") calls.push({ kind: "call", id: asString(block.id) ?? "", name: asString(block.name) ?? "unknown", input: toJson(block.input), at: asString(record.timestamp) });
-      else count(chat.skipped, `${asString(block.type) ?? "unknown"} block`);
+      else countNamed(chat.skipped, block.type, "unknown block", "block");
     }
   }
   const reply: ImportedItem[] = text || thinking ? [{ kind: "message", role: "assistant", text, at: asString(first.timestamp), id: asString(message.id), model, ...(thinking && { thinking }) }] : [];

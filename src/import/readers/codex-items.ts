@@ -1,7 +1,7 @@
 // Codex `response_item` payloads (OpenAI Responses items) turned into the common
 // form. Item shapes: https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs
 import type { ImportedChat } from "../form.ts";
-import { asString, count, isObject, toJson } from "./shared.ts";
+import { asString, count, countNamed, isObject, toJson } from "./shared.ts";
 
 type Rec = Record<string, unknown>;
 
@@ -65,5 +65,5 @@ export function addResponseItem(chat: ImportedChat, state: State, payload: Rec, 
   else if (type === "function_call_output" || type === "custom_tool_call_output") {
     const { text, status } = outputOf(payload.output);
     chat.items.push({ kind: "result", call: asString(payload.call_id) ?? "", status, output: text, at });
-  } else count(chat.skipped, `${type ?? "unknown"} item`);
+  } else countNamed(chat.skipped, type, "unknown item", "item");
 }

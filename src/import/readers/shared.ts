@@ -11,6 +11,21 @@ export function count(skipped: Record<string, number>, reason: string): void {
   skipped[reason] = (skipped[reason] ?? 0) + 1;
 }
 
+const PLAIN_NAME = /^[A-Za-z_]{1,40}$/;
+const MAX_NAMED_REASONS = 50;
+
+// A record, block or item type comes from the source, and `skipped` goes into
+// import.complete, which every tab receives and the secret scan never reads. So a
+// type is kept as the reason only when it is a short plain name and there are
+// few such reasons already; anything else is counted under the fixed `fallback`.
+export function countNamed(skipped: Record<string, number>, name: unknown, fallback: string, suffix = ""): void {
+  const isPlain = typeof name === "string" && PLAIN_NAME.test(name);
+  const reason = isPlain ? (suffix ? `${name} ${suffix}` : name) : fallback;
+  const isNew = skipped[reason] === undefined;
+  const hasRoom = Object.keys(skipped).length < MAX_NAMED_REASONS;
+  count(skipped, isNew && !hasRoom ? fallback : reason);
+}
+
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
