@@ -1,3 +1,4 @@
+import { threadOrder } from "../../../loop/order.ts";
 import { threadProvider, threadSettings } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { modelValue, useModels } from "../../models.ts";
@@ -36,8 +37,10 @@ function levelOf(tokens: number, window: number): Level {
   return tokens >= trigger * AMBER_FROM ? "amber" : "ok";
 }
 
-export function ContextMeter({ events }: ComposerActionProps) {
+export function ContextMeter({ events: arrived }: ComposerActionProps) {
   const models = useModels();
+  // The web store keeps arrival order; "newest reply" means thread order.
+  const events = threadOrder(arrived);
   if (!events.some((event) => event.type === "thread.created")) return null;
   if (isSideOrRecord(events)) return null;
   const tokens = contextTokens(events);

@@ -49,6 +49,12 @@ test("only the newest reply counts", () => {
   expect(meter([created(), used(150_000), used(20_000)])).toContain("10%");
 });
 
+test("the newest reply in thread order counts, even when an older one arrives last", () => {
+  const newer = { ...used(20_000), epoch: 1 };
+  const olderArrivingLast = { ...used(150_000), epoch: 0 };
+  expect(meter([created(), newer, olderArrivingLast])).toContain("10%");
+});
+
 test("nothing shows before the first reply", () => {
   expect(meter([created()])).toBe("");
 });
