@@ -183,3 +183,25 @@ test("one long SSE line in small chunks is read in linear time", async () => {
   await http.send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { protocolVersion: "2026-07-28" });
   expect(performance.now() - started).toBeLessThan(1000);
 });
+
+test("a 2025 server's requests inside one answer are capped, so desk can't be made to POST thousands of replies", async () => {
+  for (const shape of ["sse", "batch"]) {
+    let replies = 0;
+    const url = serve(async (req) => {
+      const message = (await req.json()) as { id?: number; method?: string };
+      if (message.method === "server/discover") return new Response(null, { status: 400 });
+      if (message.method === "initialize") return Response.json({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25", capabilities: {} } });
+      if (message.method === undefined) replies++;
+      if (message.method !== "tools/call") return new Response(null, { status: 202 });
+      const pings = Array.from({ length: 1000 }, (_, i) => ({ jsonrpc: "2.0", id: i + 1000, method: "ping" }));
+      const all = [...pings, { jsonrpc: "2.0", id: message.id, result: { content: [] } }];
+      if (shape === "batch") return Response.json(all);
+      return new Response(all.map((one) => `data: ${JSON.stringify(one)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    });
+    const client = createMcpClient(createHttpTransport({ url, net: NET }), { connectMs: 2000, callMs: 2000 });
+    const error = (await client.callTool("x", {}).catch((caught: Error) => caught)) as Error;
+    expect(error.message).toBe("The server sent too many requests of its own before its answer.");
+    await Bun.sleep(200);
+    expect(replies).toBe(10);
+  }
+});

@@ -27,6 +27,10 @@ export class Unauthorized extends Error {
 const NAMED: Record<string, string> = { "tools/call": "name", "prompts/get": "name", "resources/read": "uri" };
 // What an older server answers a modern request with, when its body holds no JSON-RPC error.
 const LEGACY_STATUSES = [400, 404, 405];
+// A 2025 server's own requests each get a -32601 POSTed back, so one answer
+// holding thousands would make desk send thousands. desk offers no
+// capabilities, so an honest server sends at most a ping or two.
+const MAX_SERVER_REQUESTS = 10;
 
 export function createHttpTransport(opts: HttpOptions): McpTransport {
   let receive: (message: unknown) => void = () => {};
@@ -85,9 +89,14 @@ export function createHttpTransport(opts: HttpOptions): McpTransport {
 
   async function readReply(res: Response, id: NonNullable<RpcMessage["id"]>): Promise<void> {
     let answered = false;
+    let serverRequests = 0;
     const deliver = (message: unknown) => {
       const isAnswer = isObject(message) && message.id === id && ("result" in message || "error" in message);
       if (isAnswer) answered = true;
+      const isServerRequest = isObject(message) && typeof message.method === "string" && message.id !== undefined;
+      if (isServerRequest) serverRequests++;
+      // Thrown from inside the SSE reader too, which then cancels the body.
+      if (serverRequests > MAX_SERVER_REQUESTS) throw new Error("The server sent too many requests of its own before its answer.");
       receive(message);
     };
     const type = res.headers.get("content-type") ?? "";
