@@ -10,6 +10,7 @@ import { isObject } from "./mcp/rpc.ts";
 const MAX_NAME = 64; // the stricter limit OpenAI-compatible servers enforce
 const MAX_DESCRIPTION = 8_000;
 const MAX_SCHEMA_BYTES = 16 * 1024;
+const MAX_SCHEMA_DEPTH = 100; // far past any real schema
 const MAX_TOOLS = 60;
 const MAX_DESCRIPTIONS = 60_000;
 const MAX_ARGUMENTS = 64 * 1024;
@@ -71,6 +72,7 @@ function boundTool(server: Server, mcpName: string, raw: Record<string, unknown>
   if (description.length > MAX_DESCRIPTION) return "its description is over 8,000 characters";
   const schema = raw.inputSchema;
   if (!isObject(schema) || schema.type !== "object") return "its input schema isn't an object";
+  if (isTooDeep(schema)) return "its input schema is nested too deeply";
   if (new TextEncoder().encode(JSON.stringify(schema)).length > MAX_SCHEMA_BYTES) return "its input schema is over 16 KB";
   const headers = headerMarks(schema);
   if (typeof headers === "string") return headers;
@@ -79,6 +81,20 @@ function boundTool(server: Server, mcpName: string, raw: Record<string, unknown>
   if (Object.keys(headers).length > 0) pinned.headers = headers;
   const api = { name, description: `[${server.name}] ${description}`, input_schema: forModel(schema) as Anthropic.Tool.InputSchema };
   return { api, pinned };
+}
+
+// JSON.parse takes 100,000 nested arrays, but JSON.stringify and the walks
+// below overflow the stack on them, and only after seconds. This walk keeps
+// its own stack, so a hostile schema costs one pass.
+function isTooDeep(schema: unknown): boolean {
+  const stack: { node: unknown; depth: number }[] = [{ node: schema, depth: 0 }];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (typeof node !== "object" || node === null) continue;
+    if (depth > MAX_SCHEMA_DEPTH) return true;
+    for (const inner of Object.values(node)) stack.push({ node: inner, depth: depth + 1 });
+  }
+  return false;
 }
 
 // The copy the model gets drops `x-` keys and `$schema`, but never a parameter

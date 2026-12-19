@@ -50,6 +50,14 @@ test("the input schema must be an object schema of at most 16 KB", () => {
   ]);
 });
 
+test("a schema nested too deeply to measure is left out, and the server's other tools are kept", () => {
+  const depth = 100_000;
+  const deep = JSON.parse(`{"type":"object","x":${"[".repeat(depth)}${"]".repeat(depth)}}`);
+  const { tools, leftOut } = bound([tool("deep", { inputSchema: deep }), tool("search")]);
+  expect(tools.map((kept) => kept.pinned.mcpName)).toEqual(["search"]);
+  expect(leftOut).toEqual([{ mcpName: "deep", reason: "its input schema is nested too deeply" }]);
+});
+
 test("the model's copy drops x- keys and $schema, but not a parameter so named, nor data", () => {
   const inputSchema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
