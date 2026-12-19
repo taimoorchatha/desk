@@ -123,7 +123,21 @@ export const coreMigrations: Migration[] = [
     id: "core-011-thread-images",
     sql: "CREATE TABLE thread_images (chat TEXT PRIMARY KEY, count INTEGER NOT NULL);",
   },
+  {
+    // The log without its cold events, so a replay that skips them reads only
+    // the rest: past 494,000 imported messages, a scan of the whole table
+    // stalled for over a second (docs/spec/import.md, decision 6). SQLite
+    // uses it only for a query whose condition is this one's text, which
+    // eventsAfter writes from COLD_TYPES; a change to that list needs a new
+    // migration that makes this index again.
+    id: "core-012-warm-events",
+    sql: "CREATE INDEX events_warm ON events (cursor) WHERE type NOT IN ('import.message');",
+  },
 ];
+
+// Types the live socket never sends: a browser loads them from a route as
+// it needs them (docs/spec/import.md, decision 6).
+export const COLD_TYPES = ["import.message"];
 
 type EventRow = { cursor: number; raw: string };
 
@@ -282,11 +296,19 @@ export function rebuildProjections(db: Database): void {
   rebuild.immediate();
 }
 
-export function eventsAfter(db: Database, cursor: number, limit = 500): StoredEvent[] {
-  const rows = db
-    .query<EventRow, [number, number]>("SELECT cursor, raw FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?")
-    .all(cursor, limit);
-  return rows.map(toStored);
+// skip: types left out, such as COLD_TYPES. The limit counts only the
+// events returned. The types are written into the SQL as quoted text rather
+// than bound, because only then can SQLite use events_warm for COLD_TYPES.
+export function eventsAfter(db: Database, cursor: number, limit = 500, skip: readonly string[] = []): StoredEvent[] {
+  const quoted = skip.map((type) => `'${type.replaceAll("'", "''")}'`).join(", ");
+  const notSkipped = skip.length === 0 ? "" : `AND type NOT IN (${quoted})`;
+  const sql = `SELECT cursor, raw FROM events WHERE cursor > ? ${notSkipped} ORDER BY cursor LIMIT ?`;
+  return db.query<EventRow, [number, number]>(sql).all(cursor, limit).map(toStored);
+}
+
+// The cursor of the last event in the log, or 0 in an empty log.
+export function newestCursor(db: Database): number {
+  return db.query<{ cursor: number | null }, []>("SELECT MAX(cursor) AS cursor FROM events").get()?.cursor ?? 0;
 }
 
 export function threadEvents(db: Database, thread: string): StoredEvent[] {

@@ -1,8 +1,8 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
-import { appendEvent, coreMigrations, eventsAfter, eventsOfTypes, listThreads, newestAt, threadEvents } from "../../src/store/events.ts";
+import { appendEvent, COLD_TYPES, coreMigrations, eventsAfter, eventsOfTypes, listThreads, newestAt, newestCursor, threadEvents } from "../../src/store/events.ts";
 
 let db: Database;
 const clock = createClock();
@@ -64,6 +64,40 @@ test("eventsAfter pages by cursor with a default limit of 500", () => {
   const rest = eventsAfter(db, firstPage.at(-1)!.cursor);
   expect(rest.map((e) => e.data)).toEqual([500, 501, 502, 503, 504, 505, 506, 507, 508, 509]);
   expect(eventsAfter(db, 0, 2).map((e) => e.data)).toEqual([0, 1]);
+});
+
+test("eventsAfter leaves out the types it is told to skip, and its limit counts only the rest", () => {
+  for (let i = 0; i < 6; i++) {
+    const type = i % 3 === 0 ? "test.ping" : "import.message";
+    appendEvent(db, "node-a", clock, { thread: "t1", type, data: i });
+  }
+  const kept = eventsAfter(db, 0, 500, ["import.message"]);
+  expect(kept.map((e) => e.data)).toEqual([0, 3]);
+  expect(eventsAfter(db, 0, 1, ["import.message", "other"]).map((e) => e.data)).toEqual([0]);
+  expect(eventsAfter(db, kept.at(-1)!.cursor, 500, ["import.message"])).toEqual([]);
+  expect(eventsAfter(db, 0).length).toBe(6);
+});
+
+test("a replay that skips the cold types reads the log through events_warm, never past every cold row", () => {
+  const query = spyOn(db, "query");
+  eventsAfter(db, 0, 500, COLD_TYPES);
+  const sql = query.mock.calls.at(-1)![0];
+  query.mockRestore();
+  const plan = db.query<{ detail: string }, [number, number]>(`EXPLAIN QUERY PLAN ${sql}`).all(0, 500);
+  expect(plan.map((row) => row.detail)).toEqual(["SEARCH events USING INDEX events_warm (cursor>?)"]);
+});
+
+test("a skipped type with a quote in it is matched as text", () => {
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "it's", data: 0 });
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "test.ping", data: 1 });
+  expect(eventsAfter(db, 0, 500, ["it's"]).map((e) => e.data)).toEqual([1]);
+});
+
+test("newestCursor is the last event's cursor, or 0 in an empty log", () => {
+  expect(newestCursor(db)).toBe(0);
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "test.ping", data: 0 });
+  const last = appendEvent(db, "node-a", clock, { thread: "t1", type: "import.message", data: 1 });
+  expect(newestCursor(db)).toBe(last.cursor);
 });
 
 test("threadEvents returns only that thread, in cursor order", () => {
