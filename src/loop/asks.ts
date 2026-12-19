@@ -20,6 +20,15 @@ const OWNER_ONLY_OUTPUT = "Only the owner's own messages can move this chat to a
 const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";
 const WANTS_NETWORK = "The command asks for network access.";
 
+// What an ask for "network" is. A browser call that opens a web page needs the
+// network the chat's commands ask for, so its card and its "Always" are the
+// command's. A workspace path named "network" is a path: the call's summary
+// is then "network" too, and a page's summary is its origin.
+function isNetworkAsk(tool: string, resource: string, summary: string): boolean {
+  if (resource !== "network") return false;
+  return tool === "run_command" || (tool.startsWith("browser_") && summary !== "network");
+}
+
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 type Answer = Exclude<PermissionDecision, "cancelled">;
@@ -142,8 +151,9 @@ export function createAsks(deps: AskDeps) {
     }
     if (reply.stopped) return false;
 
-    const wantsNetwork = asks.includes("network");
-    const ruleReason = verdict.reason ?? (wantsNetwork ? WANTS_NETWORK : undefined);
+    const wantsNetwork = asks.some((resource) => isNetworkAsk(call.name, resource, summary));
+    const networkReason = call.name === "run_command" ? WANTS_NETWORK : `The browser needs the network to open ${summary}.`;
+    const ruleReason = verdict.reason ?? (wantsNetwork ? networkReason : undefined);
     let reason = ruleReason ?? `No rule allows ${call.name} here.`;
     if (asksForPeer) reason = `A message from another chat caused this ${call.name}.`;
     // Allowing the call also gives it the network, or runs what the risk
@@ -186,7 +196,7 @@ export function createAsks(deps: AskDeps) {
     const events = deps.eventsOf(thread);
     const asked = events.find((event) => event.type === "perm.asked" && (event.data as Asked).askId === askId);
     if (!asked) return "unknown";
-    const { callId, tool, asks, once, pairs } = asked.data as Asked;
+    const { callId, tool, asks, once, pairs, summary } = asked.data as Asked;
     if (once && decision === "allow_always") return "once";
     const isAnswered = events.some((event) => event.type === "perm.answered" && (event.data as Answered).askId === askId);
     const hasEnded = events.some((event) => event.type === "tool.ended" && (event.data as EventData["tool.ended"]).callId === callId);
@@ -195,7 +205,10 @@ export function createAsks(deps: AskDeps) {
 
     const writes: AppendInput[] = [{ thread, type: "perm.answered", data: { askId, decision } }];
     if (decision === "allow_always") {
-      for (const resource of asks) writes.push({ thread, type: "perm.rule", data: { rule: alwaysRule({ tool, resource }) } });
+      for (const resource of asks) {
+        const ruleTool = isNetworkAsk(tool, resource, summary) ? "run_command" : tool;
+        writes.push({ thread, type: "perm.rule", data: { rule: alwaysRule({ tool: ruleTool, resource }) } });
+      }
       // Never a rule: no wildcard or thread rule can stand in for a pair. It
       // names the folders the card showed, and holds only for those.
       for (const pair of pairs ?? []) {

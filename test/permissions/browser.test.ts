@@ -1,0 +1,81 @@
+// The agent's browser in the rules (docs/spec/browser.md, GR-B4): which of its
+// calls ask, and what a card's "Always" allows.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { alwaysRule, check, resourceOf } from "../../src/permissions/rules.ts";
+import type { PermissionRule, PermMode } from "../../src/types.ts";
+
+let dir: string;
+let ws: string;
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "desk-browser-rules-")));
+  ws = join(dir, "work");
+  mkdirSync(ws);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const page = { url: "https://example.com/a?b=1" };
+const effect = (owner: PermissionRule[], tool: string, input: unknown, mode: PermMode = "default", thread: PermissionRule[] = []) =>
+  check(owner, thread, tool, input, ws, { mode, alwaysAsk: [] }).effect;
+const networkAllow: PermissionRule = { tool: "run_command", match: "network", effect: "allow" };
+
+test("a web page with the network off asks on the network resource, and a workspace page doesn't", () => {
+  const verdict = check([], [], "browser_navigate", page, ws);
+  expect(verdict).toMatchObject({ effect: "ask", summary: "https://example.com", asks: ["network"] });
+  writeFileSync(join(ws, "report.html"), "x");
+  expect(check([], [], "browser_navigate", { url: `file://${ws}/report.html` }, ws)).toMatchObject({ effect: "allow", summary: "report.html" });
+  expect(effect([], "browser_navigate", { go: "back" })).toBe("allow");
+});
+
+test("the other browser tools run with no card, and browser_upload asks every time, under YOLO too", () => {
+  for (const tool of ["browser_click", "browser_type", "browser_read", "browser_screenshot", "browser_console", "browser_network", "browser_tabs", "browser_close"]) {
+    expect(effect([], tool, {})).toBe("allow");
+  }
+  expect(effect([], "browser_save_download", { download: "d1", path: "out/report.pdf" })).toBe("allow");
+  const upload = { ref: "e3", paths: ["a.txt"] };
+  for (const mode of ["default", "yolo", "yolo_network"] as const) expect(effect([networkAllow], "browser_upload", upload, mode)).toBe("ask");
+  expect(check([], [], "browser_upload", { ref: "e3", paths: ["b.txt", "a.txt"] }, ws).summary).toBe("a.txt\nb.txt");
+});
+
+test("Always on the network card writes the command's rule, and then a curl with network runs", () => {
+  const asked = check([], [], "browser_navigate", page, ws);
+  expect(asked.asks).toEqual(["network"]);
+  // What asks.ts writes for it: the rule commands use, not a browser rule.
+  const thread = [alwaysRule({ tool: "run_command", resource: "network" })];
+  expect(thread).toEqual([networkAllow]);
+  expect(effect([], "browser_navigate", page, "default", thread)).toBe("allow");
+  expect(effect([], "run_command", { command: "curl https://example.com", network: true }, "default", thread)).toBe("allow");
+});
+
+test("the owner's deny on network refuses the browser, and YOLO + network runs it", () => {
+  const deny: PermissionRule = { tool: "run_command", match: "network", effect: "deny" };
+  expect(effect([deny], "browser_navigate", page)).toBe("deny");
+  expect(effect([deny], "browser_navigate", page, "yolo_network")).toBe("deny");
+  expect(effect([], "browser_navigate", page, "yolo")).toBe("ask");
+  expect(effect([], "browser_navigate", page, "yolo_network")).toBe("allow");
+  expect(effect([networkAllow], "browser_navigate", page)).toBe("allow");
+});
+
+test("an ask rule on browser_navigate with an allow rule for one site makes an allowlist, and YOLO doesn't set it aside", () => {
+  const owner: PermissionRule[] = [{ tool: "browser_navigate", effect: "ask" }, { tool: "browser_navigate", match: "https://docs.example.com", effect: "allow" }, networkAllow];
+  expect(effect(owner, "browser_navigate", { url: "https://docs.example.com/guide" })).toBe("allow");
+  expect(check(owner, [], "browser_navigate", page, ws)).toMatchObject({ effect: "ask", asks: ["https://example.com"] });
+  expect(effect(owner, "browser_navigate", page, "yolo_network")).toBe("ask");
+  expect(effect(owner, "browser_navigate", page, "default", [alwaysRule({ tool: "browser_navigate", resource: "https://example.com" })])).toBe("allow");
+});
+
+test("a download path and an upload list are read as real workspace paths", () => {
+  writeFileSync(join(ws, "a.txt"), "x");
+  symlinkSync(join(ws, "a.txt"), join(ws, "link.txt"));
+  expect(resourceOf("browser_save_download", { download: "d1", path: "out/x.pdf" }, ws)).toBe("out/x.pdf");
+  expect(resourceOf("browser_upload", { ref: "e1", paths: ["link.txt", 7, "a.txt"] }, ws)).toBe("a.txt\na.txt");
+  expect(resourceOf("browser_navigate", { url: "javascript:alert(1)" }, ws)).toBe("");
+  expect(resourceOf("browser_navigate", { url: "not a url" }, ws)).toBe("");
+});
+
+test("a workspace file named network is a path, not a need for the network", () => {
+  const verdict = check([{ tool: "browser_save_download", match: "network", effect: "ask" }], [], "browser_save_download", { download: "d1", path: "network" }, ws);
+  expect(verdict).toMatchObject({ effect: "ask", summary: "network", asks: ["network"] });
+});

@@ -42,6 +42,21 @@ export const BUILTIN_RULES: PermissionRule[] = [
   // "Always", whatever the rules say. read_chat reads only this chat's own.
   { tool: "start_chat", effect: "allow" },
   { tool: "read_chat", effect: "allow" },
+  // The agent's browser (docs/spec/browser.md, GR-B4): empty, sandboxed, and
+  // closed to local addresses, so these run unasked. check() adds the chat's
+  // network need to a web page, and browser_upload isn't here, so the `*`
+  // row asks for it, under YOLO too: it sends the owner's files to a site.
+  { tool: "browser_navigate", effect: "allow" },
+  { tool: "browser_click", effect: "allow" },
+  { tool: "browser_type", effect: "allow" },
+  { tool: "browser_read", effect: "allow" },
+  { tool: "browser_screenshot", effect: "allow" },
+  { tool: "browser_console", effect: "allow" },
+  { tool: "browser_network", effect: "allow" },
+  { tool: "browser_tabs", effect: "allow" },
+  { tool: "browser_close", effect: "allow" },
+  // Writes inside the workspace, as write_file does, and checks its path.
+  { tool: "browser_save_download", effect: "allow" },
 ];
 
 // `resource` is what a rule's `match` is compared with (see resourceOf).
@@ -135,13 +150,20 @@ export function decide(rules: PermissionRule[], call: PermissionCall): Permissio
 // path the call names, so a symlink or another letter case can't reach a
 // file under a name no rule matches. For start_chat that is the new chat's
 // folder, read as start_chat reads it: "." for this chat's, "../other"
-// outside it. The input is the model's, not yet parsed, so every field is
-// checked before it is used.
+// outside it. For browser_navigate it is the page's origin, or the path of a
+// file: page; for browser_upload, the files, one path to a line. The input
+// is the model's, not yet parsed, so every field is checked before it is used.
 export function resourceOf(tool: string, input: unknown, workspace: string): string {
   const fields = fieldsOf(input);
   if (tool === "run_command") return typeof fields.command === "string" ? fields.command : "";
+  if (tool === "browser_navigate") return pageOf(fields.url, workspace);
+  if (tool === "browser_upload") return uploadsOf(fields.paths, workspace);
   let path = typeof fields.path === "string" ? fields.path : ".";
   if (tool === "start_chat") path = typeof fields.folder === "string" ? expandHome(fields.folder) : ".";
+  return workspacePath(path, workspace);
+}
+
+function workspacePath(path: string, workspace: string): string {
   const given = resolve(workspace, path);
   try {
     return relative(realish(workspace), realish(given)) || ".";
@@ -150,6 +172,45 @@ export function resourceOf(tool: string, input: unknown, workspace: string): str
     if (!(err instanceof OutsideWorkspaceError)) throw err;
     return relative(workspace, given) || ".";
   }
+}
+
+function parsedUrl(raw: unknown): URL | undefined {
+  if (typeof raw !== "string") return undefined;
+  try {
+    return new URL(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+// "" for a page no rule can name: back, forward, an unreadable address. The
+// tool refuses what it can't open.
+function pageOf(raw: unknown, workspace: string): string {
+  const url = parsedUrl(raw);
+  if (url === undefined) return "";
+  if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
+  if (url.protocol !== "file:") return "";
+  try {
+    return workspacePath(fileURLToPath(url), workspace);
+  } catch (err) {
+    // fileURLToPath refuses a file: URL that names another host.
+    if (err instanceof TypeError) return "";
+    throw err;
+  }
+}
+
+// Sorted, so "Always" on a card allows these files in any order.
+function uploadsOf(paths: unknown, workspace: string): string {
+  const given = Array.isArray(paths) ? paths.filter((path): path is string => typeof path === "string") : [];
+  return given.map((path) => workspacePath(path, workspace)).sort().join("\n");
+}
+
+// A browser opens a web page only through browser_navigate, and the page
+// needs the network the chat's commands ask for.
+function opensWebPage(tool: string, input: unknown): boolean {
+  if (tool !== "browser_navigate") return false;
+  const protocol = parsedUrl(fieldsOf(input).url)?.protocol;
+  return protocol === "http:" || protocol === "https:";
 }
 
 // True when the workspace's filesystem ignores letter case, as macOS's does
@@ -303,16 +364,19 @@ export type Verdict = { effect: PermissionEffect; summary: string; asks: string[
 // A command that asks for network is checked as its command line and as
 // "network", so turning network on can't get past a rule on the command: a
 // deny on either refuses it, and it runs unasked only when both are allowed.
+// A browser call that opens a web page is checked as its page and as the
+// chat's command "network", so one switch, one deny and one "Always" cover both.
 export function check(owner: PermissionRule[], thread: PermissionRule[], tool: string, input: unknown, workspace: string, yolo: Yolo = NO_YOLO): Verdict {
   const summary = resourceOf(tool, input, workspace);
-  const wantsNetwork = tool === "run_command" && fieldsOf(input).network === true;
-  const resources = wantsNetwork ? [summary, "network"] : [summary];
+  const isNetworkCommand = tool === "run_command" && fieldsOf(input).network === true;
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
-  const effects = resources.map((resource) => decideWithThread(owner, thread, { tool, resource, ignoreCase }, yolo));
-  const asks = resources.filter((_, index) => effects[index] === "ask");
+  const calls: PermissionCall[] = [{ tool, resource: summary, ignoreCase }];
+  if (isNetworkCommand || opensWebPage(tool, input)) calls.push({ tool: "run_command", resource: "network" });
+  const effects = calls.map((call) => decideWithThread(owner, thread, call, yolo));
+  const asks = calls.filter((_, index) => effects[index] === "ask").map((call) => call.resource);
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
-  const risk = riskReason(owner, thread, { tool, resource: summary, ignoreCase }, wantsNetwork, yolo, workspace);
+  const risk = riskReason(owner, thread, { tool, resource: summary, ignoreCase }, isNetworkCommand, yolo, workspace);
   // "Always for this thread" on the card then allows this exact line or path.
   if (risk !== undefined) return { effect: "ask", summary, asks: [summary], reason: `YOLO's risk check: ${risk}.` };
   return { effect: "allow", summary, asks };
