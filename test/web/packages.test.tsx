@@ -34,6 +34,7 @@ beforeEach(() => {
   globalThis.fetch = (async () => Response.json({ llm: "fake", version: "1", defaultWorkspace: "/w" })) as any;
 });
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
   delete (globalThis as any).matchMedia;
   delete (globalThis as any).history;

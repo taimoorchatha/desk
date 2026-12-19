@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { PeerStep } from "../../src/web/packages/peers/messages.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import type { EventData, PeerPending, StoredEvent } from "../../src/types.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 let cursor = 0;
 function event(thread: string, type: string, data: unknown): StoredEvent {

@@ -9,6 +9,7 @@ import { App } from "../../src/web/app.tsx";
 import { modelBadges, refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
+import { emptyModelLists } from "./models-kit.ts";
 
 const realFetch = globalThis.fetch;
 const claude = { id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1, efforts: ["low", "high"] };
@@ -30,7 +31,9 @@ beforeEach(async () => {
   await refreshProviders();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await emptyModelLists();
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
   delete (globalThis as any).localStorage;
 });

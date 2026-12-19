@@ -58,6 +58,7 @@ test("a chat whose note waits elsewhere is marked sent, and one with an open que
 const posted: { url: string; body: unknown }[] = [];
 const realFetch = globalThis.fetch;
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
 });
 

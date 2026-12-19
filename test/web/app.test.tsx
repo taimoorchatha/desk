@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
@@ -11,6 +11,9 @@ import { installDom } from "./dom.ts";
 // "localhost" shows only a link, so each test starts at 127.0.0.1.
 beforeEach(() => {
   (globalThis as any).location = { hostname: "127.0.0.1", port: "4141", hash: "" };
+});
+afterEach(() => {
+  for (const name of ["location", "history", "matchMedia"]) delete (globalThis as any)[name];
 });
 
 // Server rendering runs no effects, so this checks what a thread looks like
@@ -172,9 +175,18 @@ test("at localhost the page opens no socket and asks desk nothing", async () => 
   // Its own copy of the module: headers.test.ts imports the entry too, and a
   // module runs once per process.
   const entry = "../../src/web/main.tsx?at-localhost";
+  // The entry never unmounts its App, which stays subscribed to the package
+  // registry: the next file to register a package re-rendered it with no
+  // location left. So its root is caught here and unmounted, as in session.test.ts.
+  const client = await import("react-dom/client");
+  const createRoot = client.createRoot;
+  const roots: ReturnType<typeof createRoot>[] = [];
+  spyOn(client, "createRoot").mockImplementation(((container: any) => roots[roots.push(createRoot(container)) - 1]) as any);
   await act(async () => import(entry));
   expect(dom.container.textContent).toBe("deskOpen desk at http://127.0.0.1:4330");
   expect(asked).toEqual([]);
+  await act(async () => roots[0]!.unmount());
+  (client.createRoot as any).mockRestore();
   dom.uninstall();
   delete (globalThis as any).top;
   globalThis.fetch = realFetch;

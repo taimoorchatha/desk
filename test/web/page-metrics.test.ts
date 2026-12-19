@@ -35,7 +35,13 @@ beforeEach(() => {
     return Response.json({ ok: true });
   };
 });
-afterEach(() => Object.assign(globals, saved));
+// A global the run didn't have is deleted, not left behind as undefined.
+afterEach(() => {
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete globals[name];
+    else globals[name] = value;
+  }
+});
 
 const tell = (type: string, ...entries: Entry[]) => observers.find((o) => o.type === type)!.callback({ getEntries: () => entries });
 

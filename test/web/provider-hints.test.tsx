@@ -8,9 +8,11 @@ import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
+import { emptyModelLists } from "./models-kit.ts";
 
 const realFetch = globalThis.fetch;
-afterEach(() => {
+afterEach(async () => {
+  await emptyModelLists();
   globalThis.fetch = realFetch;
 });
 

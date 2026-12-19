@@ -64,11 +64,15 @@ test("a symlink named .gitmodules, which git refuses as an invalid path, is skip
   expect(await changedSince(ws, await snapshot(ws, deps), deps)).toEqual([]);
 });
 
+// git refuses the name only on macOS, where HFS+ ignores the character
+// (core.protectHFS is on by default only there). On Linux it is an ordinary
+// file, and is checkpointed like one.
 test("a name git reads as .git with an invisible character is skipped, not fatal", async () => {
   const ws = newWorkspace();
   write(ws, "a.txt", "one\n");
   write(ws, ".g\u200cit", "x\n");
-  expect(await skippedBySnapshot(ws)).toEqual([".g\u200cit"]);
+  const readAsGit = process.platform === "darwin";
+  expect(await skippedBySnapshot(ws)).toEqual(readAsGit ? [".g\u200cit"] : []);
 });
 
 test.skipIf(!canHideFiles)("an unreadable file whose name has a line break is named whole", async () => {

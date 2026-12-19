@@ -14,6 +14,7 @@ beforeEach(() => {
   (globalThis as any).history = { replaceState() {} };
 });
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
   delete (globalThis as any).matchMedia;
   delete (globalThis as any).history;

@@ -8,6 +8,7 @@ import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
 afterEach(() => {
+  delete (globalThis as any).location;
   (globalThis.fetch as any).mockRestore?.();
   delete (globalThis as any).history;
   delete (globalThis as any).matchMedia;

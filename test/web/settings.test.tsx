@@ -20,6 +20,7 @@ const EFFECTIVE = { model: "opus", effort: "high", efforts: {}, workspace: "/hom
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
 });
 

@@ -31,6 +31,7 @@ test("the sidebar links to Settings, where the peers package adds its section", 
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
 });
 

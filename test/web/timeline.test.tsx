@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { formatUsage } from "../../src/web/packages/chat.tsx";
@@ -6,6 +6,8 @@ import { displayOrder, timelineIndex } from "../../src/web/packages/chat-view/ch
 import { Slot, type TimelineIndex } from "../../src/web/slots.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import type { EventData, StoredEvent } from "../../src/types.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 let cursor = 0;
 function event(type: string, data: unknown, parent?: string): StoredEvent {

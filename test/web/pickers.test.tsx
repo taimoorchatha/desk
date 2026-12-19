@@ -29,6 +29,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
   delete (globalThis as any).localStorage;
 });

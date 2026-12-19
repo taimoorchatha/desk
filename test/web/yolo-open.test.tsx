@@ -102,6 +102,9 @@ test("the pane shell lists exactly the chats with a tab, and again when one clos
   const button = closeT2(dom.container);
   await act(async () => button[Object.keys(button).find((key) => key.startsWith("__reactProps"))!].onClick());
   expect(opens(socket)).toEqual([["t1", "t2"], ["t1"]]);
+  // The focus move runs on a timer. Let it run on this page, or it fires in
+  // the next test's page, which has no querySelector.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   await act(async () => root.unmount());
   dom.uninstall();
   live.close();

@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App, type ShellProps } from "../../src/web/app.tsx";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 import { definePackage, register, Slot, unregister, type ChatPanelProps, type ComposerActionProps, type ThreadsPanelProps } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 let cursor = 0;
 function event(type: string, data: unknown): StoredEvent {

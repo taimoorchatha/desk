@@ -5,9 +5,11 @@ import { act } from "react";
 import { refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { ProvidersSection } from "../../src/web/packages/settings/providers.tsx";
 import { installDom } from "./dom.ts";
+import { emptyModelLists } from "./models-kit.ts";
 
 const realFetch = globalThis.fetch;
-afterEach(() => {
+afterEach(async () => {
+  await emptyModelLists();
   globalThis.fetch = realFetch;
 });
 

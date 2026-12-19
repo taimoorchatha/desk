@@ -42,6 +42,7 @@ beforeEach(() => {
   Object.assign(globalThis, { sessionStorage, location: { hash: "#settings", reload: () => (tab.reloads += 1) } });
 });
 afterEach(() => {
+  delete (globalThis as any).location;
   delete (globalThis as any).sessionStorage;
   Object.assign(config, shell);
   globalThis.fetch = realFetch;

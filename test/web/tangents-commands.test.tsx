@@ -1,12 +1,13 @@
 // /btw and /subtask typed in the composer: they post to their own routes, never
 // to the chat's messages, and leave the composer empty with the caret in it.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { panelOf } from "../../src/web/packages/tangents/state.ts";
+import { closePanel, panelOf } from "../../src/web/packages/tangents/state.ts";
 import { createStore } from "../../src/web/store.ts";
 import { answerWith, browserOn, mainChat, mount, propsOf, requests, topicStarted, typeAndEnter } from "./tangents-kit.tsx";
 
 browserOn("#t-t1");
+afterEach(() => closePanel("t1"));
 
 const message = (node: any) => node.tagName === "textarea" && node.attributes["aria-label"] === "Message";
 

@@ -49,6 +49,7 @@ beforeEach(() => {
   }) as typeof fetch;
 });
 afterEach(() => {
+  delete (globalThis as any).location;
   delete (globalThis as any).localStorage;
   delete (globalThis as any).matchMedia;
   globalThis.fetch = realFetch;

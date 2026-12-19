@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { waitingMessages } from "../../src/peers/release.ts";
 import { eventsAfter, threadEvents } from "../../src/store/events.ts";
@@ -6,6 +6,8 @@ import { redact } from "../../src/store/redact.ts";
 import { App } from "../../src/web/app.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { peerDesk, readIt, workspaceDir } from "./desk.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 test("a redacted released message stays another chat's: not waiting, not the owner's bubble, not released again", async () => {
   const desk = peerDesk();

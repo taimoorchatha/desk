@@ -93,6 +93,9 @@ function cacheFilters(readable: string[], homes: string[], param: (value: string
 // The empty env keeps desk's own (the model key) from a program outside the sandbox.
 let userTemp = "";
 function userTempDir(): string {
+  // Only macOS has the folder, and only macOS runs this profile; tests build
+  // the argv on Linux too, where getconf doesn't know the name.
+  if (process.platform !== "darwin") return realish(tmpdir());
   if (!userTemp) userTemp = realish(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { env: {} }).toString().trim());
   return userTemp;
 }

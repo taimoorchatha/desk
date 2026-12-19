@@ -14,6 +14,7 @@ const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox
 let dom: ReturnType<typeof installDom>;
 let root: any;
 let store = createStore();
+const realFetch = globalThis.fetch;
 
 beforeEach(async () => {
   jest.useFakeTimers();
@@ -33,6 +34,8 @@ afterEach(async () => {
   unregister("test-activity");
   dom.uninstall();
   jest.useRealTimers();
+  globalThis.fetch = realFetch;
+  for (const name of ["location", "history", "matchMedia"]) delete (globalThis as any)[name];
 });
 
 const text = () => dom.container.textContent as string;

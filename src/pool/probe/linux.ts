@@ -44,7 +44,8 @@ export function countPhysicalCores(pairs: string[]): number {
 // `cpufreq` and `cpuidle` sit beside `cpu0`, so the folder names are matched whole.
 export function readEach(directory: string, file: string, folder: RegExp): string[] {
   try {
-    const names = readdirSync(directory).filter((name) => folder.test(name));
+    // Sorted, because readdir promises no order, and callers pair two reads by index.
+    const names = readdirSync(directory).filter((name) => folder.test(name)).sort();
     return names.map((name) => readText(`${directory}/${name}/${file}`));
   } catch {
     return [];

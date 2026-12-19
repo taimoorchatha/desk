@@ -1,10 +1,12 @@
 // A browser that is open when a redaction happens receives only event.redacted,
 // so it must blank its own copies of the target and its tool call's partner.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 let cursor = 0;
 function event(type: string, data: unknown): StoredEvent {

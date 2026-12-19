@@ -6,6 +6,7 @@ import { refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
 import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
 import { installDom } from "./dom.ts";
+import { emptyModelLists } from "./models-kit.ts";
 
 const models = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1, efforts: ["low", "high"] },
@@ -37,6 +38,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  await emptyModelLists();
   dom.uninstall();
   globalThis.fetch = realFetch;
   for (const name of ["localStorage", "location"]) delete (globalThis as any)[name];

@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
+import { emptyModelLists } from "./models-kit.ts";
 
 const realFetch = globalThis.fetch;
 const fake = { id: "fake", name: "fake (canned)", contextWindow: 1, efforts: [] };
@@ -15,7 +16,9 @@ beforeEach(() => {
   (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   (globalThis as any).history = { replaceState() {} };
 });
-afterEach(() => {
+afterEach(async () => {
+  await emptyModelLists();
+  delete (globalThis as any).location;
   globalThis.fetch = realFetch;
   delete (globalThis as any).matchMedia;
   delete (globalThis as any).history;

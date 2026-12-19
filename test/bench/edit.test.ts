@@ -325,8 +325,11 @@ test("the typical turn makes its 10 calls in a long thread, here and on another 
       expect(run.wallMs).toBeGreaterThan(run.toolMs);
       expect(run.postMs).toBeGreaterThan(0);
     }
-    const there = await benchTurn({ events: 40, turns: 1, src: ref.src });
-    expect(there.runs[0]!.statuses).toHaveLength(10);
+    const there = (await benchTurn({ events: 40, turns: 1, src: ref.src })).runs[0]!;
+    // The outcome first: the macOS runner has twice ended this turn with no
+    // calls, and the count alone didn't say why.
+    expect({ outcome: there.end.outcome, error: there.end.error ?? "" }).toEqual({ outcome: "done", error: "" });
+    expect(there.statuses).toHaveLength(10);
     expect((await runTask(dupTask, { src: ref.src })).attempts).toEqual(["match"]);
   } finally {
     ref.remove();

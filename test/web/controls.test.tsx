@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { deliveryForKey } from "../../src/web/delivery.ts";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
+
+afterEach(() => delete (globalThis as any).location);
 
 let cursor = 0;
 function event(type: string, data: unknown): StoredEvent {

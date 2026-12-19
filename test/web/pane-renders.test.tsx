@@ -48,6 +48,7 @@ beforeEach(() => {
   globalThis.fetch = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
 });
 afterEach(() => {
+  delete (globalThis as any).location;
   delete (globalThis as any).localStorage;
   delete (globalThis as any).matchMedia;
   globalThis.fetch = realFetch;

@@ -25,6 +25,7 @@ beforeEach(() => {
   (globalThis as any).location = { hash: "#settings" };
 });
 afterEach(async () => {
+  delete (globalThis as any).location;
   if (root) await act(async () => root.unmount());
   dom?.uninstall();
   root = dom = null;
