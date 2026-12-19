@@ -171,3 +171,53 @@ if (import.meta.main && process.argv.includes("--http")) {
   });
   console.log(`fake MCP server at http://127.0.0.1:${server.port}/mcp`);
 }
+
+// `bun test/connectors/fake-mcp.ts --stdio` speaks MCP on stdin and stdout, as
+// a local server does (CNJ, G492). Its tools reach for what desk's sandbox
+// should refuse: files, the network and desk's environment.
+if (import.meta.main && process.argv.includes("--stdio")) {
+  const tool = (name: string, description: string) => ({ name, description, inputSchema: { type: "object" } });
+  const tools = [
+    tool("echo", "Answers with its arguments."),
+    tool("read_file", "Reads `path`."),
+    tool("fetch_url", "Fetches `url`."),
+    tool("env", "Answers with its environment."),
+    tool("crash", "Writes `stderr` to stderr and exits 1."),
+    tool("slow", "Answers only after `ms`, or never without it."),
+    tool("received", "Answers with every message it got."),
+  ];
+  const fake = fakeMcp({ tools });
+  const received: RpcMessage[] = [];
+  const text = (value: string, isError = false) => ({ content: [{ type: "text", text: value }], isError });
+  const reply = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
+
+  async function run(name: string, args: Record<string, any>): Promise<object> {
+    if (name === "echo") return text(JSON.stringify(args));
+    if (name === "env") return text(JSON.stringify(process.env));
+    if (name === "received") return text(JSON.stringify(received));
+    if (name === "crash") {
+      process.stderr.write(`${args.stderr}\n`, () => process.exit(1));
+      return new Promise(() => {});
+    }
+    if (name === "slow") return new Promise((resolve) => args.ms && setTimeout(() => resolve(text("done")), args.ms));
+    try {
+      if (name === "read_file") return text(await Bun.file(args.path).text());
+      if (name === "fetch_url") return text(`HTTP ${(await fetch(args.url)).status}`);
+    } catch (error) {
+      return text(String(error), true);
+    }
+    return text(`no tool ${name}`, true);
+  }
+
+  async function handle(message: RpcMessage): Promise<void> {
+    received.push(message);
+    const isRequest = message.method !== undefined && message.id !== undefined;
+    if (!isRequest) return;
+    if (message.method !== "tools/call") return void reply(fake.answer(message));
+    const params = message.params as { name: string; arguments?: Record<string, unknown> };
+    reply({ jsonrpc: "2.0", id: message.id, result: await run(params.name, params.arguments ?? {}) });
+  }
+
+  process.stderr.write("fake MCP server ready\n");
+  for await (const line of console) void handle(JSON.parse(line));
+}
