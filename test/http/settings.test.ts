@@ -104,7 +104,7 @@ test("a broken file reports its problem and desk still serves the built-in defau
   writeFileSync(file, "{ broken");
   const body = (await (await desk.api("/api/settings")).json()) as any;
   expect(body.problem).toContain("not valid JSON");
-  expect(body.effective.defaults).toEqual({ ...desk.deps.defaults, efforts: {} });
+  expect(body.effective.defaults).toEqual({ ...desk.deps.defaults, efforts: {}, followLastModel: true });
   expect(await created()).toMatchObject({ model: "fake", title: "New thread" });
 });
 

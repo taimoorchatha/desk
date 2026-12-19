@@ -13,7 +13,7 @@ The owner's words: "new thread by default should open the default directory, and
   - **Effort:** only the levels that model takes; hidden if it takes none. Picking a model sets effort to that model's default.
   - **Start**, and Esc or a click outside to close. Enter in the panel starts.
 - **Settings, "New threads" section:** default model, default effort, an effort per model (optional, "same as default" when unset), default folder, default title and system prompt. Save. A list of earlier versions with Restore. A broken file shows its problem and the built-in defaults.
-- **Changing a thread's model or effort** in its pickers changes that thread only. New threads follow Settings, not the last thread touched. (This replaces Y's "last choice" in localStorage, which is deleted.)
+- **Changing a thread's model or effort** in its pickers changes that thread only. New threads follow Settings, not the last thread touched. (This replaces Y's "last choice" in localStorage, which is deleted.) *Reversed for the model on 2026-12-18: see the last section.*
 
 ## The file: `~/.desk/settings.json`
 
@@ -69,3 +69,23 @@ NB and NC each fetch `/api/settings` themselves against the contract above; neit
 - **Not checked at Save:** a default folder that doesn't exist. One click then shows the server's "not an existing folder" message. Checking it at Save is a follow-up.
 - **UAT fixes:** long folder paths overflowed the panel (a grid column sized to the longest path); Save gave no sign it worked (now "Saved. New threads start with these.").
 - **For tonight.md:** EM's move of `packages/settings.tsx` to `packages/settings/index.tsx` is done (EM skips commit 1's move); ER's defaults half is done (ER keeps `disabledTools` and `disabledPackages`, on the same file and routes); EL commit 4 (one-click new thread) is replaced by NB.
+
+## 2026-12-18: the last model picked (LASTMODEL)
+
+The owner, reversing "New threads follow Settings, not the last thread touched" above: "i think we should make the last used model as default when that gets selected."
+
+**What the owner sees**
+- Settings, New threads: one switch under Model, **New chats use the model you last picked**. On by default, because the owner asked for it. Saved with Save, like the other fields.
+- With it on, the model picked last, in a chat's model picker or in the New thread panel, is what one click on New thread starts on, and what the panel preselects. Settings' model is the fallback.
+- Pointing at New thread names the model it will start with ("Starts with Claude Opus 5.5").
+- Effort keeps its rule: `efforts[model] ?? effort`.
+
+**Design**
+- `settings.json` gains `defaults.followLastModel` (boolean; absent means on). `effective.defaults` always carries it.
+- The pick is kept in `$DESK_HOME/last-model.json` (`{model, provider}`), beside settings.json, written to a temp file and renamed, mode 0600. It is not a settings version, so picking models never churns the 50 saved versions. `$DESK_HOME` is hidden from sandboxed commands, so a model can't write it.
+- Only two owner routes write it: `POST /api/threads/:id/settings` with a model it accepts (the chat's picker; a refused switch to another provider's model writes nothing), and `POST /api/threads` with an explicit model (the panel). One click, branches, side questions and subtasks, peer messages and the model's own turns never write it.
+- `postThread` uses the pick when the switch is on and the pick's provider still lists the model. A model that went away, a provider that was removed, or a list that doesn't answer falls back to Settings' model.
+- `GET /api/settings` applies the pick when the switch is on **without** checking the model list: the page's first render waits on that answer and the Anthropic list is an uncached network call. The panel and the button check the pick against the page's own model list and leave an unlisted one to the server, which checks.
+- With the switch off, picks are still recorded, so turning it back on starts from the latest pick.
+
+**Code:** `src/settings/last-model.ts` (read, write, `listedPick`, `withLastModel`); `src/http/threads.ts` and `src/http/routes.ts` record; `src/http/settings.ts` reports. Tests: `test/http/last-model.test.ts`, plus the switch and the button in `test/web/settings.test.tsx` and `test/web/new-thread.test.tsx`.

@@ -11,7 +11,7 @@ import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds, useRegistry } from "../../slots.tsx";
 import "./defaults.css";
 
-type Defaults = { model?: string; provider?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string };
+type Defaults = { model?: string; provider?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string; followLastModel?: boolean };
 type SettingsFile = { defaults?: Defaults; disabledTools?: string[]; disabledPackages?: string[] } & Record<string, unknown>;
 type Answer = { effective: { defaults: Required<Defaults> }; file: SettingsFile | null; problem: string | null; versions: string[]; tools: string[] };
 
@@ -124,7 +124,7 @@ export function NewThreadDefaults() {
   return (
     <section className="settings-section">
       <h2>New threads</h2>
-      <p className="notice">What New thread starts with. A thread's own model and effort pickers change that thread only.</p>
+      <p className="notice">What New thread starts with. A thread's own effort picker changes that thread only.</p>
       {answer.problem && <p className="error">settings.json can't be used, so desk's own defaults apply: {answer.problem}</p>}
       {error && <p className="error">{error}</p>}
       <label>
@@ -134,6 +134,13 @@ export function NewThreadDefaults() {
           {draft.model && !modelListed && <option value={draftValue}>{draft.model}</option>}
           <ModelOptions models={models} />
         </select>
+      </label>
+      {/* Absent means on: the owner asked for it (docs/spec/new-thread.md, 2026-12-18). */}
+      <label className="switch">
+        <input type="checkbox" checked={draft.followLastModel !== false} onChange={(e) => {
+          setDraft({ ...draft, followLastModel: e.target.checked });
+          setDone(null);
+        }} /> New chats use the model you last picked
       </label>
       <label>
         Effort{" "}

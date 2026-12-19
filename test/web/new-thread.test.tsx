@@ -201,3 +201,18 @@ test("recent folders edited by hand keep only their paths, and a broken file is 
   await click(caret());
   expect(listed()).toEqual(["/home/me/work"]);
 });
+
+test("pointing at New thread names the model it starts with, read fresh each time", async () => {
+  const point = () => act(async () => reactProps(button("New thread")).onPointerEnter());
+  await point();
+  expect(button("New thread").attributes.title).toBe("Starts with Claude Sonnet 4.6");
+  // A model picked in a chat since: the server's effective default is now that one.
+  settings.effective.defaults = { ...defaults, model: "claude-opus-5-5" };
+  await point();
+  expect(button("New thread").attributes.title).toBe("Starts with Claude Opus 5.5");
+  // One this page doesn't list is left to the server, so the button names none.
+  settings.effective.defaults = { ...defaults, model: "gone" };
+  await point();
+  expect(button("New thread").attributes.title).toBeUndefined();
+  settings.effective.defaults = defaults;
+});

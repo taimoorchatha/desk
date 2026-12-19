@@ -6,6 +6,7 @@ import { chatSystem, modelFacts } from "../awareness/prompt.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
+import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { EventData } from "../types.ts";
@@ -68,16 +69,18 @@ export function createThreadRoutes(deps: HttpDeps) {
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
-    const defaults = newThreadDefaults(deps);
-    const checked = checkFolder(body.workspace ?? defaults.workspace);
+    const fromSettings = newThreadDefaults(deps);
+    const checked = checkFolder(body.workspace ?? fromSettings.workspace);
     if ("problem" in checked) return badRequest(checked.problem);
     const workspace = checked.folder;
     // Only a choice that names no other provider skips the list: the default
     // model on a default provider that is Anthropic. Any other model may be an
     // endpoint's, and its chat must not be pinned to Anthropic by a guess.
-    const isDefaultOnAnthropic = body.model === defaults.model && providerOf({ provider: defaults.provider }) === ANTHROPIC;
+    const isDefaultOnAnthropic = body.model === fromSettings.model && providerOf({ provider: fromSettings.provider }) === ANTHROPIC;
     const isSettled = body.model && body.effort && body.provider === undefined && isDefaultOnAnthropic;
     const listed = isSettled ? undefined : await listModelsQuickly(deps.models);
+    const lastFile = lastModelFile(settingsFile(deps));
+    const defaults = withLastModel(fromSettings, listedPick(readLastModel(lastFile), listed));
     const start = chooseStart(listed, body, defaults);
     if ("problem" in start) return badRequest(start.problem);
     const { model } = start;
@@ -100,6 +103,9 @@ export function createThreadRoutes(deps: HttpDeps) {
     if (start.provider) data.provider = start.provider;
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });
     deps.bus.publish({ type: "event", event });
+    // A model named in the body is the owner's pick in the New thread panel;
+    // one click names none, so it leaves the last pick as it was.
+    if (body.model) writeLastModel(lastFile, start);
     // The first snapshot of a big workspace takes minutes. Taken now, in the
     // background, it warms the shadow repo, so the checkpoint before the
     // model's first edit only records what changed since.

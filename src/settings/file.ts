@@ -22,6 +22,8 @@ const defaultsSchema = z.looseObject({
   workspace: z.string().min(1).optional(),
   title: z.string().min(1).max(200).optional(),
   system: z.string().optional(),
+  // New chats start on the model the owner last picked; absent means on (src/settings/last-model.ts).
+  followLastModel: z.boolean().optional(),
 });
 
 const names = z.array(z.string().min(1).max(200)).max(500);
@@ -43,7 +45,7 @@ export const settingsSchema = z.looseObject({
 
 export type Settings = z.infer<typeof settingsSchema>;
 export type BuiltinDefaults = { title: string; model: string; effort: Effort; system: string; workspace: string };
-export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort>; provider?: string };
+export type Defaults = BuiltinDefaults & { efforts: Record<string, Effort>; provider?: string; followLastModel: boolean };
 
 // A broken file gives no settings and says why; it never throws.
 export function readSettings(file: string): { settings: Settings; problem?: string } {
@@ -69,6 +71,7 @@ export function effectiveDefaults(settings: Settings, builtin: BuiltinDefaults):
     efforts: file.efforts ?? {},
     workspace: file.workspace ?? builtin.workspace,
     system: file.system ?? builtin.system,
+    followLastModel: file.followLastModel ?? true,
   };
 }
 
@@ -82,7 +85,7 @@ export function enabledTools(settings: Settings, tools: ToolDef[]): ToolDef[] {
 // levels: the efforts the model takes, or undefined when the model list
 // didn't say. thread.created always carries an effort, so a model that takes
 // neither the wanted level nor high keeps the wanted one.
-export function effortFor(defaults: Defaults, model: string, levels: Effort[] | undefined): Effort {
+export function effortFor(defaults: Pick<Defaults, "effort" | "efforts">, model: string, levels: Effort[] | undefined): Effort {
   const wanted = defaults.efforts[model] ?? defaults.effort;
   const isRefused = levels !== undefined && !levels.includes(wanted);
   const takesHigh = levels?.includes("high") ?? false;

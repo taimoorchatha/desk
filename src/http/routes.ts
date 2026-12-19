@@ -12,6 +12,7 @@ import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import type { Metrics } from "../store/metrics.ts";
 import { readSettings } from "../settings/file.ts";
+import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
@@ -234,6 +235,9 @@ export function createRoutes(deps: HttpDeps) {
       if (settings.awareness !== false) append(thread, "msg.system", { text: switchNote(facts) });
     }
     if (changesEffort) append(thread, "thread.effort_changed", { effort: body.effort });
+    // Only the owner's picker posts here, so this is the owner's pick: new
+    // chats may start on it (docs/spec/new-thread.md, 2026-12-18).
+    if (body.model !== undefined) writeLastModel(lastModelFile(settingsFile(deps)), { model: body.model, provider: threadProvider(view) });
     return Response.json({ ok: true });
   }
 

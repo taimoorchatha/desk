@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
+import { lastModelFile, readLastModel, withLastModel } from "../settings/last-model.ts";
 import { builtinTools } from "../tools/registry.ts";
 import type { ToolDef } from "../types.ts";
 import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
@@ -32,7 +33,11 @@ export function createSettingsRoutes(deps: HttpDeps) {
   function getSettings(): Response {
     const file = settingsFile(deps);
     const { settings, problem } = readSettings(file);
-    const effective = { defaults: effectiveDefaults(settings, deps.defaults) };
+    // The pick isn't checked against the model list here: the page's first
+    // render waits for this answer, and the list is a network call. The New
+    // thread panel checks it against its own list, and postThread on the server.
+    const pick = readLastModel(lastModelFile(file));
+    const effective = { defaults: withLastModel(effectiveDefaults(settings, deps.defaults), pick) };
     // Every built-in tool's name, so the page can offer a switch for each.
     const tools = builtinTools.map((tool) => tool.name);
     return Response.json({ effective, file: settings, problem: problem ?? null, versions: listVersions(file), tools });

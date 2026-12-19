@@ -1,6 +1,7 @@
 // The sidebar's New thread split button. The main half starts a thread at once
 // and leaves folder, model and effort to the server's defaults. The caret opens
-// a panel to choose them, starting from the defaults in Settings.
+// a panel to choose them, starting from the server's defaults: Settings', or
+// the model last picked while Settings' switch is on.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Effort, ModelInfo } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
@@ -62,7 +63,17 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   const splitRef = useRef<HTMLDivElement>(null);
   const caretRef = useRef<HTMLButtonElement>(null);
   const starting = useRef(false);
+  const [startsWith, setStartsWith] = useState<string | undefined>();
   const isOpen = panel !== null;
+
+  // Read each time the owner points at the button, so a model picked in a
+  // chat since shows. A model this page doesn't list is left to the server.
+  async function showDefault() {
+    const defaults = await loadDefaults();
+    const value = defaults ? modelValue({ id: defaults.model, provider: defaults.provider }) : "";
+    const model = models.find((each) => modelValue(each) === value);
+    setStartsWith(model ? `Starts with ${model.name}` : undefined);
+  }
 
   // A click outside closes the panel, leaving focus where the click put it.
   useEffect(() => {
@@ -150,7 +161,7 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
   return (
     <div className="nt" ref={splitRef}>
       <div className="nt-split">
-        <button type="button" className="nt-main" onClick={startNow}>New thread</button>
+        <button type="button" className="nt-main" title={startsWith} onPointerEnter={() => void showDefault()} onFocus={() => void showDefault()} onClick={startNow}>New thread</button>
         <button type="button" className="nt-caret" ref={caretRef} aria-label="New thread options" aria-haspopup="dialog" aria-expanded={isOpen} onClick={() => void toggle()}>
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

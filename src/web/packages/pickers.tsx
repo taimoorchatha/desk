@@ -1,6 +1,7 @@
 // Model and effort pickers beside each composer's send hint. A change applies
-// from the thread's next reply, to this thread only: new threads follow
-// Settings. Also the timeline's note when a thread moves to another model.
+// from the thread's next reply, to this thread; the server also keeps a picked
+// model for new chats while Settings' switch is on. Also the timeline's note
+// when a thread moves to another model.
 import { useState } from "react";
 import { threadProvider, threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";

@@ -20,13 +20,13 @@ afterEach(() => {
 test("no file gives the built-in defaults and no problem", () => {
   const { settings, problem } = readSettings(file);
   expect(problem).toBeUndefined();
-  expect(effectiveDefaults(settings, builtin)).toEqual({ ...builtin, efforts: {} });
+  expect(effectiveDefaults(settings, builtin)).toEqual({ ...builtin, efforts: {}, followLastModel: true });
 });
 
 test("a file's fields replace only the defaults they name", () => {
   writeFileSync(file, JSON.stringify({ defaults: { model: "claude-b", workspace: "~/code" } }));
   const defaults = effectiveDefaults(readSettings(file).settings, builtin);
-  expect(defaults).toEqual({ ...builtin, model: "claude-b", workspace: "~/code", efforts: {} });
+  expect(defaults).toEqual({ ...builtin, model: "claude-b", workspace: "~/code", efforts: {}, followLastModel: true });
 });
 
 test("a broken file gives the built-in defaults and says what is wrong", () => {
@@ -35,7 +35,7 @@ test("a broken file gives the built-in defaults and says what is wrong", () => {
   writeFileSync(file, JSON.stringify({ defaults: { effort: "huge" } }));
   const { settings, problem } = readSettings(file);
   expect(problem).toContain("effort");
-  expect(effectiveDefaults(settings, builtin)).toEqual({ ...builtin, efforts: {} });
+  expect(effectiveDefaults(settings, builtin)).toEqual({ ...builtin, efforts: {}, followLastModel: true });
 });
 
 test("an effort per model wins over the default effort", () => {

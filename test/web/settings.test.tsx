@@ -74,7 +74,7 @@ test("Save sends the defaults, drops an emptied field, and leaves unswitched lis
   const [model, effort] = ui.find("select");
   expect(ui.props(model).value).toBe("opus");
   expect(ui.props(effort).value).toBe("");
-  const [workspace, title] = ui.find("input");
+  const [workspace, title] = ui.find("input").filter((input) => ui.props(input).type !== "checkbox");
   // A field the file leaves unset shows what applies instead; a set one doesn't.
   expect(ui.props(workspace).placeholder).toBe("/home/me");
   expect(ui.props(title).placeholder).toBe("");
@@ -96,6 +96,18 @@ test("Save sends the defaults, drops an emptied field, and leaves unswitched lis
     { method: "GET", url: "/api/settings", body: undefined },
     { method: "PUT", url: "/api/settings", body: sent },
   ]);
+});
+
+test("the last-model switch is on unless the file turns it off, and saves with Save", async () => {
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: { defaults: {} }, problem: null, versions: [] });
+  const ui = await renderSection();
+  const follow = ui.find("input").find((input) => input.parentNode.textContent.trim() === "New chats use the model you last picked");
+  expect(ui.props(follow).checked).toBe(true);
+  await act(async () => ui.props(follow).onChange({ target: { checked: false } }));
+  const save = ui.find("button").find((button) => ui.props(button).children === "Save");
+  await act(async () => ui.props(save).onClick());
+  await ui.done();
+  expect(server.requests[1]?.body).toEqual({ settings: { defaults: { followLastModel: false } } });
 });
 
 test("an effort per model offers only that model's levels, and a model without levels gets none", async () => {
