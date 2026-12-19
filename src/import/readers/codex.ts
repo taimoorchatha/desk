@@ -57,6 +57,7 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
   const chat: ImportedChat = { source: "codex", id: basename(file).replace(/\.jsonl(\.zst)?$/, ""), items: [], skipped: {} };
   const state = { thinking: "" };
   let lastAt: string | undefined;
+  let sawMeta = false;
   for await (const { n, text } of readLines(file, signal)) {
     if (text === undefined || text.trim() === "") continue;
     let line: unknown;
@@ -75,9 +76,11 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
     const at = asString(line.timestamp);
     lastAt = at ?? lastAt;
     chat.createdAt ??= at;
+    // A fork copies its parent's history, session_meta included, after its own: the first one is this chat's.
     if (type === "session_meta") {
-      chat.id = asString(payload.id) ?? chat.id;
-      chat.cwd = asString(payload.cwd);
+      if (!sawMeta) chat.id = asString(payload.id) ?? chat.id;
+      chat.cwd ??= asString(payload.cwd);
+      sawMeta = true;
     } else if (type === "turn_context") chat.model ??= asString(payload.model);
     else if (type === "response_item") addResponseItem(chat, state, payload, at);
     else count(chat.skipped, type);

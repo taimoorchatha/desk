@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -65,4 +65,15 @@ test("one file by its path reads without the index, and a missing folder reads n
   const file = join(home, "archived_sessions", `rollout-2026-02-01T08-00-00-${ARCHIVED}.jsonl`);
   expect((await readAll(codexReader, file)).chats).toHaveLength(1);
   expect(await readAll(codexReader, join(scratch, "nothing"))).toEqual({ chats: [], problems: [] });
+});
+
+test("a fork keeps its own id, because its parent's session_meta comes second in the file", async () => {
+  const root = join(scratch, "forks");
+  mkdirSync(join(root, "sessions"), { recursive: true });
+  const meta = (id: string, cwd: string) => JSON.stringify({ timestamp: "2026-01-01T00:00:00Z", type: "session_meta", payload: { id, cwd } });
+  const user = (text: string) => JSON.stringify({ timestamp: "2026-01-01T00:00:01Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  writeFileSync(join(root, "sessions", "rollout-parent.jsonl"), [meta("parent", "/p"), user("question")].join("\n") + "\n");
+  writeFileSync(join(root, "sessions", "rollout-fork.jsonl"), [meta("fork", "/f"), meta("parent", "/p"), user("question"), user("fork question")].join("\n") + "\n");
+  const { chats } = await readAll(codexReader, root);
+  expect(chats.map((chat) => [chat.id, chat.cwd]).sort()).toEqual([["fork", "/f"], ["parent", "/p"]]);
 });
