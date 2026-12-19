@@ -50,11 +50,11 @@ export function boundTools(server: Server, listed: Record<string, unknown>[]): {
     const mcpName = typeof raw.name === "string" ? raw.name : "";
     const bound = boundTool(server, mcpName, raw);
     if (typeof bound === "string") {
-      leftOut.push({ mcpName: mcpName.slice(0, 200), reason: bound });
+      leftOut.push({ mcpName: mcpName.slice(0, 200).toWellFormed(), reason: bound });
       continue;
     }
     if (taken.has(bound.api.name)) {
-      leftOut.push({ mcpName: mcpName.slice(0, 200), reason: `its name, ${bound.api.name}, is taken by an earlier tool` });
+      leftOut.push({ mcpName: mcpName.slice(0, 200).toWellFormed(), reason: `its name, ${bound.api.name}, is taken by an earlier tool` });
       continue;
     }
     taken.add(bound.api.name);
@@ -68,7 +68,8 @@ function boundTool(server: Server, mcpName: string, raw: Record<string, unknown>
   if (!mcpName) return "it has no name";
   const name = toolName(server.id, mcpName);
   if (!name) return `its name is over ${MAX_NAME} characters with "${server.id}__" in front`;
-  const description = (typeof raw.description === "string" ? raw.description : "").replace(CONTROL, "");
+  // A lone surrogate would make strict JSON decoders refuse every request of the chat.
+  const description = (typeof raw.description === "string" ? raw.description : "").replace(CONTROL, "").toWellFormed();
   if (description.length > MAX_DESCRIPTION) return "its description is over 8,000 characters";
   const schema = raw.inputSchema;
   if (!isObject(schema) || schema.type !== "object") return "its input schema isn't an object";
@@ -210,7 +211,8 @@ async function callServer(server: PinnedConnector, tool: PinnedTool, input: Reco
   } catch (error) {
     if (error instanceof InputRequired) return { output: `${server.name} asked for input desk doesn't give.`, isError: true };
     const message = error instanceof Error ? error.message : String(error);
-    return { output: `${server.name}: ${scrub(message)}`.slice(0, MAX_ERROR), isError: true };
+    // The cut can split an emoji, and tool.ended is kept as written forever.
+    return { output: `${server.name}: ${scrub(message)}`.slice(0, MAX_ERROR).toWellFormed(), isError: true };
   }
 }
 

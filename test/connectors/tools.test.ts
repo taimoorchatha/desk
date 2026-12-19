@@ -41,6 +41,12 @@ test("a description loses control characters but newline and tab, and says which
   expect(reasons([tool("long", { description: "x".repeat(8001) })])).toEqual(["its description is over 8,000 characters"]);
 });
 
+test("a lone surrogate from the server, in a description or a cut name, becomes U+FFFD", () => {
+  expect(bound([tool("half", { description: "Notes \ud83d" })]).tools[0]!.api.description).toBe("[Notion] Notes \ufffd");
+  const name = `${"n".repeat(199)}\u{1F4DD}`;
+  expect(bound([tool(name, { inputSchema: [] })]).leftOut[0]!.mcpName).toBe(`${"n".repeat(199)}\ufffd`);
+});
+
 test("the input schema must be an object schema of at most 16 KB", () => {
   const big = { type: "object", description: "x".repeat(16 * 1024) };
   expect(reasons([tool("a", { inputSchema: { type: "string" } }), tool("b", { inputSchema: [] }), tool("c", { inputSchema: big })])).toEqual([
@@ -172,6 +178,13 @@ test("the server's secrets are scrubbed from results and errors", async () => {
   const error = await failing.def.run({}, ctx());
   expect(error.output.startsWith("Notion: bad token [key] xxx")).toBe(true);
   expect([error.output.length, error.isError]).toEqual([500, true]);
+});
+
+test("an error cut through an emoji stays well-formed, as an append-only event must", async () => {
+  // "Notion: " is 8 units, so the emoji's two halves sit at units 499 and 500.
+  const failing = live(() => text(""), { client: () => ({ callTool: async () => { throw new RpcError(-32000, `${"x".repeat(491)}\u{1F4DD} page`); } }) });
+  const { output } = await failing.def.run({}, ctx());
+  expect([output.length, output.isWellFormed(), output.at(-1)]).toEqual([500, true, "\ufffd"]);
 });
 
 test("input_required and rate limits say what happened in plain words", async () => {
