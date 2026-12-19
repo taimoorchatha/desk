@@ -2,6 +2,7 @@
 // Flow control is checked on a stand-in PTY, so each test controls exactly what output arrives when.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { TERMINAL_DEFAULTS, type TerminalSetting } from "../../src/permissions/terminal.ts";
 import type { PtyEvents } from "../../src/terminal/pty.ts";
@@ -58,13 +59,24 @@ function fakeSocket() {
 
 // A stand-in PTY: the test calls its events and reads what was written to it.
 function standIn() {
-  const ptys: { events: PtyEvents; written: number; closed: boolean }[] = [];
+  const ptys: { events: PtyEvents; written: number; closed: boolean; sizes: string[] }[] = [];
   const start = (_argv: string[], _cwd: string, _cols: number, _rows: number, events: PtyEvents) => {
-    const pty = { events, written: 0, closed: false };
+    const pty = { events, written: 0, closed: false, sizes: [] as string[] };
     ptys.push(pty);
-    return { pid: 1, write: (bytes: Uint8Array | string) => (pty.written += bytes.length), resize: () => {}, close: () => (pty.closed = true) };
+    const resize = (cols: number, rows: number) => pty.sizes.push(`${cols}x${rows}`);
+    return { pid: 1, write: (bytes: Uint8Array | string) => (pty.written += bytes.length), resize, close: () => (pty.closed = true) };
   };
   return { ptys, start };
+}
+
+// Timers that run only when the test says, each with the wait it asked for.
+function manualTimers() {
+  const waiting: { ms: number; run: () => void }[] = [];
+  const after = (ms: number, run: () => void) => void waiting.push({ ms, run });
+  const runAll = () => {
+    for (const timer of waiting.splice(0)) timer.run();
+  };
+  return { waiting, after, runAll };
 }
 
 test("the cap counts running terminals; one that exits frees its place and stays listed with its code", () => {
@@ -252,15 +264,18 @@ test("an attaching page's resync waits for the socket's queue and fills only the
 
 test("a frame Bun drops closes the socket, so the page reattaches instead of missing output", () => {
   const { ptys, start } = standIn();
-  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const timers = manualTimers();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, after: timers.after });
   const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
   const socket = fakeSocket();
   terminals.attach(id, socket);
   socket.sendResult = 0;
   ptys[0]!.events.data(zs(10));
+  timers.runAll();
   expect(socket.closed).toBe(1013);
   socket.sendResult = 1;
   ptys[0]!.events.data(zs(10));
+  timers.runAll();
   expect(socket.binary.length).toBe(2);
 });
 
@@ -302,4 +317,64 @@ test("input past 8 MB the program hasn't read is dropped and the page told, unti
   ptys[0]!.events.drain();
   terminals.input(id, socket, zs(1));
   expect(ptys[0]!.written).toBe(8192 * KB + 1);
+});
+
+test("output is gathered for 8 ms into one frame, and a full 64 KB frame goes at once", () => {
+  const { ptys, start } = standIn();
+  const timers = manualTimers();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, after: timers.after });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const framesAtAttach = socket.binary.length;
+
+  for (const letter of "abc") ptys[0]!.events.data(new TextEncoder().encode(letter));
+  expect(socket.binary.length).toBe(framesAtAttach);
+  expect(timers.waiting.map((timer) => timer.ms)).toEqual([8]);
+  timers.runAll();
+  expect(new TextDecoder().decode(socket.binary.at(-1))).toBe("abc");
+
+  ptys[0]!.events.data(zs(40 * KB));
+  expect(socket.binary.length).toBe(framesAtAttach + 1);
+  ptys[0]!.events.data(zs(40 * KB));
+  expect(socket.binary.slice(framesAtAttach + 1).map((frame) => frame.length)).toEqual([64 * KB, 16 * KB]);
+});
+
+test("a page attaching while a program holds the alternate screen nudges its size so it redraws; a shell at its prompt isn't", () => {
+  const { ptys, start } = standIn();
+  const timers = manualTimers();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, after: timers.after });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  terminals.attach(id, fakeSocket());
+  expect(ptys[0]!.sizes).toEqual([]);
+
+  ptys[0]!.events.data(new TextEncoder().encode("\x1b[?1049hthe program's screen"));
+  timers.runAll();
+  terminals.attach(id, fakeSocket());
+  expect(ptys[0]!.sizes).toEqual(["80x23"]);
+  expect(timers.waiting.map((timer) => timer.ms)).toEqual([50]);
+  timers.runAll();
+  expect(ptys[0]!.sizes).toEqual(["80x23", "80x24"]);
+
+  // A terminal closed between the two halves isn't resized again.
+  terminals.attach(id, fakeSocket());
+  terminals.close(id);
+  timers.runAll();
+  expect(ptys[0]!.sizes).toEqual(["80x23", "80x24", "80x23"]);
+});
+
+test("desk's own output gets one line when a terminal starts and one when it ends, never its bytes", () => {
+  const { ptys, start } = standIn();
+  const lines: string[] = [];
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, log: (line) => lines.push(line) });
+  // The stand-in starts nothing, so the folder needn't exist.
+  const { id } = terminals.create(join(homedir(), "proj"), 80, 24) as { id: string };
+  ptys[0]!.events.data(new TextEncoder().encode("secret output"));
+  ptys[0]!.events.exit(3, null);
+  terminals.create("/", 80, 24);
+  ptys[1]!.events.exit(null, "SIGHUP");
+  const name = `terminal ${id.slice(0, 4)}…`;
+  expect(lines.slice(0, 2)).toEqual([`desk: ${name} started in ~/proj`, `desk: ${name} ended with code 3`]);
+  expect(lines[2]).toMatch(/^desk: terminal [0-9a-f]{4}… started in \/$/);
+  expect(lines[3]).toMatch(/^desk: terminal [0-9a-f]{4}… ended by SIGHUP$/);
 });

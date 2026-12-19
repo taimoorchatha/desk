@@ -3,6 +3,7 @@
 // src/http/terminals.ts may import this; it checks the guard and the switch
 // and parses the page's frames, so everything here trusts its caller.
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import type { TerminalSetting } from "../permissions/terminal.ts";
 import { loginShell, type Pty, startPty } from "./pty.ts";
 import { buildResync, Screen } from "./screen.ts";
@@ -22,6 +23,11 @@ const WINDOW_BYTES = 256 << 10;
 const SOCKET_QUEUE_BYTES = 1 << 20;
 const INPUT_CAP_BYTES = 8 << 20;
 const FELL_BEHIND = 1013;
+// Output waits this long for more before it is sent, so a program writing a
+// byte at a time costs one frame per 8 ms, not one per byte.
+const COALESCE_MS = 8;
+// Between the two halves of the nudge, so the program sees two sizes.
+const NUDGE_MS = 50;
 
 // `resync` holds the part of a resync not yet sent; live output resumes at sentTo after it.
 type Attached = { socket: TerminalSocket; sentTo: number; unacked: number; resync: Uint8Array; toldExit: boolean };
@@ -37,6 +43,8 @@ type Terminal = {
   unread: number;
   exit?: { code: number | null; signal: string | null };
   attached?: Attached;
+  // A coalescing wait is under way.
+  flushPending: boolean;
 };
 
 export type TerminalsOptions = {
@@ -44,11 +52,27 @@ export type TerminalsOptions = {
   // The program to run; tests give the fake shell, never the owner's.
   argv?: (shell?: string) => string[];
   start?: typeof startPty;
+  // Tests pass fakes for the coalescing and nudge timers, and for desk's own output.
+  after?: (ms: number, run: () => void) => void;
+  log?: (line: string) => void;
 };
+
+// desk's own output names a terminal by the start of its id, never its bytes.
+function shortName(id: string): string {
+  return `terminal ${id.slice(0, 4)}…`;
+}
+
+function shownFolder(folder: string): string {
+  const home = homedir();
+  const isInHome = folder === home || folder.startsWith(`${home}/`);
+  return isInHome ? `~${folder.slice(home.length)}` : folder;
+}
 
 export function createTerminals(options: TerminalsOptions) {
   const argvFor = options.argv ?? loginShell;
   const start = options.start ?? startPty;
+  const after = options.after ?? ((ms: number, run: () => void) => void setTimeout(run, ms));
+  const log = options.log ?? console.log;
   const terminals = new Map<string, Terminal>();
 
   // Bun drops a frame only past its own limit; a gap would garble the screen,
@@ -100,14 +124,28 @@ export function createTerminals(options: TerminalsOptions) {
     send(terminal, JSON.stringify({ type: "exited", ...terminal.exit }));
   }
 
+  function flush(terminal: Terminal): void {
+    terminal.flushPending = false;
+    pump(terminal);
+  }
+
+  // The ring takes every chunk at once; the page gets them gathered, after
+  // 8 ms or once a full frame is waiting, whichever is first.
   function output(id: string, bytes: Uint8Array): void {
     const terminal = terminals.get(id);
     if (!terminal) return;
     terminal.screen.write(bytes);
-    pump(terminal);
+    if (!terminal.attached) return;
+    const waiting = terminal.screen.end - terminal.attached.sentTo;
+    if (waiting >= FRAME_BYTES) return flush(terminal);
+    if (terminal.flushPending) return;
+    terminal.flushPending = true;
+    after(COALESCE_MS, () => flush(terminal));
   }
 
+  // Logged even for a terminal already closed: its shell ends after the hangup.
   function exited(id: string, code: number | null, signal: string | null): void {
+    log(`desk: ${shortName(id)} ended ${signal ? `by ${signal}` : `with code ${code}`}`);
     const terminal = terminals.get(id);
     if (!terminal) return;
     terminal.exit = { code, signal };
@@ -124,7 +162,8 @@ export function createTerminals(options: TerminalsOptions) {
     const id = randomBytes(16).toString("hex");
     const events = { data: (bytes: Uint8Array) => output(id, bytes), drain: () => inputRead(id), exit: (code: number | null, signal: string | null) => exited(id, code, signal) };
     const pty = start(argv, folder, cols, rows, events);
-    terminals.set(id, { id, folder, startedAt: Date.now(), pty, screen: new Screen(setting.scrollbackKB * 1024), cols, rows, unread: 0 });
+    terminals.set(id, { id, folder, startedAt: Date.now(), pty, screen: new Screen(setting.scrollbackKB * 1024), cols, rows, unread: 0, flushPending: false });
+    log(`desk: ${shortName(id)} started in ${shownFolder(folder)}`);
     return { id, folder, shell: argv[0]! };
   }
 
@@ -168,7 +207,20 @@ export function createTerminals(options: TerminalsOptions) {
     send(terminal, JSON.stringify({ type: "ready", cols: terminal.cols, rows: terminal.rows, title: terminal.screen.title, state }));
     resync(terminal, attached);
     pump(terminal);
+    if (terminal.screen.inAlternateScreen && !terminal.exit) nudge(terminal);
     return true;
+  }
+
+  // The alternate screen is gone from the resync, so the full-screen program
+  // must draw it again: one row smaller and back gives it two SIGWINCH, and
+  // curses and Ink programs redraw on each. A shell at its prompt isn't nudged.
+  function nudge(terminal: Terminal): void {
+    const smaller = terminal.rows > 1 ? terminal.rows - 1 : terminal.rows + 1;
+    terminal.pty.resize(terminal.cols, smaller);
+    after(NUDGE_MS, () => {
+      const isGone = terminals.get(terminal.id) !== terminal || terminal.exit !== undefined;
+      if (!isGone) terminal.pty.resize(terminal.cols, terminal.rows);
+    });
   }
 
   // The terminal, if this socket is the one attached to it; a taken socket's
