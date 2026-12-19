@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { userHome } from "../config.ts";
 import type { Section } from "../prompt/sections.ts";
+import type { Settings } from "../settings/file.ts";
 import { approvedFiles } from "../trust/file.ts";
 import type { InstructionRef } from "../types.ts";
 import { capInstructions, findInstructionFiles, type FoundFile, type SkippedFile } from "./find.ts";
@@ -84,10 +85,18 @@ export function composeInstructions(survey: Survey): { text: string; refs: Instr
   return { text: parts.join("\n\n"), refs };
 }
 
+// The owner's switch, or the package turned off, which also drops its
+// awareness note: files never load while the model is told nothing of them.
+export function isInstructionsOff(settings: Settings): boolean {
+  const isPackageOff = (settings.disabledPackages ?? []).includes("instructions");
+  return settings.instructions === false || isPackageOff;
+}
+
 export const instructionsSection: Section = {
   id: "instructions",
-  compose({ workspace, options, dataDir }) {
-    if (options.instructions === false) return { text: "", pinned: { instructions: [] } };
+  compose({ workspace, options, settings, dataDir }) {
+    const isOff = options.instructions === false || isInstructionsOff(settings);
+    if (isOff) return { text: "", pinned: { instructions: [] } };
     let survey: Survey;
     // A folder that went away after the route checked it loads nothing,
     // rather than refusing the chat.

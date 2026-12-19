@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HEADER_LINE } from "../../src/instructions/section.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
@@ -107,4 +107,21 @@ test("a branch's header names the files its chat loaded, and shows when one chan
   expect((await json(`/api/threads/${branch}/instructions`)).body).toEqual({ workspace: root, off: false, files: [loaded] });
   appendFileSync(file, "\nUse 2 spaces in YAML.");
   expect((await json(`/api/threads/${branch}/instructions`)).body.files).toEqual([{ ...loaded, changed: true, review: true }]);
+});
+
+test("instructions: false in settings lists nothing to ask, loads nothing, and the header says off", async () => {
+  const { root, file } = repo("switch", "Use tabs.");
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ instructions: false }));
+  try {
+    const listed = await json(`/api/instructions?workspace=${encodeURIComponent(root)}`);
+    expect(listed.body).toEqual({ workspace: root, folder: root, off: true, owner: null, files: [], skipped: [] });
+    const thread = await newThread(root);
+    expect(created(thread).instructions).toEqual([]);
+    expect((await json(`/api/threads/${thread}/instructions`)).body).toEqual({ workspace: root, off: true, files: [] });
+    await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.") });
+    expect((await json(`/api/threads/${thread}/instructions/reload`, {})).status).toBe(200);
+    expect(threadEvents(desk.db, thread).at(-1)!.data).toMatchObject({ instructions: [] });
+  } finally {
+    rmSync(desk.deps.settingsFile!);
+  }
 });

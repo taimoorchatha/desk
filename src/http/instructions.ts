@@ -5,7 +5,8 @@
 import { dirname, relative } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
-import { composeInstructions, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
+import { composeInstructions, isInstructionsOff, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
+import { readSettings } from "../settings/file.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
 import { approveFile } from "../trust/file.ts";
 import type { EventData, InstructionRef, StoredEvent } from "../types.ts";
@@ -29,6 +30,7 @@ function reloadText(text: string): string {
 
 export function createInstructionsRoutes(deps: HttpDeps) {
   const dataDir = () => dirname(settingsFile(deps));
+  const isOff = () => isInstructionsOff(readSettings(settingsFile(deps)).settings);
 
   function survey(workspace: string | null): Survey | Response {
     const checked = checkFolder(workspace ?? newThreadDefaults(deps).workspace);
@@ -39,6 +41,7 @@ export function createInstructionsRoutes(deps: HttpDeps) {
   function getInstructions(req: Request): Response {
     const found = survey(new URL(req.url).searchParams.get("workspace"));
     if (found instanceof Response) return found;
+    if (isOff()) return Response.json({ workspace: found.workspace, folder: found.stop, off: true, owner: null, files: [], skipped: [] });
     const files = found.files.map(({ path, label, hash, state, text }) => ({ path, label, hash, state, bytes: Buffer.byteLength(text) }));
     const owner = found.owner ? { bytes: Buffer.byteLength(found.owner.text) } : null;
     return Response.json({ workspace: found.workspace, folder: found.stop, owner, files, skipped: found.skipped });
@@ -124,7 +127,7 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     if (deps.replies.isRunning(thread)) return new Response("Wait for the reply to end before reloading its instructions", { status: 409 });
     const now = surveyNow(workspace);
     if (!now) return new Response(`${workspace} can't be read`, { status: 409 });
-    const { text, refs } = composeInstructions(now);
+    const { text, refs } = isOff() ? { text: "", refs: [] } : composeInstructions(now);
     const data: ReloadNote = { text: reloadText(text), shown: true, instructions: refs };
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data });
     deps.bus.publish({ type: "event", event });

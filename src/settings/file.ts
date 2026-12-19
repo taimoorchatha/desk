@@ -37,6 +37,9 @@ export const settingsSchema = z.looseObject({
   // false: new chats get only the owner's system prompt, without desk's
   // awareness block (docs/spec/awareness.md), and a model switch adds no note.
   awareness: z.boolean().optional(),
+  // false: no instruction file loads, the new-chat question goes, and the
+  // header says "Instructions off" (docs/spec/memory.md, decision 1).
+  instructions: z.boolean().optional(),
   // Model servers beyond Anthropic. Keys are not here: see credentials.json.
   endpoints: endpointsSchema.optional(),
   // "Let ChatGPT chats run in the background", off unless the owner turns it on (docs/spec/chatgpt.md).

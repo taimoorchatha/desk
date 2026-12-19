@@ -29,9 +29,9 @@ function repo(name: string) {
   return { workspace: join(root, "repo", "pkg"), dataDir, approve };
 }
 
-function compose(workspace: string, dataDir: string, options: SectionInput["options"] = {}) {
+function compose(workspace: string, dataDir: string, options: SectionInput["options"] = {}, settings: SectionInput["settings"] = {}) {
   const facts = { label: "fake", provider: "Anthropic", price: "price unknown", workspace };
-  return instructionsSection.compose({ facts, settings: {}, workspace, options, ownerSystem: "", isYoloOn: false, dataDir });
+  return instructionsSection.compose({ facts, settings, workspace, options, ownerSystem: "", isYoloOn: false, dataDir });
 }
 
 test("approved files load under desk's line, the owner's first and the closest last", () => {
@@ -64,6 +64,16 @@ test("a chat started without instructions pins an empty list and reads nothing",
   const { workspace, dataDir, approve } = repo("off");
   approve("AGENTS.md", "Use tabs.");
   expect(compose(workspace, dataDir, { instructions: false })).toEqual({ text: "", pinned: { instructions: [] } });
+});
+
+test("the owner's switch, or the package turned off, loads nothing, not even the owner's file", () => {
+  const { workspace, dataDir, approve } = repo("switch");
+  put(join(dataDir, "AGENTS.md"), "Answer in British English.");
+  approve("AGENTS.md", "Use tabs.");
+  const off = { text: "", pinned: { instructions: [] } };
+  expect(compose(workspace, dataDir, {}, { instructions: false })).toEqual(off);
+  expect(compose(workspace, dataDir, {}, { disabledPackages: ["instructions"] })).toEqual(off);
+  expect(compose(workspace, dataDir, {}, { instructions: true }).text).toContain("Use tabs.");
 });
 
 test("a folder with no files adds nothing and pins nothing", () => {
