@@ -128,11 +128,12 @@ export function createTerminals(options: TerminalsOptions) {
   }
 
   // Closing the PTY hangs up the shell; pty.ts kills it if it ignores that.
+  // An exited shell's PTY is closed too: Bun keeps the master open until a GC.
   function close(id: string): boolean {
     const terminal = terminals.get(id);
     if (!terminal) return false;
     terminals.delete(id);
-    if (!terminal.exit) terminal.pty.close();
+    terminal.pty.close();
     terminal.attached?.socket.close(1000, "Terminal closed");
     return true;
   }

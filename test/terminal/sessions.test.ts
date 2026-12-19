@@ -95,6 +95,16 @@ test("closing hangs up the PTY and forgets the terminal; endAll ends every one",
   expect(terminals.list()).toEqual([]);
 });
 
+// Bun doesn't close the master when the shell exits, so only close() frees it from the system's pool.
+test("closing a terminal whose shell already exited still closes its PTY", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  ptys[0]!.events.exit(0, null);
+  terminals.close(id);
+  expect(ptys[0]!.closed).toBe(true);
+});
+
 test("a second page takes the terminal: the first is told and closed, the second gets ready and the ring", async () => {
   const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE });
   const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
