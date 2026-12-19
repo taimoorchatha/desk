@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HEADER_LINE } from "../../src/instructions/section.ts";
-import { threadEvents } from "../../src/store/events.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
@@ -93,4 +93,18 @@ test("a chat started without instructions says so in its header", async () => {
   const { root } = repo("off", "Use tabs.");
   const thread = await newThread(root, { instructions: false });
   expect((await json(`/api/threads/${thread}/instructions`)).body).toEqual({ workspace: root, off: true, files: [] });
+});
+
+// A fork copies the root's system prompt, so its header names what the root loaded.
+test("a branch's header names the files its chat loaded, and shows when one changed", async () => {
+  const { root, file } = repo("branch", "Use tabs.");
+  await json("/api/instructions/approve", { workspace: root, path: file, hash: sha("Use tabs.") });
+  const thread = await newThread(root);
+  const asked = appendEvent(desk.db, "node-test", desk.deps.clock, { thread, type: "msg.user", data: { text: "hi", clientId: "u1" } });
+  const branch = (await json(`/api/threads/${thread}/branch`, { at: asked.id, how: "edit", clientId: "b1" })).body.thread;
+  expect(created(branch).system).toContain("Use tabs.");
+  const loaded = { path: file, label: "AGENTS.md", state: "loaded", changed: false, review: false };
+  expect((await json(`/api/threads/${branch}/instructions`)).body).toEqual({ workspace: root, off: false, files: [loaded] });
+  appendFileSync(file, "\nUse 2 spaces in YAML.");
+  expect((await json(`/api/threads/${branch}/instructions`)).body.files).toEqual([{ ...loaded, changed: true, review: true }]);
 });

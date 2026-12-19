@@ -8,7 +8,7 @@ import { branchView } from "../branches/view.ts";
 import { composeInstructions, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
 import { approveFile } from "../trust/file.ts";
-import type { EventData, InstructionRef } from "../types.ts";
+import type { EventData, InstructionRef, StoredEvent } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults, settingsFile } from "./settings.ts";
@@ -72,11 +72,15 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  const createdOf = (events: StoredEvent[]) => events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+
   // The latest Reload's list, else thread.created's. Read when the header
   // opens, never on the request path. off: the owner started it without.
   function pinnedRefs(thread: string): { refs: InstructionRef[]; off: boolean } {
     const view = branchView((id) => threadEvents(deps.db, id), thread);
-    const created = view.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+    let created = createdOf(view);
+    // A fork copies its chat root's system prompt, so it holds the root's instructions.
+    if (created?.branch) created = createdOf(threadEvents(deps.db, created.branch.chat));
     const off = created?.instructions?.length === 0;
     const reload = view.findLast((event) => event.type === "msg.system" && "instructions" in (event.data as object));
     if (reload) return { refs: (reload.data as ReloadNote).instructions, off };
