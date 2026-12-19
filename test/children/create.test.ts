@@ -100,3 +100,40 @@ test("the limits: depth, chats per chat and chats running at once in a family", 
   const deep = await createChild(desk.deps, { task: TASK }, desk.ctx(first.chat, ws));
   expect(deep).toEqual({ refused: "Chats nest at most 1 deep, and this chat is 1 deep, so it can't start one under it." });
 });
+
+test("a follow-up goes to an idle chat this chat started that the owner hasn't joined", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  desk.chat("b", ws);
+  const { chat } = (await createChild(desk.deps, { task: TASK, title: "Lines" }, desk.ctx("a", ws))) as { chat: string };
+  const next = { task: "Now count words.", chat };
+  expect(await createChild(desk.deps, next, desk.ctx("a", ws, { call: "call-2" }))).toEqual({ refused: `Chat ${chat} is still working. Read its reply with read_chat {wait: true}, then give it the next task.` });
+  desk.running.clear();
+  const given = await createChild(desk.deps, next, desk.ctx("a", ws, { call: "call-3" }));
+  expect(given).toEqual({ chat, title: "Lines", line: `Gave chat "Lines" (id ${chat}) its next task. It works on its own. Read its reply with read_chat.` });
+  expect(desk.events(chat, "msg.user").at(-1)).toEqual({ text: taskText("a", "Now count words."), clientId: "task-call-3", from: { parent: { thread: "a", call: "call-3" } } });
+  expect(desk.started).toEqual([chat, chat]);
+  expect(await createChild(desk.deps, next, desk.ctx("b", ws))).toEqual({ refused: `This chat didn't start chat ${chat}.` });
+  desk.running.clear();
+  desk.append({ thread: chat, type: "msg.user", data: { text: "I'll take it from here", clientId: "owner-1" } });
+  expect(await createChild(desk.deps, next, desk.ctx("a", ws, { call: "call-4" }))).toEqual({ refused: `The owner took over chat ${chat}; message it with send_to_chat.` });
+});
+
+test("from a branch, a chat started before the fork belongs to the other branch; one started after, to no one here", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const content = [{ type: "tool_use", id: "call-1", name: "start_chat", input: {} }];
+  desk.append({ thread: "a", type: "msg.user", data: { text: "go", clientId: "go" } });
+  desk.append({ thread: "a", type: "msg.assistant", data: { executionId: "e-a", model: "m", content, stopReason: "tool_use", usage } });
+  desk.append({ thread: "a", type: "tool.started", data: { executionId: "e-a", callId: "call-1", name: "start_chat", input: {}, title: "", kind: "other" } });
+  const before = (await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws))) as { chat: string };
+  desk.append({ thread: "a", type: "tool.ended", data: { executionId: "e-a", callId: "call-1", status: "completed", output: "", ms: 1 } });
+  const ids = (type: string) => desk.deps.viewOf("a").filter((event) => event.type === type).map((event) => event.id);
+  const branch = { chat: "a", from: "a", after: ids("msg.assistant")[0]!, through: ids("tool.ended")[0]!, how: "after" };
+  desk.chat("ab", ws, { branch });
+  const after = (await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-2" }))) as { chat: string };
+  desk.running.clear();
+  expect(await createChild(desk.deps, { task: "more", chat: before.chat }, desk.ctx("ab", ws))).toEqual({ refused: "That chat belongs to another branch of this chat; start a new one." });
+  expect(await createChild(desk.deps, { task: "more", chat: after.chat }, desk.ctx("ab", ws))).toEqual({ refused: `This chat didn't start chat ${after.chat}.` });
+});

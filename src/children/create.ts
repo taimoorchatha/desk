@@ -13,6 +13,7 @@ import { cleanTitle } from "../peers/seam.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { loadYoloSetting } from "../permissions/rules.ts";
 import { effectiveDefaults, effortFor, readSettings } from "../settings/file.ts";
+import { eventsOfTypes } from "../store/events.ts";
 import { childId } from "../store/lineage.ts";
 import { isInside } from "../tools/paths.ts";
 import type { AppendInput, EventData, Llm, ModelInfo, StartChatInput, StoredEvent, ToolCtx } from "../types.ts";
@@ -75,9 +76,48 @@ function refusedByLimits(deps: ChildrenDeps, thread: string, row: Family): strin
   return undefined;
 }
 
+// Taken over (decision 8): the owner has written in the chat. Desk's own
+// messages, a task or another chat's, always carry `from`.
+export function isTakenOver(db: Database, thread: string): boolean {
+  const sql = "SELECT 1 AS found FROM events WHERE type = 'msg.user' AND thread = ? AND json_extract(raw, '$.data.from') IS NULL LIMIT 1";
+  return db.query<{ found: number }, [string]>(sql).get(thread) !== null;
+}
+
+// How `thread` stands to a chat a model started: "own" when it started it;
+// "view" when the start_chat call is in its view, as a branch made after the
+// call inherits it; otherwise undefined. Call ids count only within one chat
+// and its branches, since another chat's model may reuse one.
+export function startedFrom(deps: ChildrenDeps, thread: string, chat: string): { how: "own" | "view"; title: string } | undefined {
+  const created = eventsOfTypes(deps.db, ["thread.created"], chat)[0]?.data as Created | undefined;
+  const link = created?.parent;
+  if (!link || link.by !== "model") return undefined;
+  const title = deps.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(chat)!.title;
+  if (link.thread === thread) return { how: "own", title };
+  const chatOf = (id: string) => deps.db.query<{ chat: string }, [string]>("SELECT chat FROM threads WHERE id = ?").get(id)?.chat;
+  const isCall = (event: StoredEvent) => event.type === "tool.started" && (event.data as EventData["tool.started"]).callId === link.call;
+  const inView = chatOf(link.thread) === chatOf(thread) && deps.viewOf(thread).some(isCall);
+  return inView ? { how: "view", title } : undefined;
+}
+
+// A next task for an idle chat this thread's model started, which the owner
+// hasn't joined. It goes in as the first task did, with desk's line.
+function followUp(deps: ChildrenDeps, ctx: ToolCtx, next: { chat: string; task: string; call: string }): Started {
+  const { chat, call } = next;
+  const from = startedFrom(deps, ctx.thread, chat);
+  if (from?.how === "view") return { refused: "That chat belongs to another branch of this chat; start a new one." };
+  if (!from) return { refused: `This chat didn't start chat ${chat}.` };
+  if (isTakenOver(deps.db, chat)) return { refused: `The owner took over chat ${chat}; message it with send_to_chat.` };
+  if (deps.replies.isRunning(chat)) return { refused: `Chat ${chat} is still working. Read its reply with read_chat {wait: true}, then give it the next task.` };
+  const task: EventData["msg.user"] = { text: taskText(ctx.thread, next.task), clientId: `task-${call}`, from: { parent: { thread: ctx.thread, call } } };
+  deps.append({ thread: chat, type: "msg.user", data: task });
+  deps.replies.start(chat);
+  return { chat, title: from.title, line: `Gave chat "${from.title}" (id ${chat}) its next task. It works on its own. Read its reply with read_chat.` };
+}
+
 export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx: ToolCtx): Promise<Started> {
   if (ctx.peer) return { refused: "Only the owner's own messages can start chats under this one." };
   if (!ctx.ask || !ctx.call) return { refused: "This chat can't start chats from here." };
+  if (input.chat) return followUp(deps, ctx, { chat: input.chat, task: input.task, call: ctx.call });
   const family = deps.db.query<Family, [string]>("SELECT depth, root FROM threads WHERE id = ?").get(ctx.thread)!;
   const limited = refusedByLimits(deps, ctx.thread, family);
   if (limited) return { refused: limited };
