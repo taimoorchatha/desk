@@ -114,6 +114,14 @@ export const coreMigrations: Migration[] = [
       CREATE INDEX threads_parent ON threads (parent);
     `,
   },
+  {
+    // How many images each chat's tool results hold (docs/spec/browser.md), so
+    // the per-chat cap reads one row. Keyed by the chat, not the thread: a
+    // branch's requests carry its chat's images too. No result held one before.
+    // core-010 is child chats' (docs/spec/child-chats.md).
+    id: "core-011-thread-images",
+    sql: "CREATE TABLE thread_images (chat TEXT PRIMARY KEY, count INTEGER NOT NULL);",
+  },
 ];
 
 type EventRow = { cursor: number; raw: string };
@@ -158,10 +166,27 @@ function projectMode(db: Database, event: DeskEvent): void {
   }
 }
 
+function projectImages(db: Database, event: DeskEvent): void {
+  if (event.type !== "tool.ended") return;
+  const images = (event.data as EventData["tool.ended"]).images?.length ?? 0;
+  if (images === 0) return;
+  db.query(
+    `INSERT INTO thread_images (chat, count) SELECT chat, ? FROM threads WHERE id = ?
+     ON CONFLICT (chat) DO UPDATE SET count = count + excluded.count`,
+  ).run(images, event.thread);
+}
+
+// The images the thread's chat has kept in tool results, across its branches.
+export function chatImages(db: Database, thread: string): number {
+  const sql = "SELECT count FROM thread_images WHERE chat = (SELECT chat FROM threads WHERE id = ?)";
+  return db.query<{ count: number }, [string]>(sql).get(thread)?.count ?? 0;
+}
+
 // Keeps the threads table in step with the log; runs inside the append's transaction.
 function project(db: Database, event: DeskEvent): void {
   projectMode(db, event);
   projectUsage(db, event);
+  projectImages(db, event);
   if (event.type === "thread.created") {
     const data = event.data as EventData["thread.created"];
     const { branch } = data;
@@ -239,6 +264,7 @@ export function rebuildProjections(db: Database): void {
     db.run("DELETE FROM client_ids");
     db.run("DELETE FROM perm_modes");
     db.run("DELETE FROM usage_daily");
+    db.run("DELETE FROM thread_images");
     let page = eventsAfter(db, 0);
     while (page.length > 0) {
       for (const event of page) project(db, event);

@@ -168,21 +168,31 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
   return rewrites;
 }
 
+function imageCount(type: string, data: unknown): number {
+  if (type !== "tool.ended") return 0;
+  return (data as Ended).images?.length ?? 0;
+}
+
 // Rewrites the stored data of the target and of the events that go with it.
-function rewriteRows(db: Database, target: StoredEvent): void {
+// Returns how many images the rewritten results no longer hold.
+function rewriteRows(db: Database, target: StoredEvent): number {
   const events = threadEvents(db, target.thread);
   const rewrites = rewritesFor(target, events);
   const update = db.query("UPDATE events SET raw = ? WHERE id = ?");
+  let removedImages = 0;
   for (const event of events) {
     if (!rewrites.has(event.id)) continue;
     const { cursor, ...stored } = event;
-    update.run(JSON.stringify({ ...stored, data: rewrites.get(event.id) }), event.id);
+    const data = rewrites.get(event.id);
+    removedImages += imageCount(event.type, event.data) - imageCount(event.type, data);
+    update.run(JSON.stringify({ ...stored, data }), event.id);
   }
   // The threads row holds the newest title, which may be the one just blanked.
   const newestRename = events.findLast((event) => event.type === "thread.renamed");
   if (newestRename && rewrites.has(newestRename.id)) {
     db.query("UPDATE threads SET title = ? WHERE id = ?").run(REDACTED, target.thread);
   }
+  return removedImages;
 }
 
 // The pre-migration backup is a second copy of the log on disk. It gets the
@@ -268,9 +278,12 @@ export function redact(
   reason: string,
 ): StoredEvent[] {
   const targets = [target, ...quotingQuestions(db, target)];
+  // Only here, not in rewriteRows: the pre-migration backup predates thread_images.
+  const lowerCount = "UPDATE thread_images SET count = count - ? WHERE chat = (SELECT chat FROM threads WHERE id = ?)";
   const write = db.transaction(() =>
     targets.map((each) => {
-      rewriteRows(db, each);
+      const removedImages = rewriteRows(db, each);
+      if (removedImages > 0) db.query(lowerCount).run(removedImages, each.thread);
       const data: EventData["event.redacted"] = { target: each.id, reason };
       return appendEvent(db, node, clock, { thread: each.thread, type: "event.redacted", data });
     }),

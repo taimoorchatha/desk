@@ -65,7 +65,9 @@ function gitRules(workspace: string): string[] {
 // and /Library (Xcode's standard library) are listed: the rest hold the
 // owner's code from any folder, hidden ones included. Bun's cache is left out
 // for the same reason; its entries are named by hash, so it can't be narrowed.
-export const MAC_TOOL_CACHES = ["Homebrew", "pip", "go-build", "pnpm", "Yarn", "node-gyp", "ms-playwright", "typescript", "deno", "org.swift.swiftpm", "com.apple.python/Applications", "com.apple.python/Library"];
+// desk-browsers holds desk's pinned Chromium; only browser policies list it (browserPolicy in index.ts).
+export const BROWSERS_CACHE = "desk-browsers";
+export const MAC_TOOL_CACHES = ["Homebrew", "pip", "go-build", "pnpm", "Yarn", "node-gyp", "ms-playwright", "typescript", "deno", "org.swift.swiftpm", "com.apple.python/Applications", "com.apple.python/Library", BROWSERS_CACHE];
 
 // The readable toolchain caches as one filter per home, not one subpath each:
 // sandbox-exec's start-up grows by about 0.7 ms per path. The subpath confines
@@ -98,6 +100,27 @@ function userTempDir(): string {
   if (process.platform !== "darwin") return realish(tmpdir());
   if (!userTemp) userTemp = realish(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { env: {} }).toString().trim());
   return userTemp;
+}
+
+// The owner's local ports for the browser (docs/spec/browser.md, "The owner's local ports").
+export function isBrowserPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535;
+}
+
+// Chromium crashes at launch in this sandbox without two rules: one lets it
+// register its own mach services, the other lets it open the power-management
+// client (docs/spec/browser.md, "What was checked"). Each owner's port then
+// opens exactly that port on localhost, with the network on or off; the rules
+// come after the localhost deny because the last matching rule wins. A port is
+// pasted into the profile's text, unlike a path, so only a whole number in
+// range ever gets there.
+function browserRules(localPorts: number[]): string[] {
+  const rules = ['(allow mach-register (global-name-regex #"^org\\.chromium\\."))', '(allow iokit-open (iokit-user-client-class "RootDomainUserClient"))'];
+  for (const port of localPorts) {
+    if (!isBrowserPort(port)) throw new Error(`the browser can't be given port ${port}: ports run from 1024 to 65535`);
+    rules.push(`(allow network-outbound (remote ip "localhost:${port}"))`);
+  }
+  return rules;
 }
 
 // `homes` is the home folder as given and as its real path.
@@ -186,5 +209,6 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
     // docs/security/audit.md; spawn.test.ts checks it on CI's macOS 15).
     rules.push('(deny network-outbound (remote ip "localhost:*") (remote ip4 "localhost:*") (remote tcp "localhost:*") (remote udp "localhost:*"))');
   }
+  if (policy.browser) rules.push(...browserRules(policy.browser.localPorts));
   return [SANDBOX_EXEC, "-p", rules.join("\n"), ...params, "--", ...argv];
 }

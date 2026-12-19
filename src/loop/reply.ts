@@ -17,7 +17,7 @@ import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
-import { appendEvent, threadMode } from "../store/events.ts";
+import { appendEvent, chatImages, threadMode } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
 import { acceptShownChanges } from "../tools/write-file.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
@@ -118,7 +118,7 @@ export function createReplies(deps: ReplyDeps) {
   // Only desk's own snapshot keeps a shadow repo that can say what it doesn't record.
   const unrecorded = deps.unrecorded ?? (deps.checkpoint === snapshot ? unrecordedPaths : undefined);
   // Runs tool calls and is the only writer of their results.
-  const { endCalls, endOpenCalls, runCall, checkpointStep } = createCalls({ append, eventsOf: cache.viewOf, readEnvFiles, checkpoint: deps.checkpoint, unrecorded });
+  const { endCalls, endOpenCalls, runCall, checkpointStep } = createCalls({ append, eventsOf: cache.viewOf, readEnvFiles, imagesIn: (thread) => chatImages(deps.db, thread), checkpoint: deps.checkpoint, unrecorded });
   // Asks the owner about calls no rule allows; writes through append and endCalls.
   const asks = createAsks({ db: deps.db, eventsOf: cache.viewOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.

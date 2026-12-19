@@ -144,6 +144,7 @@ export type EventData = {
     output: string;
     ms: number;
     display?: ToolDisplay; // UI-only extras; never sent to the model
+    images?: ToolImage[]; // sent to the model after `output`, exactly as stored
   };
   // peer: the message from another chat this execution works for.
   "execution.started": { executionId: string; peer?: PeerStart };
@@ -348,7 +349,12 @@ export type ToolCtx = {
   moveWorkspace?: (folder: string, callId?: string) => string | undefined;
 };
 
-export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay };
+// An image a tool returns, such as a screenshot (docs/spec/browser.md, CP-B1).
+// data is base64. It is stored in tool.ended exactly as it is sent, so the
+// same events always give the same request bytes.
+export type ToolImage = { mediaType: "image/jpeg"; data: string; width: number; height: number };
+
+export type ToolResult = { output: string; isError?: boolean; display?: ToolDisplay; images?: ToolImage[] };
 
 export type ToolDef<Input = any> = {
   name: string; // snake_case, stable: it is part of every thread's pinned tool list
@@ -394,6 +400,9 @@ export type SandboxPolicy = {
   protected: string[]; // readable, never writable (desk's own guard-rail files)
   network: boolean; // outbound IP only; unix sockets and localhost stay closed either way
   readEnvFiles?: boolean; // true only when the owner lets this workspace's .env files be read; unset hides them
+  // Set only for the browser's host and Chromium (browserPolicy, docs/spec/browser.md):
+  // Chromium's two extra rules, and the owner's localhost ports it may reach.
+  browser?: { localPorts: number[] };
 };
 
 // ---------- Models ----------

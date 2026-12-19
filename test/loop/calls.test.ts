@@ -8,7 +8,7 @@ function stored(cursor: number, type: string, data: unknown): StoredEvent {
 
 function setup(events: StoredEvent[]) {
   const written: AppendInput[][] = [];
-  const calls = createCalls({ append: (...inputs) => written.push(inputs), eventsOf: () => events, readEnvFiles: () => false });
+  const calls = createCalls({ append: (...inputs) => written.push(inputs), eventsOf: () => events, readEnvFiles: () => false, imagesIn: () => 0 });
   return { calls, written };
 }
 

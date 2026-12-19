@@ -8,6 +8,11 @@ import type { createAsks } from "./asks.ts";
 
 const MAX_PARALLEL = 8;
 
+// Every request resends every image, so a chat keeps at most this many
+// (docs/spec/browser.md, "Why 20"). Any tool's images count, not just the browser's.
+export const MAX_CHAT_IMAGES = 20;
+export const IMAGE_CAP_NOTE = `This chat has had ${MAX_CHAT_IMAGES} screenshots, desk's limit. Read the page as text or a snapshot instead.`;
+
 type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 // What the single writer needs: after a restart only the log has it.
@@ -21,6 +26,8 @@ export type CallDeps = {
   // The thread's events, from the reply loop's cache.
   eventsOf: (thread: string) => StoredEvent[];
   readEnvFiles: (workspace: string) => boolean;
+  // How many images the thread's chat has kept so far (chatImages).
+  imagesIn: (thread: string) => number;
   // The second argument is snapshot's own: it names files it couldn't read.
   checkpoint?: (workspace: string, deps?: { skipped: (paths: string[]) => void }) => Promise<string>;
   // What a snapshot doesn't keep, listed for YOLO's risk check in a chat in YOLO.
@@ -84,6 +91,11 @@ export function createCalls(deps: CallDeps) {
     const status = reply.stopped ? "aborted" : result.status;
     const data: EventData["tool.ended"] = { executionId, callId: call.id, status, output: result.output, ms };
     if (result.display) data.display = result.display;
+    // Read and written with no await between, so parallel calls can't both take the last room.
+    const room = Math.max(0, MAX_CHAT_IMAGES - deps.imagesIn(thread));
+    const images = result.images ?? [];
+    if (images.length > room) data.output += `\n\n${IMAGE_CAP_NOTE}`;
+    if (images.length > 0 && room > 0) data.images = images.slice(0, room);
     endCalls(thread, reply, [data]);
   }
 

@@ -5,14 +5,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { config, userHome } from "../config.ts";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
 import { NICE, NICE_ARGS } from "./nice.ts";
 import { killLeftovers, killTree } from "./processes.ts";
-import { MAC_TOOL_CACHES, SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
+import { BROWSERS_CACHE, isBrowserPort, MAC_TOOL_CACHES, SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
 
 export { killTree };
 
@@ -172,7 +172,9 @@ export function readablePaths(): string[] {
   // On macOS also the toolchain caches in ~/Library/Caches. Read here, not
   // while this file loads: seatbelt.ts may still be loading then, since it
   // imports tools/paths.ts, which imports this file.
-  const macCaches = process.platform === "darwin" ? MAC_TOOL_CACHES.map((name) => `Library/Caches/${name}`) : [];
+  // The browsers folder is left out: only browser policies may read it (browserPolicy).
+  const commandCaches = MAC_TOOL_CACHES.filter((name) => name !== BROWSERS_CACHE);
+  const macCaches = process.platform === "darwin" ? commandCaches.map((name) => `Library/Caches/${name}`) : [];
   return bothEnds([...READABLE_IN_HOME, ...macCaches].map((path) => join(home, path)).concat(config.readable));
 }
 
@@ -223,6 +225,31 @@ export function defaultPolicy(workspace: string, threadTmp: string, network: boo
     if (problem) throw new Error(problem);
   }
   return policy;
+}
+
+// Where desk keeps its pinned Chromium (docs/spec/browser.md, "Where it
+// lives"): a cache, since it can be downloaded again, and not DESK_HOME, which
+// the sandbox hides. No sandboxed process can write it.
+export function browsersFolder(): string {
+  const home = userHome();
+  if (process.platform === "darwin") return join(home, "Library", "Caches", BROWSERS_CACHE);
+  const xdgCache = process.env.XDG_CACHE_HOME ?? "";
+  const cache = isAbsolute(xdgCache) ? xdgCache : join(home, ".cache");
+  return join(cache, BROWSERS_CACHE);
+}
+
+// The policy for the browser's host and its Chromium: what a command in the
+// chat gets, plus the browsers folder to read, and the browser section that
+// adds Chromium's two rules and the owner's localhost ports (seatbelt.ts).
+export function browserPolicy(commandPolicy: SandboxPolicy, localPorts: number[]): SandboxPolicy {
+  if (localPorts.length > 10) throw new Error("the browser can be given at most 10 local ports");
+  for (const port of localPorts) {
+    // desk's own port would let a page in the browser talk to desk itself.
+    const isAllowed = isBrowserPort(port) && port !== config.port;
+    if (!isAllowed) throw new Error(`the browser can't be given port ${port}: ports run from 1024 to 65535, and never desk's own`);
+  }
+  const readable = [...commandPolicy.readable, ...bothEnds([browsersFolder()])];
+  return { ...commandPolicy, readable, browser: { localPorts } };
 }
 
 export function sandboxAvailable(): "seatbelt" | "bwrap" | undefined {

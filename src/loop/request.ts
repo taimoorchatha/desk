@@ -92,9 +92,22 @@ export function conversationOrder(logEvents: StoredEvent[]): StoredEvent[] {
 function userBlock(item: StoredEvent): Anthropic.ContentBlockParam {
   if (item.type === "msg.user") return { type: "text", text: (item.data as EventData["msg.user"]).text };
   const data = item.data as EventData["tool.ended"];
-  const block: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: data.callId, content: data.output };
+  const block: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: data.callId, content: resultContent(data) };
   if (data.status !== "completed") block.is_error = true;
   return block;
+}
+
+// A result without images stays a plain string, so older chats keep their
+// bytes. With images: the text, then each image in stored order. The API
+// rejects an empty text block, so an empty output sends none.
+function resultContent(data: EventData["tool.ended"]): Anthropic.ToolResultBlockParam["content"] {
+  if (!data.images?.length) return data.output;
+  const text: Anthropic.TextBlockParam[] = data.output === "" ? [] : [{ type: "text", text: data.output }];
+  const images = data.images.map((image): Anthropic.ImageBlockParam => ({
+    type: "image",
+    source: { type: "base64", media_type: image.mediaType, data: image.data },
+  }));
+  return [...text, ...images];
 }
 
 // Where a redacted event sits in the order. A tool.started isn't an item, so

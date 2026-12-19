@@ -4,7 +4,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { deskHelpTool } from "../awareness/tool.ts";
 import { peerTools } from "../peers/tools.ts";
-import type { ToolCtx, ToolDef, ToolDisplay } from "../types.ts";
+import type { ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
 import { editFileTool } from "./edit-file.ts";
 import { listFilesTool } from "./list_files.ts";
@@ -97,11 +97,13 @@ function notAnObjectMessage(toolName: string, input: unknown): string {
   return `The arguments for ${toolName} weren't a JSON object: ${sent.slice(0, 200).toWellFormed()}`;
 }
 
+type ToolRun = { status: "completed" | "error"; output: string; display?: ToolDisplay; images?: ToolImage[] };
+
 export async function runTool(
   defs: ToolDef[],
   call: { name: string; input: unknown },
   ctx: ToolCtx,
-): Promise<{ status: "completed" | "error"; output: string; display?: ToolDisplay }> {
+): Promise<ToolRun> {
   const def = defs.find((candidate) => candidate.name === call.name);
   if (!def) return { status: "error", output: capText(unknownToolMessage(defs, call.name)) };
 
@@ -120,8 +122,11 @@ export async function runTool(
     const status = result.isError ? "error" : "completed";
     const output = capText(result.output);
     const display = result.display && capDisplay(result.display);
-    if (!display) return { status, output };
-    return { status, output, display };
+    const ended: ToolRun = { status, output };
+    if (display) ended.display = display;
+    // Images pass through untouched: calls.ts caps how many a chat keeps.
+    if (result.images?.length) ended.images = result.images;
+    return ended;
   } catch (error) {
     return { status: "error", output: capText(errorMessage(error)) };
   }
