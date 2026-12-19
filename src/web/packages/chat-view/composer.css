@@ -1,3 +1,17 @@
 /* styles.css colours every composer button as Stop, in the danger colour. */
 .composer-bar button.send { border-color: var(--accent); color: var(--accent); }
 .composer-bar button.send:disabled { opacity: 0.5; cursor: default; }
+
+/* The bar wraps. The hint keeps a readable basis, so a crowded bar sends the
+   pickers and buttons to the next line instead of squeezing it to a word a line.
+   display: contents lets the pickers' note join the bar, where order: 1 puts it
+   on its own full-width line under the row of controls. The basis is small
+   enough that the running row (Send, Queue, Stop) still fits one line in the
+   760px column, and an empty hint takes no room, so touch devices keep one row. */
+.composer .composer-bar { flex-wrap: wrap; }
+.composer .composer-bar .hint { flex: 1 1 10em; min-width: 0; }
+.composer .composer-bar .hint:empty { flex-basis: 0; }
+.composer .composer-bar .pickers { display: contents; }
+.composer .composer-bar .pickers select { max-width: 100%; }
+.composer .composer-bar .pickers .notice,
+.composer .composer-bar .pickers .error { order: 1; flex: 1 0 100%; margin: 0; }
