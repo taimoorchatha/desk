@@ -379,7 +379,9 @@ test("the terminal is made with desk's looks and output rules, and plain https t
 
 test("a clipboard write from the program waits for the owner's Copy, and says only how long it is", async () => {
   const written: string[] = [];
-  Object.assign(globalThis as any, { navigator: { platform: "MacIntel", clipboard: { writeText: async (text: string) => void written.push(text) } } });
+  // Bun has its own navigator; deleting it would break later test files run in the same process.
+  const realNavigator = globalThis.navigator;
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel", clipboard: { writeText: async (text: string) => void written.push(text) } }, configurable: true });
   const { dom, root } = await mount();
   try {
     const term = FakeTerm.all[0]!;
@@ -398,7 +400,7 @@ test("a clipboard write from the program waits for the owner's Copy, and says on
     expect(dom.container.textContent).not.toContain("wants to copy");
     await act(async () => root.unmount());
   } finally {
-    delete (globalThis as any).navigator;
+    Object.defineProperty(globalThis, "navigator", { value: realNavigator, configurable: true });
     dom.uninstall();
   }
 });
