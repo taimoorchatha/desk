@@ -1,0 +1,22 @@
+{"timestamp":"2026-03-02T09:14:00.000Z","type":"session_meta","payload":{"id":"019a0000-0000-7000-8000-000000000001","timestamp":"2026-03-02T09:14:00.000Z","cwd":"/work/api","cli_version":"0.9.0","model_provider":"openai"}}
+{"timestamp":"2026-03-02T09:14:00.100Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Sandbox rules: workspace-write."}]}}
+{"timestamp":"2026-03-02T09:14:00.200Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/work/api</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-03-02T09:14:00.300Z","type":"turn_context","payload":{"model":"model-c","effort":"medium","cwd":"/work/api"}}
+{"timestamp":"2026-03-02T09:14:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the flaky upload test"}]}}
+{"timestamp":"2026-03-02T09:14:01.000Z","type":"event_msg","payload":{"type":"user_message","message":"Fix the flaky upload test"}}
+{"timestamp":"2026-03-02T09:14:03.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Run the test first."}],"content":null,"encrypted_content":"AAAA"}}
+{"timestamp":"2026-03-02T09:14:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will run the tests."}]}}
+{"timestamp":"2026-03-02T09:14:04.000Z","type":"event_msg","payload":{"type":"agent_message","message":"I will run the tests."}}
+{"timestamp":"2026-03-02T09:14:05.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"npm\",\"test\"]}","call_id":"call_1"}}
+{"timestamp":"2026-03-02T09:14:09.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"1 failed\",\"metadata\":{\"exit_code\":1}}"}}
+{"timestamp":"2026-03-02T09:14:10.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Patch it."}],"content":null,"encrypted_content":"BBBB"}}
+{"timestamp":"2026-03-02T09:14:11.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch","call_id":"call_2"}}
+{"timestamp":"2026-03-02T09:14:12.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_2","output":[{"type":"input_text","text":"patched"}]}}
+{"timestamp":"2026-03-02T09:14:13.000Z","type":"response_item","payload":{"type":"local_shell_call","call_id":"call_3","status":"completed","action":{"type":"exec","command":["ls"]}}}
+{"timestamp":"2026-03-02T09:14:14.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_3","output":{"content":"permission denied","success":false}}}
+{"timestamp":"2026-03-02T09:14:15.000Z","type":"response_item","payload":{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"flaky tests"}}}
+{"timestamp":"2026-03-02T09:14:16.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Thanks"},{"type":"input_image","image_url":"@codex-rollout-image:abc"}]}}
+{"timestamp":"2026-03-02T09:14:17.000Z","type":"compacted","payload":{"message":"summary"}}
+{"timestamp":"2026-03-02T09:14:18.000Z","type":"response_item","payload":{"type":"future_item","x":1}}
+{"timestamp":"2026-03-02T09:14:19.000Z","type":"token_count","payload":{}}
+not json
