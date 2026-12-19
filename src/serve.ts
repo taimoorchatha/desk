@@ -19,6 +19,8 @@ import { createMachineRoutes, machinesHandler } from "./http/machines.ts";
 import { createRoutes, withSecurityHeaders } from "./http/routes.ts";
 import { createSessionRoutes } from "./http/sessions.ts";
 import { createSignIn, createSignInRoutes, onlyFromLoopback } from "./http/signin.ts";
+import { createSockets } from "./http/sockets.ts";
+import { createTerminalRoutes } from "./http/terminals.ts";
 import { canShowWindow, showSignInWindow } from "./http/signin-dialog.ts";
 import { createCredentialRoutes } from "./http/credentials.ts";
 import { createPeerRoutes } from "./http/peers.ts";
@@ -144,6 +146,12 @@ const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });
 const checkpoints = { snapshot, changedSince, restore };
 const deps = { db, node, clock, bus, replies, checkpoints, guard, models: () => llm.listModels(), defaults: config.defaults, yoloSetting, metrics: metrics?.metrics };
 const live = createLive({ ...deps, typing, poolFrame: pool.frame });
+// The terminal (docs/spec/terminal.md, TMF, owner-approved 2026-12-18): its
+// routes and socket pass the same guard as the rest, then its switch in
+// permissions.json, off by default. Bun has one WebSocket handler per server,
+// so sockets.ts hands each socket to the live or the terminal handler by kind.
+const terminals = createTerminalRoutes({ guard, defaults: config.defaults, permissionsFile });
+const websocket = createSockets({ live: live.websocket, terminal: terminals.websocket });
 // Desks on the owner's other machines, reached through SSH tunnels (cloud.md,
 // Increment 2, approved by the owner). Only the owner's answers run a step.
 const machines = createMachines({ db, node, clock, home: config.home, laptopPort: config.port, version, release: thisRelease() });
@@ -183,7 +191,7 @@ try {
     // serves, so a second desk would quietly answer half of the first's requests.
     reusePort: false,
     routes: { "/": index, "/setup": { GET: (req) => withSecurityHeaders(guard.checkSignedOut(req) ?? starting()) } },
-    websocket: live.websocket,
+    websocket,
     development,
     fetch: (req, server) => withSecurityHeaders(guard.check(req, server) ?? starting()),
   });
@@ -248,11 +256,12 @@ server.reload({
     ...createSignInRoutes(guard, signIn),
     ...createPeerRoutes({ ...deps, permissionsFile }),
     ...createMachineRoutes({ guard, machines }),
+    ...terminals.routes,
     "/api/live": live.upgrade,
     "/api/status": { GET: getStatus },
     "/": index,
   },
-  websocket: live.websocket,
+  websocket,
   development,
   fetch: (req, server) => withSecurityHeaders(guard.check(req, server) ?? new Response("Not found", { status: 404 })),
 });

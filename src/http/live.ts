@@ -13,8 +13,8 @@ import type { Guard } from "./guard.ts";
 import { type Replies, withSecurityHeaders } from "./routes.ts";
 
 // highWaterMark: bytes queued on a socket before the replay waits for Bun's drain.
-// now and after are the clock and timer behind a socket's expiry (after also
-// behind YOLO's grace period); tests pass fakes.
+// after is the timer behind YOLO's grace period; tests pass a fake. A socket's
+// expiry is watched in sockets.ts, for every kind of socket.
 // node, clock and yoloSetting are for the open-chats tracker, which turns
 // YOLO off in a chat no tab shows.
 export type LiveDeps = {
@@ -29,7 +29,6 @@ export type LiveDeps = {
   // The newest pool.state frame, which a socket is given as it goes live
   poolFrame?: () => ServerFrame | undefined;
   highWaterMark?: number;
-  now?: () => number;
   after?: (ms: number, run: () => void) => () => void; // returns its cancel
 };
 
@@ -42,7 +41,8 @@ type Replay = { cursor: number; batch: StoredEvent[]; next: number };
 // replay is null before the hello and once live. behind marks a live socket
 // that skipped deltas and is owed snapshots at drain. session is the hash of
 // the token the socket was opened with, and expiresAt is when that session ends.
-export type LiveSocket = { replay: Replay | null; behind: boolean; session: string; expiresAt: number; stopExpiryTimer?: () => void };
+// kind tells it from a terminal's socket, since Bun has one handler per server.
+export type LiveSocket = { kind: "live"; replay: Replay | null; behind: boolean; session: string; expiresAt: number };
 
 const REPLAY_BATCH = 500;
 const HIGH_WATER_MARK = 1024 * 1024;
@@ -51,7 +51,6 @@ const OPEN = 1;
 const TRY_AGAIN_LATER = 1013;
 // The session ended: the client asks /api/status again and shows the sign-in page.
 const SIGNED_OUT = 4401;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function realTimer(ms: number, run: () => void): () => void {
   const timer = setTimeout(run, ms);
@@ -88,7 +87,6 @@ function parseFrame<T>(message: string | Buffer, schema: z.ZodType<T>): T | null
 
 export function createLive(deps: LiveDeps) {
   const highWaterMark = deps.highWaterMark ?? HIGH_WATER_MARK;
-  const now = deps.now ?? Date.now;
   const after = deps.after ?? realTimer;
   const openChats = createOpenChats({ db: deps.db, node: deps.node, clock: deps.clock, bus: deps.bus, setting: deps.yoloSetting, after });
   // Every open socket, replaying or live, so a sign-out or a revoke reaches it.
@@ -108,20 +106,10 @@ export function createLive(deps: LiveDeps) {
     if (refused) return withSecurityHeaders(refused);
     const session = deps.guard.sessionOf(req);
     if (!session) return withSecurityHeaders(new Response("Unauthorized", { status: 401 }));
-    const data = { replay: null, behind: false, session: session.hash, expiresAt: session.expiresAt };
+    const data: LiveSocket = { kind: "live", replay: null, behind: false, session: session.hash, expiresAt: session.expiresAt };
     const upgraded = server.upgrade(req, { data });
     if (!upgraded) return withSecurityHeaders(new Response("Expected a WebSocket upgrade", { status: 400 }));
     return undefined;
-  }
-
-  // The guard checks expiry only when a request arrives, and a live socket
-  // makes none after its upgrade. A timer can't wait 30 days: a delay over
-  // 2^31-1 ms (about 24.8 days) fires at once, and the socket would reconnect
-  // in a loop. So this waits at most a day, then looks again.
-  function watchExpiry(ws: ServerWebSocket<LiveSocket>): void {
-    const msLeft = ws.data.expiresAt - now();
-    if (msLeft <= 0) return ws.close(SIGNED_OUT, "Session expired");
-    ws.data.stopExpiryTimer = after(Math.min(msLeft, DAY_MS), () => watchExpiry(ws));
   }
 
   // Sends the log after the socket's cursor until it ends or the socket backs
@@ -198,17 +186,13 @@ export function createLive(deps: LiveDeps) {
     for (const snapshot of deps.replies.snapshots()) send(ws, snapshot);
   }
 
+  // Bun's per-server limits, which apply to this socket too, are set in sockets.ts.
   const websocket: WebSocketHandler<LiveSocket> = {
-    // The backstop: should a socket still pass 16 MB queued, Bun closes it
-    // rather than drop frames silently.
-    backpressureLimit: 16 * 1024 * 1024,
-    closeOnBackpressureLimit: true,
     // The guard passed the session before the upgrade. A revoke between then
     // and now found no socket to close, so the session is looked up once more.
     open(ws) {
       if (!deps.guard.hasSession(ws.data.session)) return ws.close(SIGNED_OUT, "Signed out");
       openSockets.add(ws);
-      watchExpiry(ws);
     },
     message(ws, message) {
       const typing = parseFrame(message, typingFrame);
@@ -231,7 +215,6 @@ export function createLive(deps: LiveDeps) {
     },
     close(ws) {
       openSockets.delete(ws);
-      ws.data.stopExpiryTimer?.();
       leave(ws);
       deps.typing?.closed(ws.data);
       openChats.closed(ws.data);
