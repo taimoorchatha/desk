@@ -3,13 +3,13 @@
 // an owner's machine and never in CI as CI stands now.
 import { afterAll, expect, test } from "bun:test";
 import { createSocket } from "node:dgram";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromiumPath } from "../../src/browser/install.ts";
-import { browserPolicy, defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { browserPolicy, browsersFolder, defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 
 const chromium = chromiumPath();
@@ -198,14 +198,29 @@ test.skipIf(!chromium)("what a refused address serves through a redirect never c
 // download here, GR-B1's third rule goes to the owner (docs/spec/browser.md).
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 
-function startSandboxedHost(home: string, ws: string, temp: string, port: number) {
+// The sandbox can't read the checkout under the owner's home, so the host runs
+// from a bundle in the workspace with playwright-core beside it, as BR5's dev
+// mode will run it, until GR-B8 lands.
+async function bundleHost(ws: string): Promise<string> {
+  const folder = join(ws, "host");
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "../../src/browser/host.ts")], outdir: folder, target: "bun", external: ["playwright-core"] });
+  if (!built.success) throw new Error(built.logs.join("\n"));
+  cpSync(join(import.meta.dir, "../../node_modules/playwright-core"), join(folder, "node_modules", "playwright-core"), { recursive: true });
+  return join(folder, "host.js");
+}
+
+async function startSandboxedHost(home: string, ws: string, temp: string, port: number) {
+  const script = await bundleHost(ws);
+  // Only the home is faked, so its hidden paths are the fake ones. Chromium
+  // stays in the owner's real browsers folder, where chromiumPath() found it.
+  const browsers = browsersFolder();
   const savedHome = process.env.HOME;
   process.env.HOME = home;
   const policy = browserPolicy(defaultPolicy(ws, temp, false), [port]);
   process.env.HOME = savedHome;
-  const main = join(import.meta.dir, "../../src/main.ts");
+  policy.readable.push(browsers, realpathSync(browsers));
   const env = { PATH: process.env.PATH ?? "", HOME: home, TMPDIR: temp, MAC_CHROMIUM_TMPDIR: temp };
-  const child = sandboxedSpawn([process.execPath, "--no-env-file", main, "browser-host"], policy, { cwd: ws, env, stdin: "pipe" });
+  const child = sandboxedSpawn([process.execPath, "--no-env-file", script], policy, { cwd: ws, env, stdin: "pipe" });
   const replies = createInterface({ input: child.stdout! })[Symbol.asyncIterator]();
   let nextId = 1;
   const call = async (op: string, args: object) => {
@@ -238,7 +253,7 @@ test.skipIf(!chromium || noSandbox)("a download finishes inside the sandbox and 
       return new Response("report body", { headers: { "content-disposition": 'attachment; filename="report.txt"' } });
     },
   });
-  const host = startSandboxedHost(home, ws, temp, site.port!);
+  const host = await startSandboxedHost(home, ws, temp, site.port!);
   try {
     const start = { chromium, workspace: ws, readEnvFiles: false, localPorts: [site.port] };
     expect(await host.call("start", start)).toMatchObject({ ok: true });
@@ -250,14 +265,16 @@ test.skipIf(!chromium || noSandbox)("a download finishes inside the sandbox and 
     expect(await host.call("save_download", { download: "d1", path: join(ws, "downloads", "report.txt") })).toMatchObject({ ok: true });
     expect(readFileSync(join(ws, "downloads", "report.txt"), "utf8")).toBe("report body");
 
-    const seen = new Set<string>();
     const targets = [join(home, ".desk", "secret.txt"), join(ws, ".env"), join(home, "notes.txt")];
     for (const [i, target] of targets.entries()) {
       const id = `d${i + 2}`;
+      const before = new Set(downloadedFiles(temp));
       const fetched = await host.call("navigate", { url: `http://127.0.0.1:${site.port}/report.txt` });
       expect(fetched.result?.downloads).toMatchObject([{ id, state: "finished" }]);
-      const file = downloadedFiles(temp).find((path) => !seen.has(path))!;
-      seen.add(file);
+      // The file this download added, never an earlier one's.
+      const added = downloadedFiles(temp).filter((path) => !before.has(path));
+      expect(added).toHaveLength(1);
+      const file = added[0]!;
       rmSync(file);
       symlinkSync(target, file);
       const saved = await host.call("save_download", { download: id, path: join(ws, `copy-${i}.txt`) });
