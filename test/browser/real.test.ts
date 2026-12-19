@@ -139,6 +139,43 @@ test.skipIf(!chromium)("a refused page reached by a redirect or a prefetch never
   }
 }, 60_000);
 
+// The same unrouted redirect hops, through the ops that don't read the page:
+// a download from a refused address is never named or saved.
+test.skipIf(!chromium)("what a refused address serves through a redirect never comes back through the other ops", async () => {
+  const refused = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("SECRET-BODY", { headers: { "content-disposition": 'attachment; filename="SECRET-NAME.txt"' } }),
+  });
+  const site = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/go-download") return Response.redirect(`http://127.0.0.1:${refused.port}/secret.txt`, 302);
+      return new Response('<!doctype html><a href="/go-download">report</a>', { headers: { "content-type": "text/html" } });
+    },
+  });
+  const ws = join(base, "ws");
+  const host = startHost();
+  try {
+    expect(await host.call("start", { chromium, workspace: ws, readEnvFiles: false, localPorts: [site.port] })).toMatchObject({ ok: true });
+    await host.call("navigate", { url: `http://127.0.0.1:${site.port}/` });
+    const snapshot = (await host.call("read", { as: "snapshot" })).result?.content ?? "";
+    const link = snapshot.match(/link "report" \[ref=(\w+)\]/)?.[1];
+    const replies = [await host.call("click", { ref: link! }), await host.call("navigate", { url: `http://127.0.0.1:${site.port}/go-download` })];
+    for (const id of ["d1", "d2"]) replies.push(await host.call("save_download", { download: id, path: join(ws, `${id}.txt`) }));
+    expect(replies.map((reply) => reply.ok)).toEqual([true, true, false, false]);
+    expect(JSON.stringify(replies)).not.toContain("SECRET");
+    expect(readdirSync(ws)).toEqual([]);
+  } finally {
+    host.proc.stdin.end();
+    await host.proc.exited;
+    site.stop(true);
+    refused.stop(true);
+  }
+}, 60_000);
+
 // BR4b: downloads inside the real sandbox. The host runs under the browser's
 // policy with a fake home, as sessions.ts will run it, with only Chromium's
 // two rules and MAC_CHROMIUM_TMPDIR. If the pinned revision cancels the

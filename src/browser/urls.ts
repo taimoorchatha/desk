@@ -96,3 +96,11 @@ export function checkUrl(raw: string, rules: UrlRules): UrlCheck {
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
   return addressAllowed(url.hostname, url.hostname, port, rules) ? { ok: true, url } : refuse(CLOSED);
 }
+
+// Whether the browser already sits on, or got something from, a URL the rules
+// refuse: a redirect hop is never routed (open question 9). about: and data:
+// load nothing from the network; a blob: URL belongs to the origin inside it.
+export function isRefused(url: string, rules: UrlRules): boolean {
+  const inner = url.replace(/^blob:/i, "");
+  return /^(https?|file):/i.test(inner) && !checkUrl(inner, rules).ok;
+}

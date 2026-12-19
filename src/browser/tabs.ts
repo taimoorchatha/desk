@@ -4,7 +4,7 @@
 import { statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Download, Page, Request } from "playwright-core";
-import type { UrlRules } from "./urls.ts";
+import { isRefused, type UrlRules } from "./urls.ts";
 
 export const MAX_TABS = 10;
 const CONSOLE_KEPT = 200;
@@ -83,9 +83,18 @@ async function noteRequest(tab: Tab, request: Request, failure?: string): Promis
 }
 
 function addDownload(session: Session, download: Download): void {
-  const entry: DownloadEntry = { id: `d${session.downloads.length + 1}`, name: download.suggestedFilename().slice(0, ENTRY_CHARS), state: "downloading", download, done: Promise.resolve() };
+  // download.url() is the last URL of a redirect chain, whose hops the route
+  // never saw. A refused server chose the file's name, so it isn't shown.
+  const fromRefused = isRefused(download.url(), session.rules);
+  const name = fromRefused ? "" : download.suggestedFilename().slice(0, ENTRY_CHARS);
+  const entry: DownloadEntry = { id: `d${session.downloads.length + 1}`, name, state: "downloading", download, done: Promise.resolve() };
   session.downloads.push(entry);
   const fail = (error: string) => Object.assign(entry, { state: "failed", error });
+  if (fromRefused) {
+    fail("it came from a local or private address, closed to the browser, so desk deleted it");
+    entry.done = download.cancel().then(() => download.delete()).catch(() => undefined);
+    return;
+  }
   if (session.downloads.length > MAX_DOWNLOADS) {
     fail(`this browser has had ${MAX_DOWNLOADS} downloads, desk's limit`);
     entry.done = download.cancel().catch(() => undefined);

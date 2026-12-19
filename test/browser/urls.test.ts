@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addressAllowed, checkUrl, classifyHost, type UrlRules } from "../../src/browser/urls.ts";
+import { addressAllowed, checkUrl, classifyHost, isRefused, type UrlRules } from "../../src/browser/urls.ts";
 
 const rules: UrlRules = {
   localPorts: [5173],
@@ -77,4 +77,11 @@ test("a file: refusal says the workspace's own reason", () => {
   expect(outside.ok ? "" : outside.reason).toBe("Outside the workspace.");
   const remote = checkUrl("file://example.com/work/a.html", rules);
   expect(remote.ok ? "" : remote.reason).toContain("inside the workspace");
+});
+
+test("isRefused: a page, frame or blob on a refused origin is refused; about:, data: and blobs of allowed origins aren't", () => {
+  const refused = ["http://10.0.0.1/", "http://127.0.0.1:9000/x", "blob:http://192.168.1.5/0f3c", "BLOB:http://localhost/1", "file:///etc/hosts"];
+  const allowed = ["https://example.com/", "http://localhost:5173/", "blob:https://example.com/0f3c", "blob:null/0f3c", "about:blank", "data:text/html,x", ""];
+  for (const url of refused) expect([url, isRefused(url, rules)]).toEqual([url, true]);
+  for (const url of allowed) expect([url, isRefused(url, rules)]).toEqual([url, false]);
 });

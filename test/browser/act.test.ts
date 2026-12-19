@@ -231,12 +231,13 @@ test("the network keeps 300 requests and shows the newest 100, without query str
 });
 
 // A download as Playwright hands it over, its file already in the chat's temp folder.
-function download(name: string, bytes: number | string) {
+function download(name: string, bytes: number | string, url = `https://example.com/${name}`) {
   const file = join(temp, `${name}-${Math.random()}`);
   writeFileSync(file, typeof bytes === "string" ? bytes : "");
   if (typeof bytes === "number") truncateSync(file, bytes);
   const calls: string[] = [];
   const fake = {
+    url: () => url,
     suggestedFilename: () => name,
     path: async () => file,
     delete: async () => void calls.push("delete"),
@@ -268,6 +269,27 @@ test("a click's download is reported finished with its size; one over 100 MB is 
   expect(replies[1]).toEqual({ id: 2, ok: false, error: "d2 failed: it is over 100 MB, desk's limit, so desk deleted it" });
   expect(extra.at(-1)!.calls).toEqual(["cancel"]);
   expect(replies[2]).toEqual({ id: 2, ok: false, error: "d21 failed: this browser has had 20 downloads, desk's limit" });
+});
+
+// A redirect hop is never routed, so a link can still land a download on a refused address.
+test("a download from a refused address, or a blob of one, is canceled and deleted, never named or saved", async () => {
+  const fromLan = download("SECRET-NAME.txt", "SECRET-BODY", "http://192.168.1.5/secret.txt");
+  const fromBlob = download("SECRET-BLOB.txt", "SECRET-BODY", "blob:http://127.0.0.1:9000/0f3c");
+  const fake = standIn();
+  const page = () => fake.pages[0] as FakePage;
+  const replies = results(
+    await run(fake, [
+      START,
+      () => [fromLan, fromBlob].forEach((d) => page().emit("download", d.fake)),
+      call("save_download", { download: "d1", path: join(workspace, "lan.txt") }),
+      call("save_download", { download: "d2", path: join(workspace, "blob.txt") }),
+    ]),
+  );
+  const error = "failed: it came from a local or private address, closed to the browser, so desk deleted it";
+  expect(replies).toEqual([{ id: 2, ok: false, error: `d1 ${error}` }, { id: 2, ok: false, error: `d2 ${error}` }]);
+  expect([fromLan.calls, fromBlob.calls]).toEqual([["cancel", "delete"], ["cancel", "delete"]]);
+  expect(JSON.stringify(replies)).not.toContain("SECRET");
+  expect(existsSync(join(workspace, "lan.txt")) || existsSync(join(workspace, "blob.txt"))).toBe(false);
 });
 
 test("a navigation that turns into a download reports the download, not Playwright's error", async () => {

@@ -13,7 +13,7 @@ import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import { fieldKind, type FieldInfo } from "./fields.ts";
 import { renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab } from "./tabs.ts";
-import { addressAllowed, CLOSED, checkUrl, type UrlRules } from "./urls.ts";
+import { addressAllowed, CLOSED, checkUrl, isRefused, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
   launch: (options: LaunchOptions) => Promise<Browser>;
@@ -122,9 +122,6 @@ async function checkLanding(session: Session, response: Response | null): Promis
   await currentPage(session).goto("about:blank");
   throw new Error(`${host} led to the local address ${server.ipAddress}, which is closed to the browser; desk blanked the tab.`);
 }
-
-// about:, data: and blob: frames load nothing from the network.
-const isRefused = (url: string, rules: UrlRules) => /^(https?|file):/i.test(url) && !checkUrl(url, rules).ok;
 
 // Playwright routes only a redirect's first URL, and a page served from a
 // speculation-rules prefetch skips the route, so a page or frame can still sit
