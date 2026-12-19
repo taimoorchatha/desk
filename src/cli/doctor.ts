@@ -245,8 +245,8 @@ export function checkGit(searchPath = SYSTEM_PATH): Check {
 }
 
 // Debian and Ubuntu packages for the libraries the headless shell links, keyed
-// by the library's name before ".so". Newer Ubuntu renamed some with a t64
-// suffix, which apt still finds under these names.
+// by the library's name before ".so". These are the Ubuntu 22.04 and Debian 12
+// names; newer releases use T64_PACKAGES for six of them.
 const BROWSER_PACKAGES: Record<string, string> = {
   "libasound": "libasound2",
   "libatk-1.0": "libatk1.0-0",
@@ -271,6 +271,34 @@ const BROWSER_PACKAGES: Record<string, string> = {
   "libxkbcommon": "libxkbcommon0",
   "libXrandr": "libxrandr2",
 };
+
+// Ubuntu 24.04 and later, and Debian 13 and later, renamed these with a t64
+// suffix (Playwright's own table agrees). apt refuses the old names there:
+// libasound2 is a virtual package with two providers.
+const T64_PACKAGES: Record<string, string> = {
+  "libasound": "libasound2t64",
+  "libatk-1.0": "libatk1.0-0t64",
+  "libatk-bridge-2.0": "libatk-bridge2.0-0t64",
+  "libatspi": "libatspi2.0-0t64",
+  "libcups": "libcups2t64",
+  "libglib-2.0": "libglib2.0-0t64",
+};
+
+export function usesT64Names(osRelease: string): boolean {
+  const id = osRelease.match(/^ID=("?)(\w+)\1$/m)?.[2];
+  const version = Number(osRelease.match(/^VERSION_ID="?([\d.]+)"?$/m)?.[1]);
+  if (id === "ubuntu") return version >= 24.04;
+  if (id === "debian") return version >= 13;
+  return false;
+}
+
+function readOsRelease(): string {
+  try {
+    return readFileSync("/etc/os-release", "utf8");
+  } catch {
+    return "";
+  }
+}
 
 // ldd reads a binary that was downloaded, so it runs in the sandbox with the
 // browsers folder readable, like the browser itself.
@@ -297,7 +325,7 @@ export async function lddInSandbox(binary: string): Promise<string> {
 // Not installed is fine: the browser tools are optional and off until the owner
 // installs Chromium. On Linux the installed one also needs system libraries;
 // desk prints the apt line and never runs sudo (docs/spec/browser.md).
-export async function checkBrowser(ldd = lddInSandbox, platform = process.platform): Promise<Check> {
+export async function checkBrowser(ldd = lddInSandbox, platform = process.platform, osRelease = readOsRelease): Promise<Check> {
   const name = "browser";
   const binary = chromiumPath();
   if (!binary) return { name, ok: true, detail: "not installed, so the browser tools are off; install it in Settings, Browser" };
@@ -309,11 +337,16 @@ export async function checkBrowser(ldd = lddInSandbox, platform = process.platfo
   } catch {
     return { name, ok: true, detail: `${installedDetail}; its libraries couldn't be checked just now` };
   }
+  // A failed ldd (no user namespace, no /usr/bin/ldd) prints no library lines
+  // at all, and that must not read as "all its libraries".
+  const listsLibraries = output.includes(" => ");
+  if (!listsLibraries) return { name, ok: true, detail: `${installedDetail}; its libraries couldn't be checked just now` };
   const missing = [...output.matchAll(/^\s*(\S+) => not found/gm)].map((match) => match[1]!);
   if (missing.length === 0) return { name, ok: true, detail: `${installedDetail}, with all its libraries` };
+  const packageNames = usesT64Names(osRelease()) ? { ...BROWSER_PACKAGES, ...T64_PACKAGES } : BROWSER_PACKAGES;
   const packages = new Set<string>();
   for (const library of missing) {
-    const aptName = BROWSER_PACKAGES[library.split(".so")[0]!];
+    const aptName = packageNames[library.split(".so")[0]!];
     if (aptName) packages.add(aptName);
   }
   const detail = `${installedDetail}, but these libraries are missing: ${missing.join(", ")}`;

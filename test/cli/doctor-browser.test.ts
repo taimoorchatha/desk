@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHROMIUM_REVISION, CHROMIUM_VERSION, browsersFolder } from "../../src/browser/install.ts";
-import { checkBrowser, doctor, lddInSandbox } from "../../src/cli/doctor.ts";
+import { checkBrowser, doctor, lddInSandbox, usesT64Names } from "../../src/cli/doctor.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 
 const savedHome = process.env.HOME;
@@ -67,6 +67,27 @@ test("a failing ldd doesn't fail the check", async () => {
   };
   const check = await checkBrowser(failing, "linux");
   expect(check).toMatchObject({ ok: true, detail: `Chromium ${CHROMIUM_VERSION} is installed; its libraries couldn't be checked just now` });
+});
+
+test("an ldd that listed nothing is not reported as all libraries present", async () => {
+  installChromium();
+  const check = await checkBrowser(answering(""), "linux");
+  expect(check).toMatchObject({ ok: true, detail: `Chromium ${CHROMIUM_VERSION} is installed; its libraries couldn't be checked just now` });
+});
+
+test("the apt line uses t64 names on Ubuntu 24.04 and the old names on 22.04", async () => {
+  installChromium();
+  const ldd = "\tlibasound.so.2 => not found\n\tlibnss3.so => not found\n";
+  const ubuntu = (version: string) => () => `NAME="Ubuntu"\nVERSION_ID="${version}"\nID=ubuntu\nID_LIKE=debian\n`;
+  expect((await checkBrowser(answering(ldd), "linux", ubuntu("24.04"))).fix).toBe("run `sudo apt install libasound2t64 libnss3`.");
+  expect((await checkBrowser(answering(ldd), "linux", ubuntu("22.04"))).fix).toBe("run `sudo apt install libasound2 libnss3`.");
+});
+
+test("usesT64Names knows the releases that renamed their packages", () => {
+  expect(usesT64Names('ID=debian\nVERSION_ID="13"\n')).toBe(true);
+  expect(usesT64Names('ID=debian\nVERSION_ID="12"\n')).toBe(false);
+  expect(usesT64Names('ID=ubuntu\nVERSION_ID="26.04"\n')).toBe(true);
+  expect(usesT64Names("")).toBe(false);
 });
 
 test("doctor includes the browser line", async () => {
