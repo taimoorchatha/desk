@@ -1,0 +1,121 @@
+// What comes back from a chat a model started (docs/spec/child-chats.md,
+// decision 3): the report of its work since its latest task, waiting for it
+// to go idle, and the note in the parent when it went idle with nobody waiting.
+// The child may have read a hostile file, so its words reach the parent only
+// as a tool result, and the note carries ids alone.
+import { replyText } from "../llm/content.ts";
+import { countedTokens } from "../store/events.ts";
+import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
+import { type ChildrenDeps, createChild, startedFrom, thousands } from "./create.ts";
+
+type Work = { steps: number; tokens: number; last?: EventData["msg.assistant"]; ended?: EventData["execution.ended"]; ownerJoined: boolean };
+
+// A task is desk's message from the parent, the one msg.user shape with `parent`.
+function isTask(event: StoredEvent): boolean {
+  const from = (event.data as EventData["msg.user"]).from;
+  return event.type === "msg.user" && from !== undefined && "parent" in from;
+}
+
+function workSince(events: StoredEvent[], task: number): Work {
+  const work: Work = { steps: 0, tokens: 0, ownerJoined: false };
+  for (const event of events.slice(task + 1)) {
+    if (event.type === "msg.assistant") {
+      work.last = event.data as EventData["msg.assistant"];
+      work.steps += 1;
+      work.tokens += countedTokens(work.last.usage);
+    }
+    if (event.type === "execution.ended") work.ended = event.data as EventData["execution.ended"];
+    const isOwners = event.type === "msg.user" && (event.data as EventData["msg.user"]).from === undefined;
+    if (isOwners) work.ownerJoined = true;
+  }
+  return work;
+}
+
+function outcomeOf(ended: EventData["execution.ended"] | undefined): string {
+  if (!ended || ended.outcome === "cut") return "cut off";
+  if (ended.error?.startsWith("step limit reached")) return "step limit";
+  if (ended.outcome === "done" && ended.error !== undefined) return "cut off";
+  return ended.outcome;
+}
+
+const workOf = (events: StoredEvent[]) => workSince(events, events.findLastIndex(isTask));
+
+export function reportText(events: StoredEvent[], chat: string, title: string): string {
+  const work = workOf(events);
+  if (work.ownerJoined) return `The owner joined chat ${chat} after your task, so its replies stay there. Ask the owner.`;
+  const steps = work.steps === 1 ? "1 step" : `${work.steps} steps`;
+  const status = `Reply from chat "${title}" (${chat}): ${outcomeOf(work.ended)}, ${steps}, ${thousands(work.tokens)} tokens`;
+  const text = replyText(work.last?.content ?? []);
+  return `${status}\n\n${text === "" ? "(it gave no text)" : text}`;
+}
+
+export function createChildren(deps: ChildrenDeps) {
+  // The calls in flight waiting for each chat, and the tasks already
+  // reported, by their msg.user id: once to a waiting call or as a note.
+  const waiters = new Map<string, Set<() => void>>();
+  const reported = new Set<string>();
+
+  // reply.ts publishes an end before it releases the thread and goes on with
+  // what arrived meanwhile, so whether the chat is idle is asked a tick later.
+  deps.bus.subscribe((frame) => {
+    const isEnd = frame.type === "event" && frame.event.type === "execution.ended";
+    if (isEnd) setTimeout(() => wentIdle(frame.event.thread), 0);
+  });
+
+  function wentIdle(chat: string) {
+    if (deps.replies.isRunning(chat)) return;
+    const waiting = waiters.get(chat);
+    waiting?.forEach((done) => done());
+    const row = deps.db.query<{ parent: string | null; parent_by: string | null }, [string]>("SELECT parent, parent_by FROM threads WHERE id = ?").get(chat);
+    if (row?.parent_by !== "model") return;
+    const events = deps.viewOf(chat);
+    const task = events.findLast(isTask);
+    if (!task || reported.has(task.id)) return;
+    reported.add(task.id);
+    if (waiting) return;
+    const outcome = outcomeOf(workOf(events).ended);
+    const text = `[desk] Chat ${chat}, which this chat started, finished its task (${outcome}). Read its reply with read_chat.`;
+    deps.append({ thread: row.parent!, type: "msg.system", data: { text, shown: true } });
+  }
+
+  // Resolves once the chat is idle, or at once when the signal fires.
+  function waitForChat(chat: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !deps.replies.isRunning(chat)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const waiting = waiters.get(chat) ?? new Set();
+      waiters.set(chat, waiting);
+      const done = () => {
+        waiting.delete(done);
+        if (waiting.size === 0) waiters.delete(chat);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      waiting.add(done);
+      signal.addEventListener("abort", done, { once: true });
+    });
+  }
+
+  async function waitThenReport(chat: string, title: string, signal: AbortSignal): Promise<ToolResult> {
+    await waitForChat(chat, signal);
+    if (signal.aborted) return { output: `Stopped waiting. Chat ${chat} goes on unless the owner stopped it too; read its reply later with read_chat.` };
+    return { output: reportText(deps.viewOf(chat), chat, title) };
+  }
+
+  async function startChat(input: StartChatInput, ctx: ToolCtx): Promise<ToolResult> {
+    const started = await createChild(deps, input, ctx);
+    if ("refused" in started) return { output: started.refused, isError: true };
+    if (!input.wait) return { output: started.line };
+    return waitThenReport(started.chat, started.title, ctx.signal);
+  }
+
+  async function readChat(read: { chat: string; wait?: boolean }, ctx: ToolCtx): Promise<ToolResult> {
+    const from = startedFrom(deps, ctx.thread, read.chat);
+    if (!from) return { output: `This chat didn't start chat ${read.chat}.`, isError: true };
+    if (read.wait) return waitThenReport(read.chat, from.title, ctx.signal);
+    if (!deps.replies.isRunning(read.chat)) return { output: reportText(deps.viewOf(read.chat), read.chat, from.title) };
+    const work = workOf(deps.viewOf(read.chat));
+    return { output: `Chat ${read.chat} is still working (step ${work.steps + 1}, ${thousands(work.tokens)} tokens so far).` };
+  }
+
+  return { startChat, waitForChat, readChat };
+}

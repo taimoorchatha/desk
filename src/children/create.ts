@@ -38,7 +38,7 @@ export function taskText(parent: string, task: string): string {
   return `${line}\n\n${task}`;
 }
 
-export const thousands = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+export const thousands = (tokens: number) => (tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens));
 
 // What a thread runs on now. Its view holds the changes a branch inherited.
 function currentOf(view: StoredEvent[]) {
@@ -91,7 +91,7 @@ export function startedFrom(deps: ChildrenDeps, thread: string, chat: string): {
   const created = eventsOfTypes(deps.db, ["thread.created"], chat)[0]?.data as Created | undefined;
   const link = created?.parent;
   if (!link || link.by !== "model") return undefined;
-  const title = deps.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(chat)!.title;
+  const title = cleanTitle(deps.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(chat)!.title);
   if (link.thread === thread) return { how: "own", title };
   const chatOf = (id: string) => deps.db.query<{ chat: string }, [string]>("SELECT chat FROM threads WHERE id = ?").get(id)?.chat;
   const isCall = (event: StoredEvent) => event.type === "tool.started" && (event.data as EventData["tool.started"]).callId === link.call;
