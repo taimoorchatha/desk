@@ -43,6 +43,7 @@ const docs = [
   { id: "awareness", title: "Awareness: a chat knows its harness", file: "docs/spec/awareness.md" },
   { id: "memory", title: "Memory: instructions, saved notes, long chats", file: "docs/spec/memory.md" },
   { id: "modes", title: "Modes and forbidden commands", file: "docs/spec/modes.md" },
+  { id: "compaction", title: "Long chats: context meter and compaction", file: "docs/spec/compaction.md" },
   { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
 ];
