@@ -91,13 +91,23 @@ test("summaryText reads a block's own content", () => {
 });
 
 test("summaryText takes a reply's text out of its <summary> wrapper", () => {
-  const wrapped = [{ type: "text", text: "Here it is.\n<summary>\nThe owner asked for X.\n</summary>\nDone." }] as ReplyContent;
+  const wrapped = [{ type: "text", text: "\n<summary>\nThe owner asked for X.\n</summary>\n" }] as ReplyContent;
   const bare = [{ type: "text", text: "  The owner asked for Y.\n" }] as ReplyContent;
   const responses = [{ type: "message", content: [{ type: "output_text", text: "<summary>Z</summary>" }] }];
 
   expect(summaryText(wrapped)).toBe("The owner asked for X.");
   expect(summaryText(bare)).toBe("The owner asked for Y.");
   expect(summaryText(responses)).toBe("Z");
+});
+
+test("summaryText drops only a wrapper around the whole reply, never text outside the tags", () => {
+  const framed = "Here it is.\n<summary>\nThe owner asked for X.\n</summary>\nDone.";
+  const quoted = "The owner styled the page.\n<details><summary>Install</summary>\nRun bun install.\n</details>\nThen it shipped.";
+  const mentioned = "We built compaction; the prompt asks for <summary></summary> around the reply. Next: the meter.";
+
+  for (const text of [framed, quoted, mentioned]) {
+    expect(summaryText([{ type: "text", text }] as ReplyContent)).toBe(text);
+  }
 });
 
 test("a block goes back untouched as an assistant turn to a model that takes it", () => {

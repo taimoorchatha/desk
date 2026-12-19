@@ -38,16 +38,17 @@ export function activeCompaction(events: StoredEvent[], order: StoredEvent[]): S
 
 // The summary as text: a block's own content, or a reply's text without its
 // <summary> wrapper. A block with no content (a failed one) gives "".
+// The tags come off only when they wrap the whole reply: a summary or an
+// observational-memory log that quotes or mentions the tag must reach the
+// model whole, and these bytes stay in the chat's requests for good.
 export function summaryText(content: ReplyContent): string {
   const block = content.find((item) => item.type === "compaction") as { content?: string | null } | undefined;
   if (block) return block.content ?? "";
 
-  const text = replyText(content, "\n\n");
-  const start = text.indexOf("<summary>");
-  const end = text.lastIndexOf("</summary>");
-  const isWrapped = start !== -1 && end > start;
-  if (!isWrapped) return text.trim();
-  return text.slice(start + "<summary>".length, end).trim();
+  const text = replyText(content, "\n\n").trim();
+  const isWrapped = text.startsWith("<summary>") && text.endsWith("</summary>");
+  if (!isWrapped) return text;
+  return text.slice("<summary>".length, -"</summary>".length).trim();
 }
 
 // The first turn of every request after the compaction. The API's signed
