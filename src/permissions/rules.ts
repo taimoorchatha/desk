@@ -136,14 +136,14 @@ function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
   return true;
 }
 
-// With no matching rule a call waits for the owner. A rule's tool is a glob
-// too, so `notion__*` names every tool of one connector (docs/spec/connectors.md,
-// decision 5). No tool name holds a `*` or a backslash, so a rule naming one tool, or
-// the bare `*`, matches as it did before. Tool names keep their letter case.
+// With no matching rule a call waits for the owner. A rule's tool is a glob, so
+// `notion__*` names a whole connector (docs/spec/connectors.md, decision 5); a name
+// with no `*` or `\` is compared whole, since decide runs on each part of every command.
 export function decide(rules: PermissionRule[], call: PermissionCall): PermissionEffect {
   let effect: PermissionEffect = "ask";
   for (const rule of rules) {
-    const toolMatches = globMatches(rule.tool, call.tool, false);
+    const isGlob = rule.tool.includes("*") || rule.tool.includes("\\");
+    const toolMatches = isGlob ? globMatches(rule.tool, call.tool, false) : rule.tool === call.tool;
     const resourceMatches = rule.match === undefined || globMatches(rule.match, call.resource, call.ignoreCase === true);
     if (toolMatches && resourceMatches) effect = rule.effect;
   }

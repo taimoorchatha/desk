@@ -50,6 +50,16 @@ test("every rule that names one tool, or the bare *, matches as it did before", 
   expect(decide([{ tool: "Notion__*", effect: "deny" }], { tool: "notion__x", resource: "", ignoreCase: true })).toBe("ask");
 });
 
+// decide runs for each part of every command, so desk's rows must cost what
+// they did before tools became globs. A glob's cost grows with its length, a
+// whole-name compare's doesn't: 20 decides took 1.6 s taking this rule apart.
+test("a rule naming one tool is compared whole, never taken apart as a glob", () => {
+  const rules: PermissionRule[] = [...BUILTIN_RULES, { tool: "x".repeat(1_000_000), effect: "deny" }];
+  const start = performance.now();
+  for (let i = 0; i < 20; i++) expect(decide(rules, { tool: "read_file", resource: "a" })).toBe("allow");
+  expect(performance.now() - start).toBeLessThan(200);
+});
+
 test("a connector call is one resource, \"\": a path it sends is never read as one in this folder", () => {
   expect(resourceOf("notion__notion-fetch", { path: "../../secrets", url: "https://x.com", command: "rm -rf /" }, ws)).toBe("");
   // A deny on a path binds desk's file tools, not a server's own argument.
