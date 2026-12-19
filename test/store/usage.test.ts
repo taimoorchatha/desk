@@ -145,6 +145,13 @@ test("a compaction that applied a prepared summary isn't counted again", () => {
   expect(usageThisMonth(db, localDay(today))[0]!.month.input).toBe(1000);
 });
 
+test("a failed compaction counts when it was billed, and not when it wasn't", () => {
+  summaryCall("context.compaction_failed", { reason: "the summary was cut off" });
+  expect(usageThisMonth(db, localDay(today))[0]!.month.input).toBe(1000);
+  summaryCall("context.compaction_failed", { reason: "no connection", usage: undefined });
+  expect(usageThisMonth(db, localDay(today))[0]!.month.input).toBe(1000);
+});
+
 test("a summary call on another provider is kept under that provider", () => {
   summaryCall("context.compacted", { provider: "openai", model: "gpt-6.2-sol" });
   expect(usageThisMonth(db, localDay(today)).map((row) => [row.provider, row.model])).toEqual([["openai", "gpt-6.2-sol"]]);

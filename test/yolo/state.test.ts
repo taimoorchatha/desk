@@ -107,3 +107,12 @@ test("summaries desk writes count toward the cap, once, and only while on", () =
   append("context.compacted", { ...summary, how: "desk", by: "auto", through: "x", content: [], stopReason: "end_turn", prepared: "p1", tokens: { before: 9, after: 3 } });
   expect(both().spent).toBe(330);
 });
+
+test("a failed compaction counts toward the cap when it was billed", () => {
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+  const failed = { by: "auto", executionId: "e", model: "m", reason: "the summary was cut off" };
+  append("context.compaction_failed", { ...failed, usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 } });
+  expect(both().spent).toBe(110);
+  append("context.compaction_failed", failed);
+  expect(both().spent).toBe(110);
+});

@@ -14,7 +14,9 @@ type SummaryCall = { provider?: string; model: string; usage: Partial<Usage> };
 // would bill that one call twice.
 export function billedCall(event: Pick<DeskEvent, "type" | "data">): BilledCall | undefined {
   const countsApplied = event.type === "context.compacted" && !(event.data as EventData["context.compacted"]).prepared;
-  const isSummaryCall = countsApplied || event.type === "context.prepared" || event.type === "context.summarised";
+  // A call that gave no summary is still billed (AN2); its usage is set when it was.
+  const isBilledFailure = event.type === "context.compaction_failed" && (event.data as EventData["context.compaction_failed"]).usage !== undefined;
+  const isSummaryCall = countsApplied || isBilledFailure || event.type === "context.prepared" || event.type === "context.summarised";
   if (event.type !== "msg.assistant" && !isSummaryCall) return undefined;
 
   const data = event.data as SummaryCall;
