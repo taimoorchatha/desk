@@ -2,7 +2,7 @@
 
 # desk
 
-An AI agent workspace you own and run yourself: you talk to it in a browser, and it works in a folder on your machine through tools, every command inside an operating-system sandbox. It is early (version 0.1, in progress) and runs on macOS and Linux with Anthropic's models.
+An AI agent workspace you own and run yourself: you talk to it in a browser, and it works in a folder on your machine through tools, every command inside an operating-system sandbox. It is early (version 0.1) and runs on macOS and Linux, with Anthropic's models, OpenAI or a ChatGPT plan, OpenRouter, or open models running on your own machine.
 
 ## Install
 
