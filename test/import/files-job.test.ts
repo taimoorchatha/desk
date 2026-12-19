@@ -126,4 +126,32 @@ describe.skipIf(noSandbox)("a ChatGPT export zip", () => {
     expect(temp).toBeDefined();
     expect(existsSync(temp!)).toBe(false);
   });
+
+  // Info-ZIP gives each folder the mode the zip names.
+  test("with folders it marks read-only or locked imports, and its temp folder is removed", async () => {
+    const chatgpt = join(fixtures, "chatgpt");
+    const entries = readdirSync(chatgpt).map((name) => ({ name, data: readFileSync(join(chatgpt, name)) }));
+    const zip = join(home, "chatgpt-modes.zip");
+    const folders = [
+      { name: "readonly/", data: "", mode: 0o040555 },
+      { name: "readonly/a.txt", data: "a" },
+      { name: "locked/", data: "", mode: 0o040000 },
+      { name: "locked/b.txt", data: "b" },
+    ];
+    writeFileSync(zip, makeZip([...entries, ...folders]));
+    const asked: string[] = [];
+    const deps = deskDeps({
+      freeBytes: (folder) => {
+        asked.push(folder);
+        return Infinity;
+      },
+    });
+
+    const job = startJob(deps, { reader: "chatgpt", path: zip, write: true });
+    await job.done;
+    expect(job.progress.error).toBeUndefined();
+    expect(job.progress.status).toBe("done");
+    const temp = asked.find((folder) => folder.includes("desk-import-"));
+    expect(existsSync(temp!)).toBe(false);
+  });
 });

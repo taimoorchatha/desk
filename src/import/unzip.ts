@@ -4,7 +4,7 @@
 // network, so a hostile zip can't write outside it. Entries named outside the
 // zip are left out, and every link or other non-file it made is removed, so
 // each path a reader opens afterwards is a real file inside the folder.
-import { copyFile, mkdir, readdir, rm, stat, unlink } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, rm, stat, unlink } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
@@ -82,6 +82,24 @@ async function unzipWatched(args: string[], zip: string, temp: string, options: 
   check(ran, zip);
 }
 
+// Info-ZIP gives each folder the mode the zip names, and a folder marked 0555
+// or 0000 can be neither read nor emptied, so each is handed back to desk
+// before anything reads or removes it. Links are left alone: chmod follows them.
+async function openUp(folder: string): Promise<void> {
+  await chmod(folder, 0o700);
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) await openUp(path);
+    if (entry.isFile()) await chmod(path, 0o600);
+  }
+}
+
+// Removes a temp folder unzipExport made, whatever modes the zip gave its folders.
+export async function removeTemp(temp: string): Promise<void> {
+  await openUp(temp);
+  await rm(temp, { recursive: true, force: true });
+}
+
 // Walks without following links: a link to a folder is removed like any other.
 async function removeNonFiles(folder: string, under = ""): Promise<ReadProblem[]> {
   const problems: ReadProblem[] = [];
@@ -125,10 +143,12 @@ export async function unzipExport(zip: string, options: UnzipOptions = {}): Prom
     await rm(copy);
 
     const problems = outside.map((name) => ({ problem: "this entry names a place outside the zip, so it is left out", file: name }));
+    await openUp(folder);
     problems.push(...(await removeNonFiles(folder)));
     return { temp, folder, problems };
   } catch (error) {
-    await rm(temp, { recursive: true, force: true });
+    // The unzip's own error says more than a failed cleanup would.
+    await removeTemp(temp).catch(() => {});
     throw error;
   }
 }

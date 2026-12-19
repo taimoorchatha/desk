@@ -5,13 +5,12 @@
 // reads again and writes. Progress lives in memory, read by the Import screen.
 import type { Database } from "bun:sqlite";
 import { statfsSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { StoredEvent } from "../types.ts";
 import { existingRecords, keyOf, planFor, type ImportRecord, type Plan } from "./existing.ts";
 import { emptyTally, FILE_LIMITS, type FileLimits, type FileTally } from "./files.ts";
 import type { ReadProblem } from "./form.ts";
-import { unzipExport, type Unzipped } from "./unzip.ts";
+import { removeTemp, unzipExport, type Unzipped } from "./unzip.ts";
 import type { FromWorker, WorkerStart } from "./worker.ts";
 import { writeChat, type PreparedChat, type WriteDeps } from "./write.ts";
 
@@ -155,14 +154,15 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     records.set(keyOf(source, id), record);
   }
 
+  function noteProblem(problem: ReadProblem): void {
+    progress.problems.count++;
+    progress.problems.first.push(problem);
+  }
+
   async function run(): Promise<void> {
     const planOf = (prepared: PreparedChat) => {
       const { source, id, items } = prepared.chat;
       return planFor(records.get(keyOf(source, id)), { count: items.length, ...prepared });
-    };
-    const noteProblem = (problem: ReadProblem) => {
-      progress.problems.count++;
-      progress.problems.first.push(problem);
     };
     if (/\.zip$/i.test(options.path)) {
       unzipped = await unzipExport(options.path, { signal: controller.signal, freeBytes: deps.freeBytes });
@@ -212,7 +212,10 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     try {
       await runAlone();
     } finally {
-      if (unzipped) await rm(unzipped.temp, { recursive: true, force: true });
+      // A temp folder left behind is a problem to name, not a reason to call
+      // an import that wrote everything failed.
+      const temp = unzipped?.temp;
+      if (temp) await removeTemp(temp).catch((error: Error) => noteProblem({ problem: `desk couldn't remove its temp folder: ${error.message}`, file: temp }));
     }
   }
 
