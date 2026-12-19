@@ -37,9 +37,13 @@ function absolutePaths(input: unknown, workspace: string): Record<string, unknow
 // owner's and desk's rules, as each chat above it would see it from its own
 // folder, and the strictest verdict holds: never looser than the chats above
 // (docs/spec/child-chats.md, decision 5). A command line reads the same from
-// any folder, so only path calls are checked again.
+// any folder, so only path calls are checked again. So does a connector's call,
+// named `<server>__<tool>`, whose resource is "" from every folder: asks.ts
+// matches "Always" on an ask from above against the card's text, which for a
+// connector is its arguments, so checking it again asked on every new query.
 export function effectAbove(db: Database, owner: PermissionRule[], call: { tool: string; input: unknown }, thread: string, workspace: string): PermissionEffect {
-  if (call.tool === "run_command") return "allow";
+  const isConnector = call.tool.includes("__");
+  if (call.tool === "run_command" || isConnector) return "allow";
   const folders = startedAbove(db, thread).map((above) => threadWorkspace(db, above));
   const elsewhere = folders.filter((folder): folder is string => folder !== undefined && folder !== workspace);
   if (elsewhere.length === 0) return "allow";
