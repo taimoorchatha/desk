@@ -216,6 +216,40 @@ test("a page that fell further behind than the ring is told what it skipped and 
   expect(socket.output()).toEndWith("\x1bcthe end\x1b[?1000l\x1b[?1l\x1b[?25h\x1b[?1004l\x1b[?1006l\x1b[?2004l");
 });
 
+test("a flood with a page slower than the program never holds more than 256 KB unacknowledged, resyncs included", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 1024 }), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const lines = new TextEncoder().encode("y\n".repeat(32 * KB));
+  let acked = 0;
+  for (let tick = 0; tick < 400; tick++) {
+    ptys[0]!.events.data(lines);
+    expect(socket.bytesSent() - acked).toBeLessThanOrEqual(256 * KB);
+    if (tick % 2 === 1) continue;
+    const bytes = Math.min(64 * KB, socket.bytesSent() - acked);
+    acked += bytes;
+    terminals.ack(id, socket, bytes);
+    expect(socket.bytesSent() - acked).toBeLessThanOrEqual(256 * KB);
+  }
+  expect(socket.order).toContain("skipped");
+});
+
+test("an attaching page's resync waits for the socket's queue and fills only the window", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 1024 }), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  ptys[0]!.events.data(new TextEncoder().encode("y\n".repeat(300 * KB)));
+  const socket = fakeSocket();
+  socket.queued = 1024 * KB;
+  terminals.attach(id, socket);
+  expect(socket.order).toEqual(["ready"]);
+  socket.queued = 0;
+  terminals.drained(id, socket);
+  expect(socket.bytesSent()).toBe(256 * KB);
+});
+
 test("a frame Bun drops closes the socket, so the page reattaches instead of missing output", () => {
   const { ptys, start } = standIn();
   const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });

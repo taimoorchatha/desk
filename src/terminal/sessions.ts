@@ -23,7 +23,8 @@ const SOCKET_QUEUE_BYTES = 1 << 20;
 const INPUT_CAP_BYTES = 8 << 20;
 const FELL_BEHIND = 1013;
 
-type Attached = { socket: TerminalSocket; sentTo: number; unacked: number; toldExit: boolean };
+// `resync` holds the part of a resync not yet sent; live output resumes at sentTo after it.
+type Attached = { socket: TerminalSocket; sentTo: number; unacked: number; resync: Uint8Array; toldExit: boolean };
 type Terminal = {
   id: string;
   folder: string;
@@ -61,25 +62,31 @@ export function createTerminals(options: TerminalsOptions) {
     return false;
   }
 
+  // A resync can be the whole ring (up to 8 MB), so pump paces it like live output.
   function resync(terminal: Terminal, attached: Attached): void {
-    const bytes = buildResync(terminal.screen);
-    for (let at = 0; at < bytes.length; at += FRAME_BYTES) send(terminal, bytes.subarray(at, at + FRAME_BYTES));
+    attached.resync = buildResync(terminal.screen);
     attached.sentTo = terminal.screen.resumeAt;
-    attached.unacked += bytes.length;
   }
 
-  // Sends from the ring while the page's window and the socket's queue have room.
-  // A page that fell further behind than the ring is told so and resynced.
+  // Sends the pending resync, then from the ring, while the page's window and the
+  // socket's queue have room. A page that fell further behind than the ring is told so and resynced.
   // `exited` goes last, once the page has every byte the shell wrote.
   function pump(terminal: Terminal): void {
     const attached = terminal.attached;
     if (!attached) return;
-    while (attached.sentTo < terminal.screen.end) {
+    while (attached.resync.length > 0 || attached.sentTo < terminal.screen.end) {
       const room = Math.min(FRAME_BYTES, WINDOW_BYTES - attached.unacked);
       const isQueueFull = attached.socket.getBufferedAmount() >= SOCKET_QUEUE_BYTES;
       if (room <= 0 || isQueueFull) return;
+      if (attached.resync.length > 0) {
+        const frame = attached.resync.subarray(0, room);
+        if (!send(terminal, frame)) return;
+        attached.resync = attached.resync.subarray(frame.length);
+        attached.unacked += frame.length;
+        continue;
+      }
       if (attached.sentTo < terminal.screen.start) {
-        send(terminal, JSON.stringify({ type: "skipped", bytes: terminal.screen.start - attached.sentTo }));
+        if (!send(terminal, JSON.stringify({ type: "skipped", bytes: terminal.screen.start - attached.sentTo }))) return;
         resync(terminal, attached);
         continue;
       }
@@ -151,7 +158,7 @@ export function createTerminals(options: TerminalsOptions) {
     const terminal = terminals.get(id);
     if (!terminal) return false;
     const previous = terminal.attached;
-    const attached = { socket, sentTo: 0, unacked: 0, toldExit: false };
+    const attached = { socket, sentTo: 0, unacked: 0, resync: new Uint8Array(0), toldExit: false };
     terminal.attached = attached;
     if (previous) {
       previous.socket.send(JSON.stringify({ type: "taken" }));
