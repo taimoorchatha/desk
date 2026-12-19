@@ -62,6 +62,30 @@ test("no ToolDef, src/tools/ or src/peers/ file can write perm.mode_changed", ()
   expect(writers).toEqual([]);
 });
 
+// A chat under `parent`, and a branch of a chat, as the routes and start_chat write them.
+function created(id: string, extra: object) {
+  const data = { title: id, model: "fake", effort: "medium", system: "", workspace: desk.deps.defaults.workspace, ...extra };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: id, type: "thread.created", data });
+}
+
+test("a chat a model started, and its branch, can't turn YOLO on; the owner's chat under it can", async () => {
+  owner({});
+  created("by-model", { parent: { thread, by: "model", depth: 1, budget: 1000 } });
+  created("its-branch", { branch: { chat: "by-model", from: "by-model", after: null, through: "x", how: "after" } });
+  created("by-owner", { parent: { thread: "by-model", by: "owner", depth: 2 } });
+  const words = "A chat another chat's model started asks as usual; YOLO isn't available here. Turn YOLO on in a chat you started.";
+  for (const id of ["by-model", "its-branch"]) {
+    expect(await answer(await setMode({ mode: "yolo", from: "default" }, id))).toEqual([409, words]);
+    expect(await (await desk.api(`/api/threads/${id}/yolo`)).json()).toEqual({ reason: words });
+    // Turning off never fails.
+    expect((await setMode({ mode: "default" }, id)).status).toBe(200);
+    expect(modeEvents(id)).toEqual([]);
+  }
+  const ownersReason = ((await (await desk.api("/api/threads/by-owner/yolo")).json()) as { reason?: string }).reason;
+  expect(ownersReason).not.toBe(words);
+  expect(await (await setMode({ mode: "yolo", from: "default" }, "by-owner")).text()).not.toBe(words);
+});
+
 describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sandbox", () => {
   test("on, then off, each with changed; asking for what is set appends nothing; the cap comes from the setting", async () => {
     owner({ capTokens: 30000 });

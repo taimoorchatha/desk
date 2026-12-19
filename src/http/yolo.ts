@@ -23,6 +23,7 @@ const modeBody = z
   .refine((body) => body.mode === "default" || body.from !== undefined, "`from` is required unless mode is default");
 
 const NO_WORKSPACE = "This thread was made before desk had workspaces. Start a new thread.";
+const MODEL_STARTED = "A chat another chat's model started asks as usual; YOLO isn't available here. Turn YOLO on in a chat you started.";
 
 function conflict(text: string): Response {
   return new Response(text, { status: 409 });
@@ -47,6 +48,8 @@ function folderProblem(workspace: string | undefined, isDevCheckoutAllowed: bool
 export function createYoloRoutes(deps: HttpDeps) {
   const { db } = deps;
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
+  // A branch is started where its chat was, so the link is read from the chat's row.
+  const startedBy = db.query<{ by: string | null }, [string]>("SELECT parent_by AS by FROM threads WHERE id = (SELECT chat FROM threads WHERE id = ?)");
   // Read per request, so an edit to permissions.json applies at once.
   const yoloSetting = deps.yoloSetting ?? (() => loadYoloSetting(join(config.home, "permissions.json")));
 
@@ -67,9 +70,19 @@ export function createYoloRoutes(deps: HttpDeps) {
     return Response.json({ available: reason === undefined, reason, network, capTokens, offAfterClosedMinutes, riskCheck });
   }
 
+  // A chat a model (or a workflow) started runs in default mode only, its
+  // branches too: no model decides an unwatched chat should stop asking
+  // (docs/spec/child-chats.md, decision 6). A chat the owner started under
+  // it has its own picker.
+  function isModelStarted(thread: string): boolean {
+    const by = startedBy.get(thread)?.by;
+    return by === "model" || by === "workflow";
+  }
+
   function getThreadYolo(req: ThreadRequest): Response {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    if (isModelStarted(thread)) return Response.json({ reason: MODEL_STARTED });
     const workspace = threadWorkspace(db, thread);
     // A file desk can't read allows nothing, as for every other switch.
     const setting = readSetting();
@@ -81,6 +94,7 @@ export function createYoloRoutes(deps: HttpDeps) {
 
   // Why the owner can't turn this chat to `mode`, if they can't.
   function turnOnProblem(setting: YoloSetting, thread: string, mode: PermMode): string | undefined {
+    if (isModelStarted(thread)) return MODEL_STARTED;
     const reason = unavailable(setting);
     if (reason) return reason;
     if (mode === "yolo_network" && !setting.network) return "YOLO + network is turned off in permissions.json";
