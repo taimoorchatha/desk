@@ -241,3 +241,88 @@ describe.skipIf(noSandbox)("a turn on an agent chat's session", () => {
     await expect(turn()).rejects.toThrow("Fake agent isn't signed in. Run `fake login` in a terminal, then send again.");
   });
 });
+
+describe.skipIf(noSandbox)("idle stop and the cap on live agent processes", () => {
+  const starts = (fake: ReturnType<typeof fakeChat>) => fake.methods().filter((method) => method === "initialize").length;
+  const created: ReturnType<typeof createAgentSessions>[] = [];
+  const limited = (limits: { maxLive?: number; idleMinutes?: number }) => {
+    const limitedSessions = createAgentSessions(limits);
+    created.push(limitedSessions);
+    return (chat: ChatOnAgent, turn = async () => {}, waiting = {}) => limitedSessions.run(chat, turn, waiting);
+  };
+  afterEach(() => created.splice(0).forEach((each) => each.stopAll()));
+
+  test("a process idle for idleMinutes is stopped, and the next turn starts another", async () => {
+    const run = limited({ idleMinutes: 0.002 }); // 120 ms
+    const fake = fakeChat({});
+    await run(fake.chat, () => Bun.sleep(300)); // a turn longer than that keeps its process
+    await run(fake.chat);
+    expect(starts(fake)).toBe(1);
+    await Bun.sleep(400);
+    await run(fake.chat);
+    expect(starts(fake)).toBe(2);
+  });
+
+  test("a new process first stops the idle one used longest ago", async () => {
+    const run = limited({ maxLive: 2 });
+    const [a, b, c] = [fakeChat({}), fakeChat({}), fakeChat({})];
+    await run(a!.chat);
+    await run(b!.chat);
+    await run(a!.chat);
+    await run(c!.chat);
+    await run(a!.chat);
+    expect([starts(a!), starts(c!)]).toEqual([1, 1]);
+    await run(b!.chat);
+    expect(starts(b!)).toBe(2);
+  });
+
+  test("a chat mid-turn is never stopped: the new turn waits until it ends", async () => {
+    const run = limited({ maxLive: 1 });
+    const [a, b] = [fakeChat({}), fakeChat({})];
+    let endTurn = () => {};
+    const busy = run(a.chat, () => new Promise<void>((resolve) => (endTurn = resolve)));
+    await Bun.sleep(300); // a's process is open and mid-turn
+    const statuses: string[] = [];
+    const waiter = run(b.chat, async () => {}, { onWaiting: (status: string) => statuses.push(status) });
+    await Bun.sleep(100);
+    expect(statuses).toEqual(["Waiting: 1 agent chat is running"]);
+    expect(starts(b)).toBe(0);
+    endTurn();
+    await Promise.all([busy, waiter]);
+    expect(starts(b)).toBe(1);
+  });
+
+  test("two turns woken together can't both take the one free place", async () => {
+    const run = limited({ maxLive: 1 });
+    const [a, b, c] = [fakeChat({}), fakeChat({}), fakeChat({})];
+    const ends: (() => void)[] = [];
+    const held = () => new Promise<void>((resolve) => ends.push(resolve));
+    const turns = [run(a.chat, held)];
+    await Bun.sleep(300);
+    turns.push(run(b.chat, held), run(c.chat, held));
+    await Bun.sleep(100);
+    ends.shift()!();
+    await Bun.sleep(400);
+    expect(starts(b) + starts(c)).toBe(1);
+    ends.shift()!();
+    await Bun.sleep(400);
+    ends.shift()!();
+    await Promise.all(turns);
+    expect(starts(b) + starts(c)).toBe(2);
+  });
+
+  test("Stop ends the wait", async () => {
+    const run = limited({ maxLive: 1 });
+    const [a, b] = [fakeChat({}), fakeChat({})];
+    let endTurn = () => {};
+    const busy = run(a.chat, () => new Promise<void>((resolve) => (endTurn = resolve)));
+    await Bun.sleep(300);
+    const stopper = new AbortController();
+    const waiter = run(b.chat, async () => {}, { signal: stopper.signal });
+    stopper.abort();
+    await expect(waiter).rejects.toMatchObject({ name: "AbortError" });
+    endTurn();
+    await busy;
+    expect(starts(b)).toBe(0);
+  });
+});

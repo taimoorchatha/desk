@@ -1,6 +1,7 @@
 // One live agent process per chat (docs/spec/acp.md, decision 7). A chat's
 // first turn starts its program and opens its session. Later turns reuse the
-// process until the chat moves folder or the process exits.
+// process until the chat moves folder, the process exits or sits idle, or a
+// new chat needs its place under the cap on live processes.
 import packageJson from "../../package.json";
 import { AcpError } from "./acp/client.ts";
 import { type AgentProcess, startAgentProcess } from "./process.ts";
@@ -10,6 +11,9 @@ const PROTOCOL_VERSION = 1;
 const SIGNED_OUT = -32000;
 const STOP_GRACE_MS = 3000;
 const CANCELLED = { outcome: { outcome: "cancelled" } };
+// Issue #52 measured about 520 MB per Kiro chat.
+const DEFAULT_MAX_LIVE = 3;
+const DEFAULT_IDLE_MINUTES = 5;
 
 // The turn can't go on, and the message says why in the owner's words.
 export class AgentFailed extends Error {}
@@ -36,11 +40,26 @@ export type AgentSession = {
 };
 
 type Turn = { handlers: TurnHandlers; signal?: AbortSignal };
-type Live = { agent: AgentProcess; profile: AgentProfile; workspace: string; sessionId: string; turn?: Turn };
+type Live = {
+  agent: AgentProcess;
+  profile: AgentProfile;
+  workspace: string;
+  sessionId: string;
+  turn?: Turn;
+  busy: boolean; // from its start until its turn ends; a busy process is never stopped to make room
+  lastUse: number; // a count, not a time: two turns can end in the same millisecond
+  idleTimer?: Timer;
+};
+export type Waiting = { signal?: AbortSignal; onWaiting?(status: string): void };
+type Opened = { isNew: boolean; note?: string };
 type Capabilities = { loadSession?: unknown; sessionCapabilities?: { resume?: unknown } };
 
-export function createAgentSessions() {
+export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: number } = {}) {
+  const maxLive = limits.maxLive ?? DEFAULT_MAX_LIVE;
+  const idleMs = (limits.idleMinutes ?? DEFAULT_IDLE_MINUTES) * 60_000;
   const live = new Map<string, Live>();
+  const waiters = new Set<() => void>();
+  let uses = 0;
 
   function start(chat: ChatOnAgent): Live {
     let agent: AgentProcess;
@@ -55,10 +74,12 @@ export function createAgentSessions() {
     } catch (err) {
       throw new AgentFailed(`${chat.profile.name} couldn't start: ${(err as Error).message}`);
     }
-    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "" };
+    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "", busy: true, lastUse: ++uses };
     live.set(chat.thread, entry);
     void agent.exited.then(() => {
+      clearTimeout(entry.idleTimer);
       if (live.get(chat.thread) === entry) live.delete(chat.thread);
+      wakeWaiters();
     });
     return entry;
   }
@@ -86,7 +107,7 @@ export function createAgentSessions() {
   }
 
   // No fs or terminal capabilities: the agent uses its own tools, inside the sandbox.
-  async function open(entry: Live, chat: ChatOnAgent): Promise<{ isNew: boolean; note?: string }> {
+  async function open(entry: Live, chat: ChatOnAgent): Promise<Opened> {
     const name = chat.profile.name;
     const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false };
     const clientInfo = { name: "desk", version: packageJson.version };
@@ -181,25 +202,83 @@ export function createAgentSessions() {
   }
 
   function stop(thread: string): void {
-    live.get(thread)?.agent.stop();
+    const entry = live.get(thread);
+    if (!entry) return;
+    clearTimeout(entry.idleTimer);
+    entry.agent.stop();
     live.delete(thread);
+    wakeWaiters();
+  }
+
+  // Room for one more process: the idle one used longest ago is stopped. If
+  // every live one is mid-turn, wait until one ends, or until Stop. The start
+  // follows the last check with no await between, so two waiters woken
+  // together can't both take the one free place.
+  async function startWhenRoom(chat: ChatOnAgent, waiting: Waiting): Promise<Live> {
+    while (live.size >= maxLive) {
+      const idle = [...live].filter(([, entry]) => !entry.busy).sort(([, a], [, b]) => a.lastUse - b.lastUse);
+      if (idle.length > 0) {
+        stop(idle[0]![0]);
+        continue;
+      }
+      waiting.onWaiting?.(`Waiting: ${live.size} agent ${live.size === 1 ? "chat is" : "chats are"} running`);
+      await roomOrStop(waiting.signal);
+    }
+    return start(chat);
+  }
+
+  function roomOrStop(signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const onStop = () => {
+        waiters.delete(wake);
+        reject(new DOMException("Stopped while waiting for an agent", "AbortError"));
+      };
+      const wake = () => {
+        waiters.delete(wake);
+        signal?.removeEventListener("abort", onStop);
+        resolve();
+      };
+      if (signal?.aborted) return onStop();
+      waiters.add(wake);
+      signal?.addEventListener("abort", onStop, { once: true });
+    });
+  }
+
+  function wakeWaiters(): void {
+    for (const wake of waiters) wake();
   }
 
   // A turn on the chat's agent, with its process started and its session opened when needed.
-  async function run<T>(chat: ChatOnAgent, turn: (session: AgentSession) => Promise<T>): Promise<T> {
+  async function run<T>(chat: ChatOnAgent, turn: (session: AgentSession) => Promise<T>, waiting: Waiting = {}): Promise<T> {
     const current = live.get(chat.thread);
     const isReusable = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
-    if (current && isReusable) return turn(sessionOf(current, { isNew: false }));
+    if (current && isReusable) return use(chat.thread, current, { isNew: false }, turn);
     stop(chat.thread);
-    const entry = start(chat);
+    const entry = await startWhenRoom(chat, waiting);
     const opened = await open(entry, chat).catch((err) => {
       stop(chat.thread);
       throw err;
     });
-    return turn(sessionOf(entry, opened));
+    return use(chat.thread, entry, opened, turn);
   }
 
-  function sessionOf(entry: Live, opened: { isNew: boolean; note?: string }): AgentSession {
+  async function use<T>(thread: string, entry: Live, opened: Opened, turn: (session: AgentSession) => Promise<T>): Promise<T> {
+    entry.busy = true;
+    clearTimeout(entry.idleTimer);
+    try {
+      return await turn(sessionOf(entry, opened));
+    } finally {
+      entry.busy = false;
+      entry.lastUse = ++uses;
+      wakeWaiters();
+      if (live.get(thread) === entry) {
+        entry.idleTimer = setTimeout(() => stop(thread), idleMs);
+        entry.idleTimer.unref();
+      }
+    }
+  }
+
+  function sessionOf(entry: Live, opened: Opened): AgentSession {
     const promptHere = (blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal) => prompt(entry, blocks, handlers, signal);
     return { sessionId: entry.sessionId, ...opened, prompt: promptHere };
   }
