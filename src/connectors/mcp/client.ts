@@ -2,9 +2,15 @@
 // (docs/spec/connectors.md, decision 1). It speaks 2026-07-28 first, with
 // `_meta` on every request, and falls back to the 2025 `initialize` handshake
 // for a server that answers in a way only an older server would.
-import { createRpc, isObject, type RpcMessage } from "./rpc.ts";
+import { createRpc, isObject, RpcError, RpcTimeout, type RpcMessage } from "./rpc.ts";
 
 export const MODERN_VERSION = "2026-07-28";
+// Older versions differ from 2025-11-25 in nothing desk uses.
+const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const UNSUPPORTED_VERSION = -32022;
+// HeaderMismatch, MissingRequiredClientCapability, UnsupportedProtocolVersion:
+// only a modern server sends these, so they never mean "fall back".
+const MODERN_ERRORS = [-32020, -32021, UNSUPPORTED_VERSION];
 const CONNECT_MS = 15_000;
 const CALL_MS = 120_000;
 const MAX_PAGES = 50;
@@ -23,12 +29,15 @@ export type SendOptions = {
 };
 
 // How messages reach a server: Streamable HTTP, stdio, or memory in tests.
+// A reply that shows a pre-2026 server, such as an HTTP 400 without a modern
+// JSON-RPC error in its body, rejects `send` with NotModern.
 export type McpTransport = {
   send(message: RpcMessage, options: SendOptions): Promise<void>;
   onMessage(receive: (message: unknown) => void): void; // every message the server sends, parsed
   close(): Promise<void>;
 };
 
+export class NotModern extends Error {}
 // The server answered `input_required`, asking for something desk doesn't give.
 export class InputRequired extends Error {}
 
@@ -40,7 +49,7 @@ type CallOptions = { signal?: AbortSignal; headers?: Record<string, string> };
 export function createMcpClient(transport: McpTransport, limits = { connectMs: CONNECT_MS, callMs: CALL_MS }) {
   const rpc = createRpc();
   let ready: Promise<Era> | undefined;
-  const version = MODERN_VERSION;
+  let version = MODERN_VERSION;
   transport.onMessage((message) => {
     const reply = rpc.receive(message);
     if (reply) transport.send(reply, { protocolVersion: version }).catch(() => {});
@@ -60,16 +69,34 @@ export function createMcpClient(transport: McpTransport, limits = { connectMs: C
   }
 
   async function open(): Promise<Era> {
-    const found = await send("server/discover", { _meta: MODERN_META }, limits.connectMs);
-    const versions = Array.isArray(found.supportedVersions) ? found.supportedVersions : [MODERN_VERSION];
-    if (versions.includes(MODERN_VERSION)) return { era: "modern", version: MODERN_VERSION };
-    throw unsupported(versions);
+    try {
+      const found = await send("server/discover", { _meta: MODERN_META }, limits.connectMs);
+      const versions = Array.isArray(found.supportedVersions) ? found.supportedVersions : [MODERN_VERSION];
+      // Only a modern server answers discover, so its list is the whole answer.
+      if (versions.includes(MODERN_VERSION)) return { era: "modern", version: MODERN_VERSION };
+      throw unsupported(versions);
+    } catch (error) {
+      if (!isLegacyAnswer(error)) throw error;
+    }
+    return initialize();
+  }
+
+  async function initialize(): Promise<Era> {
+    version = LEGACY_VERSIONS[0]!;
+    const params = { protocolVersion: version, capabilities: {}, clientInfo: CLIENT_INFO };
+    const result = await send("initialize", params, limits.connectMs);
+    const chosen = String(result.protocolVersion);
+    if (!LEGACY_VERSIONS.includes(chosen)) throw unsupported([chosen]);
+    version = chosen;
+    await transport.send(rpc.notification("notifications/initialized"), { protocolVersion: version });
+    return { era: "legacy", version };
   }
 
   // One handshake shared by every caller; a failed one is tried again next time.
   function connect(): Promise<Era> {
     ready ??= open().catch((error) => {
       ready = undefined;
+      version = MODERN_VERSION;
       throw error;
     });
     return ready;
@@ -120,6 +147,17 @@ function readResult(result: unknown): Record<string, unknown> {
   const isComplete = result.resultType === undefined || result.resultType === "complete";
   if (!isComplete) throw new Error(`The server's answer had an unknown resultType: ${String(result.resultType).slice(0, 50)}`);
   return result;
+}
+
+// Any non-modern error or a silence means an older server ([M3], [M4]); a
+// modern refusal means "fall back" only when the server lists a legacy version.
+function isLegacyAnswer(error: unknown): boolean {
+  if (error instanceof NotModern || error instanceof RpcTimeout) return true;
+  if (!(error instanceof RpcError)) return false;
+  if (!MODERN_ERRORS.includes(error.code)) return true;
+  const data = isObject(error.data) ? error.data : {};
+  const supported = Array.isArray(data.supported) ? data.supported : [];
+  return error.code === UNSUPPORTED_VERSION && supported.some((v) => LEGACY_VERSIONS.includes(v));
 }
 
 function unsupported(versions: unknown[]): Error {

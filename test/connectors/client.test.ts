@@ -70,3 +70,48 @@ test("a failed send ends the request; the next request connects again", async ()
   expect(((await client.listTools().catch((e) => e)) as Error).message).toBe("401 Unauthorized");
   expect(server.methods()).toEqual(["server/discover", "server/discover"]);
 });
+
+// The 2025 era: a server that answers discover in a way only an older one would.
+const LEGACY = { supported: ["2025-11-25"], tools: [tool("search")] };
+
+async function expectLegacy(script: FakeScript, limits?: { connectMs: number; callMs: number }) {
+  const { server, client } = setup(script, limits);
+  expect(await client.connect()).toEqual({ era: "legacy", version: "2025-11-25" });
+  await client.callTool("search", { q: "x" });
+  return server;
+}
+
+test("-32601 to discover falls back to initialize; later requests carry no _meta", async () => {
+  const server = await expectLegacy(LEGACY);
+  expect(server.methods()).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/call"]);
+  expect(server.sent[1]!.message.params).toEqual({ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "desk", version: "0.1" } });
+  expect(server.sent[3]!.message.params).toEqual({ name: "search", arguments: { q: "x" } });
+  expect(server.sent.slice(1).map((s) => s.options.protocolVersion)).toEqual(["2025-11-25", "2025-11-25", "2025-11-25"]);
+});
+
+test("a discover with no answer in time falls back too", async () => {
+  await expectLegacy({ ...LEGACY, silent: ["server/discover"] }, { connectMs: 20, callMs: 1000 });
+});
+
+test("a reply the transport reports as not modern (an HTTP 400 without a modern error) falls back", async () => {
+  await expectLegacy({ ...LEGACY, refuseWith: "not-modern" });
+});
+
+test("-32022 falls back only when the server lists a 2025 version", async () => {
+  await expectLegacy({ supported: ["2027-01-01", "2025-11-25"], refuseWith: "unsupported-version" });
+  const { server, client } = setup({ supported: ["2027-01-01"], refuseWith: "unsupported-version" });
+  const error = (await client.connect().catch((e) => e)) as Error;
+  expect(error.message).toBe("Unsupported protocol version");
+  expect(server.methods()).toEqual(["server/discover"]);
+});
+
+test("an initialize answer with a version desk doesn't speak is refused", async () => {
+  const { client } = setup({ supported: ["2024-11-05"] });
+  expect(((await client.connect().catch((e) => e)) as Error).message).toBe("The server speaks only protocol versions desk doesn't (2024-11-05).");
+});
+
+test("an error that isn't a protocol answer (a 401, a lost network) never falls back", async () => {
+  const { server, client } = setup({ ...LEGACY, sendError: new Error("401 Unauthorized") });
+  await client.connect().catch(() => {});
+  expect(server.methods()).toEqual(["server/discover"]);
+});

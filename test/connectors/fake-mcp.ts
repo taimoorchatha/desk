@@ -1,6 +1,6 @@
 // An in-memory MCP server for tests (docs/spec/connectors.md, "Testing without
 // Notion"). It answers through an McpTransport; CNC and CNJ wrap it in HTTP and stdio.
-import type { McpTransport, SendOptions } from "../../src/connectors/mcp/client.ts";
+import { NotModern, type McpTransport, type SendOptions } from "../../src/connectors/mcp/client.ts";
 import type { RpcMessage } from "../../src/connectors/mcp/rpc.ts";
 
 export type FakeScript = {
@@ -8,8 +8,9 @@ export type FakeScript = {
   // it answers `initialize` when it lists a 2025 version.
   supported?: string[];
   // How it refuses a modern request it doesn't speak: an older server doesn't
-  // know server/discover; a modern one names the versions it has.
-  refuseWith?: "method-not-found" | "unsupported-version";
+  // know server/discover; a modern one names the versions it has; over HTTP an
+  // older one answers 400 with no JSON-RPC body, which the transport reports.
+  refuseWith?: "method-not-found" | "unsupported-version" | "not-modern";
   tools?: Record<string, unknown>[];
   pageSize?: number;
   call?(name: string, args: unknown): unknown; // a tools/call result
@@ -27,16 +28,17 @@ export function fakeMcp(script: FakeScript = {}) {
   const ok = (id: unknown, result: object) => ({ jsonrpc: "2.0", id, result });
   const fail = (id: unknown, code: number, message: string, data?: unknown) => ({ jsonrpc: "2.0", id, error: { code, message, data } });
 
-  function answer(message: RpcMessage): object | undefined {
+  function answer(message: RpcMessage): object {
     const { id, method } = message;
     const params = (message.params ?? {}) as Record<string, any>;
     const asked = params._meta?.["io.modelcontextprotocol/protocolVersion"];
     if (method === "initialize") {
-      const legacy = supported.find((v) => v.startsWith("2025"));
+      const legacy = supported.find((v) => v < "2026");
       return legacy ? ok(id, { protocolVersion: legacy, capabilities: { tools: {} }, serverInfo: { name: "fake" } }) : fail(id, -32601, "Method not found");
     }
     const isModernRequest = asked !== undefined;
     if (isModernRequest && !supported.includes(asked)) {
+      if (script.refuseWith === "not-modern") throw new NotModern("HTTP 400");
       if (script.refuseWith === "unsupported-version") return fail(id, -32022, "Unsupported protocol version", { supported, requested: asked });
       return fail(id, -32601, `Method not found: ${method}`);
     }
