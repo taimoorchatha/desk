@@ -4,8 +4,9 @@
 import { Fragment, useState } from "react";
 import { replyText } from "../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../types.ts";
+import { WithActions } from "../hover-actions.tsx";
 import { CopyButton } from "../markdown.tsx";
-import { definePackage, Slot, type MessageRendererProps, type ToolRendererProps } from "../slots.tsx";
+import { definePackage, Slot, type MessageRendererProps, type TimelineIndex, type ToolRendererProps } from "../slots.tsx";
 import "./tools.css";
 
 // Results and replies that show nothing sit between steps without ending a run.
@@ -33,10 +34,19 @@ function runFrom(events: StoredEvent[], at: number): StoredEvent[] {
   return run;
 }
 
+// A checkpoint is logged right after the calls of the step it was taken
+// before, and ends a run, so a line has at most one, just after its last call.
+function checkpointAfter(run: StoredEvent[], events: StoredEvent[], index: TimelineIndex | undefined): StoredEvent | undefined {
+  const last = run.at(-1)!;
+  const next = events[(index?.position.get(last.id) ?? events.indexOf(last)) + 1];
+  return next?.type === "checkpoint.created" ? next : undefined;
+}
+
 function Timeline({ event, events, index }: MessageRendererProps) {
   const [open, setOpen] = useState(false);
   const run = runFrom(events, index?.position.get(event.id) ?? events.indexOf(event));
   if (run.length === 0) return null;
+  const checkpoint = checkpointAfter(run, events, index);
 
   const steps = run.map((startedEvent) => {
     const data = startedEvent.data as EventData["tool.started"];
@@ -51,18 +61,25 @@ function Timeline({ event, events, index }: MessageRendererProps) {
   // Failed and aborted steps stay in view while the line is folded.
   const shown = open ? steps : steps.filter((step) => step.ended && step.ended.status !== "completed");
 
+  const fold = (
+    <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? "▾" : "▸"} {isRunning ? `Working… (${count})` : `Ran ${count}`}
+    </button>
+  );
   return (
     <div className="msg timeline">
-      <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "▾" : "▸"} {isRunning ? `Working… (${count})` : `Ran ${count}`}
-      </button>
-      {shown.map(({ started, startedEvent, ended, endedEvent }) => (
-        <Fragment key={started.callId}>
-          <Slot name="tool.renderer" keyedBy={started.name} props={{ started, ended }} fallback={ToolStep} />
-          {open && endedEvent && <Slot name="event.action" props={{ event: startedEvent, events }} />}
-          {open && endedEvent && <Slot name="event.action" props={{ event: endedEvent, events }} />}
-        </Fragment>
-      ))}
+      {checkpoint ? <WithActions className="step-line" actions={<Slot name="event.action" props={{ event: checkpoint, events }} />}>{fold}</WithActions> : fold}
+      {shown.map(({ started, startedEvent, ended, endedEvent }) => {
+        const step = <Slot name="tool.renderer" keyedBy={started.name} props={{ started, ended }} fallback={ToolStep} />;
+        if (!open || !endedEvent) return <Fragment key={started.callId}>{step}</Fragment>;
+        const actions = (
+          <>
+            <Slot name="event.action" props={{ event: startedEvent, events }} />
+            <Slot name="event.action" props={{ event: endedEvent, events }} />
+          </>
+        );
+        return <WithActions key={started.callId} className="step-item" actions={actions}>{step}</WithActions>;
+      })}
     </div>
   );
 }

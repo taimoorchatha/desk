@@ -1,0 +1,31 @@
+/* The row sits in the gap under its message, out of the flow, so showing it moves nothing. */
+.with-actions { position: relative; }
+/* Room for the row; .msg too, so this beats .msg's own margin whichever sheet loads first. */
+.msg.with-actions { margin-bottom: 22px; }
+.with-actions > .msg { margin: 0; }
+/* One line only: a second would paint over the next message, so the usage line gives way first. */
+.with-actions > .actions { position: absolute; top: 100%; left: 0; right: 24px; display: flex; flex-wrap: nowrap; align-items: center; gap: 0 12px; padding-top: 2px; font-size: 12px; line-height: 18px; white-space: nowrap; }
+/* A package's own wrapper lets its buttons join the one row. */
+.with-actions > .actions .safety-action { display: contents; }
+.with-actions > .actions > button:not(.tangent-chip), .with-actions > .actions > .safety-action > button { margin: 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: none; cursor: pointer; }
+.with-actions > .actions > button:hover, .with-actions > .actions > .safety-action > button:hover { color: var(--text); }
+.with-actions > .actions .usage { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Hidden until wanted, but never display: none, which would take them from Tab and screen readers.
+   A form, a confirm step, an error, a notice and a lasting mark (a branch switcher, a topic chip) always show. */
+.with-actions > .actions > :not(form, .confirm, .error, .notice, .branch-switcher, .tangent-chip, .safety-action),
+.with-actions > .actions > .safety-action > :not(form, .confirm, .error, .notice) { opacity: 0; }
+/* Keyboard focus, not :focus-within: a mouse click focuses a button too, and left the row up after it. */
+.with-actions:is(:hover, :has(:focus-visible), .open) > .actions > *,
+.with-actions:is(:hover, :has(:focus-visible), .open) > .actions > .safety-action > * { opacity: 1; }
+/* Something that always shows takes its own room, so it never covers the next message; so does a
+   row opened with ⋯, which on a narrow screen can wrap to a second line. */
+.with-actions.open > .actions,
+.with-actions > .actions:has(form, .confirm, .error, .notice, .branch-switcher, .tangent-chip) { position: static; padding-top: 4px; flex-wrap: wrap; white-space: normal; }
+.with-actions > .actions :is(form, .confirm, .error, .notice) { flex-basis: 100%; margin: 4px 0 0; }
+.with-actions > .actions > .tangent-chip { flex-basis: 100%; }
+.with-actions > .actions > .branch-switcher { margin-left: auto; }
+.with-actions > .more { display: none; position: absolute; top: 100%; right: 0; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; line-height: 20px; cursor: pointer; }
+/* No hover to show the actions, so each message gets a "⋯" that does. */
+@media (hover: none), (max-width: 640px) {
+  .with-actions > .more { display: block; }
+}

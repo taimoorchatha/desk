@@ -4,6 +4,7 @@ import { useState } from "react";
 import { replyText, replyThinking } from "../../llm/content.ts";
 import { wroteToolCallAsText } from "../../llm/text-calls.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
+import { WithActions } from "../hover-actions.tsx";
 import { CopyButton, Markdown } from "../markdown.tsx";
 import "./chat.css";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex } from "../slots.tsx";
@@ -14,13 +15,12 @@ function UserMessage({ event, events, index }: MessageRendererProps) {
   // the owner's: the package it came from shows it.
   if (data.from) return null;
   return (
-    <>
+    <WithActions className="msg turn-start" actions={<Slot name="event.action" props={{ event, events }} />}>
       <div className="msg user" title={timeOf(event.at)}>
         {data.text}
         {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
       </div>
-      <Slot name="event.action" props={{ event, events }} />
-    </>
+    </WithActions>
   );
 }
 
@@ -38,7 +38,7 @@ function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineI
 // UI only: the model is never sent this, so its next request is unchanged.
 const TEXT_CALL_HINT = "This model wrote a tool call as text instead of calling the tool. It may be weak at tools.";
 
-function Reply({ event, events }: MessageRendererProps) {
+function Reply({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   const [showThinking, setShowThinking] = useState(false);
   const text = replyText(data.content, "\n\n");
@@ -49,8 +49,16 @@ function Reply({ event, events }: MessageRendererProps) {
   // A tool step with only thinking draws no row: the timeline folds a run into
   // one line, and a row here would land below that line, apart from its step.
   if (!text && !isRefusal) return null;
-  return (
+  const cost = costOf(event, events, index);
+  const actions = (
     <>
+      {text && <CopyButton text={text} />}
+      {text && <Slot name="event.action" props={{ event, events }} />}
+      {cost && <span className="usage">{cost}</span>}
+    </>
+  );
+  return (
+    <WithActions actions={actions}>
       <div className="msg" title={timeOf(event.at)}>
         {thinking && (
           <button className="show-thinking" onClick={() => setShowThinking(!showThinking)}>
@@ -59,25 +67,43 @@ function Reply({ event, events }: MessageRendererProps) {
         )}
         {showThinking && <div className="thinking">{thinking}</div>}
         {text && <Markdown text={text} />}
-        {text && <CopyButton text={text} />}
         {isRefusal && <div className="notice">The model declined to answer this.</div>}
         {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
       </div>
-      {text && <Slot name="event.action" props={{ event, events }} />}
-    </>
+    </WithActions>
   );
 }
 
 const ENDINGS = { done: "The reply ended early", stopped: "Stopped", failed: "The reply failed", cut: "Cut off when desk restarted" };
 
-// A notice for any reply that ended badly, then what the whole reply cost.
+// A notice for any reply that ended badly. Its cost shows with its last row,
+// or here when no step of it drew one.
 function ExecutionEnded({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["execution.ended"];
   const isDone = data.outcome === "done" && data.error === undefined;
   // The restart was desk's own, after the step finished: the reply goes on below.
   const isClean = isDone || data.drained === true;
-  const isReplyHere = (e: StoredEvent) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === data.executionId;
-  const replies = index ? (index.repliesByExecution.get(data.executionId) ?? []) : events.filter(isReplyHere);
+  const replies = repliesOf(data.executionId, events, index);
+  const hasNoRow = replies.length > 0 && !replies.some(drawsRow);
+  const cost = hasNoRow ? formatUsage(sumUsage(replies)) : null;
+  if (isClean) return cost && <div className="msg usage">{cost}</div>;
+  const ending = <div className="msg notice error">{ENDINGS[data.outcome]}{data.error ? `: ${data.error}` : ""}</div>;
+  if (!cost) return ending;
+  return <WithActions actions={<span className="usage">{cost}</span>}>{ending}</WithActions>;
+}
+
+function repliesOf(executionId: string, events: StoredEvent[], index: TimelineIndex | undefined): StoredEvent[] {
+  const isReplyHere = (e: StoredEvent) => e.type === "msg.assistant" && (e.data as EventData["msg.assistant"]).executionId === executionId;
+  return index ? (index.repliesByExecution.get(executionId) ?? []) : events.filter(isReplyHere);
+}
+
+// As Reply decides: a step that only calls tools draws no row.
+function drawsRow(reply: StoredEvent): boolean {
+  const data = reply.data as EventData["msg.assistant"];
+  return data.stopReason === "refusal" || replyText(data.content, "\n\n") !== "";
+}
+
+function sumUsage(replies: StoredEvent[]): Usage {
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   for (const reply of replies) {
     const used = (reply.data as EventData["msg.assistant"]).usage;
@@ -86,12 +112,18 @@ function ExecutionEnded({ event, events, index }: MessageRendererProps) {
     usage.cacheRead += used.cacheRead;
     usage.cacheWrite += used.cacheWrite;
   }
-  return (
-    <>
-      {!isClean && <div className="msg notice error">{ENDINGS[data.outcome]}{data.error ? `: ${data.error}` : ""}</div>}
-      {replies.length > 0 && <div className="msg usage">{formatUsage(usage)}</div>}
-    </>
-  );
+  return usage;
+}
+
+// What the whole reply cost, for its last row once it has ended; null for any other row.
+function costOf(reply: StoredEvent, events: StoredEvent[], index: TimelineIndex | undefined): string | null {
+  const { executionId } = reply.data as EventData["msg.assistant"];
+  const isEnd = (e: StoredEvent) => e.type === "execution.ended" && (e.data as EventData["execution.ended"]).executionId === executionId;
+  const hasEnded = index ? index.endedByExecution.has(executionId) : events.some(isEnd);
+  if (!hasEnded) return null;
+  const replies = repliesOf(executionId, events, index);
+  if (replies.findLast(drawsRow)?.id !== reply.id) return null;
+  return formatUsage(sumUsage(replies));
 }
 
 // An event's time is a clock string that starts with its milliseconds.

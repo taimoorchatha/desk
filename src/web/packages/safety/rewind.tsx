@@ -7,8 +7,8 @@ import { useContext, useState } from "react";
 import type { EventData } from "../../../types.ts";
 import { useBranchLabel } from "../../branch-labels.ts";
 import { deskFetch } from "../../api.ts";
-import { definePackage, type MessageRendererProps } from "../../slots.tsx";
-import { TabThreadContext, threadLabel, type Store } from "../../store.ts";
+import { definePackage, registeredIds, type EventActionProps, type MessageRendererProps } from "../../slots.tsx";
+import { TabThreadContext, threadLabel, useStore, type Store } from "../../store.ts";
 
 // The parsed JSON of a desk route, or an Error carrying the server's text.
 async function call(path: string, init?: RequestInit): Promise<any> {
@@ -24,7 +24,9 @@ function sharedNames(store: Store, sharedWith: { id: string; title: string }[]):
   return sharedWith.map((each) => (isChatRoot(each.id) ? "main" : (threadLabel(state, each.id) ?? each.title)));
 }
 
-function RewindAction({ event, store }: MessageRendererProps) {
+// Among the actions of the step line the checkpoint was taken before (the tool timeline's).
+function RewindAction({ event }: EventActionProps) {
+  const store = useStore();
   // The files the rewind would restore, once asked; null while the confirm step is closed.
   const [files, setFiles] = useState<string[] | null>(null);
   // The checkpoint's folder, when this chat has moved away from it since.
@@ -35,6 +37,7 @@ function RewindAction({ event, store }: MessageRendererProps) {
   // An inherited checkpoint is stored in the parent, but the tab's thread is
   // the one whose view holds it, so its routes find it and its composer waits.
   const thread = useContext(TabThreadContext) ?? event.thread;
+  if (event.type !== "checkpoint.created") return null;
 
   async function confirm() {
     setError(null);
@@ -72,11 +75,8 @@ function RewindAction({ event, store }: MessageRendererProps) {
     }
   }
 
-  const { skipped = [], skippedCount = skipped.length } = event.data as EventData["checkpoint.created"];
-  const more = skippedCount > skipped.length ? ` and ${skippedCount - skipped.length} more` : "";
   return (
     <div className="msg safety-action">
-      {skipped.length > 0 && <p className="notice">desk couldn't read {skipped.join(", ")}{more}, so this checkpoint doesn't hold {skippedCount === 1 ? "it" : "them"}.</p>}
       {files === null && <button onClick={() => void confirm()}>Rewind files to before this step</button>}
       {files !== null && (
         <div className="confirm">
@@ -95,6 +95,23 @@ function RewindAction({ event, store }: MessageRendererProps) {
       )}
       {error && <p className="error">{error}</p>}
     </div>
+  );
+}
+
+// What the checkpoint couldn't hold stays in view. Its rewind is an action of
+// the line of the step it was taken before, logged just ahead of it; with no
+// such line, or with the timeline turned off, it shows here.
+function CheckpointRow({ event, events, index }: MessageRendererProps) {
+  const { skipped = [], skippedCount = skipped.length } = event.data as EventData["checkpoint.created"];
+  const more = skippedCount > skipped.length ? ` and ${skippedCount - skipped.length} more` : "";
+  const at = index?.position.get(event.id) ?? events.indexOf(event);
+  const isTimelineOn = registeredIds().includes("tool-timeline");
+  const isOnStepLine = isTimelineOn && events[at - 1]?.type === "tool.started";
+  return (
+    <>
+      {skipped.length > 0 && <div className="msg notice">desk couldn't read {skipped.join(", ")}{more}, so this checkpoint doesn't hold {skippedCount === 1 ? "it" : "them"}.</div>}
+      {!isOnStepLine && <RewindAction event={event} events={events} />}
+    </>
   );
 }
 
@@ -120,9 +137,10 @@ export const rewind = definePackage({
   id: "rewind",
   slots: {
     "message.renderer": [
-      { type: "checkpoint.created", render: RewindAction },
+      { type: "checkpoint.created", render: CheckpointRow },
       { type: "checkpoint.restored", render: Rewound },
       { type: "checkpoint.failed", render: NoCheckpoint },
     ],
+    "event.action": { render: RewindAction },
   },
 });

@@ -7,3 +7,15 @@
 .step .stderr { color: var(--danger); }
 .diff .del { color: var(--danger); }
 .diff .add { color: var(--ok); }
+/* One quiet line, tight above the reply it belongs to. */
+.msg.timeline { margin-bottom: 8px; }
+/* The line's own actions (its rewind) follow it on the same line rather than under it. */
+.step-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.step-line.with-actions > :is(.actions, .more) { position: static; flex: 1; padding: 0; }
+.step-line.with-actions > .more { flex: none; }
+.step-line.with-actions > .actions:has(.confirm, form, .error, .notice) { flex-basis: 100%; }
+/* A step's actions show over the right end of its title, so they take no line. */
+.step-item.with-actions > .actions { top: 0; left: auto; padding: 0 0 0 8px; }
+/* Only while shown, or the empty row would hide the end of a long title. */
+.step-item.with-actions:is(:hover, :has(:focus-visible), .open) > .actions { background: var(--bg); }
+.step-item.with-actions > .more { top: 0; }
