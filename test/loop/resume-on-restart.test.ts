@@ -52,3 +52,21 @@ test("a call whose card was open never ran, so it gets the not-run line, never t
   await desk.allIdle("a");
   expect(desk.events("a", "tool.ended")[1].output).toBe(GENERIC);
 });
+
+test("a call queued behind one still running, or behind an open card, never ran, so it gets the generic line", async () => {
+  const desk = cutDesk([{ tool: "*", effect: "allow" }, { tool: "plain", effect: "ask" }]);
+  desk.script("a", { text: "", toolCalls: [{ name: "waiter", input: {} }, { name: "waiter", input: {} }] });
+  desk.say("a", "go");
+  await desk.until(() => desk.events("a", "tool.started").length === 2);
+  desk.restart();
+  await desk.allIdle("a");
+  const [first] = desk.events("a", "tool.started");
+  expect(desk.events("a", "tool.ended").map((ended) => ended.output)).toEqual([`restarted while a waited, call ${first.callId}`, GENERIC]);
+
+  desk.script("a", { text: "", toolCalls: [{ name: "plain", input: {} }, { name: "waiter", input: {} }] });
+  desk.say("a", "ask first");
+  await desk.until(() => desk.events("a", "perm.asked").length === 1);
+  desk.restart();
+  await desk.allIdle("a");
+  expect(desk.events("a", "tool.ended").slice(2).map((ended) => ended.output)).toEqual([GENERIC, GENERIC]);
+});

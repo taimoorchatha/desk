@@ -1,9 +1,10 @@
 // What a desk does at start with what the previous desk left behind. Running
 // state stays in reply.ts, which passes in what this uses.
 import type { Database } from "bun:sqlite";
+import type { ToolCall } from "../llm/content.ts";
 import { eventsOfTypes, openExecutions } from "../store/events.ts";
 import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDef } from "../types.ts";
-import type { CallLedger } from "./calls.ts";
+import { batches, type CallLedger } from "./calls.ts";
 
 const RESTARTED_OUTPUT = "desk restarted before this finished; it may or may not have taken effect";
 
@@ -27,10 +28,30 @@ export type ResumeDeps = {
   wake: (thread: string) => void;
 };
 
+// The open calls that may have started: those in the step's first batch
+// that still has one open. tool.started is written for every call of a step
+// before any runs, and a batch starts only once the one before it has ended,
+// so the calls in later batches never ran.
+function mayHaveStarted(events: StoredEvent[], executionId: string, endedCalls: Set<string>, tools: ToolDef[]): Set<string> {
+  const isAnswer = (event: StoredEvent) => event.type === "msg.assistant" && (event.data as EventData["msg.assistant"]).executionId === executionId;
+  const step = events.slice(events.findLastIndex(isAnswer) + 1);
+  const calls: ToolCall[] = [];
+  for (const event of step) {
+    const started = event.data as EventData["tool.started"];
+    const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
+    if (isThisExecution) calls.push({ id: started.callId, name: started.name, input: started.input });
+  }
+  const open = batches(calls, tools).find((batch) => batch.some((call) => !endedCalls.has(call.id))) ?? [];
+  return new Set(open.map((call) => call.id));
+}
+
 // A call of a tool that knows what goes on without it, such as a chat it
-// started, ends in the tool's own words. One whose card was still open never
-// ran, so it keeps the generic or not-run line.
-function ownRestartResults(events: StoredEvent[], thread: string, executionId: string, tools: ToolDef[]): EventData["tool.ended"][] {
+// started, ends in the tool's own words. One whose card was still open, or
+// that waited behind another call, never ran, so it keeps the generic or
+// not-run line.
+function ownRestartResults(events: StoredEvent[], thread: string, ledger: CallLedger, tools: ToolDef[]): EventData["tool.ended"][] {
+  const { executionId } = ledger;
+  const mayStart = mayHaveStarted(events, executionId, ledger.endedCalls, tools);
   const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
   const waitingOnOwner = new Set<string>();
   for (const event of events) {
@@ -42,7 +63,7 @@ function ownRestartResults(events: StoredEvent[], thread: string, executionId: s
   for (const event of events) {
     const started = event.data as EventData["tool.started"];
     const isThisExecution = event.type === "tool.started" && started.executionId === executionId;
-    if (!isThisExecution || waitingOnOwner.has(started.callId)) continue;
+    if (!isThisExecution || waitingOnOwner.has(started.callId) || !mayStart.has(started.callId)) continue;
     const onRestart = tools.find((tool) => tool.name === started.name)?.onRestart;
     if (onRestart) results.push({ executionId, callId: started.callId, status: "aborted", output: onRestart(started, thread), ms: 0 });
   }
@@ -65,7 +86,7 @@ export function resumeAfterRestart(deps: ResumeDeps): void {
     }
     // The tools' own words first: the ledger then skips those calls.
     const ledger = { executionId, endedCalls };
-    deps.endCalls(thread, ledger, ownRestartResults(events, thread, executionId, deps.tools));
+    deps.endCalls(thread, ledger, ownRestartResults(events, thread, ledger, deps.tools));
     deps.endOpenCalls(thread, ledger, RESTARTED_OUTPUT, NOT_RUN_OUTPUTS);
     const cut: EventData["execution.ended"] = wasDrained ? { executionId, outcome: "cut", drained: true } : { executionId, outcome: "cut" };
     deps.append({ thread, type: "execution.ended", data: cut });
