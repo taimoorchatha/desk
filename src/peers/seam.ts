@@ -2,6 +2,8 @@
 // list the chats it may reach, leave a message in one, and read the messages
 // left for its own thread. It writes nothing but peer.pending into another
 // thread: no owner message, no permission event, no change to its tools.
+// With the children package wired in, it also starts the chats a model
+// starts under its own and reads them (src/children/).
 import type { Database } from "bun:sqlite";
 import { providerOf } from "../llm/providers.ts";
 import type { Limits } from "../permissions/limits.ts";
@@ -28,6 +30,11 @@ export type PeerSeamDeps = {
   // The owner's peer limits, read on every send so a change applies at once.
   // Passed in because the browser bundle imports this file, and can't read one.
   limits: () => Limits["peers"];
+  // The children package's methods (createChildren), made by the reply loop
+  // and passed in, since the page imports this file through store/redact.ts
+  // and can't bundle them. Absent, as in the branch routes' seam, a chat
+  // can't start chats from here.
+  children?: Pick<ThreadsSeam, "startChat" | "waitForChat" | "readChat">;
 };
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
@@ -149,7 +156,11 @@ export function createPeerSeam(deps: PeerSeamDeps) {
           const rootPart = root.title.length > ROOT_TITLE_LENGTH ? `${root.title.slice(0, ROOT_TITLE_LENGTH).trimEnd()}…` : root.title;
           return `${rootPart} › ${target.title}`;
         }
-        return shown.map((target) => ({ id: target.id, title: label(target), workspace: target.workspace }));
+        // The chats this one's model started, which read_chat reads.
+        const startedSql = "SELECT id FROM threads WHERE parent = ? AND parent_by = 'model'";
+        const started = new Set(deps.db.query<{ id: string }, [string]>(startedSql).all(chain.thread).map((row) => row.id));
+        const marked = (target: Chat) => (started.has(target.id) ? `${label(target)} (started by this chat)` : label(target));
+        return shown.map((target) => ({ id: target.id, title: marked(target), workspace: target.workspace }));
       },
       // Nothing to approve for a side question either: no card for a message that can't go.
       pairsToApprove(id: string) {
@@ -180,6 +191,7 @@ export function createPeerSeam(deps: PeerSeamDeps) {
         const pending = eventsOfTypes(deps.db, ["peer.pending"], chain.thread).map((event) => event.data as PeerPending);
         return pending.find((data) => data.message === message);
       },
+      ...deps.children,
     };
   }
 

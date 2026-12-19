@@ -6,6 +6,7 @@
 import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
 import { refuseCalls } from "../branches/btw.ts";
+import { createChildren } from "../children/report.ts";
 import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
@@ -122,7 +123,8 @@ export function createReplies(deps: ReplyDeps) {
   // Asks the owner about calls no rule allows; writes through append and endCalls.
   const asks = createAsks({ db: deps.db, eventsOf: cache.viewOf, ownerRules: deps.ownerRules, peerMode: deps.peerMode, yoloSetting: deps.yoloSetting, append, endCalls });
   // The door to other chats; a message left in one wakes it if it's free.
-  const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target), limits: () => limits().peers });
+  // The seam also starts, stops and watches the chats a model starts under this one (docs/spec/child-chats.md).
+  const peers = createPeerSeam({ db: deps.db, append, pending: (target) => wake(target), limits: () => limits().peers, children: createChildren({ db: deps.db, bus: deps.bus, llm: deps.llm, append, viewOf: cache.viewOf, limits, replies: { start, stop, isRunning: (target) => running.has(target) } }) });
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
   // Each step's folder, and what goes with it: what the model saw there, its claims.
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
