@@ -7,6 +7,7 @@ import { sandboxStatus } from "../sandbox/index.ts";
 import type { Settings } from "../settings/file.ts";
 import { activityNote } from "../web/packages/activity/about.ts";
 import { branchesNote } from "../web/packages/branches/about.ts";
+import { instructionsNote } from "../web/packages/instructions/about.ts";
 import { otherChatsNote } from "../web/packages/peers/about.ts";
 import { approvalsNote, rewindNote } from "../web/packages/safety/about.ts";
 import { settingsNote } from "../web/packages/settings/about.ts";
@@ -33,6 +34,7 @@ export const builtinNotes: FeatureNote[] = [
   approvalsNote,
   yoloNote,
   foldersNote,
+  instructionsNote,
   activityNote,
   settingsNote,
 ];

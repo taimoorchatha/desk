@@ -10,3 +10,4 @@
 .iq-file figcaption { color: var(--muted); font-size: 12px; }
 .iq-file pre { max-height: 40dvh; overflow: auto; margin: 3px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--sunken); font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .instructions-header .dim { opacity: 0.6; }
+.instructions-header .iq { flex-basis: 100%; margin-top: 2px; }
