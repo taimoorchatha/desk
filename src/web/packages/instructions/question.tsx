@@ -38,16 +38,18 @@ function questionText(files: AskFile[]): string {
 }
 
 export function InstructionsQuestion({ toAsk, onUse, onNotNow }: { toAsk: ToAsk; onUse: () => void; onNotNow: () => void }) {
+  const [files, setFiles] = useState(toAsk.files);
   const [reviewed, setReviewed] = useState<Reviewed[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const allChanged = toAsk.files.every((file) => file.state === "changed");
+  const allChanged = files.every((file) => file.state === "changed");
 
-  // Each hash is the one listed; a file changed since is refused by the server.
+  // Each hash is the one Review showed, else the one listed; the server
+  // refuses a file that changed since.
   async function use() {
     setBusy(true);
     try {
-      for (const file of toAsk.files) await postJson("/api/instructions/approve", { workspace: toAsk.workspace, path: file.path, hash: file.hash });
+      for (const file of files) await postJson("/api/instructions/approve", { workspace: toAsk.workspace, path: file.path, hash: file.hash });
       onUse();
     } catch (err) {
       setError(String(err));
@@ -56,22 +58,33 @@ export function InstructionsQuestion({ toAsk, onUse, onNotNow }: { toAsk: ToAsk;
     }
   }
 
+  // Keeps the hash of the text shown, so Use approves exactly what the owner
+  // read, even if the file changed since the listing and then changed back.
   async function review() {
     if (reviewed) return setReviewed(null);
     const texts: Reviewed[] = [];
-    for (const file of toAsk.files) {
+    const shownFiles: AskFile[] = [];
+    for (const file of files) {
       const query = `workspace=${encodeURIComponent(toAsk.workspace)}&path=${encodeURIComponent(file.path)}`;
       const res = await deskFetch(`/api/instructions/file?${query}`).catch(() => null);
-      const text = res?.ok ? (await res.json()).text : "desk couldn't read this file now.";
-      texts.push({ label: file.label, text: String(text) });
+      if (!res?.ok) {
+        texts.push({ label: file.label, text: "desk couldn't read this file now." });
+        shownFiles.push(file);
+        continue;
+      }
+      const shown = await res.json();
+      const text = String(shown.text);
+      texts.push({ label: file.label, text });
+      shownFiles.push({ ...file, hash: shown.hash, state: shown.state, bytes: new TextEncoder().encode(text).length });
     }
+    setFiles(shownFiles);
     setReviewed(texts);
   }
 
   return (
     <div className="iq" role="group" aria-label="Project instructions">
       <p>
-        {questionText(toAsk.files)}{" "}
+        {questionText(files)}{" "}
         <button type="button" className="link iq-use" disabled={busy} onClick={() => void use()}>{allChanged ? "Use the new one" : "Use"}</button>
         {" · "}
         <button type="button" className="link" aria-expanded={reviewed !== null} onClick={() => void review()}>Review</button>

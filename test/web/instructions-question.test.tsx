@@ -92,3 +92,19 @@ test("a folder whose files are all approved, or a listing that fails, starts at 
   expect(question()).toBeUndefined();
   expect(posted()).toEqual([["/api/threads", {}], ["/api/threads", {}]]);
 });
+
+// The file changed after the listing; Use must approve the text Review showed,
+// not the listed hash, and the line shows the file as it is now.
+test("after Review, Use approves the hash of the text shown", async () => {
+  const shown = { label: "AGENTS.md", hash: "b".repeat(64), state: "new", text: "Use spaces." };
+  const listedFetch = globalThis.fetch;
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/api/instructions/file")) return Response.json(shown);
+    return listedFetch(path, init);
+  }) as any;
+  await click(button("New thread"));
+  await click(button("Review"));
+  expect(question().textContent).toStartWith("This folder has AGENTS.md (11 bytes). Use it in chats here?");
+  await click(button("Use"));
+  expect(posted()[0]).toEqual(["/api/instructions/approve", { workspace: "/home/me/work", path: file.path, hash: shown.hash }]);
+});
