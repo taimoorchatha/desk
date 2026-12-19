@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite";
 import { providerOf } from "../llm/providers.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { eventsOfTypes, threadEvents } from "../store/events.ts";
+import { startedAbove } from "../store/lineage.ts";
 import type { AppendInput, ChatInfo, EventData, PeerPair, PeerPending, PeerSend, PeerSender, PeerStart, StoredEvent, ThreadsSeam } from "../types.ts";
 import { answerText, waitingMessages } from "./release.ts";
 
@@ -104,9 +105,12 @@ export function createPeerSeam(deps: PeerSeamDeps) {
   // chat may be moved later, and a relay must not then look as if it began
   // in the new folder. A message from before chains pinned it began where
   // its origin was created, since no chat could move then.
+  // A chat a model started does its own work for the chats above it, so that
+  // work began where the top-most of them works.
   function originFolder(chain: PeerChain): string {
-    if (chain.originThread === chain.thread) return chat(chain.thread)!.workspace;
-    return chain.originWorkspace ?? chat(chain.originThread)?.createdIn ?? "";
+    if (chain.originThread !== chain.thread) return chain.originWorkspace ?? chat(chain.originThread)?.createdIn ?? "";
+    const top = startedAbove(deps.db, chain.thread).at(-1) ?? chain.thread;
+    return chat(top)!.workspace;
   }
 
   // The boundary in v0.1 is the workspace. A message from `from`, the folder
@@ -127,11 +131,17 @@ export function createPeerSeam(deps: PeerSeamDeps) {
 
   // The pairs the owner must allow: the sender to the target and, for a
   // message sent while working for another chat, where the chain began too.
+  // A chat a model started relays its own work for each chat above it, so
+  // each of them is a leg as well: a child in a subfolder, which needs no
+  // card, never carries its parent across a boundary the parent can't cross.
   // Each carries the two folders the card will show.
   function pairsToApprove(chain: PeerChain, target: Chat): PeerPair[] {
     const legs = [{ sender: chain.thread, from: chat(chain.thread)!.workspace }];
-    const isRelay = chain.originThread !== chain.thread && chain.originThread !== target.id;
+    const isOwnWork = chain.originThread === chain.thread;
+    const isRelay = !isOwnWork && chain.originThread !== target.id;
     if (isRelay) legs.push({ sender: chain.originThread, from: originFolder(chain) });
+    const above = isOwnWork ? startedAbove(deps.db, chain.thread) : [];
+    for (const sender of above.filter((id) => id !== target.id)) legs.push({ sender, from: chat(sender)!.workspace });
     const unpaired = legs.filter((leg) => !mayReach(leg.sender, leg.from, target));
     return unpaired.map((leg) => ({ sender: leg.sender, target: target.id, workspaces: { sender: leg.from, target: target.workspace } }));
   }
