@@ -11,7 +11,7 @@ import { z } from "zod";
 import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import { fieldKind, type FieldInfo } from "./fields.ts";
-import { renderSnapshot, type SnapNode } from "./page-text.ts";
+import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab } from "./tabs.ts";
 import { addressAllowed, CLOSED, checkUrl, isRefused, type UrlRules } from "./urls.ts";
 
@@ -164,7 +164,7 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   else if (args.go === "forward") response = await page.goForward();
   else response = await page.reload();
   await checkLanding(session, response);
-  return withoutRefused(session, async () => ({ url: page.url(), title: await page.title(), status: response?.status() ?? null }));
+  return withoutRefused(session, async () => ({ url: cleanUrl(page.url()), title: cleanTitle(await page.title()), status: response?.status() ?? null }));
 }
 
 // The roles a typed value shows under, so a password's value can be hidden.
@@ -185,11 +185,16 @@ const PAGE_TEXT = () => {
   return (root as HTMLElement | null)?.innerText ?? root?.textContent ?? "";
 };
 
+// desk closes a host whose reply line passes 1 MB, so a large page is cut here.
+// Twice desk's own cap, so safeContent still has more than it keeps, even
+// after it strips control characters, and adds its note when it cuts.
+const HOST_TEXT_CAP = 2 * PAGE_TEXT_CAP;
+
 async function read(session: Session, args: z.infer<typeof readArgs>) {
   const page = currentPage(session);
   if (args.as === "text") {
     const content = await (args.ref ? (await byRef(page, args.ref)).innerText() : page.evaluate(PAGE_TEXT));
-    return { url: page.url(), content };
+    return { url: cleanUrl(page.url()), content: content.slice(0, HOST_TEXT_CAP) };
   }
   const options = { mode: "ai" as const, depth: args.depth };
   const json = await (args.ref ? (await byRef(page, args.ref)).ariaSnapshotJSON(options) : page.ariaSnapshotJSON(options));
@@ -203,7 +208,7 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
     }
   };
   await findFields(nodes);
-  return { url: page.url(), content: renderSnapshot(nodes, fields) };
+  return { url: cleanUrl(page.url()), content: renderSnapshot(nodes, fields).slice(0, HOST_TEXT_CAP) };
 }
 
 // Password fields already draw as dots; payment and one-time-code fields are
@@ -217,9 +222,9 @@ async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>
   for (const quality of [70, 50, 35]) {
     const options = { type: "jpeg" as const, quality, mask: page.frames().map((frame) => frame.locator(MASKED)) };
     const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
-    if (image.length <= IMAGE_CAP) return { url: page.url(), jpeg: image.toString("base64") };
+    if (image.length <= IMAGE_CAP) return { url: cleanUrl(page.url()), jpeg: image.toString("base64") };
   }
-  return { url: page.url(), tooDetailed: true };
+  return { url: cleanUrl(page.url()), tooDetailed: true };
 }
 
 // Playwright would wait 30 s for an element that never becomes clickable, past
@@ -293,7 +298,7 @@ async function type(session: Session, args: z.infer<typeof typeArgs>) {
 async function describeTab(session: Session, tab: Tab) {
   const url = tab.page.url();
   if (isRefused(url, session.rules)) return { id: tab.id, url: "(a local or private address, closed to the browser)", title: "" };
-  return { id: tab.id, url, title: await tab.page.title().catch(() => "") };
+  return { id: tab.id, url: cleanUrl(url), title: cleanTitle(await tab.page.title().catch(() => "")) };
 }
 
 const tabNumber = (tab: Tab) => Number(tab.id.slice(1));
@@ -420,8 +425,9 @@ export async function runHost(io: HostIo): Promise<void> {
     try {
       send({ id: request.id, ok: true, result: await handle(request.op, request.args) });
     } catch (err) {
-      // Playwright's messages carry a call log after the first line.
-      send({ id: request.id, ok: false, error: (err as Error).message.split("\n")[0] });
+      // Playwright's messages carry a call log after the first line. A page's
+      // script can throw its own: desk refuses an error over 10,000 characters.
+      send({ id: request.id, ok: false, error: (err as Error).message.split("\n")[0]!.slice(0, 2_000) });
     }
   }
   // desk closed stdin, or died: Chromium goes with the host.

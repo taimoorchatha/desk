@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NO_WEBRTC_SCRIPT, WEBRTC_FLAG } from "../../src/browser/host.ts";
+import { PAGE_TEXT_CAP } from "../../src/browser/page-text.ts";
 import { HELP, parseArgs } from "../../src/cli/args.ts";
 import { results, run, standIn } from "./stand-in.ts";
 
@@ -182,4 +183,24 @@ test("a page that went on to a refused address blanks the tab, and nothing is re
   const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text" } }]));
   expect(replies[0]).toMatchObject({ id: 2, ok: false, error: expect.stringMatching(/^The page went on to a local or private address; desk blanked the tab\. localhost/) });
   expect({ gotos, reads }).toEqual({ gotos: ["about:blank"], reads: 0 });
+});
+
+// desk closes a host for any line over 1 MB, so an honest reply never comes near it.
+test("a 2 MB page and a 1 MB title come back cut, well under desk's line limit", async () => {
+  // A longer URL counts as refused, and its tab is blanked.
+  const longUrl = `https://example.com/${"p".repeat(4_000)}`;
+  const parts = { url: () => longUrl, title: async () => "t".repeat(1_000_000), evaluate: async () => "x".repeat(2_000_000) };
+  const requests = [START, { id: 2, op: "navigate", args: { url: "https://example.com/" } }, { id: 3, op: "read", args: { as: "text" } }, { id: 4, op: "tabs", args: { action: "list" } }];
+  const replies = await run(standIn(null, parts), requests);
+  type Shown = { url: string; title: string };
+  const [navigated, read, tabs] = replies.slice(1).map((reply) => (reply as { result: Shown & { content: string; tab: Shown; tabs: Shown[] } }).result);
+  expect(read!.content).toHaveLength(2 * PAGE_TEXT_CAP);
+  const shown = [navigated!, navigated!.tab, read!.tab, tabs!.tabs[0]!];
+  for (const each of [...shown, read!]) expect(each.url).toHaveLength(500);
+  for (const each of shown) expect(each.title).toHaveLength(120);
+  for (const reply of replies) expect(JSON.stringify(reply).length).toBeLessThan(100_000);
+
+  const thrown = standIn(null, { evaluate: async () => Promise.reject(new Error("e".repeat(20_000))) });
+  const [, failed] = await run(thrown, [START, { id: 2, op: "read", args: { as: "text" } }]);
+  expect(failed).toMatchObject({ id: 2, ok: false, error: "e".repeat(2_000) });
 });
