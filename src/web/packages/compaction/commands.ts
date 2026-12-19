@@ -148,21 +148,33 @@ export function overShareOf(thread: string): number | undefined {
 
 type Answer = { outcome: "compacted" | "failed" | "stopped"; share?: number };
 
-// Answers once the compaction is stored, failed or stopped. A refusal (409)
-// throws with desk's words. The divider or the failed row says the rest.
+// Answers once desk has taken the compaction: its live frames say it is
+// running, or desk answered first (a refusal throws with desk's words). It
+// doesn't wait for the summary, which can take minutes: the composer stays
+// free, and a message sent meanwhile waits on desk's hold (decision 5). The
+// live row, the divider or the failed row say the rest.
 export async function startCompact(store: Store, thread: string, args: CompactArgs): Promise<string | undefined> {
   const share = args.percent === undefined ? undefined : planCompact(store.viewOf(thread), args.percent)?.share;
-  if (share !== undefined) overShares.set(thread, share);
   const focus = args.focus.trim();
   const body = { ...(focus ? { instructions: focus } : {}), ...(args.percent === undefined ? {} : { percent: args.percent }), clientId: crypto.randomUUID() };
-  try {
-    const answer: Answer = await postJson(`/api/threads/${thread}/compact`, body);
-    if (answer.outcome === "stopped") return "Stopped. Nothing was compacted.";
-    if (answer.outcome === "compacted" && answer.share !== undefined) return `Condensed the oldest ${answer.share}%: the first turn alone was that long.`;
-    return undefined;
-  } finally {
+  // A compaction already running isn't this one: desk refuses this one at once.
+  const wasRunning = store.get().compacting.has(thread);
+  const started = Promise.withResolvers<"started">();
+  const unsubscribe = store.subscribe(`compacting:${thread}`, () => {
+    if (!wasRunning && store.get().compacting.has(thread)) started.resolve("started");
+  });
+  if (share !== undefined) overShares.set(thread, share);
+  const answered: Promise<Answer> = postJson(`/api/threads/${thread}/compact`, body).finally(() => {
     overShares.delete(thread);
-  }
+    unsubscribe();
+  });
+  // Once desk has taken it, the timeline shows how it ended, a lost answer included.
+  answered.catch(() => {});
+  const first = await Promise.race([answered, started.promise]);
+  if (first === "started") return undefined;
+  if (first.outcome === "stopped") return "Stopped. Nothing was compacted.";
+  if (first.outcome === "compacted" && first.share !== undefined) return `Condensed the oldest ${first.share}%: the first turn alone was that long.`;
+  return undefined;
 }
 
 // Stop on the live row: answers once the compaction has let go of the chat.

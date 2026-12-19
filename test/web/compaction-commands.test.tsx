@@ -1,12 +1,13 @@
 // /compact [N%] [focus]: its parsing, the hint line while it is typed, and
 // what it asks desk (docs/spec/compaction.md, decision 15).
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "../../src/web/packages/index.ts";
 import { Composer } from "../../src/web/packages/chat-view/composer.tsx";
-import { StoreContext } from "../../src/web/store.ts";
+import { StoreContext, type Store } from "../../src/web/store.ts";
 import { compactCommand, compactHint, parseCompact, planCompact } from "../../src/web/packages/compaction/commands.ts";
-import { answerWith, event, fakeFetch, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
+import { answerWith, event, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
 
 beforeEach(fakeFetch);
 afterEach(realFetchBack);
@@ -115,4 +116,66 @@ test("desk's refusal comes back in its words; Stop and an over share are noted",
   expect(await compactCommand.run({ store, thread: "t1" }, "")).toBe("Stopped. Nothing was compacted.");
   answerWith(() => Response.json({ outcome: "compacted", share: 15, eventId: "c1" }));
   expect(await compactCommand.run({ store, thread: "t1" }, "10%")).toBe("Condensed the oldest 15%: the first turn alone was that long.");
+});
+
+// A composer in a tab with its own sessionStorage, typed in as the owner does.
+async function composer(store: Store) {
+  const mounted = await mount(store, <Composer store={store} thread="t1" running={false} events={store.viewOf("t1")} autoFocus={false} />);
+  const box = () => propsOf(mounted.page, (node) => node.tagName === "textarea");
+  return {
+    ...mounted,
+    box,
+    type: (value: string) => act(async () => box().onChange({ target: { value } })),
+    enter: () => act(async () => box().onKeyDown({ key: "Enter", shiftKey: false, altKey: false, nativeEvent: { isComposing: false }, preventDefault() {} })),
+  };
+}
+
+function fakeSessionStorage(): Map<string, string> {
+  const stored = new Map<string, string>();
+  (globalThis as any).sessionStorage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) };
+  return stored;
+}
+
+// desk holds the /compact answer until the summary is written, minutes on a long chat.
+const holdsCompact = (request: { url: string }) => (request.url.endsWith("/compact") ? new Promise<Response>(() => {}) : Response.json({ eventId: "m1" }));
+const running = (store: Store) => act(async () => store.apply({ type: "compaction.live", thread: "t1", state: "running", before: 65_000 }));
+
+test("once desk has taken /compact, the composer sends the next message, which waits on desk's hold", async () => {
+  fakeSessionStorage();
+  const store = storeWith(threeExchanges());
+  answerWith(holdsCompact);
+  const one = await composer(store);
+  try {
+    await one.type("/compact");
+    await one.enter();
+    await running(store);
+    await one.type("go on with the next file");
+    await one.enter();
+    expect(requests.filter((each) => each.url.endsWith("/messages")).map((each) => each.body.text)).toEqual(["go on with the next file"]);
+  } finally {
+    await one.done();
+    delete (globalThis as any).sessionStorage;
+  }
+});
+
+test("a message typed while /compact runs never becomes its focus after a reload", async () => {
+  const stored = fakeSessionStorage();
+  const store = storeWith(threeExchanges());
+  answerWith(holdsCompact);
+  const first = await composer(store);
+  await first.type("/compact 40%");
+  await first.enter();
+  await running(store);
+  await first.type("please carry on with the parser tests");
+  await first.done();
+  try {
+    expect(stored.get("desk.draft.t1")).toBe("please carry on with the parser tests");
+    const second = await composer(store);
+    await second.enter();
+    await second.done();
+    expect(requests.filter((each) => each.url.endsWith("/compact")).map((each) => each.body.instructions)).toEqual([undefined]);
+    expect(requests.filter((each) => each.url.endsWith("/messages"))).toHaveLength(1);
+  } finally {
+    delete (globalThis as any).sessionStorage;
+  }
 });
