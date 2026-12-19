@@ -179,6 +179,23 @@ test("the text report prints no control character from the source", async () => 
   expect(printed).toContain("\\u001b[3A");
 });
 
+test("Ctrl-C cancels the job, which stops and tidies up, and the import ends with 130", async () => {
+  const home = deskHome();
+  const before = process.listeners("SIGINT");
+  const isNew = (listener: (typeof before)[number]) => !before.includes(listener);
+  const shown = capture();
+  const running = runImportCommand({ verb: "run", source: "desk-import", path: importFile("interrupted.jsonl", 50) }, home, false, shown.io);
+  while (!process.listeners("SIGINT").some(isNew)) await Bun.sleep(1);
+  // While the job runs, only its own listener hears Ctrl-C: the sandbox's would exit at once.
+  expect(process.listeners("SIGINT").filter((listener) => !isNew(listener))).toEqual([]);
+  // Called directly, as emitting the signal would also reach bun test's own listener.
+  process.listeners("SIGINT").find(isNew)!("SIGINT");
+  expect(await running).toBe(130);
+  expect(shown.err.at(-1)).toBe("desk: cancelled; nothing was written");
+  expect(eventsIn(home, ["thread.created"])).toEqual([]);
+  expect(process.listeners("SIGINT")).toEqual(before);
+});
+
 // A home made by hand before desk's first start, to hold settings.json.
 test("an import makes an existing open home private, as a starting desk does", async () => {
   const home = deskHome();

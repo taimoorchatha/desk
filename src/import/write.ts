@@ -11,10 +11,11 @@ import { createdEvent, messageEvents, type ChatToImport } from "./events.ts";
 import type { Plan } from "./existing.ts";
 
 // events and ms end a slice, whichever comes first. The CLI, while desk is
-// stopped, takes bigger slices and doesn't yield.
+// stopped, takes bigger slices. It still yields, so it hears Ctrl-C mid-write;
+// that measured about as fast.
 export type Slices = { events: number; ms: number; yields: boolean };
 export const RUNNING_DESK: Slices = { events: 300, ms: 15, yields: true };
-export const STOPPED_DESK: Slices = { events: 2000, ms: Infinity, yields: false };
+export const STOPPED_DESK: Slices = { events: 2000, ms: Infinity, yields: true };
 const WHILE_A_REPLY_RUNS = 100;
 
 // replyRunning: whether any reply is running, as reply.ts says; slices shrink

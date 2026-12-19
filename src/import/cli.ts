@@ -130,10 +130,34 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
       if (progress.status === "writing") io.err(`${progress.written.toLocaleString("en-US")} of ${count(progress.messages, "message")}`);
     };
     const ticker = write && !json ? setInterval(tick, 1000) : undefined;
-    await job.done;
-    clearInterval(ticker);
+    // The sandbox's SIGINT listener exits at once, which would leave a zip's
+    // unpacked copy, its secrets not yet replaced, in the temp folder. So
+    // while the job runs, the first Ctrl-C cancels it instead: it stops
+    // between slices and removes that folder. A second one exits at once.
+    const exitAtOnce = process.listeners("SIGINT");
+    const putBack = () => {
+      process.off("SIGINT", cancelFirst);
+      for (const listener of exitAtOnce) if (!process.listeners("SIGINT").includes(listener)) process.on("SIGINT", listener);
+    };
+    const cancelFirst = () => {
+      job.cancel();
+      putBack();
+    };
+    process.on("SIGINT", cancelFirst);
+    for (const listener of exitAtOnce) process.off("SIGINT", listener);
+    try {
+      await job.done;
+    } finally {
+      putBack();
+      clearInterval(ticker);
+    }
     // Once at the end: the CLI's slices don't catch search up as they go.
     if (write) createSearchIndex(opened.db)?.catchUp();
+    if (progress.status === "cancelled") {
+      const written = progress.written === 0 ? "nothing was written" : `${progress.written.toLocaleString("en-US")} of ${count(progress.messages, "message")} were written; importing again finishes the rest`;
+      io.err(`desk: cancelled; ${written}`);
+      return 130;
+    }
     if (progress.status === "failed") {
       io.err(`desk: ${plain(progress.error ?? "")}`);
       return 1;
