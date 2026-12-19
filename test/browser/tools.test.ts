@@ -215,10 +215,10 @@ test("close ends this chat's browser, and says so when there was none", async ()
   expect(closed).toEqual(["open"]);
 });
 
-test("the tools that only read run in parallel; none of these takes a checkpoint", () => {
+test("the tools that only read run in parallel, and only saving a download takes a checkpoint", () => {
   const tools = Object.values(toolsWith(fakeSessions(() => ({ ok: true, result: {} })).sessions));
-  expect(tools.filter((tool) => tool.parallel).map((tool) => tool.name)).toEqual(["browser_read", "browser_screenshot"]);
-  for (const tool of tools) expect(tool.checkpoint).toBe(false);
+  expect(tools.filter((tool) => tool.parallel).map((tool) => tool.name)).toEqual(["browser_read", "browser_screenshot", "browser_console", "browser_network"]);
+  expect(tools.filter((tool) => tool.checkpoint !== false).map((tool) => tool.name)).toEqual(["browser_save_download"]);
 });
 
 // ---------- Typing, through the real host and the Playwright stand-in ----------

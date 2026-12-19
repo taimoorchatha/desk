@@ -10,7 +10,8 @@ import { loadBrowserPorts } from "../permissions/rules.ts";
 import type { ToolCtx, ToolDef, ToolImage, ToolResult } from "../types.ts";
 import { cleanTitle, cleanUrl, framePage, newMarker } from "./page-text.ts";
 import { createSessions, type BrowserChat, type Sessions } from "./sessions.ts";
-import { actionResult, type BrowserToolDeps, chatOf, effectLines, effectsSchema, failed, parser, ref, refSchema, resultOf, tabSchema, UNTRUSTED, urlRefusal, withTab } from "./tool-parts.ts";
+import { saveDownloadTool, uploadTool } from "./file-tools.ts";
+import { actionResult, type BrowserToolDeps, chatOf, effectLines, effectsSchema, failed, parser, ref, refSchema, resultOf, sizeText, type Tab, tabSchema, UNTRUSTED, urlRefusal, withTab } from "./tool-parts.ts";
 
 export type { BrowserToolDeps };
 
@@ -292,6 +293,166 @@ export function screenshotTool(deps: BrowserToolDeps): ToolDef<ScreenshotInput> 
   };
 }
 
+// ---------- browser_tabs ----------
+
+const tabId = z.string().regex(/^t([1-9]|10)$/, "a tab id, t1 to t10");
+const tabsInput = z
+  .object({ action: z.enum(["list", "new", "switch", "close"]), tab: tabId.optional(), url: z.string().min(1).max(4096).optional() })
+  .strict()
+  .refine((input) => input.url === undefined || input.action === "new", "url goes only with new")
+  .refine((input) => input.tab !== undefined || input.action !== "switch", "switch needs tab")
+  .refine((input) => input.tab === undefined || input.action === "switch" || input.action === "close", "tab goes only with switch or close");
+type TabsInput = z.infer<typeof tabsInput>;
+
+const tabsResult = withTab({
+  tabs: z.array(z.object({ id: tabId, url: z.string().max(5_000), title: z.string().max(5_000) })).max(10),
+  current: z.string().max(10),
+});
+
+export function tabsTool(deps: BrowserToolDeps): ToolDef<TabsInput> {
+  return {
+    name: "browser_tabs",
+    description:
+      "List this chat's browser tabs, open a new one (with url, it opens that page by the same rules as " +
+      `browser_navigate), switch to one, or close one (the current tab if tab is left out). At most 10. ${UNTRUSTED}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "new", "switch", "close"] },
+        tab: { type: "string", description: "The tab to switch to or close, t1 to t10" },
+        url: { type: "string", description: "With new: the page to open in it" },
+      },
+      required: ["action"],
+    },
+    parse: parser(tabsInput),
+    kind: "other",
+    parallel: false,
+    checkpoint: false,
+    title: (input) => `${input.action} tab${input.tab ? ` ${input.tab}` : ""}${input.url ? ` ${input.url}` : ""}`,
+    async run(input, ctx) {
+      const chat = chatOf(ctx, deps, needsNetwork("browser_tabs", input.url));
+      const refusal = input.url === undefined ? undefined : urlRefusal(input.url, ctx, chat.localPorts);
+      if (refusal) return { output: refusal, isError: true };
+      const parsed = resultOf(tabsResult, await deps.sessions().call(chat, "tabs", input));
+      if (!parsed.ok) return parsed.result;
+      const { tabs, current, tab } = parsed.value;
+      const own = {
+        list: `${tabs.length} tab${tabs.length === 1 ? " is" : "s are"} open.`,
+        new: "Opened a new tab.",
+        switch: `Switched to ${input.tab}.`,
+        close: `Closed ${input.tab ?? "the tab that was current"}.`,
+      }[input.action];
+      const lines = tabs.map((t) => `${t.id}${t.id === current ? " (current)" : ""}: ${cleanUrl(t.url)} "${cleanTitle(t.title)}"`);
+      return actionResult(parsed.note, own, tab, lines);
+    },
+  };
+}
+
+// ---------- browser_console and browser_network ----------
+
+// Room in the frame for the entries, under page-text's cap of 20,000
+// characters, so the newest entries and the tab line are never cut.
+const ENTRIES_ROOM = 18_000;
+
+// The newest entries that fit; the oldest go first.
+function newestThatFit(lines: string[]): string[] {
+  let used = 0;
+  let start = lines.length;
+  while (start > 0 && used + lines[start - 1]!.length + 1 <= ENTRIES_ROOM) {
+    start -= 1;
+    used += lines[start]!.length + 1;
+  }
+  return lines.slice(start);
+}
+
+// An entry is one line, so a message can't pose as several entries.
+const flat = (text: string) => text.replace(/[\s\u0085\u2028\u2029]+/g, " ").trim();
+
+function entriesResult(note: string | undefined, kind: string, numbers: number[], lines: string[], tab: Tab | null): ToolResult {
+  if (lines.length === 0) return actionResult(note, `No ${kind} entries${tab ? ` in ${tab.id}` : ""} since then.`, tab, []);
+  const kept = newestThatFit(lines);
+  const left = lines.length - kept.length;
+  const cut = left > 0 ? ` The ${left} oldest were left out to fit.` : "";
+  const own = `${kept.length} ${kind} entr${kept.length === 1 ? "y" : "ies"}, oldest first.${cut} Pass after: ${numbers.at(-1)} next time for newer ones only.`;
+  return actionResult(note, own, tab, kept);
+}
+
+const consoleInput = z.object({ after: z.number().int().min(0).optional(), errorsOnly: z.boolean().optional() }).strict();
+type ConsoleInput = z.infer<typeof consoleInput>;
+const consoleResult = withTab({ entries: z.array(z.object({ n: z.number().int(), type: z.string().max(100), text: z.string().max(2_000) })).max(200) });
+
+export function consoleTool(deps: BrowserToolDeps): ToolDef<ConsoleInput> {
+  return {
+    name: "browser_console",
+    description: `Read the current tab's console: its newest 50 entries, each numbered. after skips entries up to that number; errorsOnly keeps errors. ${UNTRUSTED}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        after: { type: "integer", minimum: 0, description: "Only entries numbered after this" },
+        errorsOnly: { type: "boolean", description: "Only errors" },
+      },
+    },
+    parse: parser(consoleInput),
+    kind: "read",
+    parallel: true,
+    checkpoint: false,
+    title: () => "read the console",
+    async run(input, ctx) {
+      const parsed = resultOf(consoleResult, await deps.sessions().call(chatOf(ctx, deps, false), "console", input));
+      if (!parsed.ok) return parsed.result;
+      const { entries, tab } = parsed.value;
+      const lines = entries.map((e) => `#${e.n} ${flat(e.type)}: ${flat(e.text)}`);
+      return entriesResult(parsed.note, "console", entries.map((e) => e.n), lines, tab);
+    },
+  };
+}
+
+const networkInput = z.object({ after: z.number().int().min(0).optional(), failedOnly: z.boolean().optional() }).strict();
+type NetworkInput = z.infer<typeof networkInput>;
+const networkEntry = z.object({
+  n: z.number().int(),
+  method: z.string().max(20),
+  url: z.string().max(2_000),
+  type: z.string().max(100),
+  status: z.number().int().nullable(),
+  size: z.number().int().nullable(),
+  failed: z.string().max(2_000).optional(),
+});
+const networkResult = withTab({ entries: z.array(networkEntry).max(300) });
+
+function networkLine(e: z.infer<typeof networkEntry>): string {
+  const outcome = e.failed !== undefined ? `failed (${flat(e.failed)})` : String(e.status ?? "no status");
+  const size = e.size === null ? "" : ` ${sizeText(e.size)}`;
+  return `#${e.n} ${flat(e.method)} ${outcome} ${flat(e.type)}${size} ${flat(e.url)}`;
+}
+
+export function networkTool(deps: BrowserToolDeps): ToolDef<NetworkInput> {
+  return {
+    name: "browser_network",
+    description:
+      "Read the current tab's requests: its newest 100, each numbered, with method, status, type, size and the URL " +
+      `without its query. Never headers, cookies or bodies. after skips entries up to that number; failedOnly keeps failures. ${UNTRUSTED}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        after: { type: "integer", minimum: 0, description: "Only requests numbered after this" },
+        failedOnly: { type: "boolean", description: "Only failed requests and statuses of 400 or more" },
+      },
+    },
+    parse: parser(networkInput),
+    kind: "read",
+    parallel: true,
+    checkpoint: false,
+    title: () => "read the network",
+    async run(input, ctx) {
+      const parsed = resultOf(networkResult, await deps.sessions().call(chatOf(ctx, deps, false), "network", input));
+      if (!parsed.ok) return parsed.result;
+      const { entries, tab } = parsed.value;
+      return entriesResult(parsed.note, "network", entries.map((e) => e.n), entries.map(networkLine), tab);
+    },
+  };
+}
+
 // ---------- browser_close ----------
 
 const closeInput = z.object({}).strict();
@@ -318,7 +479,9 @@ export function closeTool(deps: BrowserToolDeps): ToolDef<Record<string, never>>
 const defaultDeps: BrowserToolDeps = { sessions: browserSessions, localPorts: () => loadBrowserPorts(join(config.home, "permissions.json")) };
 
 export function createBrowserTools(deps: BrowserToolDeps): ToolDef[] {
-  return [navigateTool(deps), clickTool(deps), typeTool(deps), readTool(deps), screenshotTool(deps), closeTool(deps)];
+  const pages = [navigateTool(deps), clickTool(deps), typeTool(deps), readTool(deps), screenshotTool(deps)];
+  const browser = [tabsTool(deps), consoleTool(deps), networkTool(deps), closeTool(deps)];
+  return [...pages, ...browser, saveDownloadTool(deps), uploadTool(deps)];
 }
 
 export const browserTools: ToolDef[] = createBrowserTools(defaultDeps);
