@@ -51,10 +51,11 @@ const clickArgs = z
     return byRef || byPoint;
   }, "give ref, or x and y");
 const KEYS = ["Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"] as const;
-// approvedField is what the owner approved on the card for a field that looks
-// like a credential field; the host types only while the field still says so.
+// approvedField and approvedSite are what the owner approved on the card for a
+// field that looks like a credential field; the host types only while the
+// field and the site of its own frame still say so.
 const typeArgs = z.union([
-  z.object({ ref, text: z.string().max(10_000), key: z.enum(KEYS).optional(), approvedField: z.string().max(1_000).optional() }),
+  z.object({ ref, text: z.string().max(10_000), key: z.enum(KEYS).optional(), approvedField: z.string().max(1_000).optional(), approvedSite: z.string().max(4096).optional() }),
   z.object({ key: z.enum(KEYS) }).strict(),
 ]);
 const tabsArgs = z.object({ action: z.enum(["list", "new", "switch", "close"]), tab: z.string().regex(/^t([1-9]|10)$/).optional(), url: z.string().max(4096).optional() });
@@ -248,7 +249,13 @@ const typingTarget = (el: Element) => {
   const labelledBy = (attribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map(byId);
   const labels = Array.from((target as HTMLInputElement).labels ?? [], (label) => label.textContent ?? "");
   const label = [attribute("aria-label"), ...labelledBy, ...labels].filter(Boolean).join(" ");
-  return { tag: target.tagName.toLowerCase(), type: attribute("type"), autocomplete: attribute("autocomplete"), label, name: attribute("name"), id: attribute("id"), placeholder: attribute("placeholder") };
+  // The field's own frame, which may be another site's iframe. An about:blank
+  // or srcdoc frame takes its parent's origin; a file: page has none, so its URL stands in.
+  const doc = target.ownerDocument;
+  const origin = doc.defaultView?.origin ?? "null";
+  const isFile = doc.location.href.startsWith("file:");
+  const site = origin !== "null" ? origin : isFile ? doc.location.href.split(/[?#]/)[0] : "a frame with no site of its own (sandboxed or data:)";
+  return { tag: target.tagName.toLowerCase(), type: attribute("type"), autocomplete: attribute("autocomplete"), label, name: attribute("name"), id: attribute("id"), placeholder: attribute("placeholder"), site };
 };
 
 export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step.";
@@ -270,8 +277,8 @@ async function type(session: Session, args: z.infer<typeof typeArgs>) {
   const kind = fieldKind(field);
   if (kind === "refused") throw new Error(CREDENTIAL_REFUSAL);
   const name = fieldName(field);
-  const needsOwner = kind === "asked" && args.approvedField !== name;
-  if (needsOwner) return withoutRefused(session, async () => ({ ask: { field: name, site: new URL(page.url()).origin } }));
+  const isApproved = args.approvedField === name && args.approvedSite === field.site;
+  if (kind === "asked" && !isApproved) return withoutRefused(session, async () => ({ ask: { field: name, site: field.site } }));
   const act = async () => {
     if (field.tag === "select") await target.selectOption({ label: args.text }, { timeout: ACTION_TIMEOUT });
     else await target.fill(args.text, { timeout: ACTION_TIMEOUT });

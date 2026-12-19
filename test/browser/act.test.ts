@@ -21,6 +21,9 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const START = { id: 1, op: "start", args: { chromium: "/cr/chrome-headless-shell", workspace, readEnvFiles: false, localPorts: [] } };
 const call = (op: string, args: object) => ({ id: 2, op, args });
 
+// A field's own document: its window's origin, and its URL for a file: page.
+const documentAt = (origin: string, href = `${origin}/`) => ({ getElementById: () => null, defaultView: { origin }, location: { href } });
+
 // An element as typingTarget sees it in the page.
 function element(tag: string, attributes: Record<string, string> = {}, extra: object = {}) {
   return {
@@ -30,7 +33,7 @@ function element(tag: string, attributes: Record<string, string> = {}, extra: ob
     closest: () => null,
     getAttribute: (name: string) => attributes[name] ?? null,
     labels: [] as { textContent: string }[],
-    ownerDocument: { getElementById: () => null },
+    ownerDocument: documentAt("https://example.com"),
     ...extra,
   };
 }
@@ -101,10 +104,35 @@ test("a field that looks like a credential field asks the owner first, and is ty
       call("type", { ref: "e1", text: "abc123" }),
       call("type", { ref: "e1", text: "abc123", approvedField: "Email" }),
       call("type", { ref: "e1", text: "abc123", approvedField: "API key" }),
+      call("type", { ref: "e1", text: "abc123", approvedField: "API key", approvedSite: "https://example.com" }),
     ]),
   );
   const ask = { ask: { field: "API key", site: "https://example.com" } };
-  expect(replies.slice(1)).toEqual([ask, ask, { typed: "API key", navigated: false, opened: [], downloads: [] }]);
+  expect(replies.slice(1)).toEqual([ask, ask, ask, { typed: "API key", navigated: false, opened: [], downloads: [] }]);
+  expect(done).toEqual([["fill", "e1", "abc123"]]);
+});
+
+// Card, sign-in and one-time-code widgets often sit in another site's iframe.
+test("the ask names the site of the field's own frame, and the approval must name that site", async () => {
+  const labels = [{ textContent: "API key" }];
+  const framed = element("input", { name: "apikey" }, { labels, ownerDocument: documentAt("https://pay.example.net") });
+  const file = element("input", { name: "apikey" }, { labels, ownerDocument: documentAt("null", "file:///ws/form.html?x=1") });
+  const { fake, done } = formPage({ e1: framed, e2: file });
+  const approved = { text: "abc123", approvedField: "API key" };
+  const replies = results(
+    await run(fake, [
+      START,
+      call("navigate", { url: "https://example.com/checkout" }),
+      call("type", { ref: "e1", ...approved, approvedSite: "https://example.com" }),
+      call("type", { ref: "e1", ...approved, approvedSite: "https://pay.example.net" }),
+      call("type", { ref: "e2", ...approved }),
+    ]),
+  );
+  expect(replies.slice(1)).toEqual([
+    { ask: { field: "API key", site: "https://pay.example.net" } },
+    { typed: "API key", navigated: false, opened: [], downloads: [] },
+    { ask: { field: "API key", site: "file:///ws/form.html" } },
+  ]);
   expect(done).toEqual([["fill", "e1", "abc123"]]);
 });
 
