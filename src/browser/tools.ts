@@ -31,7 +31,8 @@ const navigateInput = z
   .refine((input) => (input.url === undefined) !== (input.go === undefined), "give url, or go");
 type NavigateInput = z.infer<typeof navigateInput>;
 
-const navigated = withTab({ status: z.number().int().nullable() }).extend(effectsSchema.shape);
+// The host leaves status out when the address started a download instead of a page.
+const navigated = withTab({ status: z.number().int().nullable().optional() }).extend(effectsSchema.shape);
 
 export function navigateTool(deps: BrowserToolDeps): ToolDef<NavigateInput> {
   return {
@@ -60,6 +61,7 @@ export function navigateTool(deps: BrowserToolDeps): ToolDef<NavigateInput> {
       const parsed = resultOf(navigated, await deps.sessions().call(chat, "navigate", args));
       if (!parsed.ok) return parsed.result;
       const { status, tab } = parsed.value;
+      if (status === undefined) return actionResult(parsed.note, "That started a download instead of opening a page.", tab, effectLines(parsed.value));
       const action = input.go ? { back: "Went back", forward: "Went forward", reload: "Reloaded the page" }[input.go] : "Opened the page";
       const own = `${action}${status === null ? "" : ` (status ${status})`}.`;
       return actionResult(parsed.note, own, tab, effectLines(parsed.value));

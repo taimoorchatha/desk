@@ -10,7 +10,7 @@ import { CREDENTIAL_REFUSAL, runHost } from "../../src/browser/host.ts";
 import type { BrowserChat, CallResult, Sessions } from "../../src/browser/sessions.ts";
 import { type BrowserToolDeps, checkedImage, createBrowserTools } from "../../src/browser/tools.ts";
 import type { OwnerAsk, ToolCtx, ToolDef } from "../../src/types.ts";
-import { standIn } from "./stand-in.ts";
+import { type FakePage, standIn } from "./stand-in.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-browser-tools-")));
 const workspace = join(base, "ws");
@@ -379,5 +379,22 @@ test("a host error is framed as page content, since a page's script can write it
     expect(inside).toBeLessThan(result.output.indexOf(`End of the page content marked ${heads[0]}`));
   }
   expect(frames(read.output).heads[0]).not.toBe(frames(typed.output).heads[0]);
+  await host.sessions.closeAll();
+});
+
+test("a navigation that turns into a download names the download", async () => {
+  const file = join(base, "data.csv");
+  writeFileSync(file, "a,b");
+  const download = { url: () => "https://example.com/data.csv", suggestedFilename: () => "data.csv", path: async () => file, delete: async () => {}, cancel: async () => {} };
+  let host: ReturnType<typeof hostSessions> | undefined;
+  const goto = async () => {
+    (host!.fake.pages[0] as FakePage).emit("download", download);
+    throw new Error("Download is starting\ncall log");
+  };
+  host = hostSessions({}, { goto });
+  const result = await runTool(toolsWith(host.sessions).browser_navigate!, { url: "https://example.com/data.csv" });
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toStartWith("That started a download instead of opening a page.\n\nFrom the page");
+  expect(result.output).toContain("Download d1 finished: data.csv (1 KB). Save it with browser_save_download.");
   await host.sessions.closeAll();
 });
