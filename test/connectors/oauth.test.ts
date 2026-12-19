@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type AuthContext, ConnectorAuthError, discoverAuth, readChallenge } from "../../src/connectors/oauth.ts";
+import { type AuthContext, type AuthServer, authorizeUrl, ConnectorAuthError, discoverAuth, newSecrets, readChallenge, registerClient } from "../../src/connectors/oauth.ts";
+import { pkceChallenge as chatgptPkce } from "../../src/llm/chatgpt/oauth.ts";
 import { createFakeOAuth, FAKE_ORIGIN } from "./fake-oauth.ts";
 
 const SERVER = `${FAKE_ORIGIN}/mcp`;
@@ -93,4 +94,76 @@ test("a server desk can't reach is worth retrying, and a local one is refused", 
   const down: AuthContext = { ...ctx, net: { ...ctx.net, fetch: () => Promise.reject(new Error("ECONNREFUSED")) } };
   expect(await refusal(discoverAuth(SERVER, null, down))).toEqual({ message: "desk couldn't reach Fake's sign-in server.", outcome: "retry" });
   expect((await refusal(discoverAuth("https://127.0.0.1/mcp", null, ctx))).outcome).toBe("refused");
+});
+
+const REDIRECT = "http://127.0.0.1:4199/auth/callback";
+
+test("registration sends desk as a public native client and returns the issued id", async () => {
+  const { fake, ctx } = setup();
+  const server = await discoverAuth(SERVER, null, ctx);
+  expect(await registerClient(server, REDIRECT, ctx)).toBe("fake-client-1");
+  const sent = fake.log.at(-1)!;
+  expect(sent.path).toBe("/register");
+  expect(sent.fields).toEqual({
+    client_name: "desk",
+    redirect_uris: [REDIRECT],
+    application_type: "native",
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  });
+});
+
+test("registration that isn't offered, is refused, fails or answers badly stops with words", async () => {
+  const { fake, ctx } = setup();
+  const server = await discoverAuth(SERVER, null, ctx);
+  const without = refusal(registerClient({ ...server, registration: null }, REDIRECT, ctx));
+  expect(await without).toEqual({ message: "Fake doesn't let desk register itself. Give desk a client id for it in Settings.", outcome: "refused" });
+  const answers: [Response, string, string][] = [
+    [new Response("no", { status: 400 }), "Fake refused to register desk (400).", "refused"],
+    [new Response("down", { status: 503 }), "Fake refused to register desk (503).", "retry"],
+    [Response.json({ client_secret: "s" }), "Fake registered desk but sent no client id desk can read.", "refused"],
+  ];
+  for (const [answer, message, outcome] of answers) {
+    fake.routes["POST /register"] = () => answer;
+    expect(await refusal(registerClient(server, REDIRECT, ctx))).toEqual({ message, outcome });
+  }
+});
+
+const FOUND: AuthServer = {
+  resource: SERVER,
+  issuer: FAKE_ORIGIN,
+  authorize: `${FAKE_ORIGIN}/authorize?tenant=t1`,
+  token: `${FAKE_ORIGIN}/token`,
+  registration: null,
+  revocation: null,
+  scope: "default",
+  issRequired: true,
+};
+
+test("the authorize URL holds exactly the spec's parameters, with an S256 challenge and never the verifier", async () => {
+  const secrets = newSecrets();
+  const url = await authorizeUrl(FOUND, { clientId: "fake-client-1", redirectUri: REDIRECT, secrets });
+  expect(url.startsWith(`${FAKE_ORIGIN}/authorize?`)).toBe(true);
+  expect([...new URL(url).searchParams]).toEqual([
+    ["tenant", "t1"],
+    ["response_type", "code"],
+    ["client_id", "fake-client-1"],
+    ["redirect_uri", REDIRECT],
+    ["code_challenge", await chatgptPkce(secrets.verifier)],
+    ["code_challenge_method", "S256"],
+    ["state", secrets.state],
+    ["resource", SERVER],
+    ["scope", "default"],
+  ]);
+  expect(url).not.toContain(secrets.verifier);
+  const unscoped = await authorizeUrl({ ...FOUND, scope: null }, { clientId: "c", redirectUri: REDIRECT, secrets });
+  expect(new URL(unscoped).searchParams.has("scope")).toBe(false);
+});
+
+test("each attempt's state and verifier are 32 fresh random bytes", () => {
+  const first = newSecrets();
+  const second = newSecrets();
+  for (const text of [first.state, first.verifier]) expect(text).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(new Set([first.state, first.verifier, second.state, second.verifier]).size).toBe(4);
 });

@@ -13,6 +13,7 @@ export const FAKE_ADDRESS = "93.184.216.34";
 
 export function createFakeOAuth(origin = FAKE_ORIGIN) {
   const log: LogEntry[] = [];
+  let registered = 0;
   // Tests change these documents, or replace a route, to play a broken server.
   const docs = {
     resource: { resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ["default"], bearer_methods_supported: ["header"] } as Fields,
@@ -25,6 +26,7 @@ export function createFakeOAuth(origin = FAKE_ORIGIN) {
   const routes: Record<string, Route> = {
     "GET /.well-known/oauth-protected-resource/mcp": () => Response.json(docs.resource),
     "GET /.well-known/oauth-authorization-server": () => Response.json(docs.server),
+    "POST /register": () => Response.json({ client_id: `fake-client-${++registered}`, client_id_issued_at: 0 }, { status: 201 }),
   };
 
   async function handle(req: Request): Promise<Response> {

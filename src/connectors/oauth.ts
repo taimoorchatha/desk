@@ -142,3 +142,57 @@ export async function discoverAuth(serverUrl: string, challengeHeader: string | 
     issRequired: meta.authorization_response_iss_parameter_supported ?? false,
   };
 }
+
+const registration = z.object({ client_id: z.string().min(1).max(500) });
+
+// Dynamic Client Registration as a public, native client. Its client id must be
+// saved before the browser leaves: re-registering can orphan the grants made
+// under the old one (Notion says so).
+export async function registerClient(server: AuthServer, redirectUri: string, ctx: AuthContext): Promise<string> {
+  if (!server.registration) throw new ConnectorAuthError(`${ctx.name} doesn't let desk register itself. Give desk a client id for it in Settings.`, "refused");
+  const body = {
+    client_name: "desk",
+    redirect_uris: [redirectUri],
+    application_type: "native",
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  const headers = { "content-type": "application/json", accept: "application/json" };
+  const res = await ask(ctx, server.registration, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new ConnectorAuthError(`${ctx.name} refused to register desk (${res.status}).`, res.status >= 500 ? "retry" : "refused");
+  const parsed = registration.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new ConnectorAuthError(`${ctx.name} registered desk but sent no client id desk can read.`, "refused");
+  return parsed.data.client_id;
+}
+
+export type SignInSecrets = { state: string; verifier: string };
+
+function randomText(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+}
+
+// Fresh on every attempt, so a state or verifier never works twice.
+export function newSecrets(): SignInSecrets {
+  return { state: randomText(), verifier: randomText() };
+}
+
+export async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return Buffer.from(digest).toString("base64url");
+}
+
+// Holds the state and the PKCE challenge, never the verifier.
+export async function authorizeUrl(server: AuthServer, args: { clientId: string; redirectUri: string; secrets: SignInSecrets }): Promise<string> {
+  const url = new URL(server.authorize);
+  const params = url.searchParams;
+  params.set("response_type", "code");
+  params.set("client_id", args.clientId);
+  params.set("redirect_uri", args.redirectUri);
+  params.set("code_challenge", await pkceChallenge(args.secrets.verifier));
+  params.set("code_challenge_method", "S256");
+  params.set("state", args.secrets.state);
+  params.set("resource", server.resource);
+  if (server.scope !== null) params.set("scope", server.scope);
+  return url.toString();
+}
