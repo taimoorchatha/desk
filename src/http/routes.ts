@@ -23,6 +23,7 @@ import { createConnectorRoutes } from "./connectors.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
+import { createImportRoutes } from "./imports.ts";
 import { createInstructionsRoutes } from "./instructions.ts";
 import { createActivityRoutes } from "./activity.ts";
 import { createMetricsRoutes } from "./metrics.ts";
@@ -336,6 +337,7 @@ export function createRoutes(deps: HttpDeps) {
     ...createGuardRailRoutes({ ...deps, peerCheckOff: deps.checkPeer === "self-test-not-passed" }),
     ...createYoloRoutes(deps),
     ...createSearchRoutes(deps),
+    ...createImportRoutes(deps),
     ...createMetricsRoutes(deps),
     ...createActivityRoutes(deps),
     ...createUpdateRoutes(deps),
