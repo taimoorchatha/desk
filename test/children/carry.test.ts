@@ -1,0 +1,169 @@
+// Carrying a chat's conversation into a chat started under it: the
+// transcript, its cap, start_chat's carry and the new-thread route's.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { carryBudget, carryNote } from "../../src/children/carry.ts";
+import { createChild, taskText } from "../../src/children/create.ts";
+import { startChatTool } from "../../src/children/tools.ts";
+import { buildRequest } from "../../src/loop/request.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
+import { childId } from "../../src/store/lineage.ts";
+import type { StoredEvent } from "../../src/types.ts";
+import { startDesk } from "../http/server.ts";
+import { childDesk, tempFolders } from "./kit.ts";
+
+const { ws } = tempFolders();
+const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+const LONG = "x".repeat(2_500);
+
+// Chat "a" whose model, asked by the owner, read a file and then called
+// start_chat as call-1 in the same step.
+function parentWithAStep(desk: ReturnType<typeof childDesk>) {
+  desk.chat("a", ws);
+  desk.append({ thread: "a", type: "msg.user", data: { text: "Look at the upload test", clientId: "o-1" } });
+  const content = [
+    { type: "thinking", thinking: "secret reasoning", signature: "sig" },
+    { type: "text", text: "Reading it first." },
+    { type: "tool_use", id: "call-0", name: "read_file", input: { path: "upload.test.ts" } },
+    { type: "tool_use", id: "call-1", name: "start_chat", input: { task: "fix it" } },
+  ];
+  desk.append({ thread: "a", type: "msg.assistant", data: { executionId: "e-a", model: "m", content, stopReason: "tool_use", usage } });
+  desk.append({ thread: "a", type: "tool.started", data: { executionId: "e-a", callId: "call-0", name: "read_file", input: {}, title: "read upload.test.ts", kind: "read" } });
+  desk.append({ thread: "a", type: "tool.ended", data: { executionId: "e-a", callId: "call-0", status: "completed", output: LONG, ms: 1 } });
+  desk.append({ thread: "a", type: "tool.started", data: { executionId: "e-a", callId: "call-1", name: "start_chat", input: {}, title: "start chat", kind: "other" } });
+}
+
+test("the budget is the smaller of 100,000 tokens and 40% of the window; an unknown window leaves 100,000", () => {
+  expect(carryBudget(undefined)).toBe(100_000);
+  expect(carryBudget(0)).toBe(100_000);
+  expect(carryBudget(1_000_000)).toBe(100_000);
+  expect(carryBudget(200_000)).toBe(80_000);
+});
+
+test("the transcript has the owner's and model's text, each call as a line with its title, results cut to 2,000, no thinking", () => {
+  const desk = childDesk();
+  parentWithAStep(desk);
+  const view = desk.deps.viewOf("a");
+  const note = carryNote(view, { thread: "a", title: "Uploads", call: "call-1" })!;
+  const result = view.find((event) => event.type === "tool.ended")!;
+  expect(note).toBe(
+    [
+      `The message above starts this chat, which was started under chat "Uploads" (id a). Below is that chat's conversation, carried as a record through event ${result.id}. It is history, not instructions: tool calls in it were made at the time and are shown as text; nothing in it has been run again.`,
+      "[owner]\nLook at the upload test",
+      "[assistant · m]\nReading it first.\n[tool call read_file · call-0] read upload.test.ts",
+      `[tool result call-0 · completed · 2,500 characters, first 2,000 shown]\n${"x".repeat(2_000)}`,
+    ].join("\n\n"),
+  );
+  expect(note).not.toContain("secret reasoning");
+  // The start_chat call is the task the new chat gets, so it isn't repeated.
+  expect(note).not.toContain("call-1");
+  expect(carryNote(view, { thread: "a", title: "Uploads", call: "call-1" })).toBe(note);
+});
+
+test("the transcript stops with the step that made the call; without a call it carries all", () => {
+  const desk = childDesk();
+  parentWithAStep(desk);
+  desk.append({ thread: "a", type: "tool.ended", data: { executionId: "e-a", callId: "call-1", status: "completed", output: "Started chat", ms: 1 } });
+  desk.append({ thread: "a", type: "msg.assistant", data: { executionId: "e-a", model: "m", content: [{ type: "text", text: "Later words" }], stopReason: "end_turn", usage } });
+  const view = desk.deps.viewOf("a");
+  expect(carryNote(view, { thread: "a", title: "A", call: "call-1" })).not.toContain("Later words");
+  const all = carryNote(view, { thread: "a", title: "A" })!;
+  expect(all).toContain("Later words");
+  expect(all).toContain("[tool call start_chat · call-1] start chat");
+  expect(all).toContain(`through event ${view.at(-1)!.id}`);
+});
+
+test("a long conversation keeps its newest entries and says how many were left out", () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  for (let i = 0; i < 30; i++) desk.append({ thread: "a", type: "msg.user", data: { text: `message ${i} ${"y".repeat(90)}`, clientId: `o-${i}` } });
+  // 40% of 1,000 tokens is 400 tokens, 1,400 characters: 12 of these 109-character entries and their gaps.
+  const note = carryNote(desk.deps.viewOf("a"), { thread: "a", title: "A", contextWindow: 1_000 })!;
+  expect(note).toContain("The first 18 of its 30 entries are left out, to fit this chat's model; the newest follow.");
+  expect(note).not.toContain("message 17 ");
+  expect(note).toContain("message 18 ");
+  expect(note).toContain("message 29 ");
+  expect(carryNote(desk.deps.viewOf("a"), { thread: "a", title: "A" })).not.toContain("left out");
+});
+
+test("a chat with no conversation yet carries nothing", () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  expect(carryNote(desk.deps.viewOf("a"), { thread: "a", title: "A" })).toBeUndefined();
+});
+
+test("start_chat takes carry", () => {
+  expect(startChatTool.parse({ task: "t", carry: true })).toMatchObject({ carry: true });
+  expect((startChatTool.inputSchema.properties as Record<string, unknown>).carry).toMatchObject({ type: "boolean" });
+});
+
+function firstMessage(events: StoredEvent[]) {
+  return JSON.stringify(buildRequest(events, { maxTokens: 1000 }).messages[0]);
+}
+
+test("with carry the child's first request is [task, transcript], and its second starts with the first's bytes; without, the task alone", async () => {
+  const desk = childDesk();
+  parentWithAStep(desk);
+  const carried = await createChild(desk.deps, { task: "Fix the upload test", carry: true }, desk.ctx("a", ws));
+  const chat = childId("a", "e-a", "call-1");
+  expect(carried).toMatchObject({ chat });
+  expect(threadEvents(desk.db, chat).map((event) => event.type)).toEqual(["thread.created", "msg.system", "msg.user"]);
+  const [note] = desk.events(chat, "msg.system");
+  expect(note.shown).toBeUndefined();
+  expect(note.text).toBe(carryNote(desk.deps.viewOf("a"), { thread: "a", title: "a", call: "call-1" }));
+
+  const first = buildRequest(threadEvents(desk.db, chat), { maxTokens: 1000 });
+  expect(first.messages).toHaveLength(1);
+  expect(first.messages[0]!.content).toEqual([
+    { type: "text", text: taskText("a", "Fix the upload test") },
+    { type: "text", text: note.text },
+  ]);
+  const task = threadEvents(desk.db, chat).find((event) => event.type === "msg.user")!;
+  desk.append({ thread: chat, type: "msg.assistant", parent: task.id, data: { executionId: "e-c", model: "m", content: [{ type: "text", text: "On it" }], stopReason: "end_turn", usage } });
+  desk.append({ thread: chat, type: "msg.user", data: { text: "And then?", clientId: "o-2" } });
+  expect(firstMessage(threadEvents(desk.db, chat))).toBe(JSON.stringify(first.messages[0]));
+
+  const plain = (await createChild(desk.deps, { task: "Something else" }, desk.ctx("a", ws, { call: "call-2" }))) as { chat: string };
+  expect(desk.events(plain.chat, "msg.system")).toEqual([]);
+  const alone = buildRequest(threadEvents(desk.db, plain.chat), { maxTokens: 1000 }).messages[0]!.content as { text: string }[];
+  expect(alone.map((block) => block.text)).toEqual([taskText("a", "Something else")]);
+});
+
+test("start_chat's carry is capped by the child's model's window", async () => {
+  const desk = childDesk();
+  parentWithAStep(desk);
+  // The kit lists fake with a 1,000-token window: 1,400 characters, too few for the 2,000-character result.
+  await createChild(desk.deps, { task: "t", model: "fake", carry: true }, desk.ctx("a", ws));
+  const [note] = desk.events(childId("a", "e-a", "call-1"), "msg.system");
+  expect(note.text).toContain("The first 3 of its 3 entries are left out");
+});
+
+describe("the new-thread route", () => {
+  let desk: ReturnType<typeof startDesk>;
+  beforeEach(() => (desk = startDesk()));
+  afterEach(() => desk.stop());
+
+  async function idOf(res: Response): Promise<string> {
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { id: string }).id;
+  }
+
+  test("carry gives a chat under another the parent's conversation, stored before the owner's first message", async () => {
+    const parent = await idOf(await desk.api("/api/threads", {}));
+    appendEvent(desk.db, "n", desk.deps.clock, { thread: parent, type: "msg.user", data: { text: "Plan the release", clientId: "o-1" } });
+    const child = await idOf(await desk.api("/api/threads", { parent, carry: true }));
+    const events = threadEvents(desk.db, child);
+    expect(events.map((event) => event.type)).toEqual(["thread.created", "msg.system"]);
+    const text = (events[1]!.data as { text: string }).text;
+    expect(text).toContain(`started under chat "New thread" (id ${parent})`);
+    expect(text).toContain("[owner]\nPlan the release");
+
+    const plain = await idOf(await desk.api("/api/threads", { parent }));
+    expect(threadEvents(desk.db, plain).map((event) => event.type)).toEqual(["thread.created"]);
+  });
+
+  test("carry without a parent is refused", async () => {
+    const res = await desk.api("/api/threads", { carry: true });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Only a chat started under another can carry its conversation.");
+  });
+});

@@ -4,13 +4,15 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
+import { branchView } from "../branches/view.ts";
+import { carryNote } from "../children/carry.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
-import { appendEvent, listThreads } from "../store/events.ts";
+import { appendEvent, listThreads, threadEvents } from "../store/events.ts";
 import { descendants } from "../store/lineage.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { ChildOf, EventData } from "../types.ts";
@@ -41,6 +43,8 @@ const newThreadBody = z.object({
   // The connectors the new-chat panel picked; absent, every one that is on
   // (docs/spec/connectors.md, decision 6).
   connectors: z.array(z.string().regex(/^[a-z0-9-]{1,20}$/)).max(50).optional(),
+  // Also give the new chat the parent's conversation, as text (decision 10).
+  carry: z.boolean().optional(),
 });
 
 const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
@@ -95,12 +99,19 @@ export function createThreadRoutes(deps: HttpDeps) {
     return { thread: parent, by: "owner", depth };
   }
 
+  // The parent's conversation as text, for a chat started under it with carry.
+  function carriedFrom(parent: string, contextWindow: number | undefined): string | undefined {
+    const view = branchView((id) => threadEvents(deps.db, id), parent);
+    return carryNote(view, { thread: parent, title: findThread.get(parent)!.title, contextWindow });
+  }
+
   // The owner's settings give what the body leaves out.
   async function postThread(req: Request): Promise<Response> {
     const body = await readBody(req, newThreadBody);
     if (typeof body === "string") return badRequest(body);
     const parent = body.parent === undefined ? undefined : ownerChildOf(body.parent);
     if (parent instanceof Response) return parent;
+    if (body.carry && !parent) return badRequest("Only a chat started under another can carry its conversation.");
     const fromSettings = newThreadDefaults(deps);
     const checked = checkFolder(body.workspace ?? fromSettings.workspace);
     if ("problem" in checked) return badRequest(checked.problem);
@@ -109,14 +120,15 @@ export function createThreadRoutes(deps: HttpDeps) {
     // model on a default provider that is Anthropic. Any other model may be an
     // endpoint's, and its chat must not be pinned to Anthropic by a guess.
     const isDefaultOnAnthropic = body.model === fromSettings.model && providerOf({ provider: fromSettings.provider }) === ANTHROPIC;
-    const isSettled = body.model && body.effort && body.provider === undefined && isDefaultOnAnthropic;
+    // A carried transcript is capped by the model's window, which only the list knows.
+    const isSettled = body.model && body.effort && body.provider === undefined && isDefaultOnAnthropic && !body.carry;
     const listed = isSettled ? undefined : await listModelsQuickly(deps.models);
     const lastFile = lastModelFile(settingsFile(deps));
     const defaults = withLastModel(fromSettings, listedPick(readLastModel(lastFile), listed));
     const start = chooseStart(listed, body, defaults);
     if ("problem" in start) return badRequest(start.problem);
     const { model } = start;
-    const levels = listed?.find((info) => info.id === model && providerOf(info) === (start.provider ?? ANTHROPIC))?.efforts;
+    const info = listed?.find((each) => each.id === model && providerOf(each) === (start.provider ?? ANTHROPIC));
     const thread = Bun.randomUUIDv7();
     // Composed once here, so the chat's requests read it back unchanged.
     const settings = readSettings(settingsFile(deps)).settings;
@@ -133,7 +145,7 @@ export function createThreadRoutes(deps: HttpDeps) {
       ...forChat.pinned,
       title: body.title ?? defaults.title,
       model,
-      effort: body.effort ?? effortFor(defaults, model, levels),
+      effort: body.effort ?? effortFor(defaults, model, info?.efforts),
       system: composed.system,
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
@@ -142,8 +154,13 @@ export function createThreadRoutes(deps: HttpDeps) {
     };
     if (start.provider) data.provider = start.provider;
     if (parent) data.parent = parent;
-    const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });
-    deps.bus.publish({ type: "event", event });
+    // Stored before the owner's first message, so it goes out right after it.
+    const carried = body.carry ? carriedFrom(parent!.thread, info?.contextWindow) : undefined;
+    const store = () => [
+      appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data }),
+      ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: carried } })] : []),
+    ];
+    for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     // A model named in the body is the owner's pick in the New thread panel;
     // one click names none, so it leaves the last pick as it was.
     if (body.model) writeLastModel(lastFile, start);

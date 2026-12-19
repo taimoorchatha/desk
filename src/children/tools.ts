@@ -16,7 +16,6 @@ function parser<T>(schema: z.ZodType<T>) {
   };
 }
 
-// carry joins with the transcript it gives (CCH); until then the task is the whole brief.
 const startInput = z.object({
   task: z.string().trim().min(1),
   title: z.string().optional(),
@@ -25,6 +24,7 @@ const startInput = z.object({
   provider: z.string().optional(),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   wait: z.boolean().optional(),
+  carry: z.boolean().optional(),
   budgetTokens: z.number().int().positive().optional(),
   chat: z.string().optional(),
 });
@@ -42,11 +42,11 @@ export const startChatTool: ToolDef<StartChatInput> = {
   name: "start_chat",
   description:
     "Start a new chat under this one for a separate task. It sees only the task you write, so put the whole " +
-    "brief in it. It runs on its own, with this chat's tools and never looser permissions, on this chat's " +
-    "folder, model and provider unless you name others; a folder outside this chat's asks the owner. Returns " +
-    "the new chat's id at once; read its reply later with read_chat, or set wait to get the reply as this " +
-    "call's result. With chat, gives an idle chat this one started its next task instead. The owner can open " +
-    "the chat and join in.",
+    "brief in it, or set carry to also give it this conversation as text. It runs on its own, with this " +
+    "chat's tools and never looser permissions, on this chat's folder, model and provider unless you name " +
+    "others; a folder outside this chat's asks the owner. Returns the new chat's id at once; read its reply " +
+    "later with read_chat, or set wait to get the reply as this call's result. With chat, gives an idle chat " +
+    "this one started its next task instead. The owner can open the chat and join in.",
   inputSchema: {
     type: "object",
     properties: {
@@ -57,6 +57,7 @@ export const startChatTool: ToolDef<StartChatInput> = {
       provider: { type: "string", description: "This chat's provider if absent" },
       effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"], description: "This chat's effort if absent" },
       wait: { type: "boolean", description: "true: wait for its reply and return it; false (default): return its id at once" },
+      carry: { type: "boolean", description: "true: also give the new chat this conversation so far, as text, its newest part if long" },
       budgetTokens: { type: "integer", description: "Fewer tokens than the owner's default for it, never more" },
       chat: { type: "string", description: "Instead of a new chat: the id of an idle chat this one started, for its next task" },
     },

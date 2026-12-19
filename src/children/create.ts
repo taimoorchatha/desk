@@ -20,6 +20,7 @@ import { isInside } from "../tools/paths.ts";
 import type { AppendInput, EventData, Llm, ModelInfo, StartChatInput, StoredEvent, ToolCtx } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { budgetLeft, isTakenOver, thousands } from "./budget.ts";
+import { carryNote } from "./carry.ts";
 
 // viewOf is the reply loop's thread cache: a branch's history includes its chat's.
 export type ChildrenDeps = {
@@ -150,14 +151,17 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   }
   const folder = checked.folder;
 
-  const current = currentOf(deps.viewOf(ctx.thread));
+  const view = deps.viewOf(ctx.thread);
+  const current = currentOf(view);
   const provider = input.provider ?? providerOf(current.created);
   const model = input.model ?? current.model;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so
   // its first request reads the parent's cache.
   const keepsSystem = isParentsModel && model === current.created.model && folder === current.created.workspace;
-  const listed = keepsSystem ? undefined : await listModelsQuickly(() => deps.llm.listModels());
+  // A carried transcript is capped by the child's model's window, so carry needs the list on the parent's model too.
+  const needsList = !keepsSystem || input.carry === true;
+  const listed = needsList ? await listModelsQuickly(() => deps.llm.listModels()) : undefined;
   if (ctx.signal.aborted) return { refused: STOPPED };
   const info = listed?.find((each) => each.id === model && providerOf(each) === provider);
   if (!isParentsModel && !listed) return { refused: "The model list didn't answer; try again." };
@@ -199,7 +203,10 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   // The child runs the parent's tools, so it needs the pins that make its connector tools work.
   if (current.created.connectors) created.connectors = current.created.connectors;
   const task: EventData["msg.user"] = { text: taskText(ctx.thread, input.task), clientId: `task-${ctx.call}`, from: { parent: { thread: ctx.thread, call: ctx.call } } };
-  deps.append({ thread: chat, type: "thread.created", data: created }, { thread: chat, type: "msg.user", data: task });
+  const parentTitle = deps.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(ctx.thread)!.title;
+  const carried = input.carry ? carryNote(view, { thread: ctx.thread, title: parentTitle, call: ctx.call, contextWindow: info?.contextWindow }) : undefined;
+  const note: AppendInput[] = carried ? [{ thread: chat, type: "msg.system", data: { text: carried } }] : [];
+  deps.append({ thread: chat, type: "thread.created", data: created }, ...note, { thread: chat, type: "msg.user", data: task });
   deps.replies.start(chat);
   return { chat, title, line };
 }
