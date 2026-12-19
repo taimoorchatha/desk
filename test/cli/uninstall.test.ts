@@ -3,18 +3,31 @@
 // all inside one temp folder, so no test touches the real
 // ~/Library/LaunchAgents, ~/.local/bin or ~/.desk, and no test ever hands
 // runUninstall a real folder to delete.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
+import { browsersFolder } from "../../src/browser/install.ts";
 import { runUninstall } from "../../src/cli/uninstall.ts";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
 import { fakeHost } from "../service/host.ts";
 import { runDesk, tempHome } from "./run.ts";
 
 const folders: string[] = [];
-afterAll(() => folders.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
+const savedHome = process.env.HOME;
+const savedCache = process.env.XDG_CACHE_HOME;
+// Uninstall removes the browsers folder under HOME, so no test may see the real one.
+beforeAll(() => {
+  process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), "dk-home-")));
+  delete process.env.XDG_CACHE_HOME;
+  folders.push(process.env.HOME);
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  if (savedCache !== undefined) process.env.XDG_CACHE_HOME = savedCache;
+  folders.forEach((folder) => rmSync(folder, { recursive: true, force: true }));
+});
 
 // A Mac with desk installed: the owner's home with the agent's plist in it,
 // the binary and the data folder.
@@ -146,4 +159,19 @@ test("desk uninstall keeps the data, and --data with nobody to type delete chang
   expect(plain.stdout).toStartWith("desk: no service is installed\n");
   expect(plain.stdout).toContain(`desk: kept your data in ${env.DESK_HOME}`);
   expect(kept).toBe(true);
+});
+
+test("uninstall removes the browsers folder, even when the data stays", async () => {
+  const mac = installedMac();
+  mkdirSync(join(browsersFolder(), "chromium-headless-shell-1"), { recursive: true });
+  expect(await runUninstall({ home: mac.data, data: false, port: 4999 }, mac.host)).toBe(0);
+  expect([existsSync(browsersFolder()), existsSync(mac.data)]).toEqual([false, true]);
+  expect(mac.printed).toContain(`desk: removed the browser in ${browsersFolder()}`);
+});
+
+test("a refused uninstall leaves the browsers folder", async () => {
+  const mac = installedMac();
+  mkdirSync(browsersFolder(), { recursive: true });
+  expect(await runUninstall({ home: mac.data, data: true, port: 4999 }, mac.host, () => "no")).toBe(1);
+  expect(existsSync(browsersFolder())).toBe(true);
 });

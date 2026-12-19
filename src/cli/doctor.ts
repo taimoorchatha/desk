@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { CHROMIUM_VERSION, chromiumPath } from "../browser/install.ts";
 import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
@@ -15,7 +16,7 @@ import { type Connection, type EndpointStatus, readSavedFile } from "../llm/conn
 import { isLoopbackHost } from "../llm/endpoints.ts";
 import { PROFILES } from "../llm/openai/profiles.ts";
 import { cleanOutput } from "../machines/ssh.ts";
-import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
+import { browserPolicy, defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
 import type { Llm } from "../types.ts";
@@ -243,6 +244,83 @@ export function checkGit(searchPath = SYSTEM_PATH): Check {
   return { name: "git", ok: false, detail: `git isn't in ${searchPath}, so checkpoints and rewind fail`, fix };
 }
 
+// Debian and Ubuntu packages for the libraries the headless shell links, keyed
+// by the library's name before ".so". Newer Ubuntu renamed some with a t64
+// suffix, which apt still finds under these names.
+const BROWSER_PACKAGES: Record<string, string> = {
+  "libasound": "libasound2",
+  "libatk-1.0": "libatk1.0-0",
+  "libatk-bridge-2.0": "libatk-bridge2.0-0",
+  "libatspi": "libatspi2.0-0",
+  "libcairo": "libcairo2",
+  "libcups": "libcups2",
+  "libdbus-1": "libdbus-1-3",
+  "libdrm": "libdrm2",
+  "libexpat": "libexpat1",
+  "libgbm": "libgbm1",
+  "libglib-2.0": "libglib2.0-0",
+  "libnspr4": "libnspr4",
+  "libnss3": "libnss3",
+  "libpango-1.0": "libpango-1.0-0",
+  "libX11": "libx11-6",
+  "libxcb": "libxcb1",
+  "libXcomposite": "libxcomposite1",
+  "libXdamage": "libxdamage1",
+  "libXext": "libxext6",
+  "libXfixes": "libxfixes3",
+  "libxkbcommon": "libxkbcommon0",
+  "libXrandr": "libxrandr2",
+};
+
+// ldd reads a binary that was downloaded, so it runs in the sandbox with the
+// browsers folder readable, like the browser itself.
+export async function lddInSandbox(binary: string): Promise<string> {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-doctor-")));
+  try {
+    const workspace = join(base, "ws");
+    const temp = join(base, "tmp");
+    for (const folder of [workspace, temp]) mkdirSync(folder);
+    const policy = browserPolicy(defaultPolicy(workspace, temp, false), []);
+    const child = sandboxedSpawn(["/usr/bin/ldd", binary], policy, { cwd: workspace, env: { PATH: "/usr/bin:/bin" } });
+    let stdout = "";
+    child.stdout!.on("data", (chunk) => (stdout += chunk));
+    await new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    return stdout;
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+// Not installed is fine: the browser tools are optional and off until the owner
+// installs Chromium. On Linux the installed one also needs system libraries;
+// desk prints the apt line and never runs sudo (docs/spec/browser.md).
+export async function checkBrowser(ldd = lddInSandbox, platform = process.platform): Promise<Check> {
+  const name = "browser";
+  const binary = chromiumPath();
+  if (!binary) return { name, ok: true, detail: "not installed, so the browser tools are off; install it in Settings, Browser" };
+  const installedDetail = `Chromium ${CHROMIUM_VERSION} is installed`;
+  if (platform !== "linux") return { name, ok: true, detail: installedDetail };
+  let output: string;
+  try {
+    output = await ldd(binary);
+  } catch {
+    return { name, ok: true, detail: `${installedDetail}; its libraries couldn't be checked just now` };
+  }
+  const missing = [...output.matchAll(/^\s*(\S+) => not found/gm)].map((match) => match[1]!);
+  if (missing.length === 0) return { name, ok: true, detail: `${installedDetail}, with all its libraries` };
+  const packages = new Set<string>();
+  for (const library of missing) {
+    const aptName = BROWSER_PACKAGES[library.split(".so")[0]!];
+    if (aptName) packages.add(aptName);
+  }
+  const detail = `${installedDetail}, but these libraries are missing: ${missing.join(", ")}`;
+  if (packages.size === 0) return { name, ok: false, detail, fix: "install the packages that provide them." };
+  return { name, ok: false, detail, fix: `run \`sudo apt install ${[...packages].sort().join(" ")}\`.` };
+}
+
 // Free, or already serving this DESK_HOME's desk. A desk's guard answers a
 // request with no session with 401; it is this home's desk only if the home's
 // link socket answers too (a GET there is a 404 and mints no link).
@@ -387,6 +465,7 @@ async function runChecks(settings: { connection: Connection | null; home: string
     checkBun(),
     checkRipgrep(),
     checkGit(),
+    await checkBrowser(),
     checkDiskSpace(settings.home),
     checkExportedSecrets(),
   ];

@@ -193,7 +193,7 @@ test("desk doctor prints one line per check and fails if any check fails", () =>
   const run = runDesk(["doctor", "--port", String(freePort())], env);
   const lines = run.stdout.trim().split("\n");
   const names = lines.map((line) => line.slice(6).split(":")[0]);
-  expect(names).toEqual(["sandbox", "model", "port", "service", "data folder", "workspace", "bun", "ripgrep", "git", "disk space", "exported secrets"]);
+  expect(names).toEqual(["sandbox", "model", "port", "service", "data folder", "workspace", "bun", "ripgrep", "git", "browser", "disk space", "exported secrets"]);
   const allOk = lines.every((line) => line.startsWith("ok  "));
   expect(run.code).toBe(allOk ? 0 : 1);
   const leaky = runDesk(["doctor", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_do-not-print-me" });

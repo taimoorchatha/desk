@@ -5,6 +5,7 @@
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { browsersFolder } from "../browser/install.ts";
 import { defaultStoreRoot } from "../checkpoints/git.ts";
 import { linkSocketPath } from "../http/link.ts";
 import { runService, thisHost } from "../service/index.ts";
@@ -59,6 +60,11 @@ export async function runUninstall(options: { home: string; data: boolean; port:
       rmSync(path, { force: true });
       host.print(`desk: removed ${path}`);
     }
+  }
+  // A cache desk made, so it goes with desk even when the data stays.
+  if (existsSync(browsersFolder())) {
+    rmSync(browsersFolder(), { recursive: true, force: true });
+    host.print(`desk: removed the browser in ${browsersFolder()}`);
   }
   const snapshots = `rewind's snapshots stay in ${defaultStoreRoot()}, which every desk on this account shares`;
   const hasData = existsSync(options.home);
