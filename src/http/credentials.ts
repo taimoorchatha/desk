@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { Connection } from "../llm/connection.ts";
 import { SIGN_IN_FIRST, usesSignIn } from "../llm/openai/profiles.ts";
+import { createAgentRoutes } from "./agents.ts";
 import { createChatGptRoutes } from "./chatgpt.ts";
 import type { Guard } from "./guard.ts";
 import { createProviderRoutes } from "./providers.ts";
@@ -58,6 +59,7 @@ export function createCredentialRoutes(deps: { guard: Guard; connection: Connect
 
   return {
     ...createProviderRoutes(deps),
+    ...createAgentRoutes(deps),
     ...createChatGptRoutes(deps),
     "/api/credentials": {
       POST: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await postKey(req))),

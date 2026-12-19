@@ -313,10 +313,13 @@ export function createConnection(opts: ConnectionOpts) {
   }
   const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
 
+  // Where this desk's agents are read from: its settings, its model and its environment.
+  const agentSource = () => ({ file: settingsFile(), fakeModel: opts.forceFake, env: opts.env });
+
   // The picker's "Agents" (docs/spec/acp.md, decision 9): each agent that is on
   // and found, as the model of its own provider. No real one on the fake model.
   function agentModels(): ModelInfo[] {
-    const agents = builtinAgents({ file: settingsFile(), fakeModel: opts.forceFake, env: opts.env });
+    const agents = builtinAgents(agentSource());
     const usable = agents.filter((agent) => {
       const { on, found } = agent.state();
       return on && found !== undefined;
@@ -406,6 +409,7 @@ export function createConnection(opts: ConnectionOpts) {
     findLocalServers,
     status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses(), chatgpt: { ...chatgpt.status(), testServer: chatgptServer.issuer !== ISSUER } }),
     endpoint: endpointNamed,
+    agentSource,
     refreshModels: () => openai.refresh(),
     checkEndpoint: (id: string) => oneAtATime(() => checkEndpointNow(id)),
     useEndpointKey: (id: string, apiKey: string) => oneAtATime(() => useEndpointKeyNow(id, apiKey)),

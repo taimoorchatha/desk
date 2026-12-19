@@ -109,3 +109,18 @@ test("the seam offers no way to write an owner message or a permission event int
   const written = threadEvents(db, "b").slice(1).map((event) => event.type);
   expect(written).toEqual(["peer.pending"]);
 });
+
+test("a chat on an agent is never listed and takes no message, even with read_message pinned", () => {
+  chat("a");
+  chat("b");
+  chat("k", { provider: "kiro" });
+  chat("f", { provider: "fake", pinned: false, workspace: "/elsewhere" });
+  const fromSeam = seam().forExecution(fromA);
+  expect(fromSeam.listChats().map((listed) => listed.id)).toEqual(["b"]);
+  expect(fromSeam.listChats(true).map((listed) => listed.id)).toEqual(["b"]);
+  expect(fromSeam.pairsToApprove("f")).toEqual([]);
+  expect(send("k")).toBe("That chat runs on Kiro, which can't read messages from other chats.");
+  expect(send("f")).toBe("That chat runs on Fake agent, which can't read messages from other chats.");
+  expect(threadEvents(db, "k").map((event) => event.type)).toEqual(["thread.created"]);
+  expect(woken).toEqual([]);
+});

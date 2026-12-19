@@ -5,6 +5,7 @@
 // With the children package wired in, it also starts the chats a model
 // starts under its own and reads them (src/children/).
 import type { Database } from "bun:sqlite";
+import { agentName } from "../agents/names.ts";
 import { providerOf } from "../llm/providers.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { eventsOfTypes, threadEvents } from "../store/events.ts";
@@ -40,8 +41,9 @@ export type PeerSeamDeps = {
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
 // sideQuestion: a /btw thread, which is no chat to other chats (branches.md).
-// root: the chat a branch was made from.
-type Chat = ChatInfo & { provider: string; takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined };
+// root: the chat a branch was made from. agent: the agent program a chat runs
+// on, which can't read messages from other chats (docs/spec/acp.md, decision 8).
+type Chat = ChatInfo & { provider: string; takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined; agent: string | undefined };
 
 // Titles are the owner's or a sender's words, shown beside ids: one plain
 // line, so a title can't pose as desk's text or a quote's end.
@@ -71,7 +73,8 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     const moved = events.some((event) => event.type === "thread.workspace_changed");
     const sideQuestion = data.kind === "btw";
     const root = data.branch && data.branch.chat !== id ? data.branch.chat : undefined;
-    return { id, title: cleanTitle(title), workspace, provider: providerOf(data), takesMessages, muted, createdIn, moved, sideQuestion, root };
+    const agent = agentName(data.provider);
+    return { id, title: cleanTitle(title), workspace, provider: providerOf(data), takesMessages, muted, createdIn, moved, sideQuestion, root, agent };
   }
 
   // v0.1 has no workspace trust.
@@ -83,6 +86,7 @@ export function createPeerSeam(deps: PeerSeamDeps) {
   function refusal(chain: PeerChain, target: Chat | undefined, id: string, limits: Limits["peers"]): string | undefined {
     // A side question takes no messages, and no chat learns it exists.
     if (!target || target.sideQuestion) return `There is no chat ${id}.`;
+    if (target.agent) return `That chat runs on ${target.agent}, which can't read messages from other chats.`;
     if (target.id === chain.thread) return "A chat can't send a message to itself.";
     if (!target.takesMessages) return `Chat ${id} was made before chats could talk to each other, so it can't take messages.`;
     if (target.muted) return `Chat "${target.title}" (${id}) isn't taking messages.`;
@@ -150,8 +154,9 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     return {
       // all: every chat, which the owner allowed, since titles summarise private work.
       listChats(all = false) {
-        // Side questions never show, even when the owner allowed every chat.
-        const chats = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!).filter((target) => !target.sideQuestion);
+        // Side questions and agent chats never show, even when the owner allowed every chat.
+        const everyChat = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!);
+        const chats = everyChat.filter((target) => !target.sideQuestion && target.agent === undefined);
         const here = chat(chain.thread)!.workspace;
         const limits = deps.limits();
         const reachable = (target: Chat) => refusal(chain, target, target.id, limits) === undefined && mayReach(chain.thread, here, target);
@@ -175,7 +180,7 @@ export function createPeerSeam(deps: PeerSeamDeps) {
       // Nothing to approve for a side question either: no card for a message that can't go.
       pairsToApprove(id: string) {
         const target = chat(id);
-        const isChat = target !== undefined && !target.sideQuestion;
+        const isChat = target !== undefined && !target.sideQuestion && target.agent === undefined;
         return isChat ? pairsToApprove(chain, target) : [];
       },
       deliverPeer(send: PeerSend) {

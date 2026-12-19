@@ -1,0 +1,49 @@
+// The route behind Settings' "Agents" (docs/spec/acp.md, decision 9): one row
+// per agent desk can run a chat on. Switching one on or off is a save of
+// settings.json through /api/settings. createCredentialRoutes returns it
+// beside its own, as it does the providers routes. A row never holds a path,
+// an email, an account id or anything an agent's program printed.
+import { builtinAgents } from "../agents/index.ts";
+import { findProgram } from "../agents/profile.ts";
+import type { Connection } from "../llm/connection.ts";
+import { readSettings } from "../settings/file.ts";
+import type { Guard } from "./guard.ts";
+import { withSecurityHeaders } from "./routes.ts";
+
+type Server = { upgrade?: unknown };
+type AgentSwitch = { on?: boolean; path?: string };
+
+export type AgentRow = {
+  id: string;
+  name: string;
+  found: boolean;
+  // Each needs the agent's own program run, as doctor's checks do (decision
+  // 10); null until desk has run it, so the page shows nothing, not a guess.
+  version: string | null;
+  signedIn: boolean | null;
+  on: boolean; // the owner's switch; the fake agent is always on
+  personalOnly: boolean; // Claude Agent: the page shows why it is off
+};
+
+export function createAgentRoutes(deps: { guard: Guard; connection: Connection }) {
+  const { guard, connection } = deps;
+
+  // An agent switched off is still looked for, so the owner knows before
+  // switching it on whether desk can find it.
+  function getAgents(): Response {
+    const source = connection.agentSource();
+    const switches = (readSettings(source.file).settings.agents ?? {}) as Record<string, AgentSwitch | undefined>;
+    const rows: AgentRow[] = builtinAgents(source).map(({ profile, state }) => {
+      const setting = switches[profile.id];
+      const { on, found } = state();
+      const program = found ?? findProgram(profile, setting?.path);
+      const isOn = on || setting?.on === true;
+      return { id: profile.id, name: profile.name, found: program !== undefined, version: null, signedIn: null, on: isOn, personalOnly: profile.personalOnly === true };
+    });
+    return Response.json({ agents: rows });
+  }
+
+  return {
+    "/api/agents": { GET: async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? getAgents()) },
+  };
+}

@@ -75,6 +75,22 @@ test("each refusal has its status", async () => {
   expect(await fork(from, { at: reply.id, how: "after" })).toEqual({ status: 409, text: "This branch is 16 forks deep. Branch from an earlier branch instead." });
 });
 
+test("a chat on an agent is never forked: no branch, edit, side question or subtask, and nothing written", async () => {
+  const onAgent = add("on-kiro", "thread.created", { ...createdOf(root), model: "kiro", provider: "kiro", system: "", tools: [] });
+  const asked = add("on-kiro", "msg.user", { text: "hello", clientId: "k1" });
+  const words = "This chat runs on Kiro, which keeps its own history, so it can't be forked.";
+  expect(await fork("on-kiro", { at: asked.id, how: "after" })).toEqual({ status: 409, text: words });
+  expect(await fork("on-kiro", { at: asked.id, how: "edit" })).toEqual({ status: 409, text: words });
+  expect(await fork("on-kiro", { at: asked.id, how: "after", files: "rewind" })).toEqual({ status: 409, text: words });
+  for (const how of ["btw", "subtask"]) {
+    const res = await desk.api(`/api/threads/on-kiro/${how}`, { text: "a side question", clientId: crypto.randomUUID() });
+    expect([res.status, await res.text()]).toEqual([409, words]);
+  }
+  const made = desk.db.query("SELECT count(*) AS n FROM events WHERE type = 'thread.created'").get() as { n: number };
+  expect(made.n).toBe(2);
+  expect(onAgent.thread).toBe("on-kiro");
+});
+
 test("Branch from here starts nothing, Retry starts the reply, Edit returns your text", async () => {
   const fromHere = await fork(root, { at: reply.id, how: "after", clientId: "c1" });
   const created = createdOf(fromHere.json.thread);

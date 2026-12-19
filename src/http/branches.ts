@@ -5,6 +5,7 @@
 // as a /btw side question, is a branch too, that starts with your text.
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { agentName } from "../agents/names.ts";
 import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem, sideTopicPoint } from "../branches/view.ts";
 import { replyText } from "../llm/content.ts";
 import { createPeerSeam } from "../peers/seam.ts";
@@ -136,6 +137,16 @@ export function createBranchRoutes(deps: HttpDeps) {
     limits: () => loadLimits().limits.peers,
   });
 
+  // A fork would share the agent's one session with its parent, so a chat on
+  // an agent can't be branched, edited and resent, or asked on the side
+  // (docs/spec/acp.md, decision 7). Refused before anything is written.
+  function agentRefusal(thread: string): Response | undefined {
+    const created = eventsOfTypes(db, ["thread.created"], thread)[0]?.data as EventData["thread.created"] | undefined;
+    const agent = agentName(created?.provider);
+    if (!agent) return undefined;
+    return new Response(`This chat runs on ${agent}, which keeps its own history, so it can't be forked.`, { status: 409 });
+  }
+
   const storeBranch = db.transaction((thread: string, created: EventData["thread.created"], note: boolean) => {
     const events = [appendEvent(db, deps.node, deps.clock, { thread, type: "thread.created", data: created })];
     if (note) events.push(appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: FILES_NOTE } }));
@@ -250,6 +261,8 @@ export function createBranchRoutes(deps: HttpDeps) {
     const from = req.params.id;
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
+    const onAgent = agentRefusal(from);
+    if (onAgent) return onAgent;
     const body = await readBody(req, branchBody);
     if (typeof body === "string") return badRequest(body);
     await untilChatReleased(row.chat);
@@ -326,6 +339,8 @@ export function createBranchRoutes(deps: HttpDeps) {
     const from = req.params.id;
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
+    const onAgent = agentRefusal(from);
+    if (onAgent) return onAgent;
     const body = await readBody(req, btwBody);
     if (typeof body === "string") return badRequest(body);
     await untilChatReleased(row.chat);

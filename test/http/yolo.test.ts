@@ -86,6 +86,16 @@ test("a chat a model started, and its branch, can't turn YOLO on; the owner's ch
   expect(await (await setMode({ mode: "yolo", from: "default" }, "by-owner")).text()).not.toBe(words);
 });
 
+test("a chat on an agent can't turn YOLO on, since the agent reports no tokens to cap", async () => {
+  owner({});
+  created("on-kiro", { model: "kiro", provider: "kiro", tools: [] });
+  const words = "YOLO needs desk's token count, and Kiro doesn't report one.";
+  expect(await answer(await setMode({ mode: "yolo", from: "default" }, "on-kiro"))).toEqual([409, words]);
+  expect(await (await desk.api("/api/threads/on-kiro/yolo")).json()).toEqual({ reason: words });
+  expect((await setMode({ mode: "default" }, "on-kiro")).status).toBe(200);
+  expect(modeEvents("on-kiro")).toEqual([]);
+});
+
 describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sandbox", () => {
   test("on, then off, each with changed; asking for what is set appends nothing; the cap comes from the setting", async () => {
     owner({ capTokens: 30000 });
