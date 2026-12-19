@@ -184,17 +184,20 @@ export function createRoutes(deps: HttpDeps) {
 
   // Answers once the reply has ended, so the client sees its execution.ended first.
   // Only running children are stopped: stop on an idle chat would also
-  // withdraw the peer messages it began.
+  // withdraw the peer messages it began. This chat is aborted first, with no
+  // await before the children are read: a child slow to stop takes up to the
+  // grace period, and a chat still running then could start another.
   async function postStop(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
     const body = await readBody(req, stopBody);
     if (typeof body === "string") return badRequest(body);
+    const stopping = deps.replies.stop(thread);
     if (body.children) {
       const running = descendants(db, thread).filter((child) => deps.replies.isRunning(child));
       await Promise.all(running.map((child) => deps.replies.stop(child)));
     }
-    return Response.json({ stopped: await deps.replies.stop(thread) });
+    return Response.json({ stopped: await stopping });
   }
 
   // Only while the thread is idle: a reply streaming now was asked with the old

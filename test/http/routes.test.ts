@@ -171,7 +171,7 @@ function childUnder(parent: string, id: string, depth: number) {
   appendEvent(desk.db, "node-test", desk.deps.clock, { thread: id, type: "thread.created", data });
 }
 
-test("stop with children stops the chats running under this one, then this one", async () => {
+test("stop with children stops this chat, then the chats running under it", async () => {
   const id = await newThread();
   childUnder(id, "child", 1);
   childUnder("child", "grandchild", 2);
@@ -183,7 +183,7 @@ test("stop with children stops the chats running under this one, then this one",
   expect(desk.stopped).toEqual([id]);
   expect(await (await stop({ children: true })).json()).toEqual({ stopped: true });
   // An idle child is left alone: stop there would withdraw its peer messages.
-  expect(desk.stopped).toEqual([id, "grandchild", id]);
+  expect(desk.stopped).toEqual([id, id, "grandchild"]);
   expect((await stop({ children: "yes" })).status).toBe(400);
 });
 
