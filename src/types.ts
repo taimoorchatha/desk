@@ -49,7 +49,13 @@ export type EventData = {
     branch?: BranchPoint;
     // parent: present on a chat started under another (docs/spec/child-chats.md).
     parent?: ChildOf;
-    kind?: "chat" | "btw";
+        kind?: "chat" | "btw" | "imported";
+    // An imported chat (docs/spec/import.md, decision 3): a record of another
+    // tool's chat, never sent to a model. cwd is text; desk never opens it.
+    imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; format: 1 };
+    // A new chat that carries an imported record as text (import.md, decision
+    // 4). through: the last import.message it carries; summary: a summary chat.
+    continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string };
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.
     provider?: string;
@@ -58,6 +64,30 @@ export type EventData = {
   "thread.renamed": { title: string; auto?: true };
   // The owner moved the thread out of the list, or back. Only while it is idle.
   "thread.archived": { archived: boolean };
+  // An imported record's items, in order (docs/spec/import.md, decision 3).
+  // The request builder reads none of them. role "call": text is its input as
+  // JSON text; "result": its output. cut: characters left out past the cap;
+  // redacted: secrets replaced. files: sha256 once the file is copied.
+  "import.message": {
+    i: number;
+    role: "user" | "assistant" | "system" | "call" | "result";
+    text: string;
+    at?: string;
+    id?: string;
+    model?: string;
+    thinking?: string;
+    name?: string;
+    call?: string;
+    status?: "completed" | "error";
+    files?: { name: string; mime: string; bytes: number; sha256?: string }[];
+    cut?: number;
+    redacted?: number;
+  };
+  // Last in an import: a record without it is unfinished and not listed.
+  // hash: SHA-256 over each item's role and text, to tell same, grown and changed apart.
+  "import.complete": { messages: number; hash: string; skipped?: Record<string, number> };
+  // Undo (hidden) or restore an import batch; nothing is deleted.
+  "import.hidden": { batch: string; hidden: boolean };
   // The thread works in another folder from here on (docs/spec/workspace-change.md).
   // by "model": the owner approved the model's change_workspace call (callId).
   // Both are real paths. The request builder never reads it.
@@ -307,7 +337,7 @@ export type ThreadSummary = {
   parent?: string;
   childBy?: ChildOf["by"];
   depth?: number;
-  kind?: "chat" | "btw"; // absent means "chat"
+    kind?: "chat" | "btw" | "imported"; // absent means "chat"
 };
 
 // ---------- Tools (M2) ----------

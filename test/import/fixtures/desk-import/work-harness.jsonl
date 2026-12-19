@@ -1,0 +1,12 @@
+{"desk_import":1,"source":"work-harness","exporter":"work-harness-export 0.1","exported_at":"2026-12-18T21:00:00Z"}
+{"type":"chat","id":"ws-0412","title":"Billing retries","created_at":"2026-03-02T09:14:00Z","updated_at":"2026-03-04T17:40:00Z","model":"model-a","cwd":"/home/me/billing"}
+{"type":"message","chat":"ws-0412","id":"m1","role":"user","at":"2026-03-02T09:14:00Z","text":"Why do retries double-charge?"}
+{"type":"attachment","chat":"ws-0412","message":"m1","name":"error.png","mime":"image/png","path":"files/error.png"}
+{"type":"message","chat":"ws-0412","id":"m2","role":"assistant","at":"2026-03-02T09:14:20Z","model":"model-a","text":"Let me look at the retry handler.","thinking":"The handler may retry after a timeout."}
+{"type":"call","chat":"ws-0412","id":"c1","name":"read_file","input":{"path":"src/retry.ts"}}
+{"type":"result","chat":"ws-0412","call":"c1","status":"completed","output":"export function retry() {}"}
+{"type":"message","chat":"ws-0412","id":"m3","role":"assistant","text":"The retry has no idempotency key."}
+{"type":"chat","id":"ws-0413","title":"Release notes","created_at":"2026-03-05T10:00:00Z"}
+{"type":"message","chat":"ws-0413","role":"user","text":"Draft release notes."}
+{"type":"reaction","chat":"ws-0413","emoji":"thumbs-up"}
+{"type":"message","chat":"ws-0413","role":"assistant","text":"Here is a draft."}

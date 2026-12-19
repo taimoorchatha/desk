@@ -10,7 +10,7 @@ import { appendEvent, quotesOf, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
 // The text fields of packages' events, by type; a dotted name reaches inside.
-export const redactFields: Record<string, string[]> = { ...peerRedactFields };
+export const redactFields: Record<string, string[]> = { ...peerRedactFields, "import.message": ["text", "thinking"] };
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 
 type Reply = EventData["msg.assistant"];
