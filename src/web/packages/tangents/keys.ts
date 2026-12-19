@@ -2,6 +2,7 @@
 // rebind it; the command tells the panel of its chat, which holds the topic.
 import { isTextField } from "../../keys.ts";
 import type { Command, CommandContext, Keybinding } from "../../slots.tsx";
+import { agentChatRefusal } from "./agent-chat.ts";
 import { ASK_SELECTION } from "./ask-selection.tsx";
 import { askAbout, rememberedPick } from "./selection.ts";
 import { showPanel } from "./state.ts";
@@ -18,13 +19,24 @@ function actionCommand(action: PanelAction, title: string): Command {
   return { id: `tangents.topic.${action}`, title, run };
 }
 
-const open: Command = { id: "tangents.open", title: "Ask on the side", run: async ({ thread }) => void (thread && showPanel(thread, { focus: true })) };
+const open: Command = {
+  id: "tangents.open",
+  title: "Ask on the side",
+  run: async ({ store, thread }) => {
+    if (!thread) return;
+    const refusal = agentChatRefusal(store, thread);
+    if (refusal) return refusal;
+    showPanel(thread, { focus: true });
+  },
+};
 const focusInput: Command = { id: "tangents.focus", title: "Write a follow-up on the side", run: open.run };
 // The words selected in a message, or picked before the palette took the caret.
 const askSelection: Command = {
   id: "tangents.selection",
   title: ASK_SELECTION,
-  run: async () => {
+  run: async ({ store, thread }) => {
+    const refusal = thread ? agentChatRefusal(store, thread) : undefined;
+    if (refusal) return refusal;
     const picked = rememberedPick();
     if (!picked) return "Select some words in a message first.";
     askAbout(picked);

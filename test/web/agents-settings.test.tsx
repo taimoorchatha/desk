@@ -71,6 +71,15 @@ test("each agent is a row; a missing one says how to install and can't be switch
   await ui.done();
 });
 
+test("the dev fake agent has no switch, since it is on while DESK_AGENT_FAKE is set", async () => {
+  fakeServer([kiro, { id: "fake", name: "Fake agent", found: true, version: null, signedIn: null, on: true, personalOnly: false }]);
+  const ui = await render();
+  expect(ui.switches().length).toBe(1);
+  expect(ui.text()).toContain("Fake agent");
+  expect(ui.text()).toContain("test agent, on while DESK_AGENT_FAKE is set");
+  await ui.done();
+});
+
 test("a version and sign-in state show only once desk knows them; a signed-out agent says how to sign in", async () => {
   fakeServer([{ ...kiro, version: "kiro-cli 3.11.2", signedIn: true }, { ...codex, found: true, signedIn: false }]);
   const ui = await render();

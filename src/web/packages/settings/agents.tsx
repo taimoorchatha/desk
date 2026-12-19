@@ -35,6 +35,10 @@ async function saveSwitch(id: string, on: boolean): Promise<void> {
   if (!write.ok) throw new Error(await write.text());
 }
 
+// The dev fake agent (DESK_AGENT_FAKE) is on for as long as that is set, so a
+// switch for it would save a setting that changes nothing.
+const FAKE_AGENT_ID = "fake";
+
 function Status({ row }: { row: AgentRow }) {
   if (!row.found) return <p className="notice">Not found. Install it and sign in in a terminal, then reopen Settings.</p>;
   if (row.signedIn === false) return <p className="notice">Not signed in. {SIGN_IN[row.id]}</p>;
@@ -80,10 +84,14 @@ export function AgentsSection() {
             {row.personalOnly && <span className="notice"> · personal use only</span>}
             {row.found && row.version && <span> · {row.version}</span>}
             {row.found && row.signedIn && <span> · signed in</span>}
-            {/* A missing program can't be switched on, but one already on can be switched off. */}
-            <label className="switch">
-              <input type="checkbox" checked={row.on} disabled={!row.found && !row.on} onChange={(e) => void turn(row, e.target.checked)} /> {row.on ? "On" : "Off"}
-            </label>
+            {row.id === FAKE_AGENT_ID ? (
+              <span className="notice"> · test agent, on while DESK_AGENT_FAKE is set</span>
+            ) : (
+              // A missing program can't be switched on, but one already on can be switched off.
+              <label className="switch">
+                <input type="checkbox" checked={row.on} disabled={!row.found && !row.on} onChange={(e) => void turn(row, e.target.checked)} /> {row.on ? "On" : "Off"}
+              </label>
+            )}
             <Status row={row} />
             {row.personalOnly && <p className="notice">{PERSONAL_ONLY_TEXT}</p>}
           </li>

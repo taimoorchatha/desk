@@ -22,11 +22,11 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   // A model the list doesn't know, such as one that went away, still shows,
   // with every level: the API says if it refuses one.
   const listed = models.find((model) => modelValue(model) === nowValue);
-  // An agent that was switched off takes no effort either.
+  // An agent that isn't listed takes no effort either.
   const unlisted = { id: now.model, name: now.model, contextWindow: 0, efforts: agentName(pinned) ? [] : EFFORTS, provider: pinned };
   const modelOptions = listed ? models : [unlisted, ...models];
   const levelsOf = (value: string) => models.find((model) => modelValue(model) === value)?.efforts ?? EFFORTS;
-  const levels = levelsOf(nowValue);
+  const levels = (listed ?? unlisted).efforts;
   const effortOptions = levels.includes(now.effort) ? levels : [now.effort, ...levels];
 
   async function change(choice: { model?: string; effort?: Effort }) {

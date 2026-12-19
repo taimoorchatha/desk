@@ -4,7 +4,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { agentName } from "../agents/names.ts";
 import type { EndpointStatus } from "../llm/connection.ts";
-import type { Effort, ModelInfo } from "../types.ts";
+import { providerOf } from "../llm/providers.ts";
+import type { Effort, EventData, ModelInfo, StoredEvent } from "../types.ts";
 import { deskFetch } from "./api.ts";
 
 export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -71,12 +72,20 @@ export function modelValue(model: { id: string; provider?: string }): string {
   return isClaude(model) ? model.id : `${model.provider}/${model.id}`;
 }
 
+// The agent a chat runs on, if it does. Before the replay reaches the chat's
+// first event it has no provider yet, and so no agent.
+export function agentOfChat(events: StoredEvent[]): string | undefined {
+  const created = events.find((event) => event.type === "thread.created");
+  return created && agentName(providerOf(created.data as EventData["thread.created"]));
+}
+
 // An endpoint that was removed still has a name: its kind's, since its id is the kind and a number.
 export function providerName(id: string, providers: Providers | null): string {
   if (id === "anthropic") return "Anthropic";
-  // An agent is its own model, so the picker's button says "Kiro Agent", not "Kiro Kiro".
   if (id === AGENTS_GROUP) return "Agents";
-  if (agentName(id)) return "Agent";
+  // An agent is its own model and names itself, so the picker's button has no
+  // provider tag: "Kiro", not "Kiro Agent", which doubles for "Claude Agent".
+  if (agentName(id)) return "";
   const added = providers?.endpoints.find((endpoint) => endpoint.id === id);
   const ofKind = providers?.presets.find((preset) => preset.kind === id.replace(/-\d+$/, ""));
   return added?.name ?? ofKind?.name ?? id;

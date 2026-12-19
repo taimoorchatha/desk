@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { PermMode } from "../../../types.ts";
 import { yoloState } from "../../../yolo/state.ts";
 import { postJson } from "../../api.ts";
+import { agentOfChat } from "../../models.ts";
 import type { ComposerActionProps } from "../../slots.tsx";
 import { markExplained, wasExplained, YoloDialog } from "./dialog.tsx";
 import { useYoloInfo, type YoloInfo } from "./info.ts";
@@ -23,7 +24,14 @@ function whyNot(info: YoloInfo, mode: PermMode): string | undefined {
   return undefined;
 }
 
-export function YoloPicker({ thread, events }: ComposerActionProps) {
+// An agent runs its own tools and asks for its own permissions, so YOLO means
+// nothing in its chat (docs/spec/acp.md, decision 9).
+export function YoloPicker(props: ComposerActionProps) {
+  if (agentOfChat(props.events)) return null;
+  return <YoloModes {...props} />;
+}
+
+function YoloModes({ thread, events }: ComposerActionProps) {
   const info = useYoloInfo(thread);
   // The mode waiting for the owner to read the explanation, with the mode the
   // page showed when it was picked: desk may turn YOLO off while they read, and

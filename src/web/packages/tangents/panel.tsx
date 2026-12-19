@@ -5,6 +5,7 @@ import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useStore, useThreads, type Store } from "../../store.ts";
 import { TopicActions } from "./actions.tsx";
+import { useAgentOfChat } from "./agent-chat.ts";
 import { AskSelection } from "./ask-selection.tsx";
 import { clientIdFor, forgetUnsent, startTopic } from "./commands.ts";
 import { closeToComposer, PanelHeader } from "./header.tsx";
@@ -160,6 +161,8 @@ function Panel({ store, thread }: { store: Store; thread: string }) {
 export function Tangents({ thread }: ChatHeaderProps) {
   const store = useStore();
   const { open } = usePanel(thread);
+  const isAgentChat = useAgentOfChat(store, thread) !== undefined;
+  if (isAgentChat) return null;
   return (
     <>
       <AskSelection thread={thread} />

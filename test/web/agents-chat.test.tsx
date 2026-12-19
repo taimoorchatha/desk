@@ -9,6 +9,10 @@ import type { StoredEvent } from "../../src/types.ts";
 import { App } from "../../src/web/app.tsx";
 import { groupByProvider, groupLabel, refreshModels, refreshProviders } from "../../src/web/models.ts";
 import { sectionsFor } from "../../src/web/model-picker.tsx";
+import { tangentCommands } from "../../src/web/packages/tangents/commands.ts";
+import { panelCommands } from "../../src/web/packages/tangents/keys.ts";
+import { Tangents } from "../../src/web/packages/tangents/panel.tsx";
+import { closePanel, panelOf } from "../../src/web/packages/tangents/state.ts";
 import { BranchActions } from "../../src/web/packages/branches/actions.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -18,11 +22,12 @@ import { emptyModelLists } from "./models-kit.ts";
 const realFetch = globalThis.fetch;
 const claude = { id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1, efforts: ["low", "high"] };
 const kiro = { id: "kiro", name: "Kiro", contextWindow: 0, efforts: [], provider: "kiro", tools: "native", note: "Kiro's own agent, tools and history" };
+const claudeAgent = { id: "claude-code", name: "Claude Agent", contextWindow: 0, efforts: [], provider: "claude-code", tools: "native", note: "Claude Agent own tools and history" };
 const codex = { id: "codex", name: "Codex", contextWindow: 0, efforts: [], provider: "codex", tools: "native", note: "Codex's own agent, tools and history" };
 let models: object[];
 
 beforeEach(async () => {
-  models = [claude, kiro, codex];
+  models = [claude, kiro, codex, claudeAgent];
   (globalThis as any).localStorage = { getItem: () => null, setItem() {} };
   globalThis.fetch = (async (path: string) => {
     if (path === "/api/models") return Response.json(models);
@@ -93,19 +98,68 @@ test("in a Claude chat the Agents group is greyed out with why; in a Kiro chat o
 
 test("a Kiro chat's picker lists Kiro first with no effort picker and its note", async () => {
   await inChat(created("kiro", "kiro"), async (container) => {
-    expect(modelButton(container).textContent).toBe("KiroAgent");
+    expect(modelButton(container).textContent).toBe("Kiro");
     await openModels(container);
-    expect(modelRows(container)).toEqual([["Kiro", false], ["Codex", true], ["Claude Opus 5.5", true]]);
+    expect(modelRows(container)).toEqual([["Kiro", false], ["Codex", true], ["Claude Agent", true], ["Claude Opus 5.5", true]]);
   });
   const html = render(created("kiro", "kiro"));
   expect(html).not.toContain('aria-label="Effort"');
   expect(html).toContain("Kiro&#x27;s own agent, tools and history");
 });
 
-test("an agent that is switched off still shows no effort picker for its chat", async () => {
-  models = [claude];
-  await refreshModels();
-  expect(render(created("kiro", "kiro"))).not.toContain('aria-label="Effort"');
+// The composer is drawn for an agent missing from the list only while the list is empty.
+test("an agent missing from an empty model list shows no effort picker for its chat", async () => {
+  await emptyModelLists();
+  const html = render(created("kiro", "kiro"));
+  expect(html).toContain("<textarea");
+  expect(html).not.toContain('aria-label="Effort"');
+});
+
+test("the button names an agent once: Claude Agent is not Claude AgentAgent", async () => {
+  await inChat(created("claude-code", "claude-code"), async (container) => {
+    expect(modelButton(container).textContent).toBe("Claude Agent");
+  });
+});
+
+test("an agent chat has no Permissions select, and a Claude chat keeps it", () => {
+  expect(render(created("kiro", "kiro"))).not.toContain('aria-label="Permissions"');
+  expect(render(created("claude-opus-5-5"))).toContain('aria-label="Permissions"');
+});
+
+test("/btw, /subtask and the selection command answer with why in an agent chat, and post nothing", async () => {
+  const store = createStore();
+  store.apply({ type: "event", event: created("kiro", "kiro") });
+  const posted: string[] = [];
+  globalThis.fetch = (async (url: string) => (posted.push(url), Response.json({ ok: true }))) as any;
+  const commands = [...tangentCommands, ...panelCommands].filter((command) => ["tangents.btw", "tangents.subtask", "tangents.open", "tangents.selection"].includes(command.id));
+  expect(commands.length).toBe(4);
+  for (const command of commands) {
+    const answer = await command.run({ store, thread: "t1" }, "what is this?");
+    expect(answer).toBe("This chat runs on Kiro, which keeps its own history, so it can't take a side question or subtask.");
+  }
+  expect(posted).toEqual([]);
+  expect(panelOf("t1").open).toBe(false);
+  closePanel("t1");
+});
+
+test("the tangents header draws no ask-about-selection mark in an agent chat", () => {
+  const draw = (event: StoredEvent) => {
+    const store = createStore();
+    store.apply({ type: "event", event });
+    return renderToStaticMarkup(<StoreContext.Provider value={store}><Tangents thread="t1" /></StoreContext.Provider>);
+  };
+  expect(draw(created("kiro", "kiro"))).toBe("");
+  expect(draw(created("claude-opus-5-5"))).toContain("<span hidden");
+});
+
+test("a Claude chat still posts /btw", async () => {
+  const store = createStore();
+  store.apply({ type: "event", event: created("claude-opus-5-5") });
+  const posted: string[] = [];
+  globalThis.fetch = (async (url: string) => (posted.push(url), Response.json({ thread: "b1" }))) as any;
+  await tangentCommands.find((command) => command.slash === "btw")!.run({ store, thread: "t1" }, "what is this?");
+  expect(posted).toEqual(["/api/threads/t1/btw"]);
+  closePanel("t1");
 });
 
 test("the chat says what it runs on, and a Claude chat says nothing", () => {

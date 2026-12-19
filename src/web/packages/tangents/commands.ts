@@ -3,6 +3,7 @@
 import type { BtwQuote } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import type { Command, CommandContext } from "../../slots.tsx";
+import { agentChatRefusal } from "./agent-chat.ts";
 import { showPanel } from "./state.ts";
 import { topicsOf } from "./topics.ts";
 
@@ -36,6 +37,8 @@ const btw: Command = {
   ask: "What do you want to ask on the side?",
   run: async ({ store, thread }: CommandContext, args) => {
     if (!thread) return NO_THREAD;
+    const refusal = agentChatRefusal(store, thread);
+    if (refusal) return refusal;
     const question = args.trim();
     if (question) return startTopic("btw", thread, question);
     const newest = topicsOf(store, thread).at(-1);
@@ -49,8 +52,10 @@ const subtask: Command = {
   title: "Work on the side",
   slash: "subtask",
   ask: "What should the subtask do?",
-  run: async ({ thread }: CommandContext, args) => {
+  run: async ({ store, thread }: CommandContext, args) => {
     if (!thread) return NO_THREAD;
+    const refusal = agentChatRefusal(store, thread);
+    if (refusal) return refusal;
     const task = args.trim();
     if (!task) return "Type /subtask and a task to run it in a branch beside this chat.";
     return startTopic("subtask", thread, task);
