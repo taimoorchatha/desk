@@ -38,6 +38,31 @@ test("a model starts a chat under its own, waits for its report, and list_chats 
   expect(desk.events("a", "msg.system")).toEqual([]);
 });
 
+test("after a restart, a chat that runs again for the same task leaves no second note, nor one after a report its parent waited for", async () => {
+  const parent: FakeTurn[] = [
+    { text: "", toolCalls: [{ name: "start_chat", input: { task: "Count", title: "Waited", wait: true } }] },
+    { text: "", toolCalls: [{ name: "start_chat", input: { task: "Count", title: "Noted" } }] },
+    { text: "started" },
+  ];
+  const isChild = (req: LlmRequest) => JSON.stringify(req.messages[0]).includes("started this chat and gave it the task below");
+  const llm = createFakeLlm((req) => (isChild(req) ? { text: "It has 42 lines." } : (parent.shift() ?? { text: "ok" })));
+  const desk = peerDesk({ llm });
+  desk.chat("a", ws, "Parent");
+  desk.say("a", "start two");
+  await desk.until(() => desk.events("a", "msg.system").length === 1);
+  const children = desk.db.query<{ id: string }, []>("SELECT id FROM threads WHERE parent = 'a'").all().map((row) => row.id);
+  await desk.allIdle("a", ...children);
+  const [waited, noted] = desk.events("a", "tool.ended").map((data) => data.output as string);
+  expect(waited).toStartWith('Reply from chat "Waited"');
+  expect(noted).toStartWith('Started chat "Noted"');
+
+  desk.restart();
+  for (const child of children) desk.say(child, "thanks, now say hi");
+  await desk.allIdle(...children);
+  await Bun.sleep(20);
+  expect(desk.events("a", "msg.system")).toHaveLength(1);
+});
+
 test("a drain doesn't wait its whole grace for a parent waiting on a child that sits on a card", async () => {
   const parent: FakeTurn[] = [{ text: "", toolCalls: [{ name: "start_chat", input: { task: "Run it", title: "Runner", wait: true } }] }];
   const child: FakeTurn[] = [{ text: "", toolCalls: [{ name: "run_command", input: { command: "echo hi" } }] }];

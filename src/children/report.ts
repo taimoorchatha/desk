@@ -3,6 +3,7 @@
 // to go idle, and the note in the parent when it went idle with nobody waiting.
 // The child may have read a hostile file, so its words reach the parent only
 // as a tool result, and the note carries ids alone.
+import type { Database } from "bun:sqlite";
 import { replyText } from "../llm/content.ts";
 import { countedTokens, eventsOfTypes } from "../store/events.ts";
 import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
@@ -59,11 +60,25 @@ export function reportText(events: StoredEvent[], chat: string, title: string): 
   return `${status}\n\n${text === "" ? "(it gave no text)" : text}`;
 }
 
+// Whether the parent already has this task's report: a note, or a
+// start_chat or read_chat result, written after the task. Read from the log,
+// so a restart doesn't forget it.
+function isReported(db: Database, parent: string, chat: string, task: StoredEvent): boolean {
+  const note = `[desk] Chat ${chat}, which this chat started, finished its task`;
+  const ownerJoined = `The owner joined chat ${chat} after your task`;
+  const since = eventsOfTypes(db, ["msg.system", "tool.ended"], parent).filter((event) => event.cursor > task.cursor);
+  return since.some((event) => {
+    if (event.type === "msg.system") return (event.data as EventData["msg.system"]).text.startsWith(note);
+    const { output } = event.data as EventData["tool.ended"];
+    if (output.startsWith(ownerJoined)) return true;
+    // A cleaned title has no quote, so the id follows the first `" (`.
+    return output.startsWith("Reply from chat ") && output.split('" (')[1]?.startsWith(`${chat}): `) === true;
+  });
+}
+
 export function createChildren(deps: ChildrenDeps) {
-  // The calls in flight waiting for each chat, and the tasks already
-  // reported, by their msg.user id: once to a waiting call or as a note.
+  // The calls in flight waiting for each chat.
   const waiters = new Map<string, Set<() => void>>();
-  const reported = new Set<string>();
   watchBudgets(deps);
 
   // reply.ts publishes an end before it releases the thread and goes on with
@@ -86,9 +101,8 @@ export function createChildren(deps: ChildrenDeps) {
     if (row?.parent_by !== "model") return;
     const events = deps.viewOf(chat);
     const task = events.findLast(isTask);
-    if (!task || reported.has(task.id)) return;
-    reported.add(task.id);
-    if (waiting) return;
+    // A waiting call takes the report as its result.
+    if (!task || waiting || isReported(deps.db, row.parent!, chat, task)) return;
     const outcome = outcomeOf(workOf(events));
     const text = `[desk] Chat ${chat}, which this chat started, finished its task (${outcome}). Read its reply with read_chat.`;
     deps.append({ thread: row.parent!, type: "msg.system", data: { text, shown: true } });

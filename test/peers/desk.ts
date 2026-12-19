@@ -53,9 +53,10 @@ export function peerDesk(extra: Partial<ReplyDeps> = {}, tools: ToolDef[] = buil
   const allowAll = () => [{ tool: "*", effect: "allow" as const }];
   const deps = { db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, ownerRules: allowAll, tools, limits: () => DEFAULT_LIMITS, ...extra };
   let replies = createReplies(deps);
-  // A new reply loop on the same log, as after desk dies and starts again.
+  // A new reply loop on the same log, as after desk dies and starts again:
+  // a new process has a new bus, so the old loop's listeners hear nothing.
   function restart() {
-    replies = createReplies(deps);
+    replies = createReplies({ ...deps, bus: createBus() });
     replies.resume();
   }
 
