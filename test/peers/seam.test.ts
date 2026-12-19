@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import { createdEvent } from "../../src/import/events.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createPeerSeam, type PeerChain } from "../../src/peers/seam.ts";
@@ -122,5 +123,21 @@ test("a chat on an agent is never listed and takes no message, even with read_me
   expect(send("k")).toBe("That chat runs on Kiro, which can't read messages from other chats.");
   expect(send("f")).toBe("That chat runs on Fake agent, which can't read messages from other chats.");
   expect(threadEvents(db, "k").map((event) => event.type)).toEqual(["thread.created"]);
+  expect(woken).toEqual([]);
+});
+
+// A record of another program's chat (docs/spec/import.md, decision 3) is no
+// chat to other chats, like a side question.
+test("an imported record is never listed, takes no message and needs no card", () => {
+  chat("a");
+  chat("b");
+  const record = createdEvent({ source: "codex", id: "s1", title: "Old chat", items: [], skipped: {} }, "rec", "batch-1");
+  appendEvent(db, "node-a", clock, record);
+
+  const seen = seam().forExecution(fromA);
+  expect(seen.listChats(true).map((listed) => listed.id)).toEqual(["b"]);
+  expect(send("rec")).toBe("There is no chat rec.");
+  expect(seen.pairsToApprove("rec")).toEqual([]);
+  expect(threadEvents(db, "rec").map((event) => event.type)).toEqual(["thread.created"]);
   expect(woken).toEqual([]);
 });

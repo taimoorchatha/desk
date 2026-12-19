@@ -50,6 +50,9 @@ const PROMOTE_NOTE =
   "The owner turned the side question above into a branch of its own. Your tools work again from here, and this branch continues separately from the main conversation.";
 const NOT_QUOTABLE = "The quoted message isn't in this chat before this point.";
 const NOT_FROM_A_SIDE_QUESTION = "A side question can't be branched. Continue it as a branch instead.";
+// A record of another program's chat is never sent to a model, so nothing
+// may reply in it or fork it (docs/spec/import.md, decision 3).
+const IMPORTED = "This chat was imported. Continue it to reply.";
 
 // The quote goes into the question's own text, so the model reads it as the
 // owner's words and the request builder needs nothing new. The panel takes
@@ -77,10 +80,12 @@ function answeringAtOnce(deps: HttpDeps, chat: string): string | undefined {
   return `${maxAtOnce} side questions are already being answered. Wait for one to finish.`;
 }
 
-// For the messages route: a follow-up starts a side question that isn't
-// answering, so it counts toward its chat's limit, as a new one does.
+// For the messages route: an imported record takes no message, and a
+// follow-up starts a side question that isn't answering, so it counts
+// toward its chat's limit, as a new one does.
 export function followUpRefusal(deps: HttpDeps, thread: string): string | undefined {
   const row = deps.db.query<{ chat: string; kind: string | null }, [string]>("SELECT chat, kind FROM threads WHERE id = ?").get(thread);
+  if (row?.kind === "imported") return IMPORTED;
   const startsAnswering = row?.kind === "btw" && !deps.replies.isRunning(thread);
   if (!startsAnswering) return undefined;
   return answeringAtOnce(deps, row.chat);
@@ -261,6 +266,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     const from = req.params.id;
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
+    if (row.kind === "imported") return new Response(IMPORTED, { status: 409 });
     const onAgent = agentRefusal(from);
     if (onAgent) return onAgent;
     const body = await readBody(req, branchBody);
@@ -339,6 +345,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     const from = req.params.id;
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
+    if (row.kind === "imported") return new Response(IMPORTED, { status: 409 });
     const onAgent = agentRefusal(from);
     if (onAgent) return onAgent;
     const body = await readBody(req, btwBody);

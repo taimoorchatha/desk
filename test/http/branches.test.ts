@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as view from "../../src/branches/view.ts";
 import { snapshot } from "../../src/checkpoints/git.ts";
+import { createdEvent } from "../../src/import/events.ts";
 import { config } from "../../src/config.ts";
 import { sharedBy } from "../../src/http/branches.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
@@ -379,4 +380,23 @@ test("finding who holds an event builds each view once, and none where the event
   expect(holders(own)).toEqual([edited, retry].sort());
   expect(forkPrefix).toHaveBeenCalledTimes(2);
   forkPrefix.mockRestore();
+});
+
+// A record of another program's chat (docs/spec/import.md, decision 3):
+// nothing replies in it, forks it or asks beside it.
+test("an imported record refuses a message, a branch, a side question and a subtask", async () => {
+  const record = createdEvent({ source: "codex", id: "s1", title: "Old chat", items: [], skipped: {} }, "rec", "b1");
+  add(record.thread, record.type, record.data);
+  const said = add("rec", "import.message", { i: 0, role: "assistant", text: "hello" });
+  const refused = { status: 409, text: "This chat was imported. Continue it to reply." };
+  const before = threadEvents(desk.db, "rec").length;
+
+  const message = await desk.api("/api/threads/rec/messages", { text: "hi", clientId: "m1" });
+  expect({ status: message.status, text: await message.text() }).toEqual(refused);
+  expect(await fork("rec", { at: said.id, how: "after" })).toEqual(refused);
+  for (const how of ["btw", "subtask"]) {
+    const res = await desk.api(`/api/threads/rec/${how}`, { text: "why?", clientId: crypto.randomUUID() });
+    expect({ status: res.status, text: await res.text() }).toEqual(refused);
+  }
+  expect(threadEvents(desk.db, "rec").length).toBe(before);
 });

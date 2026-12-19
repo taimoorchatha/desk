@@ -40,10 +40,12 @@ export type PeerSeamDeps = {
 };
 
 // workspace is where the chat works now; moved, whether it ever changed folder.
-// sideQuestion: a /btw thread, which is no chat to other chats (branches.md).
+// notAChat: a /btw thread (branches.md) or an imported record (import.md,
+// decision 3). Neither is a chat to other chats: it takes no messages, and
+// no chat learns it exists.
 // root: the chat a branch was made from. agent: the agent program a chat runs
 // on, which can't read messages from other chats (docs/spec/acp.md, decision 8).
-type Chat = ChatInfo & { provider: string; takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; sideQuestion: boolean; root: string | undefined; agent: string | undefined };
+type Chat = ChatInfo & { provider: string; takesMessages: boolean; muted: boolean; createdIn: string; moved: boolean; notAChat: boolean; root: string | undefined; agent: string | undefined };
 
 // Titles are the owner's or a sender's words, shown beside ids: one plain
 // line, so a title can't pose as desk's text or a quote's end.
@@ -51,6 +53,8 @@ export function cleanTitle(title: string): string {
   const plain = title.replace(/[\u0000-\u001f\u007f"'`‘’“”]/g, " ").replace(/ +/g, " ");
   return plain.trim().slice(0, TITLE_LENGTH);
 }
+
+const isNotAChat = (data: EventData["thread.created"]) => data.kind === "btw" || data.kind === "imported";
 
 export function createPeerSeam(deps: PeerSeamDeps) {
   // A thread that doesn't exist is undefined. One created before chats could
@@ -71,10 +75,10 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     }
     const takesMessages = (data.tools ?? []).some((tool) => tool.name === "read_message");
     const moved = events.some((event) => event.type === "thread.workspace_changed");
-    const sideQuestion = data.kind === "btw";
+    const notAChat = isNotAChat(data);
     const root = data.branch && data.branch.chat !== id ? data.branch.chat : undefined;
     const agent = agentName(data.provider);
-    return { id, title: cleanTitle(title), workspace, provider: providerOf(data), takesMessages, muted, createdIn, moved, sideQuestion, root, agent };
+    return { id, title: cleanTitle(title), workspace, provider: providerOf(data), takesMessages, muted, createdIn, moved, notAChat, root, agent };
   }
 
   // v0.1 has no workspace trust.
@@ -84,8 +88,7 @@ export function createPeerSeam(deps: PeerSeamDeps) {
   }
 
   function refusal(chain: PeerChain, target: Chat | undefined, id: string, limits: Limits["peers"]): string | undefined {
-    // A side question takes no messages, and no chat learns it exists.
-    if (!target || target.sideQuestion) return `There is no chat ${id}.`;
+    if (!target || target.notAChat) return `There is no chat ${id}.`;
     if (target.agent) return `That chat runs on ${target.agent}, which can't read messages from other chats.`;
     if (target.id === chain.thread) return "A chat can't send a message to itself.";
     if (!target.takesMessages) return `Chat ${id} was made before chats could talk to each other, so it can't take messages.`;
@@ -154,9 +157,11 @@ export function createPeerSeam(deps: PeerSeamDeps) {
     return {
       // all: every chat, which the owner allowed, since titles summarise private work.
       listChats(all = false) {
-        // Side questions and agent chats never show, even when the owner allowed every chat.
-        const everyChat = eventsOfTypes(deps.db, ["thread.created"]).map((event) => chat(event.thread)!);
-        const chats = everyChat.filter((target) => !target.sideQuestion && target.agent === undefined);
+        // Side questions, records and agent chats never show, even when the
+        // owner allowed every chat. Side questions and records are left out
+        // before each is read, since one import can bring thousands of records.
+        const created = eventsOfTypes(deps.db, ["thread.created"]).filter((event) => !isNotAChat(event.data as EventData["thread.created"]));
+        const chats = created.map((event) => chat(event.thread)!).filter((target) => target.agent === undefined);
         const here = chat(chain.thread)!.workspace;
         const limits = deps.limits();
         const reachable = (target: Chat) => refusal(chain, target, target.id, limits) === undefined && mayReach(chain.thread, here, target);
@@ -177,10 +182,10 @@ export function createPeerSeam(deps: PeerSeamDeps) {
         const marked = (target: Chat) => (started.has(target.id) ? `${label(target)} (started by this chat)` : label(target));
         return shown.map((target) => ({ id: target.id, title: marked(target), workspace: target.workspace }));
       },
-      // Nothing to approve for a side question either: no card for a message that can't go.
+      // Nothing to approve for a side question or a record either: no card for a message that can't go.
       pairsToApprove(id: string) {
         const target = chat(id);
-        const isChat = target !== undefined && !target.sideQuestion && target.agent === undefined;
+        const isChat = target !== undefined && !target.notAChat && target.agent === undefined;
         return isChat ? pairsToApprove(chain, target) : [];
       },
       deliverPeer(send: PeerSend) {
