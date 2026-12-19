@@ -1,7 +1,7 @@
 // One agent program running as a child process (docs/spec/acp.md, decision 1):
 // started through desk's sandbox with its profile's policy, stdin piped for
 // ACP, and the last 4 KB of its stderr kept so a crash can say why.
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { createAcpClient, type AcpClient, type AcpClientOptions } from "./acp/client.ts";
 import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.ts";
@@ -9,6 +9,7 @@ import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.
 const STDERR_KEPT = 4096;
 const LAST_LINE_CHARS = 500;
 const PIPE_WAIT_MS = 200;
+const STDIN_QUEUE_MAX = 8_000_000;
 
 export type AgentProcess = {
   client: AcpClient;
@@ -30,6 +31,7 @@ export function startAgentProcess(
   const threadTmp = threadTempDir(chat.thread);
   const policy = agentPolicy(profile, found, chat.workspace, threadTmp);
   const stopper = new AbortController();
+  const stop = () => stopper.abort();
   const env = agentEnv(profile, found, threadTmp);
   const child = sandboxedSpawn(profile.argv(found), policy, { cwd: chat.workspace, env, signal: stopper.signal, stdin: "pipe" });
 
@@ -53,8 +55,8 @@ export function startAgentProcess(
       resolve(exitWords(profile.name, code, signal, stderr));
     });
   });
-  const client = createAcpClient({ input: oneChunkPerTurn(child.stdout!), output: child.stdin!, ...handlers });
-  return { client, exited, stderrTail: () => stderr, stop: () => stopper.abort() };
+  const client = createAcpClient({ input: oneChunkPerTurn(child.stdout!), output: boundedInput(child.stdin!, stop), ...handlers });
+  return { client, exited, stderrTail: () => stderr, stop };
 }
 
 // Bun reads a pipe for as long as it holds data, so an agent writing faster
@@ -70,6 +72,20 @@ function oneChunkPerTurn(stdout: Readable): ReadableStream<Uint8Array> {
       stdout.once("close", () => controller.close());
     },
   });
+}
+
+// An agent that stops reading while desk keeps answering it would make desk
+// queue answers without end. Bun keeps them out of writableLength, so desk counts.
+function boundedInput(stdin: Writable, stop: () => void): { write(text: string): void } {
+  let queued = 0;
+  stdin.on("drain", () => (queued = 0));
+  return {
+    write(text) {
+      if (stdin.write(text)) return;
+      queued += text.length;
+      if (queued > STDIN_QUEUE_MAX) stop();
+    },
+  };
 }
 
 function exitWords(name: string, code: number | null, signal: NodeJS.Signals | null, stderr: string): string {

@@ -115,6 +115,17 @@ process.exit(0);`);
     expect(longestGap).toBeLessThan(500);
   });
 
+  test("an agent that floods requests and never reads desk's answers is stopped", async () => {
+    const flood = join(ws, "unread.ts");
+    writeFileSync(flood, `let id = 0;
+const requests = () => Array.from({ length: 2000 }, () => '{"jsonrpc":"2.0","id":' + ++id + ',"method":"x/flood"}\\n').join("");
+const until = Date.now() + 8000;
+while (Date.now() < until) if (!process.stdout.write(requests())) await new Promise((r) => process.stdout.once("drain", r));
+process.exit(0);`);
+    const { agent } = start({}, undefined, flood);
+    expect(await agent.exited).toBe("Fake agent exited (signal SIGKILL)"); // it exits by itself after 8 s
+  });
+
   test("keeps only the last 4 KB of stderr", async () => {
     const { agent } = start(crash(`${"x".repeat(10_000)}\nthe end`));
     agent.client.request("session/prompt", { sessionId: "s", prompt: [] }).catch(() => {});
