@@ -96,6 +96,7 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
 
 // The roles a typed value shows under, so a password's value can be hidden.
 const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
+const fieldAttributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
 
 async function read(session: Session, args: z.infer<typeof readArgs>) {
   const { page } = session;
@@ -110,10 +111,7 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
   const findFields = async (list: (SnapNode | string)[]) => {
     for (const node of list) {
       if (typeof node === "string") continue;
-      if (node.ref && FIELD_ROLES.includes(node.role)) {
-        const attributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
-        fields[node.ref] = await page.getByRef(node.ref).evaluate(attributes);
-      }
+      if (node.ref && FIELD_ROLES.includes(node.role)) fields[node.ref] = await page.getByRef(node.ref).evaluate(fieldAttributes);
       await findFields(node.children ?? []);
     }
   };
