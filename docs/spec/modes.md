@@ -2,7 +2,7 @@
 
 The owner, 2026-12-19: "also we need configurable modes like auto/plan mode, and also forbidden commands."
 
-Status: **draft, 2026-12-19.** Nothing here is built. It is built as packages MOA to MOK. **Five of them touch guard rails and need the owner's signed approval first:** MOA, MOB, MOC, MOD and MOG (listed exactly under "Needs the owner"). The research used official docs only, read on 2026-12-19; each fact names its source, and the list is at the end.
+Status: **approved 2026-12-19, built after v0.1.** Nothing here is built. It is built as packages MOA to MOK. **Five of them touch guard rails and need the owner's signed approval first:** MOA, MOB, MOC, MOD and MOG (listed exactly under "Needs the owner"). The research used official docs only, read on 2026-12-19; each fact names its source, and the list is at the end.
 
 **Read first:** `docs/principles.md` (principle 6: guard rails are defaults; only the owner loosens them; a model, peer chat, skill or tool output never can), `CLAUDE.md` (the invariants), `docs/spec/yolo.md` (the mode event, layering, the risk check), `docs/spec/m3.md` (rules, asks, the sandbox), `docs/spec/child-chats.md` decisions 5 and 6, `docs/spec/acp.md` decision 4, `docs/spec/awareness.md`. On main: `src/permissions/{rules,programs,risk,guard-rails,file}.ts`, `src/loop/{asks,calls,request}.ts`, `src/yolo/`, `src/http/yolo.ts`, `src/store/events.ts`, `src/types.ts`, `src/web/packages/yolo/picker.tsx`, `src/web/keys.ts`.
 
@@ -297,6 +297,14 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 - **Sandbox:** the folder read-only under Plan on the real sandbox; `$TMPDIR` writable; a forbidden path unreadable inside the folder.
 - **Loop:** Plan's refusals and notes; Auto's refusals, `perm.refused`, the fallback at 3 and 20, the reset on a new message; `enter_plan_mode` refused in peer work; the request-prefix test across entering Plan and Approve plan; `request-bytes.test.ts` untouched.
 - **Routes:** only a signed-in owner's request changes the mode; `from` mismatches answer 409; a `by: "model"` event naming any mode but `plan` is ignored by the projection and `yoloState`; `newChats` with a failing YOLO check starts in Standard with a notice.
+
+## Owner's decisions (2026-12-19)
+
+- **Approved as written, built after v0.1** ("Approve, after v0.1"). This is the signed approval for MOA, MOB, MOC, MOD and MOG's guard-rail changes as listed under "Needs the owner".
+- **Auto:** "desk's risk check, no model." No reviewer model now. Open question 7 (a refuse-only reviewer later) stays open.
+- **Forbidden checks on by default:** `wipe-disk`, `pipe-to-shell`, `sudo` and `shutdown`. **`force-push-main` is offered but off.** This differs from the recommendation (wipe-disk and force-push-main). Package MOG ships these four on.
+- **A model may put its own chat into Plan, never take it out** (open question 5, as recommended).
+- The other open questions are taken as recommended unless the owner says otherwise.
 
 ## Needs the owner
 
