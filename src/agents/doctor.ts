@@ -19,6 +19,7 @@ const CHECK_TIMEOUT_MS = 10_000;
 // Issue #52 measured 19 s to ready for Kiro at its worst.
 const START_TIMEOUT_MS = 60_000;
 const VERSION_OUTPUT_KEPT = 4096;
+const PIPE_WAIT_MS = 200;
 
 export type AgentCheckOptions = {
   agents?: AgentBackend[];
@@ -111,9 +112,17 @@ async function runInAgentSandbox(argv: string[], profile: AgentProfile, found: F
       if (keepStdout) stdout = (stdout + text).slice(0, VERSION_OUTPUT_KEPT);
     });
     child.stderr!.resume();
+    // The exit ends the wait, not "close": a child the check detached can
+    // hold its pipes open long after it exits, as in process.ts. The pipes
+    // get a moment to drain, then desk closes its ends.
     const code = await new Promise<number | null>((resolve, reject) => {
       child.once("error", reject);
-      child.once("close", resolve);
+      child.once("exit", async (exitCode) => {
+        await Promise.race([new Promise((closed) => child.once("close", closed)), Bun.sleep(PIPE_WAIT_MS)]);
+        child.stdout!.destroy();
+        child.stderr!.destroy();
+        resolve(exitCode);
+      });
     });
     return { code, stdout, timedOut: signal.aborted };
   } finally {

@@ -110,6 +110,16 @@ describe.skipIf(noSandbox)("the version and signed-in checks", () => {
     expect(line!.fix).toStartWith("run `bun -e setInterval");
   }, 20_000);
 
+  // On macOS the timeout only stops the check's own session, so a detached
+  // child would hold its pipes, and doctor, for as long as it lives.
+  test("a check that exits leaving a detached child on its pipes answers at once", async () => {
+    const leavesChild = `require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref(); process.exit(0)`;
+    const began = performance.now();
+    const [line] = await check([on(fakeProfile({ status: () => code(leavesChild) }))], { timeoutMs: 1500 });
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(line).toEqual({ name: "Fake agent", ok: true, detail: "bun 1.2.3, signed in" });
+  }, 20_000);
+
   test("run inside the agent's sandbox, without desk's environment", async () => {
     process.env.ANTHROPIC_API_KEY = "sk-ant-not-for-agents";
     const outside = join(home, "written-by-the-check");
