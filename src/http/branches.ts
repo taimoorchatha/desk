@@ -227,10 +227,12 @@ export function createBranchRoutes(deps: HttpDeps) {
   // The branch starts with the root's model, effort, system and tools, so its
   // requests start with the same bytes, in the folder its parent was in at
   // the fork point: the root's, then every move the view holds up to there.
+  // It keeps the root's pinned connectors too, or its connector tools would
+  // be sent but never run (connectors.md, decision 5).
   // `read` is the parent's view up to the fork point.
   function createdFor(read: StoredEvent[], branch: BranchPoint): EventData["thread.created"] {
     const root = eventsOfTypes(db, ["thread.created"], branch.chat)[0]!;
-    const { model, effort, system, tools, provider } = root.data as EventData["thread.created"];
+    const { model, effort, system, tools, provider, connectors } = root.data as EventData["thread.created"];
     const workspace = currentWorkspace([root, ...read]);
     const created: EventData["thread.created"] = { title: newThreadDefaults(deps).title, model, effort, system, branch };
     // Every kind of fork comes through here, so a branch, a side question and a
@@ -238,6 +240,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     if (provider !== undefined) created.provider = provider;
     if (workspace !== undefined) created.workspace = workspace;
     if (tools !== undefined) created.tools = tools;
+    if (connectors !== undefined) created.connectors = connectors;
     return created;
   }
 

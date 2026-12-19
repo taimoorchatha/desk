@@ -196,6 +196,8 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   if (composed.pinned.instructions) created.instructions = composed.pinned.instructions;
   if (composed.pinned.memory) created.memory = composed.pinned.memory;
   if (provider !== ANTHROPIC) created.provider = provider;
+  // The child runs the parent's tools, so it needs the pins that make its connector tools work.
+  if (current.created.connectors) created.connectors = current.created.connectors;
   const task: EventData["msg.user"] = { text: taskText(ctx.thread, input.task), clientId: `task-${ctx.call}`, from: { parent: { thread: ctx.thread, call: ctx.call } } };
   deps.append({ thread: chat, type: "thread.created", data: created }, { thread: chat, type: "msg.user", data: task });
   deps.replies.start(chat);
