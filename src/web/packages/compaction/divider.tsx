@@ -183,20 +183,43 @@ function percentCuts(events: StoredEvent[]): Map<string, string> {
   return cuts;
 }
 
-// Under the last item a /compact N% condensed, so the owner sees where the
-// kept part begins. A click goes to its divider.
-function CondensedMark({ event, events }: EventActionProps) {
-  const compaction = percentCuts(events).get(event.id);
-  if (!compaction) return null;
+function MarkButton({ compaction, children }: { compaction: string; children: string }) {
   function goToDivider(e: MouseEvent<HTMLButtonElement>) {
     const divider = e.currentTarget.closest(".messages")?.querySelector(`[data-compaction="${compaction}"]`);
     divider?.scrollIntoView({ block: "center" });
   }
-  return <button className="notice condensed-mark" onClick={goToDivider}>Condensed up to here</button>;
+  return <button className="notice condensed-mark" onClick={goToDivider}>{children}</button>;
+}
+
+// Under the last item a /compact N% condensed, so the owner sees where the
+// kept part begins. A click goes to its divider.
+function CondensedMark({ event, events }: EventActionProps) {
+  const compaction = percentCuts(events).get(event.id);
+  // A tool's result is marked by CondensedAtStep, which always shows.
+  if (!compaction || event.type === "tool.ended") return null;
+  return <MarkButton compaction={compaction}>Condensed up to here</MarkButton>;
+}
+
+// A cut at a tool's result, the usual cut inside a tool loop, has no row of
+// its own: the steps fold into one line, and a step's actions show only
+// when it is unfolded. So the mark goes under the steps, naming the step.
+function CondensedAtStep({ event, events }: MessageRendererProps) {
+  const compaction = percentCuts(events).get(event.id);
+  if (!compaction) return null;
+  const callId = (event.data as EventData["tool.ended"]).callId;
+  const started = events.find((each) => each.type === "tool.started" && (each.data as EventData["tool.started"]).callId === callId);
+  const title = (started?.data as EventData["tool.started"] | undefined)?.title;
+  const words = title ? `Condensed up to here: through “${title}”, in the steps above` : "Condensed up to here, in the steps above";
+  return (
+    <div className="msg">
+      <MarkButton compaction={compaction}>{words}</MarkButton>
+    </div>
+  );
 }
 
 export const dividerRenderers = [
   { type: "context.compacted", render: CompactionDivider },
   { type: "context.compaction_failed", render: CompactionFailed },
+  { type: "tool.ended", render: CondensedAtStep },
 ];
 export const condensedMark = { render: CondensedMark };

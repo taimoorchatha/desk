@@ -2,6 +2,7 @@
 // "Condensed up to here" line, the failed row, and the row under a reply
 // that failed for being over the window (docs/spec/compaction.md, 9 and 12).
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { builtinNotes } from "../../src/awareness/notes.ts";
 import type { StoredEvent } from "../../src/types.ts";
@@ -72,6 +73,48 @@ test("turns count from the compaction in force when it was stored, never an undo
   const next = threeExchanges();
   const first = compacted({ through: "q1", percent: 20 }, "cA");
   expect(rows([...next, first, compacted({ through: "q3", percent: 70 }, "cB")])).toContain("Compacted the oldest 70% · 2 turns · ");
+});
+
+// One owner's message answered through three tool calls, then one more exchange.
+function toolLoop(): StoredEvent[] {
+  const events = [...threeExchanges().slice(0, 1), ask("read the files", "q1"), event("execution.started", { executionId: "x1" })];
+  let parent = "q1";
+  for (const n of [1, 2, 3]) {
+    const call = { type: "tool_use", id: `call${n}`, name: "read", input: { path: `f${n}` } };
+    const reply = answer(`r${n}`, parent, 10_000 * n);
+    events.push({ ...reply, data: { ...(reply.data as object), content: [call] } });
+    events.push(event("tool.started", { executionId: "x1", callId: `call${n}`, name: "read", input: { path: `f${n}` }, title: `read f${n}`, kind: "read" }));
+    events.push(event("tool.ended", { executionId: "x1", callId: `call${n}`, status: "completed", output: "x".repeat(35_000), ms: 1 }, `t${n}`));
+    parent = `t${n}`;
+  }
+  return [...events, answer("r4", parent, 40_000, "read them"), event("execution.ended", { executionId: "x1", outcome: "done" }), ask("now summarise", "q2"), answer("r5", "q2", 50_000, "done")];
+}
+
+test("a cut at a tool's result is marked under the folded steps, naming the step", () => {
+  const events = toolLoop();
+  const store = storeWith([...events, compacted({ through: "t1", percent: 50 })]);
+  const html = renderToStaticMarkup(<StoreContext.Provider value={store}><Chat store={store} thread="t1" autoFocus={false} /></StoreContext.Provider>);
+  expect(html.split("condensed-mark").length - 1).toBe(1);
+  expect(html).toContain("Condensed up to here: through “read f1”, in the steps above");
+  expect(html.indexOf("Ran 3 steps")).toBeLessThan(html.indexOf("Condensed up to here"));
+});
+
+test("unfolding the steps doesn't mark a tool's result twice", async () => {
+  const store = storeWith([...toolLoop(), compacted({ through: "t1", percent: 50 })]);
+  const { page, done } = await mount(store, <Chat store={store} thread="t1" autoFocus={false} />);
+  try {
+    await act(async () => propsOf(page, (node) => node.tagName === "button" && node.attributes?.class === "fold").onClick());
+    expect(page.textContent).toContain("read f3");
+    let marks = 0;
+    const walk = (node: any) => {
+      if (node.attributes?.class === "notice condensed-mark") marks++;
+      node.childNodes?.forEach(walk);
+    };
+    walk(page);
+    expect(marks).toBe(1);
+  } finally {
+    await done();
+  }
 });
 
 test("undone, it says so and offers no Undo", () => {
