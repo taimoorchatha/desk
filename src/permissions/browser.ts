@@ -2,6 +2,7 @@
 // GR-B4): the page a call opens and the files it sends.
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { classifyHost } from "../browser/urls.ts";
 import { OutsideWorkspaceError, realish } from "../tools/paths.ts";
 
 export function workspacePath(path: string, workspace: string): string {
@@ -46,11 +47,20 @@ export function uploadPathsOf(paths: unknown, workspace: string): string[] {
   return given.map((path) => workspacePath(path, workspace)).sort();
 }
 
-// A browser opens a web page only through browser_navigate, and the page
-// needs the network the chat's commands ask for.
-export function opensWebPage(tool: string, rawUrl: unknown): boolean {
-  if (tool !== "browser_navigate") return false;
-  const protocol = parsedUrl(rawUrl)?.protocol;
-  return protocol === "http:" || protocol === "https:";
+// browser_navigate opens a page, and so does browser_tabs when it carries a
+// url (action "new"), so both are read as one: by the page they name.
+export function opensPage(tool: string, rawUrl: unknown): boolean {
+  return tool === "browser_navigate" || (tool === "browser_tabs" && typeof rawUrl === "string");
 }
 
+// A page needs the network the chat's commands ask for, unless the tool
+// refuses it anyway (a private address) or desk's own switch opens it (a
+// loopback port the owner listed, with the network on or off on macOS; on
+// Linux that works only with the network on, docs/spec/browser.md, question 8).
+export function needsNetwork(tool: string, rawUrl: unknown): boolean {
+  const url = parsedUrl(rawUrl);
+  if (!opensPage(tool, rawUrl) || url === undefined) return false;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  const kind = classifyHost(url.hostname);
+  return kind === "public" || (kind === "loopback" && process.platform === "linux");
+}

@@ -13,7 +13,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
-import { opensWebPage, pageOf, uploadPathsOf, workspacePath } from "./browser.ts";
+import { needsNetwork, opensPage, pageOf, uploadPathsOf, workspacePath } from "./browser.ts";
 import { partsOf } from "./command-parts.ts";
 import { type Flag, riskOf } from "./risk.ts";
 
@@ -151,13 +151,13 @@ export function decide(rules: PermissionRule[], call: PermissionCall): Permissio
 // path the call names, so a symlink or another letter case can't reach a
 // file under a name no rule matches. For start_chat that is the new chat's
 // folder, read as start_chat reads it: "." for this chat's, "../other"
-// outside it. For browser_navigate it is the page's origin, or the path of a
+// outside it. For a browser call that opens a page it is the page's origin, or the path of a
 // file: page; for browser_upload, the files, one path to a line. The input
 // is the model's, not yet parsed, so every field is checked before it is used.
 export function resourceOf(tool: string, input: unknown, workspace: string): string {
   const fields = fieldsOf(input);
   if (tool === "run_command") return typeof fields.command === "string" ? fields.command : "";
-  if (tool === "browser_navigate") return pageOf(fields.url, workspace);
+  if (opensPage(tool, fields.url)) return pageOf(fields.url, workspace);
   if (tool === "browser_upload") return uploadPathsOf(fields.paths, workspace).join("\n");
   let path = typeof fields.path === "string" ? fields.path : ".";
   if (tool === "start_chat") path = typeof fields.folder === "string" ? expandHome(fields.folder) : ".";
@@ -255,8 +255,12 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const uploads = tool === "browser_upload" ? uploadPathsOf(fieldsOf(input).paths, workspace) : [];
   const resources = uploads.length > 0 ? uploads : [summary];
   const calls: PermissionCall[] = resources.map((resource) => ({ tool, resource, ignoreCase }));
-  if (isNetworkCommand || opensWebPage(tool, fieldsOf(input).url)) calls.push({ tool: "run_command", resource: "network" });
-  const effects = calls.map((call) => decideWithThread(owner, thread, call, yolo));
+  if (isNetworkCommand || needsNetwork(tool, fieldsOf(input).url)) calls.push({ tool: "run_command", resource: "network" });
+  // A tab opened with a url is a navigation too, so the owner's and the
+  // thread's rules on browser_navigate (an allowlist, a deny) bind it.
+  const isTabNavigation = tool === "browser_tabs" && opensPage(tool, fieldsOf(input).url);
+  const [ownerSet, threadSet] = isTabNavigation ? [asTabRules(owner), asTabRules(thread)] : [owner, thread];
+  const effects = calls.map((call) => decideWithThread(ownerSet, threadSet, call, yolo));
   const asks = calls.filter((_, index) => effects[index] === "ask").map((call) => call.resource);
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
@@ -264,6 +268,10 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   // "Always for this thread" on the card then allows this exact line or path.
   if (risk !== undefined) return { effect: "ask", summary, asks: [summary], reason: `YOLO's risk check: ${risk}.` };
   return { effect: "allow", summary, asks };
+}
+
+function asTabRules(rules: PermissionRule[]): PermissionRule[] {
+  return rules.map((rule) => (rule.tool === "browser_navigate" ? { ...rule, tool: "browser_tabs" } : rule));
 }
 
 // Text desk couldn't read may hold several commands, so no rule about one
