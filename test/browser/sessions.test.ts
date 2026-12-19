@@ -181,6 +181,25 @@ test.skipIf(noSandbox)("a call that needs the network replaces a host started wi
   expect(await first).toMatchObject({ ok: false });
 }, 30_000);
 
+// The sandbox policy and the host's file rules are fixed when it starts.
+test.skipIf(noSandbox)("a changed workspace, .env switch or local ports restart the browser under the new settings", async () => {
+  const browsers = sessions();
+  const a = chat("settings");
+  const other = join(base, "ws-other");
+  mkdirSync(other, { recursive: true });
+  const restarted = "The browser restarted under new settings (the workspace, .env files or local ports), which closed its tabs; this is a new, empty one.";
+  await browsers.call({ ...a, readEnvFiles: true }, "echo", {});
+  let pid = browsers.hostPid(a.thread)!;
+  for (const changed of [{ ...a, readEnvFiles: false }, { ...a, localPorts: [5173] }, { ...a, localPorts: [5173], workspace: other }]) {
+    expect(await browsers.call(changed, "echo", {})).toMatchObject({ ok: true, note: restarted });
+    expect(browsers.hostPid(a.thread)).not.toBe(pid);
+    expect(await waitGone(pid)).toBe(true);
+    pid = browsers.hostPid(a.thread)!;
+  }
+  expect(await browsers.call({ ...a, localPorts: [5173], workspace: other }, "echo", {})).toMatchObject({ ok: true, note: undefined });
+  expect(browsers.hostPid(a.thread)).toBe(pid);
+}, 30_000);
+
 test.skipIf(notMac)("a pid file naming a live, unrelated process kills nothing, and the entry is dropped", async () => {
   const sleeper = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
   const pidFile = join(base, "unrelated.json");

@@ -117,6 +117,7 @@ desk (not sandboxed)                    the chat's browser (inside desk's sandbo
 | The chat is archived | `thread.archived {archived: true}` |
 | The chat moves to another folder | `thread.workspace_changed`. The browser's file URLs, downloads and uploads belonged to the old folder. |
 | YOLO + network ends while the browser has the network | `perm.mode_changed`. The next call starts the browser again under the chat's switch as it now stands. |
+| The owner's .env switch or `localPorts` changes, or the workspace changes before the bus says so | The next call: `sessions.ts` compares the call's settings with the ones the host started under and restarts it, because the sandbox fixes a running process's policy. The result says the browser restarted under new settings. |
 | `browser_close`, or Close in the Browser panel | the tool, or a guarded route |
 | 10 minutes with no browser call and nobody watching | a timer in `sessions.ts` |
 | A fourth chat opens a browser | The one idle longest closes. At most 3 are open; see "What a browser costs". |

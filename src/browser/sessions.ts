@@ -52,6 +52,7 @@ const MAX_LINE = 1_000_000;
 const CLOSE_GRACE_MS = 3_000;
 const NOT_INSTALLED = "The browser isn't installed. The owner can install it in Settings → Browser.";
 const RESTARTED = "The browser restarted with the network, which closed its tabs; this is a new, empty one.";
+const RESTARTED_SETTINGS = "The browser restarted under new settings (the workspace, .env files or local ports), which closed its tabs; this is a new, empty one.";
 
 const reply = z.union([
   z.object({ id: z.number().int(), ok: z.literal(true), result: z.record(z.string(), z.unknown()) }).strict(),
@@ -67,6 +68,9 @@ interface Host {
   thread: string;
   child: ChildProcess;
   network: boolean;
+  workspace: string;
+  readEnvFiles: boolean;
+  localPorts: number[];
   pending: Map<number, (result: CallResult) => void>;
   // The last request in line; the next is written only once it is settled.
   queue: Promise<unknown>;
@@ -194,7 +198,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   function track(chat: BrowserChat, child: ChildProcess): Host {
     let ended = () => {};
     const gone = new Promise<void>((resolve) => (ended = resolve));
-    const host: Host = { thread: chat.thread, child, network: chat.network, pending: new Map(), queue: Promise.resolve(), nextId: 1, calls: 0, lastUsed: performance.now(), exited: false, gone };
+    const { thread, network, workspace, readEnvFiles, localPorts } = chat;
+    const host: Host = { thread, child, network, workspace, readEnvFiles, localPorts, pending: new Map(), queue: Promise.resolve(), nextId: 1, calls: 0, lastUsed: performance.now(), exited: false, gone };
     let buffer = "";
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (text: string) => {
@@ -276,21 +281,30 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return host;
   }
 
+  // The sandbox fixes a process's policy when it starts, and the host its file
+  // rules, so a call that needs other settings needs a new host. Returns the
+  // note that tells the chat so.
+  function restartNote(host: Host, chat: BrowserChat): string | undefined {
+    if (chat.network && !host.network) return RESTARTED;
+    const samePorts = host.localPorts.join() === chat.localPorts.join();
+    const sameRules = host.workspace === chat.workspace && host.readEnvFiles === chat.readEnvFiles && samePorts;
+    return sameRules ? undefined : RESTARTED_SETTINGS;
+  }
+
   async function ready(chat: BrowserChat): Promise<Host | string> {
     const open = hosts.get(chat.thread);
-    // The sandbox can't give a running process the network, so the host restarts.
-    const needsNetwork = open !== undefined && chat.network && !open.network;
-    if (open && !needsNetwork) return open;
-    if (open) void stopGently(open, "The browser restarted with the network.", RESTARTED);
+    const restart = open && restartNote(open, chat);
+    if (open && !restart) return open;
+    if (open) void stopGently(open, "The browser restarted.", restart);
     let starting = opening.get(chat.thread);
     if (!starting) {
       starting = launch(chat).finally(() => opening.delete(chat.thread));
       opening.set(chat.thread, starting);
     }
     const host = await starting;
-    // A call that needs the network may have waited on a start without it.
-    const stillOffline = typeof host !== "string" && chat.network && !host.network;
-    return stillOffline ? ready(chat) : host;
+    // A call may have waited on a start with other settings.
+    const mismatched = typeof host !== "string" && restartNote(host, chat) !== undefined;
+    return mismatched ? ready(chat) : host;
   }
 
   async function call(chat: BrowserChat, op: string, args: object): Promise<CallResult> {
