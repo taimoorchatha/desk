@@ -1,0 +1,121 @@
+// Running one compaction (docs/spec/compaction.md, decision 5): cut, rebuild
+// the request the chat already sent, let the chat's flavour write what
+// stands in for it, and store the outcome as one append. Holding the thread
+// for /compact, or running between two steps of a reply, is the caller's,
+// so reply.ts stays the one owner of reply state.
+import type { Bus } from "../bus.ts";
+import { buildRequest } from "../loop/request.ts";
+import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "../loop/retry.ts";
+import type { AppendInput, EventData, Llm, LlmRequest, StoredEvent } from "../types.ts";
+import { type Cut, percentCut, tokensAfter, wholeCut } from "./cut.ts";
+import { type Failed, type Flavour, type FlavourRun, findFlavour, summaryFlavour, type Written } from "./flavours.ts";
+
+// Room for the summary; the request itself already fit the window once.
+const SUMMARY_MAX_TOKENS = 16_000;
+
+export type RunDeps = {
+  llm: Llm;
+  bus: Bus;
+  append: (...inputs: AppendInput[]) => void;
+  eventsOf: (thread: string) => StoredEvent[];
+  flavours?: Flavour[]; // builtinFlavours by default
+  retryDelaysMs?: number[]; // the reply loop's by default; tests shorten them
+};
+
+// percent: /compact N%, absent for the whole cut. flavour: the chat's, by id.
+export type CompactionRun = {
+  thread: string;
+  by: "owner" | "auto";
+  executionId?: string;
+  instructions?: string;
+  percent?: number;
+  flavour?: string;
+  signal: AbortSignal;
+};
+
+// share: how much /compact N% condensed when even the oldest cut was over N.
+export type RunResult = { refused: string } | { outcome: "compacted" | "failed"; share?: number };
+
+// A thrown error gets the reply loop's retries when it is passing trouble,
+// such as a 529 compaction_unavailable; anything else is a failure in the
+// adapter's words. Stop is never a failure: it throws and nothing is written.
+async function writeWithRetries(deps: RunDeps, flavour: Flavour, run: FlavourRun): Promise<Written | Failed> {
+  const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await flavour.write(run);
+    } catch (err) {
+      if (run.signal.aborted) throw err;
+      const canRetry = attempt < delays.length && isRetryable(err);
+      if (!canRetry) return { failed: err instanceof Error ? err.message : String(err) };
+      await waitToRetry(retryAfterMs(err) ?? delays[attempt]!, run.signal);
+    }
+  }
+}
+
+function failedEvent(run: CompactionRun, request: LlmRequest, failed: Failed): AppendInput {
+  const data: EventData["context.compaction_failed"] = {
+    by: run.by,
+    ...(run.executionId === undefined ? {} : { executionId: run.executionId }),
+    model: request.model,
+    ...(request.provider === undefined ? {} : { provider: request.provider }),
+    reason: failed.failed,
+    ...(failed.usage === undefined ? {} : { usage: failed.usage }),
+  };
+  return { thread: run.thread, type: "context.compaction_failed", data };
+}
+
+function compactedEvent(run: CompactionRun, cut: Cut, flavour: Flavour, written: Written): AppendInput {
+  const hasInstructions = run.instructions !== undefined && run.instructions.trim() !== "";
+  const data: EventData["context.compacted"] = {
+    how: written.how,
+    by: run.by,
+    ...(run.executionId === undefined ? {} : { executionId: run.executionId }),
+    through: cut.through,
+    model: written.model,
+    ...(written.provider === undefined ? {} : { provider: written.provider }),
+    content: written.content,
+    stopReason: written.stopReason,
+    usage: written.usage,
+    ...(hasInstructions ? { instructions: run.instructions } : {}),
+    tokens: { before: cut.before, after: tokensAfter(cut, written.usage.output) },
+    ...(cut.percent === undefined ? {} : { percent: cut.percent }),
+    // Absent means the summary, so most events never carry it.
+    ...(flavour.id === summaryFlavour.id ? {} : { flavour: flavour.id }),
+  };
+  return { thread: run.thread, type: "context.compacted", data };
+}
+
+// Appends context.compacted or context.compaction_failed. Throws only on Stop.
+export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<RunResult> {
+  const view = deps.eventsOf(run.thread);
+  const cut = run.percent === undefined ? wholeCut(view) : percentCut(view, run.percent);
+  if ("refused" in cut) return cut;
+
+  const request = buildRequest(view, { maxTokens: SUMMARY_MAX_TOKENS, endAt: cut.through });
+  const flavourRun: FlavourRun = { thread: run.thread, view, through: cut.through, request, instructions: run.instructions, percent: run.percent, llm: deps.llm, signal: run.signal };
+  const live = { type: "compaction.live", thread: run.thread, before: cut.before } as const;
+  deps.bus.publish({ ...live, state: "running" });
+  try {
+    let flavour = findFlavour(run.flavour, deps.flavours);
+    let written = await writeWithRetries(deps, flavour, flavourRun);
+    const events: AppendInput[] = [];
+    // At the window's trigger a chat must not fail because its flavour did,
+    // so the summary gets one try. Both outcomes are stored: both were billed.
+    const mayFallBack = run.by === "auto" && flavour !== summaryFlavour;
+    if ("failed" in written && mayFallBack) {
+      events.push(failedEvent(run, request, written));
+      flavour = summaryFlavour;
+      written = await writeWithRetries(deps, flavour, flavourRun);
+    }
+    const share = cut.share === undefined ? {} : { share: cut.share };
+    if ("failed" in written) {
+      deps.append(...events, failedEvent(run, request, written));
+      return { outcome: "failed", ...share };
+    }
+    deps.append(...events, compactedEvent(run, cut, flavour, written));
+    return { outcome: "compacted", ...share };
+  } finally {
+    deps.bus.publish({ ...live, state: "ended" });
+  }
+}
