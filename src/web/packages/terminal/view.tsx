@@ -58,7 +58,8 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
         return;
       }
       const size = fit.proposeDimensions();
-      const fits = size !== undefined && size.cols >= 2 && size.rows >= 1;
+      // The fit addon clamps a tiny box to 2 columns and 1 row, so those mean "too small".
+      const fits = size !== undefined && size.cols > 2 && size.rows > 1;
       const isNewGrid = fits && (size.cols !== term.cols || size.rows !== term.rows);
       if (isNewGrid) {
         term.resize(size.cols, size.rows);

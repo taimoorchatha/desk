@@ -186,11 +186,15 @@ test("a new box size resizes the grid and tells desk; a hidden box detaches and 
     expect([term.cols, term.rows]).toEqual([120, 40]);
     expect(first.sent).toEqual([JSON.stringify({ type: "resize", cols: 120, rows: 40 })]);
 
-    // A box too small for a grid, mid-drag, sends nothing.
-    proposed = undefined;
-    observers[0]!();
-    await act(debounced);
-    expect(first.sent).toHaveLength(1);
+    // A box too small for a grid, mid-drag, sends nothing. The real fit addon
+    // never proposes under 2 columns or 1 row: it clamps a tiny box to them.
+    for (const tiny of [{ cols: 2, rows: 30 }, { cols: 120, rows: 1 }, undefined]) {
+      proposed = tiny;
+      observers[0]!();
+      await act(debounced);
+      expect(first.sent).toHaveLength(1);
+      expect([term.cols, term.rows]).toEqual([120, 40]);
+    }
 
     // Set on the box itself: another test file may define clientWidth on the fake element's prototype.
     Object.defineProperty(box, "clientWidth", { value: 0, configurable: true });
