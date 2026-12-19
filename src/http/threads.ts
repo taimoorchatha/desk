@@ -162,10 +162,22 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  // Whether archiving `chat` archived `below`: the cascade appends the chat's
+  // thread.archived first and those below it after, in one transaction. So
+  // whatever the owner had put away before, on its own, stays put away.
+  const lastArchived = deps.db.query<{ cursor: number | null }, [string]>("SELECT MAX(cursor) AS cursor FROM events WHERE type = 'thread.archived' AND thread = ?");
+  function wasArchivedWith(chat: string, below: string): boolean {
+    const isChatArchived = findThread.get(chat)!.archived === 1;
+    if (!isChatArchived) return false;
+    // An archived chat's latest thread.archived is the one that archived it.
+    return (lastArchived.get(below)!.cursor ?? 0) > lastArchived.get(chat)!.cursor!;
+  }
+
   // Archiving is refused while the thread replies, so nothing out of sight is
-  // working; restoring never is. The chats under it go and come back with it,
-  // in one transaction (docs/spec/child-chats.md, decision 9); a chat under
-  // another can still be archived alone.
+  // working; restoring never is. The chats under it go with it, in one
+  // transaction, and restoring brings back those that went
+  // (docs/spec/child-chats.md, decision 9); a chat under another can still
+  // be archived alone.
   // AB has no function to release a chat's claims or withdraw its waiting
   // messages yet; claims lapse 10 minutes after the last reply anyway.
   async function postArchive(req: Request & { params: { id: string } }): Promise<Response> {
@@ -179,7 +191,8 @@ export function createThreadRoutes(deps: HttpDeps) {
     const below = descendants(deps.db, thread);
     const archivesRunningChild = body.archived && below.some((child) => deps.replies.isRunning(child));
     if (archivesRunningChild) return new Response("Stop the chats running under this one before archiving it", { status: 409 });
-    const changing = [thread, ...below].filter((id) => (findThread.get(id)!.archived === 1) !== body.archived);
+    const cascade = body.archived ? below : below.filter((id) => wasArchivedWith(thread, id));
+    const changing = [thread, ...cascade].filter((id) => (findThread.get(id)!.archived === 1) !== body.archived);
     const store = () => changing.map((id) => appendEvent(deps.db, deps.node, deps.clock, { thread: id, type: "thread.archived", data: { archived: body.archived } }));
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });

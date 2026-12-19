@@ -214,3 +214,29 @@ test("a chat under another archives alone; archiving its parent is refused while
   expect(await refused.text()).toBe("Stop the chats running under this one before archiving it");
   expect([isArchived(parent), isArchived(child)]).toEqual([false, false]);
 });
+
+// A branch or side question of `chat`, as the branch and btw routes write one.
+function branchOf(chat: string, id: string, how: "after" | "btw") {
+  const kind = how === "btw" ? { kind: "btw" as const } : {};
+  const data = { title: id, model: "fake", effort: "medium", system: "", tools: [], ...kind, branch: { chat, from: chat, after: null, through: "x", how } };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: id, type: "thread.created", data });
+}
+
+test("restoring a chat brings back only what archiving it put away", async () => {
+  const parent = await newThread();
+  const child = await idOf(await childOf(parent));
+  const putAway = await idOf(await childOf(parent));
+  branchOf(child, "side-question", "btw");
+  branchOf(child, "child-branch", "after");
+  for (const id of [putAway, "side-question", "child-branch"]) await archive(id, true);
+
+  await archive(parent, true);
+  await archive(parent, false);
+  expect([parent, child].map(isArchived)).toEqual([false, false]);
+  expect([putAway, "side-question", "child-branch"].map(isArchived)).toEqual([true, true, true]);
+
+  // A restore of a chat that isn't archived brings back nothing under it.
+  await archive(child, true);
+  await archive(parent, false);
+  expect(isArchived(child)).toBe(true);
+});
