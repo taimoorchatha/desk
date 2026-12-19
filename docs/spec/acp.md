@@ -296,6 +296,8 @@ One line per agent, from running its version and signed-in checks inside the age
 
 `desk doctor --agents` also starts each agent that is on, runs `initialize` and `session/new` in a temp folder, and prints the time to ready ("ready in 4.1 s") and which folders the sandbox denied, then stops it. It is off by default because each start costs about 500 MB.
 
+As built (package ACI), the start line gives only the time to ready, not the denials. On macOS, collecting them means running `log show --predicate 'sender == "Sandbox"'` over the start window: a program run outside the sandbox from a file the audit doesn't list, which needs the owner's approval and an audit allow-list entry. Until then the opt-in real tests (decision 11, package ACJ) collect the denials that settle decision 5's lists.
+
 ### 11. Testing without a real agent or account
 
 **A fake ACP agent,** `test/agents/fake-agent.ts`: a Bun script that speaks ACP v1 on stdio from a script file named in `FAKE_ACP_SCRIPT`. The script says, per prompt, which updates to send and when, which permission requests to make and with which options, the stop reason, a JSON-RPC error, a crash with a stderr line, non-JSON lines on stdout, slow answers to `session/cancel`, and its capabilities (`loadSession`, `resume`, `auth/status` and its answer, images). It replays a saved session on `session/load`. It logs every message it receives to a file the test reads, never anything else.
