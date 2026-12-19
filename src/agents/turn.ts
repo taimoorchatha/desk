@@ -96,11 +96,16 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     } catch (err) {
       // Anything else (a crash, a sign-out, Stop while starting) reply.ts records.
       if (!(err instanceof AcpError)) throw err;
+      if (reply.stopped) return { executionId, outcome: "stopped" };
       return failed(`${profile.name}: ${err.message}`.slice(0, MAX_ERROR));
     } finally {
       turn.writeText(stopReason);
     }
-    const ended = endOf(executionId, profile.name, stopReason, reply.stopped);
+    // Stop means stop, whatever the agent answered: its end_turn may have
+    // been on the way when session/cancel arrived. Any other end would let a
+    // message sent meanwhile start a new turn.
+    if (reply.stopped) return { executionId, outcome: "stopped" };
+    const ended = endOf(executionId, profile.name, stopReason);
     if (ended.outcome !== "done") return ended;
     turn.endUnreported();
     turn.answerIfSilent(stopReason);
@@ -259,10 +264,9 @@ function promptOf(view: StoredEvent[], order: StoredEvent[]): { type: "text"; te
 }
 
 // How the prompt's answer ends the execution (docs/spec/acp.md, decision 3).
-function endOf(executionId: string, name: string, stopReason: string | null, wasStopped: boolean): Ended {
+function endOf(executionId: string, name: string, stopReason: string | null): Ended {
   const limits: Record<string, string> = { max_tokens: "it hit its token limit", max_turn_requests: "it hit its turn limit", refusal: "it refused" };
   if (stopReason === "end_turn") return { executionId, outcome: "done" };
-  if (stopReason === "cancelled" && wasStopped) return { executionId, outcome: "stopped" };
   if (stopReason === "cancelled") return { executionId, outcome: "failed", error: `${name} cancelled the turn` };
   const why = Object.hasOwn(limits, stopReason!) ? limits[stopReason!] : `it ended with ${String(stopReason).slice(0, 100)}`;
   return { executionId, outcome: "done", error: `${name} stopped: ${why}` };

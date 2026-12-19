@@ -12,6 +12,7 @@ type Script = {
   capabilities?: { loadSession?: boolean; resume?: boolean };
   savedSessions?: Record<string, object[]>; // session id to the updates session/load replays
   cancelDelayMs?: number; // how slowly a cancelled prompt answers
+  ignoreCancel?: boolean; // a cancel cuts a sleep short, but the prompt ends as scripted
   newSessionError?: { code: number; message: string };
   sessionId?: string; // what session/new answers; left out, fake-session-N
   hangOn?: string; // a method the agent never answers
@@ -87,7 +88,7 @@ async function runPrompt(sessionId: string): Promise<unknown> {
   cancelAsked = false;
   for (const step of prompt.steps) {
     await runStep(sessionId, step);
-    if (!cancelAsked) continue;
+    if (!cancelAsked || script.ignoreCancel) continue;
     await Bun.sleep(script.cancelDelayMs ?? 0);
     return { stopReason: "cancelled" };
   }

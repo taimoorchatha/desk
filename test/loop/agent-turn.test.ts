@@ -126,6 +126,24 @@ describe.skipIf(noSandbox)("an agent chat on the reply loop", () => {
     expect(fake.methods()).toContain("session/cancel");
   });
 
+  test("Stop means stop even when the agent ends its turn another way, and a message sent meanwhile waits", async () => {
+    const working = [chunk("Working. "), { sleep: 30000 }];
+    const endsTurn = { ignoreCancel: true, prompts: [{ steps: working }] };
+    const fails = { ignoreCancel: true, prompts: [{ steps: [...working, { error: { code: -32603, message: "interrupted" } }] }] };
+    for (const script of [endsTurn, fails]) {
+      const fake = agentChat(script);
+      fake.send("first");
+      await until(() => fake.replies.snapshots().some((frame) => frame.type === "live.snapshot" && frame.text !== ""));
+      fake.send("second, sent mid-turn");
+      expect(await fake.replies.stop(fake.thread)).toBe(true);
+      await Bun.sleep(100);
+      expect(fake.dataOf("execution.ended")).toMatchObject([{ outcome: "stopped" }]);
+      expect(fake.dataOf("execution.started")).toHaveLength(1);
+      expect(fake.methods().filter((method) => method === "session/prompt")).toHaveLength(1);
+      expect(fake.dataOf("msg.assistant")).toMatchObject([{ content: [{ type: "text", text: "Working. " }] }]);
+    }
+  });
+
   test("the agent's permission request is the owner's card, and the answer reaches the agent as allow_once", async () => {
     const fake = agentChat({ prompts: [{ steps: [
       { permission },
