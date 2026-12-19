@@ -124,3 +124,29 @@ test("a child archived on its own is listed under Archived, and one archived wit
   expect(section.textContent).toContain("Archived (1)");
   expect(find(section, (node) => node.tagName === "a" && node.attributes.href === "#t-c")).toBeUndefined();
 });
+
+test("a running chat whose parent is archived still shows at the top, with its running dot", async () => {
+  await apply(event("a", "thread.archived", { archived: true }), event("b", "execution.started", { executionId: "x1" }));
+  await mount();
+  const row = link("b").parentNode;
+  expect(row).toBeDefined();
+  expect(row.textContent).toContain("replying");
+});
+
+test("an ask and a run in a branch of a folded chat show on the folded line and the top row", async () => {
+  const branch = { chat: "b", from: "b", after: null, through: "x", how: "subtask" };
+  await apply(event("b2", "thread.created", { title: "Try another", model: "m", effort: "high", system: "s", branch }));
+  await apply(event("b2", "execution.started", { executionId: "x2" }), asked("b2", "k9"));
+  await mount();
+  expect(lines().map((line) => line.textContent)).toEqual(["▸ 2 chats · 1 running"]);
+  expect(marks()).toHaveLength(1);
+  expect(link("a").parentNode.textContent).toContain("!");
+});
+
+test("opening a branch of a child unfolds the family and marks the child's row active", async () => {
+  const branch = { chat: "b", from: "b", after: null, through: "x", how: "edit" };
+  await apply(event("b2", "thread.created", { title: "Edit", model: "m", effort: "high", system: "s", branch }));
+  await mount("b2");
+  expect(link("b")).toBeDefined();
+  expect(link("b").parentNode.attributes.class).toContain("active");
+});

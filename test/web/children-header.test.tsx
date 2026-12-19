@@ -113,3 +113,13 @@ test("the children package ships with desk, and the child-chats note belongs to 
   expect(Object.keys(children?.slots ?? {})).toContain("chat.header");
   expect(childChatsNote.package).toBe("children");
 });
+
+test("the budget counts desk's own compaction calls, as the server's budget does", () => {
+  const events = [
+    created("a", "Parent"),
+    created("b", "Child", childOf("a", "model", 100000)),
+    reply("b", { input: 1000, output: 0, cacheWrite: 0, cacheRead: 0 }),
+    event("b", "context.compacted", { how: "desk", by: "auto", through: "e1", model: "m", content: [], stopReason: "end_turn", usage: { input: 60000, output: 2000, cacheRead: 0, cacheWrite: 0 }, tokens: { before: 60000, after: 2000 } }),
+  ];
+  expect(header(storeWith(events), "b")).toContain("budget 63k of 100k");
+});

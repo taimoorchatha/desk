@@ -41,6 +41,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const tree = useMemo(() => buildTree(threads), [threads]);
   const activeSummary = threads.find((thread) => thread.id === active);
   const activeChat = activeSummary?.chat ?? active;
+  const activeChatSummary = threads.find((thread) => thread.id === activeChat);
   useEffect(() => {
     const isBranchOfChat = activeSummary !== undefined && activeSummary.kind !== "btw";
     if (isBranchOfChat && typeof localStorage !== "undefined") localStorage.setItem(lastBranchKey(activeChat!), activeSummary.id);
@@ -48,9 +49,10 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   // A chat opened from a link or a notice shows, so its parents unfold.
   useEffect(() => {
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
-    const parents = ancestorsOf(activeSummary, byId).filter((id) => !unfolded.has(id));
+    // A branch has no parent of its own: its chat does.
+    const parents = ancestorsOf(activeChatSummary, byId).filter((id) => !unfolded.has(id));
     if (parents.length > 0) setUnfolded(new Set([...unfolded, ...parents]));
-  }, [activeSummary?.id, activeSummary?.parent]);
+  }, [activeChat, activeChatSummary?.parent]);
   const toggleFamily = (chat: string) => {
     const next = new Set(unfolded);
     if (!next.delete(chat)) next.add(chat);

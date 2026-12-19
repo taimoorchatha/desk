@@ -6,6 +6,7 @@ export type Tree = {
   top: ThreadSummary[]; // chats that sit at the top of the list
   under: Map<string, ThreadSummary[]>; // chat id: the chats started under it, in list order
   archived: ThreadSummary[]; // archived chats that no archived parent already holds
+  branches: Map<string, ThreadSummary[]>; // chat id: its unarchived branches and side questions
 };
 
 const isChatRoot = (thread: ThreadSummary) => (thread.chat ?? thread.id) === thread.id;
@@ -20,8 +21,12 @@ function anchorOf(thread: ThreadSummary, byId: Map<string, ThreadSummary>): Thre
 
 export function buildTree(threads: ThreadSummary[]): Tree {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
-  const tree: Tree = { top: [], under: new Map(), archived: [] };
+  const tree: Tree = { top: [], under: new Map(), archived: [], branches: new Map() };
   for (const thread of threads) {
+    if (!isChatRoot(thread) && !thread.archived) {
+      const chat = thread.chat!;
+      tree.branches.set(chat, [...(tree.branches.get(chat) ?? []), thread]);
+    }
     // A workflow's agents show on the run's card, never in the list.
     if (!isChatRoot(thread) || thread.childBy === "workflow") continue;
     const anchor = anchorOf(thread, byId);
@@ -30,11 +35,11 @@ export function buildTree(threads: ThreadSummary[]): Tree {
       if (!anchor?.archived) tree.archived.push(thread);
       continue;
     }
-    if (!anchor) {
+    // An archived parent doesn't hide a chat the owner never archived: it may be running.
+    if (!anchor || anchor.archived) {
       tree.top.push(thread);
       continue;
     }
-    if (anchor.archived) continue;
     tree.under.set(anchor.id, [...(tree.under.get(anchor.id) ?? []), thread]);
   }
   return tree;
@@ -70,14 +75,18 @@ export function hasOpenAsk(events: StoredEvent[] | undefined): boolean {
 
 export type Family = { count: number; running: number; needsYou: boolean };
 
-// Everything under a chat, however deep: what a folded line says.
+// Everything under a chat, however deep: what a folded line says. A branch or
+// side question of a chat under it counts for that chat, so a folded line
+// never hides an ask or a run.
 export function familyOf(tree: Tree, chat: string, events: Map<string, StoredEvent[]>): Family {
   const family: Family = { count: 0, running: 0, needsYou: false };
   const pending = [...(tree.under.get(chat) ?? [])];
   for (let child = pending.pop(); child; child = pending.pop()) {
     family.count += 1;
-    if (child.running) family.running += 1;
-    if (hasOpenAsk(events.get(child.id))) family.needsYou = true;
+    const branches = tree.branches.get(child.id) ?? [];
+    if (child.running || branches.some((branch) => branch.running)) family.running += 1;
+    const asks = [child, ...branches].some((each) => hasOpenAsk(events.get(each.id)));
+    if (asks) family.needsYou = true;
     pending.push(...(tree.under.get(child.id) ?? []));
   }
   return family;

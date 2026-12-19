@@ -5,6 +5,7 @@
 import { useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
+import { billedCall } from "../../../store/billed.ts";
 import { threadLabel, useStore, type Store } from "../../store.ts";
 import { chatsWord, hasOpenAsk } from "./tree.ts";
 
@@ -22,8 +23,10 @@ function spentIn(events: StoredEvent[]): number {
   if (known !== undefined) return known;
   let spent = 0;
   for (const event of events) {
-    if (event.type !== "msg.assistant") continue;
-    const { input, output, cacheWrite, cacheRead } = (event.data as EventData["msg.assistant"]).usage;
+    // Desk's own compaction calls are billed too, and the server's budget counts them.
+    const call = billedCall(event);
+    if (!call) continue;
+    const { input, output, cacheWrite, cacheRead } = call.usage;
     spent += input + output + cacheWrite + Math.floor((cacheRead + 9) / 10);
   }
   spentByEvents.set(events, spent);
