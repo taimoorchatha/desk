@@ -6,7 +6,7 @@
 // most maxLocal run at once, and a crash fails the call it broke; the next
 // call starts it again.
 import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { userHome } from "../config.ts";
 import { defaultPolicy, sandboxedSpawn, sharedFolders, threadTempDir } from "../sandbox/index.ts";
 import { isInside, realish } from "../tools/paths.ts";
@@ -83,8 +83,13 @@ export function createLocalServers(opts: LocalOpts) {
   function start(server: LocalServer): Running {
     // desk's few allowed variables and the server's own, so no model key or other connector's secret.
     const plainEnv = { ...allowedEnv(), ...server.env };
-    const program = Bun.which(server.command[0] ?? "", { PATH: plainEnv.PATH ?? "" });
-    if (!program) throw new Error(`${server.command[0]} wasn't found. Install it first and give its path.`);
+    // Bun.which resolves a relative PATH entry or command against desk's
+    // working directory, which a chat may write, so neither is searched.
+    const name = server.command[0] ?? "";
+    const searchPath = (plainEnv.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter);
+    const isRelativePath = name.includes("/") && !isAbsolute(name);
+    const program = isRelativePath ? null : Bun.which(name, { PATH: searchPath });
+    if (!program) throw new Error(`${name} wasn't found. Install it first and give its path.`);
     const policy = localPolicy(server.id, program, opts.loosened(server.id));
     const env = { ...plainEnv, TMPDIR: policy.workspace, ...opts.secretEnv(server.id) };
     makeRoom();

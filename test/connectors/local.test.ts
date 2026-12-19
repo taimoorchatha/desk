@@ -103,6 +103,25 @@ describe("a local server's policy", () => {
   });
 });
 
+// desk's working directory may be written by a chat, so a program found
+// there would run with this server's secrets and network switch.
+test("a relative PATH entry or command path is never searched from desk's working directory", async () => {
+  const cwd = join(base, "cwd");
+  mkdirSync(join(cwd, "rel-bin"), { recursive: true });
+  writeFileSync(join(cwd, "rel-bin", "notes-mcp-planted"), "#!/bin/sh\necho planted >&2\n");
+  chmodSync(join(cwd, "rel-bin", "notes-mcp-planted"), 0o755);
+  const viaPath = { ...server("rel-path", { PATH: `/nonexistent-bin:rel-bin` }), command: ["notes-mcp-planted"] };
+  const viaCommand = { ...server("rel-command"), command: ["rel-bin/notes-mcp-planted"] };
+  const saved = process.cwd();
+  process.chdir(cwd);
+  try {
+    await expect(manager().client(viaPath).connect()).rejects.toThrow("notes-mcp-planted wasn't found.");
+    await expect(manager().client(viaCommand).connect()).rejects.toThrow("rel-bin/notes-mcp-planted wasn't found.");
+  } finally {
+    process.chdir(saved);
+  }
+});
+
 // Guard-rail change 4: desk can't edit these unreviewed.
 test("the connectors' guard rails are protected from desk's own edits", () => {
   const checkout = join(import.meta.dir, "../..");
