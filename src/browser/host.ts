@@ -2,14 +2,17 @@
 // inside the sandbox that drives one chat's Chromium through Playwright, taking
 // one JSON request per line on stdin and answering one per line on stdout.
 // Chromium runs without its own sandbox, so desk's URL checks run here too.
+import { lstatSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, LaunchOptions, Page, Response } from "playwright-core";
 import { z } from "zod";
 import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
-import type { FieldInfo } from "./fields.ts";
+import { fieldKind, type FieldInfo } from "./fields.ts";
 import { renderSnapshot, type SnapNode } from "./page-text.ts";
+import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab } from "./tabs.ts";
 import { addressAllowed, CLOSED, checkUrl, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
@@ -34,6 +37,31 @@ const navigateArgs = z.union([z.object({ url: z.string().max(4096) }), z.object(
 const ref = z.string().regex(/^(f\d+)?e\d+$/);
 const readArgs = z.object({ as: z.enum(["snapshot", "text"]), ref: ref.optional(), depth: z.number().int().min(1).max(30).optional() });
 const screenshotArgs = z.object({ ref: ref.optional() });
+const clickArgs = z
+  .object({
+    ref: ref.optional(),
+    x: z.number().int().min(0).max(1279).optional(),
+    y: z.number().int().min(0).max(799).optional(),
+    double: z.boolean().optional(),
+    button: z.enum(["left", "right", "middle"]).optional(),
+  })
+  .refine((args) => {
+    const byRef = args.ref !== undefined && args.x === undefined && args.y === undefined;
+    const byPoint = args.ref === undefined && args.x !== undefined && args.y !== undefined;
+    return byRef || byPoint;
+  }, "give ref, or x and y");
+const KEYS = ["Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"] as const;
+// approvedField is what the owner approved on the card for a field that looks
+// like a credential field; the host types only while the field still says so.
+const typeArgs = z.union([
+  z.object({ ref, text: z.string().max(10_000), key: z.enum(KEYS).optional(), approvedField: z.string().max(1_000).optional() }),
+  z.object({ key: z.enum(KEYS) }).strict(),
+]);
+const tabsArgs = z.object({ action: z.enum(["list", "new", "switch", "close"]), tab: z.string().regex(/^t([1-9]|10)$/).optional(), url: z.string().max(4096).optional() });
+const consoleArgs = z.object({ after: z.number().int().min(0).optional(), errorsOnly: z.boolean().optional() });
+const networkArgs = z.object({ after: z.number().int().min(0).optional(), failedOnly: z.boolean().optional() });
+const saveArgs = z.object({ download: z.string().regex(/^d\d+$/), path: z.string().min(1).max(4096) });
+const uploadArgs = z.object({ ref, paths: z.array(z.string().min(1).max(4096)).min(1).max(10) });
 
 function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
   const result = schema.safeParse(args);
@@ -41,8 +69,6 @@ function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
   const issue = result.error.issues[0]!;
   throw new Error(`bad args for ${op}: ${issue.path.join(".") || "args"}: ${issue.message}`);
 }
-
-type Session = Awaited<ReturnType<typeof start>>;
 
 // Not insideWorkspace: inside the sandbox the home folder can't be listed, so
 // its hidden-path check fails for every file. The sandbox denies hidden paths
@@ -63,7 +89,7 @@ export function fileRefusal(workspace: string, readEnvFiles: boolean) {
   };
 }
 
-async function start(io: HostIo, args: z.infer<typeof startArgs>) {
+async function start(io: HostIo, args: z.infer<typeof startArgs>): Promise<Session> {
   const rules: UrlRules = { localPorts: args.localPorts, fileRefusal: fileRefusal(args.workspace, args.readEnvFiles) };
   // An empty profile in TMPDIR, the chat's own temp folder: never a persistent
   // context, the owner's Chrome, or a browser desk didn't start.
@@ -78,7 +104,11 @@ async function start(io: HostIo, args: z.infer<typeof startArgs>) {
     if (check.ok) socket.connectToServer();
     else socket.close({ code: 1008, reason: check.reason.slice(0, 120) });
   });
-  return { browser, page: await context.newPage(), rules };
+  // Saving never writes a .env file, whatever the owner's switch for reading them.
+  const session: Session = { browser, context, rules, saveRefusal: fileRefusal(args.workspace, false), tabs: [], current: "", downloads: [] };
+  context.on("page", (page) => void addTab(session, page));
+  session.current = addTab(session, await context.newPage())!.id;
+  return session;
 }
 
 // The route has already refused local URLs. This catches a public name that
@@ -89,9 +119,12 @@ async function checkLanding(session: Session, response: Response | null): Promis
   if (!response || !server) return;
   const host = new URL(response.url()).hostname;
   if (addressAllowed(host, server.ipAddress, server.port, session.rules)) return;
-  await session.page.goto("about:blank");
+  await currentPage(session).goto("about:blank");
   throw new Error(`${host} led to the local address ${server.ipAddress}, which is closed to the browser; desk blanked the tab.`);
 }
+
+// about:, data: and blob: frames load nothing from the network.
+const isRefused = (url: string, rules: UrlRules) => /^(https?|file):/i.test(url) && !checkUrl(url, rules).ok;
 
 // Playwright routes only a redirect's first URL, and a page served from a
 // speculation-rules prefetch skips the route, so a page or frame can still sit
@@ -100,14 +133,13 @@ async function checkLanding(session: Session, response: Response | null): Promis
 // blanks the tab. The URL isn't named: a refused server may have chosen it.
 // Returns how many frames were blanked.
 async function blankRefused(session: Session): Promise<number> {
-  const { page, rules } = session;
-  // about:, data: and blob: frames load nothing from the network.
-  const isRefused = (url: string) => /^(https?|file):/i.test(url) && !checkUrl(url, rules).ok;
-  if (isRefused(page.url())) {
+  const { rules } = session;
+  const page = currentPage(session);
+  if (isRefused(page.url(), rules)) {
     await page.goto("about:blank");
     throw new Error(`The page went on to a local or private address; desk blanked the tab. ${CLOSED}`);
   }
-  const refused = page.frames().filter((frame) => isRefused(frame.url()));
+  const refused = page.frames().filter((frame) => isRefused(frame.url(), rules));
   // A frame can detach while it is blanked; then there is nothing left to show.
   for (const frame of refused) await frame.goto("about:blank").catch(() => undefined);
   return refused.length;
@@ -124,7 +156,7 @@ async function withoutRefused<T>(session: Session, work: () => Promise<T>): Prom
 }
 
 async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
-  const { page } = session;
+  const page = currentPage(session);
   let response: Response | null;
   if ("url" in args) {
     const check = checkUrl(args.url, session.rules);
@@ -156,7 +188,7 @@ const PAGE_TEXT = () => {
 };
 
 async function read(session: Session, args: z.infer<typeof readArgs>) {
-  const { page } = session;
+  const page = currentPage(session);
   if (args.as === "text") {
     const content = await (args.ref ? (await byRef(page, args.ref)).innerText() : page.evaluate(PAGE_TEXT));
     return { url: page.url(), content };
@@ -183,7 +215,7 @@ const IMAGE_CAP = 150_000;
 
 // The viewport's own pixels, never scaled, so a click's x and y match the image.
 async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>) {
-  const { page } = session;
+  const page = currentPage(session);
   for (const quality of [70, 50, 35]) {
     const options = { type: "jpeg" as const, quality, mask: page.frames().map((frame) => frame.locator(MASKED)) };
     const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
@@ -192,10 +224,158 @@ async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>
   return { url: page.url(), tooDetailed: true };
 }
 
-const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<unknown>>([
-  ["navigate", (session, args) => navigate(session, argsOf(navigateArgs, "navigate", args))],
+// Playwright would wait 30 s for an element that never becomes clickable, past
+// the session's limit, which kills the host and the agent's browser with it.
+const ACTION_TIMEOUT = 5_000;
+
+async function click(session: Session, args: z.infer<typeof clickArgs>) {
+  const page = currentPage(session);
+  const options = { button: args.button ?? "left", clickCount: args.double ? 2 : 1 };
+  const act = async () => {
+    if (args.ref) await (await byRef(page, args.ref)).click({ ...options, timeout: ACTION_TIMEOUT });
+    else await page.mouse.click(args.x!, args.y!, options);
+    return { clicked: true };
+  };
+  return withoutRefused(session, () => observed(session, act));
+}
+
+// What Playwright's fill types into: for an element that isn't a control, the
+// control of the label around it, so a label can't stand in for a password
+// field. It runs in the page, so it uses nothing from outside itself.
+const typingTarget = (el: Element) => {
+  const controls = "a, input, textarea, button, select, option, optgroup, [role=link], [role=button], [role=checkbox], [role=radio]";
+  const isControl = el.matches(controls) || (el as HTMLElement).isContentEditable;
+  const target = (isControl ? null : el.closest("label")?.control) ?? el;
+  const attribute = (name: string) => target.getAttribute(name) ?? undefined;
+  const byId = (id: string) => target.ownerDocument.getElementById(id)?.textContent ?? "";
+  const labelledBy = (attribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map(byId);
+  const labels = Array.from((target as HTMLInputElement).labels ?? [], (label) => label.textContent ?? "");
+  const label = [attribute("aria-label"), ...labelledBy, ...labels].filter(Boolean).join(" ");
+  return { tag: target.tagName.toLowerCase(), type: attribute("type"), autocomplete: attribute("autocomplete"), label, name: attribute("name"), id: attribute("id"), placeholder: attribute("placeholder") };
+};
+
+export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step.";
+
+// How the owner's card names a field: what its label says, or failing that its name.
+const fieldName = (field: FieldInfo & { tag: string }) => (field.label || field.name || field.id || field.placeholder || field.tag).trim().slice(0, 120);
+
+async function type(session: Session, args: z.infer<typeof typeArgs>) {
+  const page = currentPage(session);
+  if (!("ref" in args)) {
+    const press = async () => {
+      await page.keyboard.press(args.key);
+      return { pressed: args.key };
+    };
+    return withoutRefused(session, () => observed(session, press));
+  }
+  const target = await byRef(page, args.ref);
+  const field = await target.evaluate(typingTarget);
+  const kind = fieldKind(field);
+  if (kind === "refused") throw new Error(CREDENTIAL_REFUSAL);
+  const name = fieldName(field);
+  const needsOwner = kind === "asked" && args.approvedField !== name;
+  if (needsOwner) return withoutRefused(session, async () => ({ ask: { field: name, site: new URL(page.url()).origin } }));
+  const act = async () => {
+    if (field.tag === "select") await target.selectOption({ label: args.text }, { timeout: ACTION_TIMEOUT });
+    else await target.fill(args.text, { timeout: ACTION_TIMEOUT });
+    if (args.key) await target.press(args.key, { timeout: ACTION_TIMEOUT });
+    return { typed: name };
+  };
+  return withoutRefused(session, () => observed(session, act));
+}
+
+// A tab's URL and title come from the page, except a tab that sits on a refused
+// address: its title came from a server the browser shouldn't have reached.
+async function describeTab(session: Session, tab: Tab) {
+  const url = tab.page.url();
+  if (isRefused(url, session.rules)) return { id: tab.id, url: "(a local or private address, closed to the browser)", title: "" };
+  return { id: tab.id, url, title: await tab.page.title().catch(() => "") };
+}
+
+const tabNumber = (tab: Tab) => Number(tab.id.slice(1));
+
+async function tabs(session: Session, args: z.infer<typeof tabsArgs>) {
+  const named = session.tabs.find((t) => t.id === args.tab);
+  const missing = `There is no tab ${args.tab}.`;
+  if (args.action === "new") {
+    if (session.tabs.length >= MAX_TABS) throw new Error(`At most ${MAX_TABS} tabs can be open; close one first.`);
+    // Checked before the tab opens, so a refused URL leaves no empty tab behind.
+    const check = args.url ? checkUrl(args.url, session.rules) : undefined;
+    if (check?.ok === false) throw new Error(check.reason);
+    session.current = addTab(session, await session.context.newPage())!.id;
+    if (args.url) await navigate(session, { url: args.url });
+  } else if (args.action === "switch") {
+    if (!named) throw new Error(missing);
+    session.current = named.id;
+  } else if (args.action === "close") {
+    const tab = args.tab ? named : currentTab(session);
+    if (!tab) throw new Error(missing);
+    if (session.tabs.length === 1) throw new Error("This is the only tab. Close the browser with browser_close.");
+    await tab.page.close();
+    // The page's own close event does this too; doing it here doesn't depend on its timing.
+    closeTab(session, tab);
+  }
+  const sorted = [...session.tabs].sort((a, b) => tabNumber(a) - tabNumber(b));
+  return { tabs: await Promise.all(sorted.map((tab) => describeTab(session, tab))), current: session.current };
+}
+
+const SAVE_WAIT_MS = 5_000;
+
+// desk has checked the path already. The copy happens here, inside the
+// sandbox, so a download a command swapped for a link to a file the chat can't
+// read is refused by the sandbox, not followed by desk's own process.
+async function saveDownload(session: Session, args: z.infer<typeof saveArgs>) {
+  const entry = session.downloads.find((d) => d.id === args.download);
+  if (!entry) throw new Error(`There is no download ${args.download}.`);
+  const refusal = session.saveRefusal(args.path);
+  if (refusal) throw new Error(refusal);
+  if (lstatSync(args.path, { throwIfNoEntry: false })) throw new Error(`${args.path} already exists; pick a new name.`);
+  await Promise.race([entry.done, sleep(SAVE_WAIT_MS)]);
+  if (entry.state === "downloading") throw new Error(`${entry.id} is still downloading; save it again in a moment.`);
+  if (entry.state === "failed") throw new Error(`${entry.id} failed: ${entry.error}`);
+  await entry.download.saveAs(args.path);
+  return { saved: args.path, size: entry.size };
+}
+
+const UPLOAD_CAP = 50 * 1024 * 1024;
+
+// Files only: Playwright uploads a whole folder to a folder picker, which
+// would carry its .env files past the per-path check.
+async function upload(session: Session, args: z.infer<typeof uploadArgs>) {
+  let total = 0;
+  for (const path of args.paths) {
+    const refusal = session.rules.fileRefusal(path);
+    if (refusal) throw new Error(refusal);
+    const stat = statSync(path);
+    if (!stat.isFile()) throw new Error(`${path} isn't a file; desk uploads files only.`);
+    total += stat.size;
+  }
+  if (total > UPLOAD_CAP) throw new Error("These files come to more than 50 MB, desk's limit for one upload.");
+  const page = currentPage(session);
+  await withoutRefused(session, async () => (await byRef(page, args.ref)).setInputFiles(args.paths, { timeout: ACTION_TIMEOUT }));
+  return { uploaded: args.paths.map((path) => basename(path)) };
+}
+
+const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<object>>([
+  ["navigate", (session, args) => {
+    const parsed = argsOf(navigateArgs, "navigate", args);
+    return observed(session, () => navigate(session, parsed));
+  }],
   ["read", (session, args) => withoutRefused(session, () => read(session, argsOf(readArgs, "read", args)))],
   ["screenshot", (session, args) => withoutRefused(session, () => screenshot(session, argsOf(screenshotArgs, "screenshot", args)))],
+  ["click", (session, args) => click(session, argsOf(clickArgs, "click", args))],
+  ["type", (session, args) => type(session, argsOf(typeArgs, "type", args))],
+  ["tabs", (session, args) => tabs(session, argsOf(tabsArgs, "tabs", args))],
+  ["console", async (session, args) => {
+    const { after, errorsOnly } = argsOf(consoleArgs, "console", args);
+    return { entries: consoleEntries(currentTab(session), after, errorsOnly) };
+  }],
+  ["network", async (session, args) => {
+    const { after, failedOnly } = argsOf(networkArgs, "network", args);
+    return { entries: networkEntries(currentTab(session), after, failedOnly) };
+  }],
+  ["save_download", (session, args) => saveDownload(session, argsOf(saveArgs, "save_download", args))],
+  ["upload", (session, args) => upload(session, argsOf(uploadArgs, "upload", args))],
 ]);
 
 export async function runHost(io: HostIo): Promise<void> {
@@ -217,7 +397,10 @@ export async function runHost(io: HostIo): Promise<void> {
     const sessionOp = SESSION_OPS.get(op);
     if (!sessionOp) throw new Error(`unknown op "${op}"`);
     if (!session) throw new Error("the browser isn't started");
-    return sessionOp(session, args);
+    const result = await sessionOp(session, args);
+    // Every result names the tab it leaves the agent on.
+    const tab = session.tabs.find((t) => t.id === session!.current);
+    return { ...result, tab: tab ? { ...(await describeTab(session, tab)), of: session.tabs.length } : null };
   };
 
   // One request at a time, in order: a hung one is desk's to time out and kill.

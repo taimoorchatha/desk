@@ -1,0 +1,171 @@
+// What the browser's host keeps of one chat's browser between calls: its tabs,
+// each tab's console and network entries, and the browser's downloads, with the
+// caps in docs/spec/browser.md ("What comes back, and how big").
+import { statSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Browser, BrowserContext, Download, Page, Request } from "playwright-core";
+import type { UrlRules } from "./urls.ts";
+
+export const MAX_TABS = 10;
+const CONSOLE_KEPT = 200;
+const CONSOLE_SHOWN = 50;
+const NETWORK_KEPT = 300;
+const NETWORK_SHOWN = 100;
+const ENTRY_CHARS = 500;
+const MAX_DOWNLOADS = 20;
+const DOWNLOAD_CAP = 100 * 1024 * 1024;
+// Long enough for a click's popup or download to show up, short enough that a
+// click stays well inside the session's 10 s limit for a call.
+const SETTLE_MS = 300;
+const DOWNLOAD_WAIT_MS = 3_000;
+
+export interface ConsoleEntry {
+  n: number;
+  type: string;
+  text: string;
+}
+export interface NetworkEntry {
+  n: number;
+  method: string;
+  url: string;
+  type: string;
+  status: number | null;
+  size: number | null;
+  failed?: string;
+}
+export interface Tab {
+  id: string;
+  page: Page;
+  console: ConsoleEntry[];
+  network: NetworkEntry[];
+  seq: number; // numbers both lists, so `after` picks up where a call left off
+}
+export interface DownloadEntry {
+  id: string;
+  name: string;
+  state: "downloading" | "finished" | "failed";
+  size?: number;
+  error?: string;
+  download: Download;
+  done: Promise<void>;
+}
+export interface Session {
+  browser: Browser;
+  context: BrowserContext;
+  rules: UrlRules;
+  saveRefusal: (path: string) => string | undefined;
+  tabs: Tab[];
+  current: string;
+  downloads: DownloadEntry[];
+}
+
+export function currentTab(session: Session): Tab {
+  const tab = session.tabs.find((t) => t.id === session.current);
+  if (!tab) throw new Error("No tab is open. Open one with browser_tabs (new).");
+  return tab;
+}
+
+export const currentPage = (session: Session): Page => currentTab(session).page;
+
+function keep<T extends { n: number }>(tab: Tab, list: T[], cap: number, entry: Omit<T, "n">): void {
+  tab.seq += 1;
+  list.push({ ...entry, n: tab.seq } as T);
+  if (list.length > cap) list.shift();
+}
+
+// Never headers, cookies, bodies or the query string: signed URLs and tokens live there.
+async function noteRequest(tab: Tab, request: Request, failure?: string): Promise<void> {
+  const response = failure ? null : await request.response().catch(() => null);
+  const sizes = failure ? null : await request.sizes().catch(() => null);
+  const url = request.url().split(/[?#]/, 1)[0]!.slice(0, ENTRY_CHARS);
+  const entry = { method: request.method(), url, type: request.resourceType(), status: response?.status() ?? null, size: sizes?.responseBodySize ?? null };
+  keep<NetworkEntry>(tab, tab.network, NETWORK_KEPT, failure ? { ...entry, failed: failure.slice(0, ENTRY_CHARS) } : entry);
+}
+
+function addDownload(session: Session, download: Download): void {
+  const entry: DownloadEntry = { id: `d${session.downloads.length + 1}`, name: download.suggestedFilename().slice(0, ENTRY_CHARS), state: "downloading", download, done: Promise.resolve() };
+  session.downloads.push(entry);
+  const fail = (error: string) => Object.assign(entry, { state: "failed", error });
+  if (session.downloads.length > MAX_DOWNLOADS) {
+    fail(`this browser has had ${MAX_DOWNLOADS} downloads, desk's limit`);
+    entry.done = download.cancel().catch(() => undefined);
+    return;
+  }
+  // Playwright keeps it in the chat's temp folder; desk's own process never opens it.
+  entry.done = download
+    .path()
+    .then(async (path) => {
+      const size = statSync(path).size;
+      if (size <= DOWNLOAD_CAP) return void Object.assign(entry, { state: "finished", size });
+      fail("it is over 100 MB, desk's limit, so desk deleted it");
+      await download.delete();
+    })
+    .catch((err: Error) => void fail(err.message.split("\n")[0]!));
+}
+
+export function closeTab(session: Session, tab: Tab): void {
+  session.tabs = session.tabs.filter((t) => t !== tab);
+  if (session.current === tab.id) session.current = session.tabs.at(-1)?.id ?? "";
+}
+
+// Every page the context opens comes here: the first tab, a new tab, a popup.
+// Ids are the lowest free t1 to t10, so they stay inside what the tools accept.
+export function addTab(session: Session, page: Page): Tab | undefined {
+  const known = session.tabs.find((t) => t.page === page);
+  if (known) return known;
+  if (session.tabs.length >= MAX_TABS) {
+    void page.close().catch(() => undefined);
+    return undefined;
+  }
+  const used = new Set(session.tabs.map((t) => t.id));
+  let number = 1;
+  while (used.has(`t${number}`)) number += 1;
+  const tab: Tab = { id: `t${number}`, page, console: [], network: [], seq: 0 };
+  session.tabs.push(tab);
+  page.on("console", (message) => keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: message.type(), text: message.text().slice(0, ENTRY_CHARS) }));
+  page.on("pageerror", (error) => keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: "error", text: error.message.slice(0, ENTRY_CHARS) }));
+  page.on("requestfinished", (request) => void noteRequest(tab, request));
+  page.on("requestfailed", (request) => void noteRequest(tab, request, request.failure()?.errorText ?? "failed"));
+  page.on("download", (download) => addDownload(session, download));
+  page.on("close", () => closeTab(session, tab));
+  return tab;
+}
+
+export function consoleEntries(tab: Tab, after = 0, errorsOnly = false): ConsoleEntry[] {
+  return tab.console.filter((e) => e.n > after && (!errorsOnly || e.type === "error")).slice(-CONSOLE_SHOWN);
+}
+
+export function networkEntries(tab: Tab, after = 0, failedOnly = false): NetworkEntry[] {
+  const isFailed = (e: NetworkEntry) => e.failed !== undefined || (e.status ?? 0) >= 400;
+  return tab.network.filter((e) => e.n > after && (!failedOnly || isFailed(e))).slice(-NETWORK_SHOWN);
+}
+
+export function describeDownload(entry: DownloadEntry) {
+  const { download: _download, done: _done, ...shown } = entry;
+  return shown;
+}
+
+// What an action caused besides itself: whether the tab moved, the tabs it
+// opened and the downloads it started, each waited for a little.
+export async function observed<T extends object>(session: Session, action: () => Promise<T>) {
+  const page = currentPage(session);
+  const urlBefore = page.url();
+  const pagesBefore = new Set(session.tabs.map((t) => t.page));
+  const downloadsBefore = session.downloads.length;
+  let result: T | undefined;
+  let failure: unknown;
+  let failed = false;
+  try {
+    result = await action();
+  } catch (err) {
+    failed = true;
+    failure = err;
+  }
+  await sleep(SETTLE_MS);
+  const started = session.downloads.slice(downloadsBefore);
+  // Playwright fails a navigation to a file as its download starts.
+  if (failed && started.length === 0) throw failure;
+  await Promise.race([Promise.all(started.map((d) => d.done)), sleep(DOWNLOAD_WAIT_MS)]);
+  const opened = session.tabs.filter((t) => !pagesBefore.has(t.page)).map((t) => t.id);
+  return { ...result, navigated: page.url() !== urlBefore, opened, downloads: started.map(describeDownload) };
+}

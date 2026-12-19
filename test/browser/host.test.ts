@@ -2,9 +2,9 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Browser, LaunchOptions } from "playwright-core";
-import { NO_WEBRTC_SCRIPT, runHost, WEBRTC_FLAG } from "../../src/browser/host.ts";
+import { NO_WEBRTC_SCRIPT, WEBRTC_FLAG } from "../../src/browser/host.ts";
 import { HELP, parseArgs } from "../../src/cli/args.ts";
+import { results, run, standIn } from "./stand-in.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-host-")));
 const workspace = join(base, "ws");
@@ -14,54 +14,6 @@ writeFileSync(join(workspace, "index.html"), "<h1>hi</h1>");
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const START = { id: 1, op: "start", args: { chromium: "/cr/chrome-headless-shell", workspace, readEnvFiles: false, localPorts: [5173] } };
-
-// A stand-in for the few Playwright calls the host makes.
-function standIn(serverAddr: { ipAddress: string; port: number } | null = null, pageParts: object = {}) {
-  const seen = { launch: [] as LaunchOptions[], contexts: [] as unknown[], scripts: [] as unknown[], gotos: [] as string[], closed: 0 };
-  const handlers: { route?: (route: unknown) => unknown; socket?: (socket: unknown) => unknown } = {};
-  let current = "about:blank";
-  const page = {
-    goto: async (url: string) => {
-      seen.gotos.push(url);
-      current = url;
-      return { url: () => url, status: () => 200, serverAddr: async () => serverAddr };
-    },
-    url: () => current,
-    title: async () => "Title",
-    frames: () => [{ url: () => current }],
-    ...pageParts,
-  };
-  const context = {
-    addInitScript: async (script: unknown) => seen.scripts.push(script),
-    route: async (_match: unknown, handler: (route: unknown) => unknown) => (handlers.route = handler),
-    routeWebSocket: async (_match: unknown, handler: (socket: unknown) => unknown) => (handlers.socket = handler),
-    newPage: async () => page,
-  };
-  const browser = {
-    newContext: async (options: unknown) => (seen.contexts.push(options), context),
-    close: async () => void (seen.closed += 1),
-  };
-  const launch = async (options: LaunchOptions) => (seen.launch.push(options), browser as unknown as Browser);
-  const route = async (url: string) => {
-    let outcome = "";
-    const fake = { request: () => ({ url: () => url }), continue: async () => void (outcome = "continue"), abort: async (code: string) => void (outcome = `abort ${code}`) };
-    await handlers.route!(fake);
-    return outcome;
-  };
-  const socket = (url: string) => {
-    let outcome: unknown;
-    handlers.socket!({ url: () => url, connectToServer: () => (outcome = "connected"), close: (options: unknown) => (outcome = options) });
-    return outcome;
-  };
-  return { launch, seen, route, socket };
-}
-
-async function run(fake: ReturnType<typeof standIn>, requests: (object | string)[]) {
-  const replies: unknown[] = [];
-  const lines = requests.map((r) => (typeof r === "string" ? r : JSON.stringify(r)));
-  await runHost({ launch: fake.launch, lines, write: (line) => replies.push(JSON.parse(line)) });
-  return replies;
-}
 
 test("bad lines and bad args are refused, unknown ops get an error, and nothing runs before start", async () => {
   const replies = await run(standIn(), [
@@ -111,7 +63,8 @@ test("the WebSocket route closes a refused socket with code 1008 and connects th
 
 test("navigate refuses a local URL itself, and blanks a public name that landed on a local address", async () => {
   const plain = await run(standIn({ ipAddress: "93.184.215.14", port: 443 }), [START, { id: 2, op: "navigate", args: { url: "https://example.com/" } }]);
-  expect(plain[1]).toEqual({ id: 2, ok: true, result: { url: "https://example.com/", title: "Title", status: 200 } });
+  const tab = { id: "t1", of: 1, url: "https://example.com/", title: "Title" };
+  expect(plain[1]).toEqual({ id: 2, ok: true, result: { url: "https://example.com/", title: "Title", status: 200, navigated: true, opened: [], downloads: [], tab } });
 
   const rebound = standIn({ ipAddress: "127.0.0.1", port: 443 });
   const replies = await run(rebound, [START, { id: 2, op: "navigate", args: { url: "https://rebind.example/" } }, { id: 3, op: "navigate", args: { url: "http://10.0.0.1/" } }]);
@@ -159,8 +112,6 @@ function formPage(sizes: Record<number, number> = {}, document: object = { body:
   };
   return { fake: standIn(null, parts), seen };
 }
-const results = (replies: unknown[]) => replies.slice(1).map((reply) => (reply as { result?: unknown; error?: string }).result ?? reply);
-
 test("a snapshot read hides a password field's value and keeps the rest; a text read is the visible text", async () => {
   const { fake, seen } = formPage();
   const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "snapshot", depth: 4 } }, { id: 3, op: "read", args: { as: "text" } }, { id: 4, op: "read", args: { as: "text", ref: "e3" } }, { id: 5, op: "read", args: { as: "text", ref: "#x" } }]));
