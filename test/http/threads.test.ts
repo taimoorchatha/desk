@@ -240,3 +240,18 @@ test("restoring a chat brings back only what archiving it put away", async () =>
   await archive(parent, false);
   expect(isArchived(child)).toBe(true);
 });
+
+test("a chat started in a branch counts as under the chat: it blocks the archive while it runs, then goes and comes back with it", async () => {
+  const chat = await newThread();
+  branchOf(chat, "branch", "after");
+  const underBranch = await idOf(await childOf("branch"));
+
+  desk.running.add(underBranch);
+  expect((await archive(chat, true)).status).toBe(409);
+  desk.running.delete(underBranch);
+
+  await archive(chat, true);
+  expect([chat, underBranch].map(isArchived)).toEqual([true, true]);
+  await archive(chat, false);
+  expect([chat, underBranch].map(isArchived)).toEqual([false, false]);
+});

@@ -162,6 +162,8 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  const chatBranches = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ? AND id != chat");
+
   // Whether archiving `chat` archived `below`: the cascade appends the chat's
   // thread.archived first and those below it after, in one transaction. So
   // whatever the owner had put away before, on its own, stays put away.
@@ -187,8 +189,11 @@ export function createThreadRoutes(deps: HttpDeps) {
     if (typeof body === "string") return badRequest(body);
     const archivesRunning = body.archived && deps.replies.isRunning(thread);
     if (archivesRunning) return new Response("Stop the reply before archiving this thread", { status: 409 });
-    // Read after the body arrives, as in postRename.
-    const below = descendants(deps.db, thread);
+    // Read after the body arrives, as in postRename. A chat's branches and
+    // side questions are hidden with it, so the chats started in them count
+    // as under it too. A branch has none of its own: its chat is another.
+    const ownBranches = chatBranches.all(thread).map((row) => row.id);
+    const below = [thread, ...ownBranches].flatMap((id) => descendants(deps.db, id));
     const archivesRunningChild = body.archived && below.some((child) => deps.replies.isRunning(child));
     if (archivesRunningChild) return new Response("Stop the chats running under this one before archiving it", { status: 409 });
     const cascade = body.archived ? below : below.filter((id) => wasArchivedWith(thread, id));
