@@ -20,6 +20,7 @@ const FRAME_BYTES = 64 << 10;
 // The most output the page holds unacknowledged, so Ctrl+C is felt at once in a flood.
 const WINDOW_BYTES = 256 << 10;
 const SOCKET_QUEUE_BYTES = 1 << 20;
+const INPUT_CAP_BYTES = 8 << 20;
 const FELL_BEHIND = 1013;
 
 type Attached = { socket: TerminalSocket; sentTo: number; unacked: number };
@@ -31,6 +32,8 @@ type Terminal = {
   screen: Screen;
   cols: number;
   rows: number;
+  // Input written since the PTY last drained, which the program hasn't read yet.
+  unread: number;
   exit?: { code: number | null; signal: string | null };
   attached?: Attached;
 };
@@ -109,9 +112,9 @@ export function createTerminals(options: TerminalsOptions) {
     }
     const argv = argvFor(setting.shell);
     const id = randomBytes(16).toString("hex");
-    const events = { data: (bytes: Uint8Array) => output(id, bytes), drain: () => {}, exit: (code: number | null, signal: string | null) => exited(id, code, signal) };
+    const events = { data: (bytes: Uint8Array) => output(id, bytes), drain: () => inputRead(id), exit: (code: number | null, signal: string | null) => exited(id, code, signal) };
     const pty = start(argv, folder, cols, rows, events);
-    terminals.set(id, { id, folder, startedAt: Date.now(), pty, screen: new Screen(setting.scrollbackKB * 1024), cols, rows });
+    terminals.set(id, { id, folder, startedAt: Date.now(), pty, screen: new Screen(setting.scrollbackKB * 1024), cols, rows, unread: 0 });
     return { id, folder, shell: argv[0]! };
   }
 
@@ -170,6 +173,24 @@ export function createTerminals(options: TerminalsOptions) {
     if (terminal) terminal.attached = undefined;
   }
 
+  // Bun buffers what the program hasn't read; past the cap the input is
+  // dropped, so a program that stops reading can't grow desk's memory.
+  function input(id: string, socket: TerminalSocket, bytes: Uint8Array): void {
+    const terminal = attachedTo(id, socket);
+    if (!terminal || terminal.exit) return;
+    if (terminal.unread + bytes.length > INPUT_CAP_BYTES) {
+      send(terminal, JSON.stringify({ type: "dropped", bytes: bytes.length }));
+      return;
+    }
+    terminal.unread += bytes.length;
+    terminal.pty.write(bytes);
+  }
+
+  function inputRead(id: string): void {
+    const terminal = terminals.get(id);
+    if (terminal) terminal.unread = 0;
+  }
+
   function ack(id: string, socket: TerminalSocket, bytes: number): void {
     const terminal = attachedTo(id, socket);
     if (!terminal?.attached) return;
@@ -183,5 +204,14 @@ export function createTerminals(options: TerminalsOptions) {
     if (terminal) pump(terminal);
   }
 
-  return { create, list, close, endAll, attach, detach, ack, drained };
+  // The size belongs to whoever is attached.
+  function resize(id: string, socket: TerminalSocket, cols: number, rows: number): void {
+    const terminal = attachedTo(id, socket);
+    if (!terminal || terminal.exit) return;
+    terminal.cols = cols;
+    terminal.rows = rows;
+    terminal.pty.resize(cols, rows);
+  }
+
+  return { create, list, close, endAll, attach, detach, input, ack, drained, resize };
 }

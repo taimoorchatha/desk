@@ -199,3 +199,43 @@ test("a frame Bun drops closes the socket, so the page reattaches instead of mis
   ptys[0]!.events.data(zs(10));
   expect(socket.binary.length).toBe(2);
 });
+
+test("only the attached page types into the shell and sizes it, and the shell's own exit reaches it", async () => {
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const first = fakeSocket();
+  terminals.attach(id, first);
+  const second = fakeSocket();
+  terminals.attach(id, second);
+  await waitFor(() => second.output().includes("READY"), "the fake to start");
+
+  terminals.input(id, first, new TextEncoder().encode("a"));
+  terminals.input(id, second, new TextEncoder().encode("b"));
+  terminals.resize(id, first, 100, 30);
+  terminals.resize(id, second, 120, 40);
+  await waitFor(() => second.output().includes("SIZE 120x40"), "the new size");
+  // The b is the first byte the shell read: the taken page's a never arrived.
+  await waitFor(() => second.output().includes("READ 62 total 1\r"), "the b");
+  expect(second.output()).not.toContain("SIZE 100x30");
+
+  terminals.input(id, second, new TextEncoder().encode("\rexit 3\r"));
+  await waitFor(() => terminals.list()[0]!.state === "exited", "the exit");
+  expect(terminals.list()[0]!.exitCode).toBe(3);
+  expect(second.texts.at(-1)).toEqual({ type: "exited", code: 3, signal: null });
+});
+
+test("input past 8 MB the program hasn't read is dropped and the page told, until the PTY drains", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  for (let frame = 0; frame < 128; frame++) terminals.input(id, socket, zs(64 * KB));
+  expect(ptys[0]!.written).toBe(8192 * KB);
+  terminals.input(id, socket, zs(1));
+  expect(ptys[0]!.written).toBe(8192 * KB);
+  expect(socket.texts.at(-1)).toEqual({ type: "dropped", bytes: 1 });
+  ptys[0]!.events.drain();
+  terminals.input(id, socket, zs(1));
+  expect(ptys[0]!.written).toBe(8192 * KB + 1);
+});
