@@ -1,13 +1,12 @@
 // The parent's cards for start_chat and read_chat (docs/spec/child-chats.md,
 // decision 11): one line naming the chat, its model and what it is doing, and
 // read_chat's report folded. While a call waits on a chat that asks the owner,
-// a line under the timeline carries that ask with its buttons, so a folded
-// timeline never hides it. Every word a model wrote is drawn as text.
-import { useState, useSyncExternalStore } from "react";
-import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
-import { postJson } from "../../api.ts";
+// that chat's ask cards show under the call, so a folded timeline never hides
+// them. Every word a model wrote is drawn as text.
+import { useSyncExternalStore } from "react";
+import type { EventData, StoredEvent } from "../../../types.ts";
 import { HiddenNote, Shown } from "../../hidden.tsx";
-import type { MessageRendererProps, ToolRendererProps } from "../../slots.tsx";
+import { Slot, type MessageRendererProps, type ToolRendererProps } from "../../slots.tsx";
 import { threadLabel, useStore, useThread, type ClientState, type Store } from "../../store.ts";
 import { hasOpenAsk } from "./tree.ts";
 
@@ -89,9 +88,20 @@ export function ReadChatCard({ started, ended }: ToolRendererProps) {
   );
 }
 
-function openAsks(events: StoredEvent[]): Asked[] {
-  const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
-  return events.filter((event) => event.type === "perm.asked").map((event) => event.data as Asked).filter((asked) => !answered.has(asked.askId));
+// The asks of the chat a call waits on that were open at some point while it
+// waited: still open, or answered after the call started. An answered one
+// stays in place, greyed out, so a click meant for it never lands on the ask
+// that would otherwise take its place.
+function asksDuring(events: StoredEvent[], since: number): StoredEvent[] {
+  const answeredAt = new Map<string, number>();
+  for (const event of events) {
+    if (event.type === "perm.answered") answeredAt.set((event.data as EventData["perm.answered"]).askId, event.cursor);
+  }
+  return events.filter((event) => {
+    if (event.type !== "perm.asked") return false;
+    const at = answeredAt.get((event.data as Asked).askId);
+    return at === undefined || at > since;
+  });
 }
 
 const WAITS = new Set(["start_chat", "read_chat"]);
@@ -102,47 +112,26 @@ export function WaitingAsk({ event, events, index }: MessageRendererProps) {
   if (!WAITS.has(started.name)) return null;
   const isEnded = index ? index.endedByCall.has(started.callId) : events.some((each) => each.type === "tool.ended" && (each.data as { callId: string }).callId === started.callId);
   if (isEnded) return null;
-  return <AskOfChat started={started} />;
+  return <AsksOfChat call={event} />;
 }
 
-type Answer = Exclude<PermissionDecision, "cancelled">;
-
-function AskOfChat({ started }: { started: Started }) {
+// Each ask is drawn by the cards that draw it in that chat's own timeline, so
+// its buttons say what they do there: the pair card for a message to another
+// chat, "Always allow network" for a network ask. They answer through that
+// chat's route.
+function AsksOfChat({ call }: { call: StoredEvent }) {
   const store = useStore();
-  const chat = useChatFacts(store, started);
-  const asks = openAsks(useThread(store, chat?.id ?? ""));
-  const [sending, setSending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const asked = asks[0];
-  if (!chat || !asked) return null;
-
-  // Answered through the chat's own route: the chat's card then shows it answered too.
-  async function answer(decision: Answer) {
-    setSending(asked!.askId);
-    try {
-      await postJson(`/api/threads/${chat!.id}/permissions/${asked!.askId}`, { decision });
-      setError(null);
-    } catch (err) {
-      setError(String(err));
-      setSending(null);
-    }
-  }
-
-  const disabled = sending === asked.askId;
-  const more = asks.length > 1 ? ` (and ${asks.length - 1} more there)` : "";
+  const chat = useChatFacts(store, call.data as Started);
+  const events = useThread(store, chat?.id ?? "");
+  const asks = asksDuring(events, call.cursor);
+  if (!chat || asks.length === 0) return null;
   return (
-    <div className="msg approval child-ask">
+    <div className="child-asks">
       <div className="approval-why">
-        "<Shown text={chat.label} />" asks{more}: <Shown text={asked.tool} />. <Shown text={asked.reason} /> <a href={`#t-${chat.id}`}>Open</a>
+        "<Shown text={chat.label} />" asks · <a href={`#t-${chat.id}`}>Open</a>
       </div>
-      <pre><Shown text={asked.summary} /></pre>
-      <HiddenNote texts={[chat.label, asked.tool, asked.reason, asked.summary]} />
-      <div className="approval-answers">
-        <button disabled={disabled} onClick={() => void answer("allow_once")}>{asked.tool === "run_command" ? "Allow for this command" : "Allow once"}</button>
-        {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>Always in that chat</button>}
-        <button disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
-      </div>
-      {error && <p className="error">{error}</p>}
+      <HiddenNote texts={[chat.label]} />
+      {asks.map((ask) => <Slot key={ask.id} name="message.renderer" keyedBy="perm.asked" props={{ event: ask, events, store }} />)}
     </div>
   );
 }

@@ -4,9 +4,15 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { EventData, StoredEvent } from "../../src/types.ts";
 import { ReadChatCard, StartChatCard, WaitingAsk } from "../../src/web/packages/children/cards.tsx";
+import { peers } from "../../src/web/packages/peers/package.ts";
+import { approvals } from "../../src/web/packages/safety/approvals.tsx";
+import { registerPackages } from "../../src/web/slots.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import { answered, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
+
+// The cards that draw an ask in a chat's own timeline; one already registered is left as it is.
+registerPackages([approvals, peers]);
 
 function storeWith(events: StoredEvent[]) {
   const store = createStore();
@@ -78,18 +84,55 @@ async function mountAsk(store: Store, call: StoredEvent, events: StoredEvent[]) 
   await act(async () => root.render(<StoreContext.Provider value={store}><WaitingAsk event={call} events={events} store={store} /></StoreContext.Provider>));
 }
 
+const buttons = () => findAll(dom.container, (node) => node.tagName === "button");
+
 test("while the parent waits, the chat's ask shows under it, and Allow answers through that chat's route", async () => {
   const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), askIn("b", "k1")]);
   const call = event("a", "tool.started", started("start_chat", { task: "count", wait: true }));
   await mountAsk(store, call, [call]);
-  expect(dom.container.textContent).toContain('"Count lines" asks: run_command. It needs the network.');
+  expect(dom.container.textContent).toContain('"Count lines" asks · Open');
+  expect(dom.container.textContent).toContain("run_command needs your approval. It needs the network.");
   expect(dom.container.textContent).toContain("curl -sI https://example.com");
   const allow = find(dom.container, (node) => node.tagName === "button" && node.textContent === "Allow for this command");
   await act(async () => reactProps(allow).onClick());
   expect(posted).toEqual([{ url: "/api/threads/b/permissions/k1", body: { decision: "allow_once" } }]);
+});
 
-  await act(async () => store.apply({ type: "event", event: answered("b", "k1") }));
-  expect(dom.container.textContent).toBe("");
+test("each ask keeps its own card: an answered one stays greyed in place, so a second click can't answer the next", async () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines")]);
+  const call = event("a", "tool.started", started("start_chat", { task: "count", wait: true }));
+  const k1 = event("b", "perm.asked", { executionId: "y", callId: "k1", askId: "k1", tool: "run_command", reason: "No rule allows it.", summary: "ls build", asks: [] });
+  store.apply({ type: "event", event: k1 });
+  await mountAsk(store, call, [call]);
+  await act(async () => reactProps(buttons()[0]).onClick());
+  await act(async () => store.apply({ type: "event", event: event("b", "perm.answered", { askId: "k1", decision: "allow_once" }) }));
+  const k2 = event("b", "perm.asked", { executionId: "y", callId: "k2", askId: "k2", tool: "run_command", reason: "No rule allows it.", summary: "rm -rf ~/work", asks: [] });
+  await act(async () => store.apply({ type: "event", event: k2 }));
+
+  expect(dom.container.textContent!.indexOf("ls build")).toBeLessThan(dom.container.textContent!.indexOf("rm -rf ~/work"));
+  expect(dom.container.textContent).toContain("Allowed once");
+  // A browser fires no click on a disabled button, so the first card's buttons take none.
+  const [first, , , next] = buttons();
+  expect(reactProps(first).disabled).toBe(true);
+  expect(reactProps(next).disabled).toBe(false);
+  expect(posted.map((each) => each.url)).toEqual(["/api/threads/b/permissions/k1"]);
+});
+
+test("a message to another chat shows the pair card, and a network ask says Always allows the network", async () => {
+  const pairs = [
+    { sender: "b", target: "x", workspaces: { sender: "/w", target: "/other" } },
+    { sender: "a", target: "x", workspaces: { sender: "/w", target: "/other" } },
+  ];
+  const first = [created("a", "Parent"), modelChild("b", "Count lines"), created("x", "Other", { workspace: "/other" })];
+  const peerAsk = event("b", "perm.asked", { executionId: "y", callId: "k", askId: "p1", tool: "peer", reason: "It wants to message another chat.", summary: "hello", asks: [], pairs });
+  const netAsk = event("b", "perm.asked", { executionId: "y", callId: "k2", askId: "n1", tool: "run_command", reason: "It needs the network.", summary: "curl", asks: ["network"] });
+  const store = storeWith([...first, peerAsk, netAsk]);
+  const call = event("a", "tool.started", started("start_chat", { task: "count", wait: true }));
+  await mountAsk(store, call, [call]);
+  const labels = buttons().map((node) => node.textContent);
+  expect(labels).toContain("Always for this pair");
+  expect(labels).toContain("Always allow network in this chat");
+  expect(labels).not.toContain("Always in that chat");
 });
 
 test("an ask that allows only once has no Always, and an ended call shows no ask", async () => {
