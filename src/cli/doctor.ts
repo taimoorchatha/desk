@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { checkAgents } from "../agents/doctor.ts";
 import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
 import { linkSocketPath } from "../http/link.ts";
@@ -381,6 +382,7 @@ async function runChecks(settings: { connection: Connection | null; home: string
     settings.connection ? await checkCredentials(settings.connection) : await checkModel(null),
     ...(settings.connection ? await checkEndpoints(settings.connection) : []),
     ...(settings.connection ? [await checkChatGpt(settings.connection, settings.home)] : []),
+    ...(await checkAgents()),
     await checkPort(settings.port, settings.home),
     checkService(),
     checkDataFolder(settings.home),

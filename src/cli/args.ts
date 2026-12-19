@@ -17,6 +17,7 @@ export type Command = {
   importing?: ImportArgs;
   exporting?: ExportArgs;
   json?: boolean;
+  agents?: boolean;
   data?: boolean;
   tunnel?: boolean;
   revokeAll?: boolean;
@@ -29,6 +30,7 @@ export const HELP = `Usage: desk [command] [options]
 Commands:
   (none)             start desk and open it in the browser
   doctor             check that this machine can run desk, and say how to fix what can't (--json for a machine)
+                     (--agents: also start each agent that is on, and time it to ready)
   link               print a fresh one-time link that signs a browser in to the running desk
                      (--tunnel: and how to open it from your laptop through ssh)
                      (--revoke-all: instead, sign out every browser signed in to this desk)
@@ -188,6 +190,11 @@ export function parseArgs(args: string[]): Command | string {
       continue;
     }
 
+    if (arg === "--agents") {
+      command.agents = true;
+      continue;
+    }
+
     if (arg === "--data") {
       command.data = true;
       continue;
@@ -216,6 +223,7 @@ export function parseArgs(args: string[]): Command | string {
   }
   const takesJson = command.service === "status" || command.action === "doctor" || command.action === "import";
   if (command.json && !takesJson) return "--json goes only with doctor or service status";
+  if (command.agents && command.action !== "doctor") return "--agents goes only with doctor";
   if (command.tunnel && command.action !== "link") return "--tunnel goes only with link";
   if (command.revokeAll && command.action !== "link") return "--revoke-all goes only with link";
   if (command.revokeAll && command.tunnel) return "give --revoke-all or --tunnel, not both";
