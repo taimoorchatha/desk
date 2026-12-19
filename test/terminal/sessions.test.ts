@@ -194,13 +194,16 @@ test("`exited` waits until the page has all the output the shell wrote, even pas
 
 test("a socket whose queue is full gets nothing more until Bun's drain", () => {
   const { ptys, start } = standIn();
-  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const timers = manualTimers();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, after: timers.after });
   const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
   const socket = fakeSocket();
   terminals.attach(id, socket);
   const before = socket.bytesSent();
   socket.queued = 1024 * KB;
   ptys[0]!.events.data(zs(10 * KB));
+  // The coalescing timer has fired, so only the full queue holds the output.
+  timers.runAll();
   expect(socket.bytesSent()).toBe(before);
   socket.queued = 0;
   terminals.drained(id, socket);
