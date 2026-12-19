@@ -8,7 +8,7 @@ import { sandboxStatus } from "../sandbox/index.ts";
 import { readSettings } from "../settings/file.ts";
 import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
-import { BUILTIN_RULES, decide, loadBrowserPorts, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
+import { BUILTIN_RULES, type ConnectorSwitches, decide, loadBrowserPorts, loadConnectorSwitches, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
 import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
 // "fixed" has no switch in v0.1; its detail says why.
@@ -118,6 +118,23 @@ function browserPortsRail(file: string, ports: number[]): GuardRail {
   return { ...rail, state: "loosened", detail, source: `${file}, browser` };
 }
 
+// A row for each connector the owner loosened in permissions.json, and none
+// for the rest: they stand as shipped, a remote server on public addresses
+// only, a local one with no network and only its own folder to read.
+function connectorRails(file: string, switches: Record<string, ConnectorSwitches>): GuardRail[] {
+  const rails: GuardRail[] = [];
+  for (const [id, loosened] of Object.entries(switches)) {
+    const sentences: string[] = [];
+    if (loosened.network === true) sentences.push("Its local server has the network, for everything it runs, with no card.");
+    if (loosened.readable !== undefined && loosened.readable.length > 0) sentences.push(`Its local server can read ${loosened.readable.join(", ")}.`);
+    if (loosened.localAddress === true) sentences.push("It can reach addresses on this machine and on private networks, but never desk's own port.");
+    if (sentences.length === 0) continue;
+    const howToChange = `connectors.${id} in permissions.json: remove a switch to close it again.`;
+    rails.push({ id: `connector-${id}`, title: `The ${id} connector`, state: "loosened", detail: sentences.join(" "), source: `${file}, connectors.${id}`, howToChange });
+  }
+  return rails;
+}
+
 // Tools desk's own rows let run with no card. Every other tool asks first.
 const RUNS_UNASKED = new Set(BUILTIN_RULES.filter((rule) => rule.effect === "allow" && rule.match === undefined).map((rule) => rule.tool));
 
@@ -159,7 +176,7 @@ function peersRail(file: string, setting: { mode: PeerMode; workspaces: Record<s
 function ownerFileRails(file: string): GuardRail[] {
   try {
     const rules = loadRules(file);
-    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), browserPortsRail(file, loadBrowserPorts(file))];
+    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), browserPortsRail(file, loadBrowserPorts(file)), ...connectorRails(file, loadConnectorSwitches(file))];
   } catch (err) {
     const problem = err instanceof Error ? err.message : String(err);
     const detail = `Tool calls fail until this is fixed: ${problem}`;

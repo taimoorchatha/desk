@@ -136,11 +136,14 @@ function globMatches(glob: string, text: string, ignoreCase: boolean): boolean {
   return true;
 }
 
-// With no matching rule a call waits for the owner.
+// With no matching rule a call waits for the owner. A rule's tool is a glob
+// too, so `notion__*` names every tool of one connector (docs/spec/connectors.md,
+// decision 5). No tool name holds a `*` or a backslash, so a rule naming one tool, or
+// the bare `*`, matches as it did before. Tool names keep their letter case.
 export function decide(rules: PermissionRule[], call: PermissionCall): PermissionEffect {
   let effect: PermissionEffect = "ask";
   for (const rule of rules) {
-    const toolMatches = rule.tool === "*" || rule.tool === call.tool;
+    const toolMatches = globMatches(rule.tool, call.tool, false);
     const resourceMatches = rule.match === undefined || globMatches(rule.match, call.resource, call.ignoreCase === true);
     if (toolMatches && resourceMatches) effect = rule.effect;
   }
@@ -154,7 +157,11 @@ export function decide(rules: PermissionRule[], call: PermissionCall): Permissio
 // outside it. For a browser call that opens a page it is the page's origin, or the path of a
 // file: page; for browser_upload, the files, one path to a line. The input
 // is the model's, not yet parsed, so every field is checked before it is used.
+// A connector's tool, named `<server>__<tool>` where desk's own names hold no
+// `__`, has none: its rules cover the whole tool, and a `path` it sends is
+// its server's, not a path in this folder.
 export function resourceOf(tool: string, input: unknown, workspace: string): string {
+  if (tool.includes("__")) return "";
   const fields = fieldsOf(input);
   if (tool === "run_command") return typeof fields.command === "string" ? fields.command : "";
   if (opensPage(tool, fields.url)) return pageOf(fields.url, workspace);
@@ -231,9 +238,11 @@ export function decideWithThread(owner: PermissionRule[], thread: PermissionRule
 // this resource. The model wrote the resource, so its stars and backslashes
 // are escaped: a `*` in it would otherwise widen the rule to other calls. For
 // a network ask that is {run_command, "network", allow}.
+// The tool is escaped too, since a rule's tool is a glob: a call named `*`
+// must not leave a rule that allows every tool.
 export function alwaysRule(call: PermissionCall): PermissionRule {
-  const exact = call.resource.replace(/[\\*]/g, "\\$&");
-  return { tool: call.tool, match: exact, effect: "allow" };
+  const exact = (text: string) => text.replace(/[\\*]/g, "\\$&");
+  return { tool: exact(call.tool), match: exact(call.resource), effect: "allow" };
 }
 
 // What happens to a call. `summary` is what the owner is shown when it asks,
@@ -247,13 +256,15 @@ export type Verdict = { effect: PermissionEffect; summary: string; asks: string[
 // A browser call that opens a web page is checked as its page and as the
 // chat's command "network", so one switch, one deny and one "Always" cover both.
 export function check(owner: PermissionRule[], thread: PermissionRule[], tool: string, input: unknown, workspace: string, yolo: Yolo = NO_YOLO): Verdict {
-  const summary = resourceOf(tool, input, workspace);
+  const resource = resourceOf(tool, input, workspace);
+  // A connector's server reads all the arguments, so its card shows them all.
+  const summary = tool.includes("__") ? JSON.stringify(input ?? {}, null, 2) : resource;
   const isNetworkCommand = tool === "run_command" && fieldsOf(input).network === true;
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
   // Each uploaded file is its own call: a `*` in a rule matches the newline
   // between two paths, so a rule on one file would read a list as one path.
   const uploads = tool === "browser_upload" ? uploadPathsOf(fieldsOf(input).paths, workspace) : [];
-  const resources = uploads.length > 0 ? uploads : [summary];
+  const resources = uploads.length > 0 ? uploads : [resource];
   const calls: PermissionCall[] = resources.map((resource) => ({ tool, resource, ignoreCase }));
   if (isNetworkCommand || needsNetwork(tool, fieldsOf(input).url)) calls.push({ tool: "run_command", resource: "network" });
   // A tab opened with a url is a navigation too, so the owner's and the
@@ -264,14 +275,17 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const asks = calls.filter((_, index) => effects[index] === "ask").map((call) => call.resource);
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
   if (asks.length > 0) return { effect: "ask", summary, asks };
-  const risk = riskReason(owner, thread, { tool, resource: summary, ignoreCase }, isNetworkCommand, yolo, workspace);
+  const risk = riskReason(owner, thread, { tool, resource, ignoreCase }, isNetworkCommand, yolo, workspace);
   // "Always for this thread" on the card then allows this exact line or path.
-  if (risk !== undefined) return { effect: "ask", summary, asks: [summary], reason: `YOLO's risk check: ${risk}.` };
+  if (risk !== undefined) return { effect: "ask", summary, asks: [resource], reason: `YOLO's risk check: ${risk}.` };
   return { effect: "allow", summary, asks };
 }
 
+// A rule whose tool glob names browser_navigate gains a browser_tabs copy
+// beside it, so `browser_nav*` binds a tab too. The rule keeps its own place
+// for the network call checked with the tab's.
 function asTabRules(rules: PermissionRule[]): PermissionRule[] {
-  return rules.map((rule) => (rule.tool === "browser_navigate" ? { ...rule, tool: "browser_tabs" } : rule));
+  return rules.flatMap((rule) => (globMatches(rule.tool, "browser_navigate", false) ? [rule, { ...rule, tool: "browser_tabs" }] : [rule]));
 }
 
 // Text desk couldn't read may hold several commands, so no rule about one
@@ -357,6 +371,15 @@ export const yoloSection = z.strictObject({
 const browserPort = z.number().int().min(1024).max(65535).refine((port) => port !== config.port, "desk's own port");
 const browserSection = z.strictObject({ localPorts: z.array(browserPort).max(10).optional() });
 
+// What the owner loosened for each connector, by its id (docs/spec/connectors.md,
+// decisions 8 and 9): a local server's network and extra folders it reads, a
+// server's addresses on this machine or a private network. Strict, so a
+// misspelt switch or id is reported instead of quietly doing nothing.
+const connectorId = z.string().max(20).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "1 to 20 of a-z, 0-9 and single hyphens");
+const folder = z.string().refine((path) => path.startsWith("/") || path.startsWith("~/"), "a folder starting with / or ~/");
+const connectorSwitches = z.strictObject({ network: z.boolean().optional(), readable: z.array(folder).optional(), localAddress: z.boolean().optional() });
+export type ConnectorSwitches = z.infer<typeof connectorSwitches>;
+
 // `rules` is required: zod drops unknown keys, so a misspelt one would
 // otherwise load as no rules and silently drop a deny.
 const rulesFile = z.object({
@@ -374,6 +397,7 @@ const rulesFile = z.object({
   readEnvFiles: z.record(z.string(), z.boolean()).optional(),
   yolo: yoloSection.optional(),
   browser: browserSection.optional(),
+  connectors: z.record(connectorId, connectorSwitches).optional(),
 });
 
 // The owner's rules, `{"rules": [...]}`. A missing file means none. A broken
@@ -418,6 +442,12 @@ export function loadYoloSetting(file: string): YoloSetting {
 // A broken file throws, as for YOLO: a port that isn't allowed is never opened.
 export function loadBrowserPorts(file: string): number[] {
   return readOwnerFile(file).browser?.localPorts ?? [];
+}
+
+// A broken file throws, as for YOLO: a server never gets a switch the owner
+// may not have set.
+export function loadConnectorSwitches(file: string): Record<string, ConnectorSwitches> {
+  return readOwnerFile(file).connectors ?? {};
 }
 
 // Whether this folder is desk's own checkout, or holds it, while dev mode
