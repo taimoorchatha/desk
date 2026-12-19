@@ -12,7 +12,7 @@ import { fetchModelServer } from "../http/local-fetch.ts";
 import { readSettings } from "../settings/file.ts";
 import { LlmError } from "./error.ts";
 import { createOpenAiProvider } from "./openai/provider.ts";
-import { PROFILES } from "./openai/profiles.ts";
+import { PROFILES, SIGN_IN_FIRST, usesSignIn } from "./openai/profiles.ts";
 import { type Endpoint, type EndpointKind, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
 
 export type KeySource = "env" | "file" | "ant-profile";
@@ -270,7 +270,7 @@ export function createConnection(opts: ConnectionOpts) {
 
   function endpointStatuses(): EndpointStatus[] {
     return endpointList().map((endpoint) => {
-      const key = keyFor(endpoint.baseUrl);
+      const key = usesSignIn(endpoint) ? undefined : keyFor(endpoint.baseUrl);
       const checked = lastChecks.get(checkKey(endpoint));
       const warning = unencryptedWarning(endpoint.baseUrl);
       return { ...endpoint, hasKey: key !== undefined, keySource: key?.source ?? null, reachable: checked?.reachable ?? null, error: checked?.error ?? null, warning };
@@ -284,6 +284,7 @@ export function createConnection(opts: ConnectionOpts) {
   async function checkEndpointNow(id: string): Promise<string> {
     const endpoint = endpointNamed(id);
     if (!endpoint) return "There is no provider with that id.";
+    if (usesSignIn(endpoint)) return SIGN_IN_FIRST;
     const checked = await probe(endpoint, keyFor(endpoint.baseUrl)?.apiKey);
     lastChecks.set(checkKey(endpoint), checked);
     return checked.error ?? "ok";
@@ -294,6 +295,7 @@ export function createConnection(opts: ConnectionOpts) {
   async function useEndpointKeyNow(id: string, apiKey: string): Promise<string | null> {
     const endpoint = endpointNamed(id);
     if (!endpoint) return "There is no provider with that id.";
+    if (usesSignIn(endpoint)) return SIGN_IN_FIRST;
     if (!keyMayTravel(endpoint.baseUrl)) return KEY_REFUSAL;
     const checked = await probe(endpoint, apiKey);
     if (checked.error) return checked.error;

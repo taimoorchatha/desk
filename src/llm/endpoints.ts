@@ -4,9 +4,12 @@
 // address a key is saved under is the address a request goes to.
 import { z } from "zod";
 
-export const ENDPOINT_KINDS = ["openai", "ollama", "lmstudio", "vllm", "llamacpp", "openrouter", "groq", "together", "other"] as const;
+export const ENDPOINT_KINDS = ["openai", "ollama", "lmstudio", "vllm", "llamacpp", "openrouter", "groq", "together", "other", "chatgpt"] as const;
 export type EndpointKind = (typeof ENDPOINT_KINDS)[number];
 export type Endpoint = { id: string; name: string; kind: EndpointKind; baseUrl: string };
+
+// The ChatGPT sign-in's token goes only to this address (docs/spec/chatgpt.md, decision 1).
+export const CHATGPT_ADDRESS = "https://api.openai.com/v1";
 
 export const KEY_REFUSAL = "A key goes only over https or to this machine.";
 export const UNENCRYPTED_WARNING = "This address is on another machine over plain http, so prompts and code cross the network unencrypted.";
@@ -66,14 +69,17 @@ const baseUrl = z.string().transform((input, ctx) => {
 
 // The id and kind are fixed once made, because chats are pinned to the id. Not
 // a loose object: a stray apiKey field must not reach the versioned settings file.
-export const endpointSchema = z.object({
-  // "anthropic" is how the credentials routes name desk's own provider; an
-  // endpoint with that id would get Anthropic's treatment, and its key.
-  id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(50).refine((id) => id !== "anthropic", "anthropic is desk's own provider"),
-  name: z.string().min(1).max(100),
-  kind: z.enum(ENDPOINT_KINDS),
-  baseUrl,
-});
+export const endpointSchema = z
+  .object({
+    // "anthropic" is how the credentials routes name desk's own provider; an
+    // endpoint with that id would get Anthropic's treatment, and its key.
+    id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(50).refine((id) => id !== "anthropic", "anthropic is desk's own provider"),
+    name: z.string().min(1).max(100),
+    kind: z.enum(ENDPOINT_KINDS),
+    baseUrl,
+  })
+  // So a hand edit or a restored settings version can't send the ChatGPT token elsewhere.
+  .refine((endpoint) => endpoint.kind !== "chatgpt" || (endpoint.id === "chatgpt" && endpoint.baseUrl === CHATGPT_ADDRESS), "ChatGPT has one fixed id and address.");
 
 export const endpointsSchema = z.array(endpointSchema).max(50).refine((list) => new Set(list.map((e) => e.id)).size === list.length, "Two endpoints share an id.");
 

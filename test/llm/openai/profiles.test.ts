@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ENDPOINT_KINDS, isLoopbackHost, normalizeAddress } from "../../../src/llm/endpoints.ts";
+import { CHATGPT_ADDRESS, ENDPOINT_KINDS, endpointSchema, isLoopbackHost, normalizeAddress } from "../../../src/llm/endpoints.ts";
 import { OPENAI_EFFORT_MESSAGE_MODELS, openAiModelInfo } from "../../../src/llm/openai/models.ts";
 import { PROFILES } from "../../../src/llm/openai/profiles.ts";
 import { takesEffortMessages } from "../../../src/llm/providers.ts";
@@ -21,12 +21,22 @@ test("local presets sit on 127.0.0.1 and need no key; hosted ones need one and u
   expect(PROFILES.ollama.key).toBe("none");
 });
 
+test("only ChatGPT signs in, takes tools in the \"desk\" namespace and sends no output limit", () => {
+  const namespaced = Object.entries(PROFILES).filter(([, profile]) => profile.toolNamespace !== undefined).map(([kind]) => kind);
+  const withoutLimit = Object.entries(PROFILES).filter(([, profile]) => profile.sendsMaxOutput === false).map(([kind]) => kind);
+
+  expect(namespaced).toEqual(["chatgpt"]);
+  expect(withoutLimit).toEqual(["chatgpt"]);
+  expect(PROFILES.chatgpt).toMatchObject({ key: "signin", toolNamespace: "desk", address: CHATGPT_ADDRESS, systemRole: "developer", sendsStore: true, sendsInclude: true });
+  expect(Object.values(PROFILES).filter((profile) => profile.key === "signin")).toHaveLength(1);
+});
+
 test("only OpenAI is told to developer-role its system message and to include encrypted reasoning; Groq gets neither store nor include", () => {
   const withInclude = Object.entries(PROFILES).filter(([, profile]) => profile.sendsInclude).map(([kind]) => kind);
   const withDeveloper = Object.entries(PROFILES).filter(([, profile]) => profile.systemRole === "developer").map(([kind]) => kind);
 
-  expect(withInclude).toEqual(["openai"]);
-  expect(withDeveloper).toEqual(["openai"]);
+  expect(withInclude).toEqual(["openai", "chatgpt"]);
+  expect(withDeveloper).toEqual(["openai", "chatgpt"]);
   expect(PROFILES.groq).toMatchObject({ sendsStore: false, sendsInclude: false });
   expect(PROFILES.openrouter.sendsStore).toBe(true);
 });
@@ -42,4 +52,15 @@ test("configuration_update is marked for the two models with an example, and onl
   expect([...OPENAI_EFFORT_MESSAGE_MODELS].sort()).toEqual(["gpt-6-astra", "gpt-6.3-astra"]);
   expect(takesEffortMessages("openai", "gpt-6.3-astra")).toBe(true);
   expect(takesEffortMessages("openai", "gpt-6.2-sol")).toBe(false);
+});
+
+test("a chatgpt endpoint is accepted only with its own id and address", () => {
+  const chatgpt = { id: "chatgpt", name: "ChatGPT", kind: "chatgpt", baseUrl: CHATGPT_ADDRESS };
+
+  expect(endpointSchema.safeParse(chatgpt).success).toBe(true);
+  expect(endpointSchema.safeParse({ ...chatgpt, baseUrl: `${CHATGPT_ADDRESS}/` }).success).toBe(true);
+  for (const wrong of [{ baseUrl: "https://evil.example/v1" }, { baseUrl: "http://127.0.0.1:9000/v1" }, { baseUrl: "https://api.openai.com/v2" }, { id: "chatgpt-2" }, { id: "work" }]) {
+    expect(endpointSchema.safeParse({ ...chatgpt, ...wrong }).success).toBe(false);
+  }
+  expect(endpointSchema.safeParse({ ...chatgpt, id: "work", kind: "openai" }).success).toBe(true);
 });

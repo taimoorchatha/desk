@@ -5,7 +5,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { EffortMessage, LlmRequest, ModelFacts, ResponsesItem } from "../../types.ts";
 
 // The few places servers differ in what they accept (profiles.ts holds them).
-export type RequestProfile = { systemRole: "developer" | "system"; sendsStore: boolean; sendsInclude: boolean };
+// Left out, toolNamespace means none and sendsMaxOutput means true.
+export type RequestProfile = { systemRole: "developer" | "system"; sendsStore: boolean; sendsInclude: boolean; toolNamespace?: string; sendsMaxOutput?: boolean };
 
 type Turn = LlmRequest["messages"][number];
 
@@ -71,11 +72,13 @@ export function toResponsesBody(req: LlmRequest, profile: RequestProfile, model:
   if (profile.sendsStore) body.store = false;
   if (profile.sendsInclude) body.include = ["reasoning.encrypted_content"];
   if (model.efforts.includes(req.effort)) body.reasoning = { effort: req.effort };
-  if (model.maxOutput !== undefined) body.max_output_tokens = Math.min(req.maxTokens, model.maxOutput);
+  const sendsMaxOutput = profile.sendsMaxOutput !== false;
+  if (sendsMaxOutput && model.maxOutput !== undefined) body.max_output_tokens = Math.min(req.maxTokens, model.maxOutput);
   // Not strict: strict mode makes every field required, and desk's schemas have
   // optional ones. Each tool's parse checks the input anyway.
   if (req.tools.length > 0) {
-    body.tools = req.tools.map((tool) => ({ type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false }));
+    const functionTools = req.tools.map((tool) => ({ type: "function", name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false }));
+    body.tools = profile.toolNamespace ? [{ type: "namespace", name: profile.toolNamespace, description: "desk's tools", tools: functionTools }] : functionTools;
   }
   return { body, callIds };
 }

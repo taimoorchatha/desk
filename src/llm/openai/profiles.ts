@@ -1,19 +1,24 @@
 // What differs between the servers that speak the Responses API: a small fixed
 // table, not a package each (docs/spec/providers.md, "Server profiles").
-import type { EndpointKind } from "../endpoints.ts";
+import { CHATGPT_ADDRESS, type EndpointKind } from "../endpoints.ts";
 import type { RequestProfile } from "./request.ts";
 
 // Where a server says what its models can do (decision 7).
-export type ModelSource = "openai" | "ollama" | "lmstudio" | "openrouter" | "ids";
+export type ModelSource = "openai" | "ollama" | "lmstudio" | "openrouter" | "chatgpt" | "ids";
 
 export type Profile = RequestProfile & {
   name: string;
   address: string | undefined; // the preset; the owner types one for "other"
-  key: "required" | "optional" | "none";
+  key: "required" | "optional" | "none" | "signin";
   models: ModelSource;
 };
 
 const sendsStoreOnly = { sendsStore: true, sendsInclude: false };
+
+// Until the sign-in lands (docs/spec/chatgpt.md), nothing may send such an
+// endpoint a request: its address is OpenAI's own, where an API key is also
+// held, and that key must never be billed for a chat labelled ChatGPT.
+export const SIGN_IN_FIRST = "Sign in to ChatGPT in Settings, Model providers.";
 
 export const PROFILES: Record<EndpointKind, Profile> = {
   openai: { name: "OpenAI", address: "https://api.openai.com/v1", key: "required", models: "openai", systemRole: "developer", sendsStore: true, sendsInclude: true },
@@ -27,4 +32,8 @@ export const PROFILES: Record<EndpointKind, Profile> = {
   groq: { name: "Groq", address: "https://api.groq.com/openai/v1", key: "required", models: "ids", systemRole: "system", sendsStore: false, sendsInclude: false },
   together: { name: "Together", address: "https://api.together.ai/v1", key: "required", models: "ids", systemRole: "system", ...sendsStoreOnly },
   other: { name: "Other", address: undefined, key: "optional", models: "ids", systemRole: "system", ...sendsStoreOnly },
+  // Signed in with the owner's ChatGPT plan; the route takes tools only in a namespace and refuses max_output_tokens.
+  chatgpt: { name: "ChatGPT", address: CHATGPT_ADDRESS, key: "signin", models: "chatgpt", systemRole: "developer", sendsStore: true, sendsInclude: true, toolNamespace: "desk", sendsMaxOutput: false },
 };
+
+export const usesSignIn = (endpoint: { kind: EndpointKind }) => PROFILES[endpoint.kind].key === "signin";

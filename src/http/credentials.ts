@@ -3,6 +3,7 @@
 // line or event carries it. The provider is "anthropic" or an endpoint's id.
 import { z } from "zod";
 import type { Connection } from "../llm/connection.ts";
+import { SIGN_IN_FIRST, usesSignIn } from "../llm/openai/profiles.ts";
 import type { Guard } from "./guard.ts";
 import { createProviderRoutes } from "./providers.ts";
 import { readBody, withSecurityHeaders } from "./routes.ts";
@@ -48,6 +49,8 @@ export function createCredentialRoutes(deps: { guard: Guard; connection: Connect
     }
     const endpoint = connection.endpoint(provider);
     if (!endpoint) return new Response("There is no provider with that id.", { status: 400 });
+    // Its address is OpenAI's, so this would delete the OpenAI endpoint's key.
+    if (usesSignIn(endpoint)) return new Response(SIGN_IN_FIRST, { status: 400 });
     await connection.forgetEndpointKey(endpoint.baseUrl);
     return Response.json({ ...connection.status(), reason: "forgotten" });
   }

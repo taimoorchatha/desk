@@ -7,7 +7,7 @@ import type { Endpoint } from "../endpoints.ts";
 import { LlmError } from "../error.ts";
 import { listModels, showOllamaModel } from "./list.ts";
 import { openAiModelInfo } from "./models.ts";
-import { PROFILES } from "./profiles.ts";
+import { PROFILES, SIGN_IN_FIRST, usesSignIn } from "./profiles.ts";
 import { createResponsesStream } from "./stream.ts";
 
 export type ProviderOptions = {
@@ -36,6 +36,7 @@ export function createOpenAiProvider(opts: ProviderOptions) {
   const listKey = (endpoint: Endpoint) => `${endpointKey(endpoint)} ${hasKey(endpoint)}`;
   const readOptions = (endpoint: Endpoint) => ({ apiKey: opts.keyFor(endpoint.baseUrl)?.apiKey, fetch: opts.fetch, timeoutMs });
   async function modelsOf(endpoint: Endpoint): Promise<ModelInfo[]> {
+    if (usesSignIn(endpoint)) return [];
     // Without the key it needs, a server would only refuse the question.
     if (PROFILES[endpoint.kind].key === "required" && !hasKey(endpoint)) return [];
     const key = listKey(endpoint);
@@ -56,6 +57,7 @@ export function createOpenAiProvider(opts: ProviderOptions) {
   function usableEndpoint(provider: string | undefined): Endpoint {
     const endpoint = opts.endpoints().find((candidate) => candidate.id === provider);
     if (!endpoint) throw new LlmError(`This chat's provider, ${provider}, isn't set up.`, { retryable: false });
+    if (usesSignIn(endpoint)) throw new LlmError(SIGN_IN_FIRST, { retryable: false });
     const needsKey = PROFILES[endpoint.kind].key === "required" && !hasKey(endpoint);
     if (needsKey) throw new LlmError(`${endpoint.name} needs a key for this address. Add it in Settings, Model providers.`, { retryable: false });
     return endpoint;

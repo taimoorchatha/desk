@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { PROFILES } from "../../../src/llm/openai/profiles.ts";
 import { type RequestProfile, toResponsesBody } from "../../../src/llm/openai/request.ts";
 import { buildRequest, conversationOrder } from "../../../src/loop/request.ts";
 import { createClock } from "../../../src/node/clock.ts";
@@ -8,6 +9,7 @@ import { redact } from "../../../src/store/redact.ts";
 import type { LlmRequest, ModelFacts, ReplyContent } from "../../../src/types.ts";
 
 const openai: RequestProfile = { systemRole: "developer", sendsStore: true, sendsInclude: true };
+const chatgpt = PROFILES.chatgpt;
 const astra: ModelFacts = { efforts: ["low", "medium", "high"], maxOutput: 8000 };
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
 const readTool = { name: "read_file", description: "Read a file", input_schema: { type: "object" as const, properties: { path: { type: "string" } }, required: ["path"] } };
@@ -78,7 +80,7 @@ test("arguments that aren't a JSON object go as {}, and the stored reply is left
 // The builder's own sequence: a tool loop, a steer, a note, an effort change and
 // a redaction. Each request's input extends the one before, but for a last
 // user turn that grew.
-test("the mapped input of each request is a prefix of the next one's", () => {
+test.each([["openai", openai], ["chatgpt", chatgpt]])("the mapped input of each %s request is a prefix of the next one's", (_name, profile) => {
   const db = openDb(":memory:");
   migrate(db, coreMigrations);
   const clock = createClock();
@@ -89,9 +91,12 @@ test("the mapped input of each request is a prefix of the next one's", () => {
     return append("msg.assistant", { executionId: "e1", provider: "openai", model: "gpt-6-astra", content, stopReason: "tool_use", usage }, parent);
   };
   const inputs: string[] = [];
+  const tools = new Set<string>();
   const record = () => {
     const built = buildRequest(threadEvents(db, "t1"), { maxTokens: 64000 });
-    inputs.push(JSON.stringify(toResponsesBody(built, openai, astra).body.input));
+    const { body } = toResponsesBody({ ...built, tools: [readTool] }, profile, astra);
+    inputs.push(JSON.stringify(body.input));
+    tools.add(JSON.stringify(body.tools));
   };
 
   append("thread.created", { title: "T", model: "gpt-6-astra", effort: "high", system: "Be brief.", provider: "openai" });
@@ -126,4 +131,50 @@ test("the mapped input of each request is a prefix of the next one's", () => {
   }
   expect(inputs[1]).not.toContain("configuration_update");
   expect(inputs[3]).toContain("configuration_update");
+  expect(tools.size).toBe(1);
+});
+
+test("ChatGPT's tools go in one namespace in the given order, and it sends no output limit", () => {
+  const listTool = { name: "list_files", description: "List files", input_schema: { type: "object" as const, properties: {} } };
+  const { body } = toResponsesBody(request([{ role: "user", content: "Hi" }], { tools: [readTool, listTool] }), chatgpt, astra);
+
+  expect(body.max_output_tokens).toBeUndefined();
+  expect(body.tools).toEqual([
+    {
+      type: "namespace",
+      name: "desk",
+      description: "desk's tools",
+      tools: [
+        { type: "function", name: "read_file", description: "Read a file", parameters: readTool.input_schema, strict: false },
+        { type: "function", name: "list_files", description: "List files", parameters: listTool.input_schema, strict: false },
+      ],
+    },
+  ]);
+  expect(Object.keys(body)).toEqual(["model", "stream", "input", "store", "include", "reasoning", "tools"]);
+});
+
+test("a stored namespaced call goes back unchanged, namespace included", () => {
+  const namespaced = { ...call("call_1"), namespace: "desk" };
+  const { body, callIds } = toResponsesBody(request([{ role: "assistant", content: [namespaced] }]), chatgpt, astra);
+
+  expect((body.input as unknown[])[1]).toEqual(namespaced);
+  expect(callIds).toEqual(["call_1"]);
+});
+
+// The recorded bytes of today's bodies: no other kind may drift when ChatGPT's two flags exist.
+test("every other kind's request bytes are as before", () => {
+  const withTools = request([{ role: "user", content: "Hi" }], { tools: [readTool] });
+  const bytesFor = (kind: keyof typeof PROFILES) => JSON.stringify(toResponsesBody(withTools, PROFILES[kind], astra).body);
+  const common = '"model":"gpt-6-astra","stream":true,"input":[{"type":"message","role":"ROLE","content":[{"type":"input_text","text":"Be brief."}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"Hi"}]}]';
+  const tail = ',"max_output_tokens":8000,"tools":[{"type":"function","name":"read_file","description":"Read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"strict":false}]}';
+  const effort = ',"reasoning":{"effort":"high"}';
+
+  expect(bytesFor("openai")).toBe(`{${common.replace("ROLE", "developer")},"store":false,"include":["reasoning.encrypted_content"]${effort}${tail}`);
+  expect(bytesFor("ollama")).toBe(`{${common.replace("ROLE", "system")},"store":false${effort}${tail}`);
+  expect(bytesFor("groq")).toBe(`{${common.replace("ROLE", "system")}${effort}${tail}`);
+  for (const kind of Object.keys(PROFILES) as (keyof typeof PROFILES)[]) {
+    if (kind === "chatgpt") continue;
+    expect(PROFILES[kind].toolNamespace).toBeUndefined();
+    expect(bytesFor(kind)).toContain('"max_output_tokens":8000');
+  }
 });
