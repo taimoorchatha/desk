@@ -265,6 +265,43 @@ test("after Undo the request is the one the events give without that compaction"
   expect(expected.messages).toHaveLength(5);
 });
 
+const ownPlan = (text: string): ReplyContent => [{ type: "thinking", thinking: `Plan for ${text}.`, signature: `sig-${text}` }, { type: "text", text: `answer to ${text}` }];
+
+for (const withdraw of ["undo", "redaction"]) {
+  test(`after a compaction's ${withdraw}, only replies written under it lose their thinking`, () => {
+    start();
+    const one = ask("one");
+    reply(one, ownPlan("one"));
+    const compaction = compact(one);
+    const two = ask("two");
+    reply(two, ownPlan("two"));
+    if (withdraw === "undo") append("context.compaction_undone", { compaction: compaction.id });
+    else append("event.redacted", { target: compaction.id, reason: "owner" });
+    const three = ask("three");
+    reply(three, ownPlan("three"));
+    ask("four");
+
+    const sent = JSON.stringify(build());
+    expect(sent).toContain("Plan for one.");
+    expect(sent).not.toContain("Plan for two.");
+    expect(sent).toContain("Plan for three.");
+  });
+}
+
+test("a reply kept through desk's summary and then an API block doesn't get its thinking back", () => {
+  start();
+  exchange("one");
+  const two = exchange("two");
+  const three = ask("three");
+  reply(three, ownPlan("three"));
+  compact(two, "desk", [{ type: "text", text: "<summary>Short.</summary>" }]);
+  expect(JSON.stringify(build())).not.toContain("Plan for three.");
+
+  compact(three);
+  ask("four");
+  expect(JSON.stringify(build())).not.toContain("Plan for three.");
+});
+
 test("endAt rebuilds exactly a request already sent, with no later effort change", () => {
   start();
   const one = exchange("one");

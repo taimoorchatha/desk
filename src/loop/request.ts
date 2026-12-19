@@ -142,6 +142,33 @@ function repliesWithStaleThinking(events: StoredEvent[], order: StoredEvent[]): 
   return stale;
 }
 
+// When each event was first undone or redacted. Only compactions are undone.
+function firstWithdrawals(events: StoredEvent[]): Map<string, StoredEvent> {
+  const withdrawals = new Map<string, StoredEvent>();
+  for (const event of events) {
+    let target: string | undefined;
+    if (event.type === "context.compaction_undone") target = (event.data as EventData["context.compaction_undone"]).compaction;
+    if (event.type === "event.redacted") target = (event.data as EventData["event.redacted"]).target;
+    if (target !== undefined && !withdrawals.has(target)) withdrawals.set(target, event);
+  }
+  return withdrawals;
+}
+
+// Replies stored while a since-withdrawn compaction was in force: their
+// thinking was signed under its summary, not under the history sent now.
+function repliesUnderWithdrawnCompactions(events: StoredEvent[], withdrawals: Map<string, StoredEvent>): Set<string> {
+  const stale = new Set<string>();
+  for (const compaction of events) {
+    const withdrawal = withdrawals.get(compaction.id);
+    if (compaction.type !== "context.compacted" || !withdrawal) continue;
+    for (const reply of events) {
+      const wasWrittenUnderIt = reply.type === "msg.assistant" && isBefore(compaction, reply) && isBefore(reply, withdrawal);
+      if (wasWrittenUnderIt) stale.add(reply.id);
+    }
+  }
+  return stale;
+}
+
 function replyBlocks(item: StoredEvent, dropThinking: boolean): ReplyContent {
   const content = (item.data as EventData["msg.assistant"]).content;
   return dropThinking ? withoutThinking(content) : [...content];
@@ -247,15 +274,23 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
     }
     return due;
   }
+  const withdrawals = firstWithdrawals(events);
   const staleThinking = repliesWithStaleThinking(events, order);
-  // A kept reply's thinking stays valid only under the API's own summary,
-  // written by the reply's own model. Replies after the compaction keep theirs.
+  for (const id of repliesUnderWithdrawnCompactions(events, withdrawals)) staleThinking.add(id);
+  const liveCompactions = events.filter((event) => event.type === "context.compacted" && !withdrawals.has(event.id));
+  // A kept reply's thinking stays valid only under the API's own summary:
+  // every compaction since the reply was one, written by the reply's own
+  // model. Replies after the active compaction keep theirs.
   function dropsThinking(reply: StoredEvent): boolean {
     if (staleThinking.has(reply.id)) return true;
     if (!compacted || isStoredAfterCompaction(reply)) return false;
-    const summaryIsText = compactionMessage!.role === "user";
-    const isOtherModel = (reply.data as EventData["msg.assistant"]).model !== compacted.model;
-    return summaryIsText || isOtherModel;
+    if (compactionMessage!.role === "user") return true;
+    const { model } = reply.data as EventData["msg.assistant"];
+    return liveCompactions.some((later) => {
+      const { how, model: summaryModel } = later.data as EventData["context.compacted"];
+      const isApisOwn = how === "anthropic" && summaryModel === model;
+      return isBefore(reply, later) && !isApisOwn;
+    });
   }
 
   // A summarised item's notes and the effort changes placed before it were
