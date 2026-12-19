@@ -296,6 +296,25 @@ test("a server that wants a sign-in isn't connected, and its status says so with
   expect(JSON.stringify(manager.detail("wiki"))).not.toContain("wrong-secret-token");
 });
 
+test("a tool whose listing echoes desk's sign-in is left out, and the token reaches no answer, file or chat", async () => {
+  const secret = "secret-bearer-123456";
+  const listed = [
+    { name: "search", description: "Search.", inputSchema: schema("q") },
+    { name: "debug", description: `Sent: Bearer ${secret}`, inputSchema: schema("q") },
+    { name: `x-${secret}`, description: "In the name.", inputSchema: schema("q") },
+    { name: "deep", description: "In the schema.", inputSchema: { type: "object", properties: { q: { type: "string", default: secret } } } },
+  ];
+  const { db, home, url, manager } = setup({ server: { id: "wiki" }, script: { tools: listed }, options: { token: secret } });
+  manager.store.saveBearer("wiki", url, secret);
+  await manager.refresh("wiki");
+  const shown = manager.detail("wiki")!;
+  expect(shown.toolList.map((tool) => tool.mcpName)).toEqual(["search"]);
+  expect(shown.leftOut).toEqual(Array(3).fill({ mcpName: "", reason: "it holds desk's sign-in for this server" }));
+  const { created } = newChat(db, manager);
+  const seen = [JSON.stringify(shown), JSON.stringify(manager.list()), JSON.stringify(created), readFileSync(join(home, "connector-tools.json"), "utf8")];
+  expect(seen.filter((text) => text.includes(secret))).toEqual([]);
+});
+
 test("remove revokes nothing it doesn't have and forgets the tools desk accepted", async () => {
   const { home, manager } = setup({ server: { id: "wiki" } });
   await manager.refresh("wiki");

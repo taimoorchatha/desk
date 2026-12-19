@@ -16,13 +16,14 @@ import { eventsOfTypes } from "../store/events.ts";
 import { startedAbove } from "../store/lineage.ts";
 import type { EventData, ToolDef } from "../types.ts";
 import type { ToolSource } from "../tools/registry.ts";
+import { keptTools, type ToolText } from "./listing.ts";
 import { createLocalServers } from "./local.ts";
 import { createMcpClient, type McpClient } from "./mcp/client.ts";
 import { createHttpTransport, Unauthorized } from "./mcp/http.ts";
 import { isObject } from "./mcp/rpc.ts";
 import type { NetOptions } from "./net.ts";
 import { createConnectorStore } from "./store.ts";
-import { type BoundTool, boundTools, type LeftOut, type LiveConnectors, type PinnedConnector, pinnedToolDefs, pinServer } from "./tools.ts";
+import { type BoundTool, type LeftOut, type LiveConnectors, type PinnedConnector, pinnedToolDefs, pinServer } from "./tools.ts";
 
 // A tools/list's ttlMs is the server's; past this desk lists again anyway.
 const MAX_TTL_MS = 10 * 60_000;
@@ -43,8 +44,6 @@ export function notionFake(dev: boolean): string | undefined {
   return dev ? process.env.DESK_NOTION_FAKE || undefined : undefined;
 }
 
-// A tool's text as the server listed it: what the owner accepted, or sees now.
-export type ToolText = { description: string; inputSchema: unknown };
 type Listing = { tools: BoundTool[]; leftOut: LeftOut[]; texts: Map<string, ToolText>; ttlMs: number; listedAt: number };
 type Live = { key: string; client: Pick<McpClient, "listTools" | "callTool">; expired: boolean; close(): void };
 
@@ -221,24 +220,7 @@ export function createConnectors(opts: ConnectorsOpts) {
   async function listNow(server: ConnectorServer): Promise<void> {
     try {
       const listed = await withClient(server, (client) => client.listTools());
-      // A name listed twice keeps its first entry, so the text desk shows,
-      // checks for changes and keeps is the text it pins, never a decoy's.
-      const firsts = new Map<string, Record<string, unknown>>();
-      const repeats: LeftOut[] = [];
-      for (const raw of listed.tools) {
-        const name = typeof raw.name === "string" ? raw.name : "";
-        if (!firsts.has(name)) firsts.set(name, raw);
-        else repeats.push({ mcpName: name.slice(0, 200).toWellFormed(), reason: "its name is listed twice" });
-      }
-      const bound = boundTools(server, [...firsts.values()]);
-      const tools = bound.tools;
-      const leftOut = [...bound.leftOut, ...repeats];
-      // Only the tools kept: one left out never reaches a chat, so its text isn't kept.
-      const texts = new Map<string, ToolText>();
-      for (const { pinned } of tools) {
-        const raw = firsts.get(pinned.mcpName)!;
-        texts.set(pinned.mcpName, { description: typeof raw.description === "string" ? raw.description : "", inputSchema: raw.inputSchema });
-      }
+      const { tools, leftOut, texts } = keptTools(server, listed.tools, store.secrets(server.id));
       noteTools(server, texts);
       cache.set(server.id, { tools, leftOut, texts, ttlMs: Math.min(listed.ttlMs ?? MAX_TTL_MS, MAX_TTL_MS), listedAt: now() });
       errors.delete(server.id);
