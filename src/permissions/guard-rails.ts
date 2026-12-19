@@ -9,6 +9,7 @@ import { readSettings } from "../settings/file.ts";
 import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
 import { BUILTIN_RULES, decide, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
+import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
 // "fixed" has no switch in v0.1; its detail says why.
 export type GuardRailState = "default" | "loosened" | "tightened" | "fixed";
@@ -242,6 +243,24 @@ function yoloRails(file: string, load: (() => YoloSwitches) | undefined): GuardR
   return [perChat, risk, caps, stillAsk, dev];
 }
 
+// Loosened while on, whatever else the section says: a terminal is a shell
+// outside the sandbox. The caps and the dev-mode switch are shown beside it.
+function terminalRail(file: string): GuardRail {
+  const rail = { id: "terminal", title: "Terminal: a shell outside the sandbox", howToChange: "Settings → Terminal turns it on or off (terminal in permissions.json)." };
+  const { setting, problem } = loadTerminalSetting(file);
+  if (problem) return { ...rail, state: "default", detail: `Off, because desk can't read its settings: ${problem}`, source: BUILT_IN };
+  const source = `${file}, terminal`;
+  // Only capsRail's wording is used: the switch, not the caps, sets the state.
+  const caps = capsRail(rail, [
+    { label: "terminals at once", now: setting.maxRunning, standard: TERMINAL_DEFAULTS.maxRunning },
+    { label: "KB of scrollback each", now: setting.scrollbackKB, standard: TERMINAL_DEFAULTS.scrollbackKB },
+  ], source).detail;
+  if (!setting.on) return { ...rail, state: "default", detail: `Off: no terminal can open. ${caps}`, source: BUILT_IN };
+  const devMode = setting.inDevMode ? "Allowed in dev mode too." : "Refused in dev mode.";
+  const detail = `On: your signed-in browser can open your login shell, as you, outside the sandbox. ${devMode} ${caps}`;
+  return { ...rail, state: "loosened", detail, source };
+}
+
 // Its switch lasts for one setup and lives in that setup, not in a file.
 const REMOTE_SETUP: GuardRail = {
   id: "remote-setup",
@@ -280,7 +299,7 @@ const FIXED = [
   { id: "fixed-protected-files", title: "Protected files", detail: "Tools and commands can't write git's control files, desk's guard-rail files, permissions.json or ~/.desk. Only DESK_UNSANDBOXED=1 lifts this." },
   { id: "fixed-workspace-folders", title: "Folders a chat can't work in", detail: `/, your home folder and ~/.desk are refused. A chat that asks to change its folder asks every time, with no "Always"; you can deny the tool, or move the chat yourself.` },
   { id: "fixed-ssh", title: "SSH to your other machines", detail: "Host keys are always checked, and desk's ssh never forwards your agent or X11 and refuses forwards set in your ssh config. Your own ssh does anything else." },
-  { id: "fixed-headers", title: "Security headers", detail: "Every answer from desk's routes carries the no-framing header, nosniff and no-store, refusals included. The page itself holds no data and is served without them, so it refuses to run inside a frame, so another page can't show desk under a click of its own, and it carries a Content-Security-Policy in a tag: scripts, styles, images and connections only from desk's own address, no plugins, no forms. In dev mode a script edit reloads the whole page instead of swapping in place, because Bun's hot reload loads updates from an address the policy blocks, and Bun's own inline script, which tells its dev server a tab is hidden, is blocked." },
+  { id: "fixed-headers", title: "Security headers", detail: "Every answer from desk's routes carries the no-framing header, nosniff and no-store, refusals included. The page itself holds no data and is served without them, so it refuses to run inside a frame, so another page can't show desk under a click of its own, and it carries a Content-Security-Policy in a tag: scripts, styles, images and connections only from desk's own address, no plugins, no forms. One exception, until xterm.js fixes it: style elements written inside the page are allowed, because the terminal's renderer draws its colours with them; style attributes and scripts stay locked. In dev mode a script edit reloads the whole page instead of swapping in place, because Bun's hot reload loads updates from an address the policy blocks, and Bun's own inline script, which tells its dev server a tab is hidden, is blocked." },
   { id: "fixed-linked-folder", title: "A chat folder that became a link", detail: "Refused, because a link can point anywhere. Move the chat to the real folder instead." },
   { id: "fixed-yolo-sandbox", title: "YOLO without the sandbox", detail: "Never offered: the sandbox is the only thing between YOLO and the rest of this machine." },
   { id: "fixed-dev-environment", title: "Dev mode's environment", detail: "bun run dev starts desk with an allow-list of environment variables, so a secret exported in your shell can't reach a command." },
@@ -295,6 +314,7 @@ export function guardRailState(deps: GuardRailDeps): GuardRail[] {
     ...ownerFileRails(file),
     ...limitRails(file),
     ...yoloRails(file, deps.yolo),
+    terminalRail(file),
     REMOTE_SETUP,
     turnedOffRail(deps.settingsFile),
     ...(deps.peerCheckOff ? [PEER_CHECK_OFF] : []),

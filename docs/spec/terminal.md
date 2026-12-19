@@ -2,7 +2,7 @@
 
 Status: **draft, 2026-12-18.** Nothing here is built. The owner, the same day: "i would like to have a terminal pane as well. so i could run claude code in there." They also run their own full-screen TUI, htv ("htop for your AI coding sessions"), and want "a pretty good experience on the UI" for programs like it. desk doesn't install or integrate htv; it is one more program the owner runs. release-v0.1.md already expects this: "Later packages add other kinds through the `panel` slot, such as a diff view or a terminal."
 
-It is built as packages TMA to TMN, **after v0.1 is green**, alongside child chats, ACP and import. **Four of them change guard rails and need the owner's signed approval first:** TMA (the dependency, and maybe the page's CSP), TMB (a process outside the sandbox, and its line in the spawn audit), TMF (serve.ts) and TMG (the switch in permissions.json). The rest touch no guard rail.
+It is built as packages TMA to TMN, **after v0.1 is green**, alongside child chats, ACP and import. **Four of them change guard rails and need the owner's signed approval first:** TMA (the dependency, and maybe the page's CSP), TMB (a process outside the sandbox, its line in the spawn audit, and a deny for tty devices in the seatbelt profile), TMF (serve.ts) and TMG (the switch in permissions.json). The rest touch no guard rail.
 
 Facts come from Bun's own types and docs as installed (`node_modules/bun-types`, Bun 1.4.5), xterm.js's repository and npm, and Anthropic's Claude Code docs, all read on 2026-12-18. Each names its source; the list is at the end. htv is described from its README only.
 
@@ -273,6 +273,7 @@ xterm.js draws text into cells; nothing in the output is ever HTML. The rest, se
 | T-6 | Unbounded memory from a flooding program or a huge paste. | planned (TMD, TME): ring, acks, frame and input caps |
 | T-7 | Programs run in the terminal can edit desk's guard-rail files and source. | accepted: the owner's own shell, said in Settings |
 | T-8 | Terminals survive a single sign-out (only "everywhere" ends them). | accepted, open question 8 |
+| T-9 | On macOS a sandboxed command can read a terminal's tty device and take the owner's keystrokes. | open: the seatbelt deny ("Needs the owner", item 7); TMG stays off until it lands |
 
 ## Golden paths (G470 to G488)
 
@@ -342,6 +343,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 4. **permissions.json gains `terminal`** (TMG): `on` (false), `inDevMode` (false), `shell`, `maxRunning` (6), `scrollbackKB` (1024); a Guard rails row, loosened while on; the guard-rails route writes it.
 5. **package.json and bun.lock** (TMA): `@xterm/xterm` 6.0.0 (approved 2026-12-18), and each addon the owner says yes to.
 6. **Only if TMA finds it needed:** the page's CSP gains `style-src-elem 'self' 'unsafe-inline'`, and "fixed-headers" says so (open question 1).
+7. **seatbelt.ts denies the terminals' tty devices** (found in TMB's review, `src/sandbox/seatbelt.ts`, one rule): `(deny file-read* file-write* (regex #"^/dev/(ttys[0-9]+|pty[p-w][0-9a-f]|tty[p-w][0-9a-f])$"))`, leaving `/dev/tty` and `/dev/null` alone. Today the profile allows reading anything outside home, so a sandboxed command can open a terminal's `/dev/ttysNNN` (the owner's, mode 620) and read what the owner types; the keys it takes never reach the shell. Writes and ioctls are already refused, and Linux is unaffected (bwrap's `--dev /dev`). Until it lands, "only you type in it" doesn't hold on macOS, so **TMG's switch stays off until this is in** (audit.md T-9). `test/sandbox/spawn.test.ts`'s "a command can't read a terminal's tty" is a todo under seatbelt until then.
 
 **Core changes (approval, not guard rails):**
 - `src/http/live.ts`: its socket data gains `kind: "live"` (two lines); the expiry watch moves to `src/http/sockets.ts`, unchanged.
@@ -350,7 +352,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 
 **Package changes, reviewed like core:** the panes' `Item` union (TMH), the `threads.new` slot (TML), `SHOWS_GUARD_RAILS` (TML), `DESK_TERMINAL_FAKE` (only under `DESK_DEV=1`).
 
-**Not edited:** `guard.ts`, `link.ts`, `config.ts`, `reply.ts`, the request builder, `appendEvent`, the sandbox's policies and spawner, any tool.
+**Not edited:** `guard.ts`, `link.ts`, `config.ts`, `reply.ts`, the request builder, `appendEvent`, the sandbox's policies and spawner (except the seatbelt deny in item 7), any tool.
 
 ## Owner's decisions (2026-12-18)
 

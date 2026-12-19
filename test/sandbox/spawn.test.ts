@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { startPty } from "../../src/terminal/pty.ts";
 import { isRunning, skipWithoutSandbox } from "./required.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-sandbox-")));
@@ -201,6 +202,27 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
     const run = await runIn('echo t > "$TMPDIR/x" && cat "$TMPDIR/x" && echo "$TMPDIR"');
     expect(run).toEqual({ code: 0, output: `t\n${tmp}\n` });
   });
+
+  // A terminal's tty carries what the owner types (terminal.md, "What the
+  // owner gets"). seatbelt allows reading it today, so this is a todo there
+  // until the owner approves the profile's deny (audit.md T-9).
+  test.todoIf(sandboxAvailable() === "seatbelt")("a command can't read a terminal's tty", async () => {
+    let shown = "";
+    const shell = [process.execPath, join(import.meta.dir, "../terminal/fake-shell.ts")];
+    const events = { data: (bytes: Uint8Array) => (shown += new TextDecoder().decode(bytes)), drain: () => {}, exit: () => {} };
+    // Started in "/": under a shared $TMPDIR Bun can take seconds to start.
+    const pty = startPty(shell, "/", 80, 24, events);
+    await waitFor(() => shown.includes("READY"), 25_000);
+    pty.write("where\r");
+    await waitFor(() => /WHERE \{.*?\}/.test(shown), 25_000);
+    const tty = JSON.parse(shown.match(/WHERE (\{.*?\})/)![1]!).tty;
+    // An allowed read waits for a key, so keys are typed until it ends.
+    const typing = setInterval(() => pty.write("k"), 300);
+    const run = await runIn(`head -c 1 /dev/${tty}`);
+    clearInterval(typing);
+    pty.close();
+    expect(run.code).not.toBe(0);
+  }, 60_000);
 });
 
 async function waitFor(check: () => boolean, ms = 3000) {

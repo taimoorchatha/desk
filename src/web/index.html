@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- style-src-elem allows inline style elements only because xterm.js 6.0.0 writes its theme and scrollbar rules into them (xterm.js issue #4445; no release fixes it yet). Revert to style-src 'self' alone once one does. Style attributes and scripts stay locked. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>desk</title>
 <link rel="icon" type="image/svg+xml" href="../../assets/favicon.svg">

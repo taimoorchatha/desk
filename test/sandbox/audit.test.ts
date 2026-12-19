@@ -31,6 +31,11 @@ const SIGN_IN_SPAWNS: Record<string, string[]> = {
 // stdin, never in its arguments, where `ps` would show the code.
 const BROWSER_OPENER = 'const opener = Bun.spawn([osascript, "-"], { stdin: new Blob([script]), stdout: "ignore", stderr: "ignore", env: smallEnv(), timeout: OPEN_MS });';
 
+// The terminal pane (terminal.md, owner-approved 2026-12-18) runs the owner's
+// own shell outside the sandbox, with the allow-listed environment of
+// src/terminal/env.ts. Only this whole line may start it.
+const TERMINAL_SPAWN = "const proc = Bun.spawn(argv, { cwd, env, terminal });";
+
 const DOCTOR_PS = 'return execFileSync("/bin/ps", ["-wwE", "-o", "command=", "-p", String(process.pid)], { encoding: "utf8", env: smallEnv() });';
 
 function spawnSites(): string[] {
@@ -56,8 +61,9 @@ function isAllowed(site: string): boolean {
   const isDoctorImport = path === "src/cli/doctor.ts" && code === 'import { execFileSync } from "node:child_process";';
   const isDoctorPs = path === "src/cli/doctor.ts" && code === DOCTOR_PS;
   const isSignIn = SIGN_IN_SPAWNS[path]?.includes(code) === true;
+  const isTerminal = path === "src/terminal/pty.ts" && code === TERMINAL_SPAWN;
   const isInAllowedFolder = ALLOWED_FOLDERS.some((folder) => path.startsWith(folder));
-  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpener || isDoctorImport || isDoctorPs || isSignIn;
+  return isInAllowedFolder || ALLOWED_FILES.includes(path) || isBrowserOpener || isDoctorImport || isDoctorPs || isSignIn || isTerminal;
 }
 
 test("only src/sandbox/ spawns processes for the model", () => {
@@ -120,6 +126,15 @@ test("sign-in may run only its fixed programs, each by absolute path", () => {
   expect(dialog).toContain('const OSASCRIPT = "/usr/bin/osascript";');
   expect(dialog).toContain('const LAUNCHCTL = "/bin/launchctl";');
   expect(dialog).toContain('const PROGRAM_FOLDERS = ["/usr/bin", "/bin"];');
+});
+
+test("the terminal starts the owner's shell from one line, with the terminal's own environment", () => {
+  expect(isAllowed(`src/terminal/pty.ts:9: ${TERMINAL_SPAWN}`)).toBe(true);
+  expect(isAllowed(`src/terminal/pty.ts:9: ${TERMINAL_SPAWN} Bun.spawn(["sh", "-c", line]);`)).toBe(false);
+  expect(isAllowed(`src/terminal/sessions.ts:9: ${TERMINAL_SPAWN}`)).toBe(false);
+  expect(isAllowed(`src/http/terminals.ts:9: ${TERMINAL_SPAWN}`)).toBe(false);
+  expect(spawnSites().filter((site) => site.startsWith("src/terminal/"))).toHaveLength(1);
+  expect(readFileSync(join(root, "src/terminal/pty.ts"), "utf8")).toContain("const env = terminalEnv();");
 });
 
 // B-5: a program started outside the sandbox gets a small environment, never

@@ -169,7 +169,7 @@ test("a framed page says so and starts nothing", async () => {
   expect(root.textContent).toBe("desk can't be shown inside another page.");
 });
 
-test("the page carries a policy that allows no inline script or style, and the real page has none", async () => {
+test("the page carries a policy that allows no inline script or style attribute, and the real page has none", async () => {
   const html = await Bun.file(join(import.meta.dir, "../../src/web/index.html")).text();
   const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1] ?? "";
   const directives = policy.split("; ");
@@ -177,7 +177,11 @@ test("the page carries a policy that allows no inline script or style, and the r
   expect(directives).toContain("script-src 'self'");
   expect(directives).toContain("style-src 'self'");
   expect(directives).toContain("object-src 'none'");
-  expect(policy).not.toContain("unsafe");
+  // The one loosening, for xterm.js's style elements (#4445): style attributes
+  // fall back to style-src 'self', and nothing else may say unsafe.
+  expect(directives).toContain("style-src-elem 'self' 'unsafe-inline'");
+  expect(policy).not.toContain("style-src-attr");
+  expect(policy.replace("style-src-elem 'self' 'unsafe-inline'", "")).not.toContain("unsafe");
   // The policy would block these, so the page must not use them.
   expect(html).not.toMatch(/<script(?![^>]*\ssrc=)/);
   expect(html).not.toMatch(/<style|\sstyle=/);

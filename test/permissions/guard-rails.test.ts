@@ -121,7 +121,7 @@ test("every guard rail in the plan has a row, and with nothing changed none read
   const yoloRows = ["yolo", "yolo-risk-check", "yolo-caps", "yolo-always-ask", "yolo-dev-checkout"];
   const fixed = ["identity", "protected-files", "workspace-folders", "ssh", "headers", "linked-folder", "yolo-sandbox", "dev-environment"];
   const all = rails();
-  expect(all.map((row) => row.id)).toEqual([...switched, ...yoloRows, "remote-setup", "turned-off", ...fixed.map((id) => `fixed-${id}`)]);
+  expect(all.map((row) => row.id)).toEqual([...switched, ...yoloRows, "terminal", "remote-setup", "turned-off", ...fixed.map((id) => `fixed-${id}`)]);
   expect(new Set(all.map((row) => row.state))).toEqual(new Set(["default", "fixed"]));
   for (const row of all.slice(-fixed.length)) expect(row).toMatchObject({ state: "fixed", howToChange: "No switch in v0.1." });
   for (const row of all) for (const text of [row.title, row.detail, row.source, row.howToChange]) expect(text.length).toBeGreaterThan(3);
@@ -209,4 +209,24 @@ test("tools and packages turned off in settings.json read as tightened, by count
   expect(rail("turned-off")).toMatchObject({ state: "tightened", detail: "2 tools and 1 package are off.", source: settingsFile });
   writeFileSync(settingsFile, JSON.stringify({ disabledTools: "all", defaults: { model: "claude-b" } }));
   expect(rail("turned-off").state).toBe("default");
+});
+
+test("the terminal reads as loosened only while it is on, with its caps beside it", () => {
+  expect(rail("terminal")).toMatchObject({ title: "Terminal: a shell outside the sandbox", state: "default", source: "desk's default" });
+  expect(rail("terminal").detail).toBe("Off: no terminal can open. terminals at once: 6; KB of scrollback each: 1024.");
+  write({ rules: [], terminal: { inDevMode: true, maxRunning: 9 } });
+  expect(rail("terminal").state).toBe("default");
+
+  write({ rules: [], terminal: { on: true, maxRunning: 9 } });
+  expect(rail("terminal")).toMatchObject({ state: "loosened", source: `${file}, terminal` });
+  expect(rail("terminal").detail).toContain("Refused in dev mode.");
+  expect(rail("terminal").detail).toContain("terminals at once: 9 (desk's default is 6)");
+  // Lowering a cap doesn't make a shell outside the sandbox any tighter.
+  write({ rules: [], terminal: { on: true, inDevMode: true, maxRunning: 1 } });
+  expect(rail("terminal").state).toBe("loosened");
+  expect(rail("terminal").detail).toContain("Allowed in dev mode too.");
+
+  write({ rules: [], terminal: { on: true, shell: "zsh" } });
+  expect(rail("terminal")).toMatchObject({ state: "default", source: "desk's default" });
+  expect(rail("terminal").detail).toStartWith("Off, because desk can't read its settings:");
 });

@@ -49,6 +49,10 @@ const GUARD_RAILS = [
   "src/http/signin.ts",
   "src/http/signin-dialog.ts",
   "src/http/client-process.ts",
+  // The terminal runs the owner's shell outside the sandbox, and terminals.ts
+  // decides who may type into it (docs/spec/terminal.md, owner-approved).
+  "src/terminal",
+  "src/http/terminals.ts",
   // These also spawn outside the sandbox or decide its paths (audit B-10).
   "src/checkpoints/git.ts",
   // These kill processes (procs.ts, watch.ts) or call native code (probe/macos.ts) in desk's own process.
