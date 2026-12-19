@@ -18,6 +18,7 @@ import { childId } from "../store/lineage.ts";
 import { isInside } from "../tools/paths.ts";
 import type { AppendInput, EventData, Llm, ModelInfo, StartChatInput, StoredEvent, ToolCtx } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
+import { budgetLeft, isTakenOver, thousands } from "./budget.ts";
 
 // viewOf is the reply loop's thread cache: a branch's history includes its chat's.
 export type ChildrenDeps = {
@@ -38,7 +39,6 @@ export function taskText(parent: string, task: string): string {
   return `${line}\n\n${task}`;
 }
 
-export const thousands = (tokens: number) => (tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens));
 
 // What a thread runs on now. Its view holds the changes a branch inherited.
 function currentOf(view: StoredEvent[]) {
@@ -74,13 +74,6 @@ function refusedByLimits(deps: ChildrenDeps, thread: string, row: Family): strin
   const live = children.filter((child) => deps.replies.isRunning(child.id)).length;
   if (live >= limits.maxLive) return `The chats models started in this family already run at the limit, ${limits.maxLive} at once (limits.children.maxLive). Wait for one to finish.`;
   return undefined;
-}
-
-// Taken over (decision 8): the owner has written in the chat. Desk's own
-// messages, a task or another chat's, always carry `from`.
-export function isTakenOver(db: Database, thread: string): boolean {
-  const sql = "SELECT 1 AS found FROM events WHERE type = 'msg.user' AND thread = ? AND json_extract(raw, '$.data.from') IS NULL LIMIT 1";
-  return db.query<{ found: number }, [string]>(sql).get(thread) !== null;
 }
 
 // How `thread` stands to a chat a model started: "own" when it started it;
@@ -152,7 +145,8 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
 
   const chat = childId(ctx.thread, current.execution, ctx.call);
   const cap = deps.limits().children.budgetTokens;
-  const budget = Math.min(cap, input.budgetTokens ?? cap);
+  // Never more than the owner's cap, nor than a budgeted parent has left.
+  const budget = Math.min(cap, input.budgetTokens ?? cap, budgetLeft(deps.db, ctx.thread) ?? cap);
   const line = `Started chat "${title}" (id ${chat}) under this one, in ${folder}, on ${model} (${provider}), budget ${thousands(budget)} tokens. It works on its own. Read its reply with read_chat.`;
   // A retried call finds the chat its first try made.
   const exists = deps.db.query("SELECT 1 FROM threads WHERE id = ?").get(chat) !== null;

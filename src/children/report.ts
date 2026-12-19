@@ -6,9 +6,10 @@
 import { replyText } from "../llm/content.ts";
 import { countedTokens } from "../store/events.ts";
 import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
-import { type ChildrenDeps, createChild, startedFrom, thousands } from "./create.ts";
+import { BUDGET_NOTE, thousands, watchBudgets } from "./budget.ts";
+import { type ChildrenDeps, createChild, startedFrom } from "./create.ts";
 
-type Work = { steps: number; tokens: number; last?: EventData["msg.assistant"]; ended?: EventData["execution.ended"]; ownerJoined: boolean };
+type Work = { steps: number; tokens: number; last?: EventData["msg.assistant"]; ended?: EventData["execution.ended"]; ownerJoined: boolean; overBudget: boolean };
 
 // A task is desk's message from the parent, the one msg.user shape with `parent`.
 function isTask(event: StoredEvent): boolean {
@@ -17,7 +18,7 @@ function isTask(event: StoredEvent): boolean {
 }
 
 function workSince(events: StoredEvent[], task: number): Work {
-  const work: Work = { steps: 0, tokens: 0, ownerJoined: false };
+  const work: Work = { steps: 0, tokens: 0, ownerJoined: false, overBudget: false };
   for (const event of events.slice(task + 1)) {
     if (event.type === "msg.assistant") {
       work.last = event.data as EventData["msg.assistant"];
@@ -27,11 +28,13 @@ function workSince(events: StoredEvent[], task: number): Work {
     if (event.type === "execution.ended") work.ended = event.data as EventData["execution.ended"];
     const isOwners = event.type === "msg.user" && (event.data as EventData["msg.user"]).from === undefined;
     if (isOwners) work.ownerJoined = true;
+    if (event.type === "msg.system" && (event.data as EventData["msg.system"]).text.startsWith(BUDGET_NOTE)) work.overBudget = true;
   }
   return work;
 }
 
-function outcomeOf(ended: EventData["execution.ended"] | undefined): string {
+function outcomeOf({ ended, overBudget }: Work): string {
+  if (overBudget) return "stopped at its budget";
   if (!ended || ended.outcome === "cut") return "cut off";
   if (ended.error?.startsWith("step limit reached")) return "step limit";
   if (ended.outcome === "done" && ended.error !== undefined) return "cut off";
@@ -44,7 +47,7 @@ export function reportText(events: StoredEvent[], chat: string, title: string): 
   const work = workOf(events);
   if (work.ownerJoined) return `The owner joined chat ${chat} after your task, so its replies stay there. Ask the owner.`;
   const steps = work.steps === 1 ? "1 step" : `${work.steps} steps`;
-  const status = `Reply from chat "${title}" (${chat}): ${outcomeOf(work.ended)}, ${steps}, ${thousands(work.tokens)} tokens`;
+  const status = `Reply from chat "${title}" (${chat}): ${outcomeOf(work)}, ${steps}, ${thousands(work.tokens)} tokens`;
   const text = replyText(work.last?.content ?? []);
   return `${status}\n\n${text === "" ? "(it gave no text)" : text}`;
 }
@@ -54,6 +57,7 @@ export function createChildren(deps: ChildrenDeps) {
   // reported, by their msg.user id: once to a waiting call or as a note.
   const waiters = new Map<string, Set<() => void>>();
   const reported = new Set<string>();
+  watchBudgets(deps);
 
   // reply.ts publishes an end before it releases the thread and goes on with
   // what arrived meanwhile, so whether the chat is idle is asked a tick later.
@@ -73,7 +77,7 @@ export function createChildren(deps: ChildrenDeps) {
     if (!task || reported.has(task.id)) return;
     reported.add(task.id);
     if (waiting) return;
-    const outcome = outcomeOf(workOf(events).ended);
+    const outcome = outcomeOf(workOf(events));
     const text = `[desk] Chat ${chat}, which this chat started, finished its task (${outcome}). Read its reply with read_chat.`;
     deps.append({ thread: row.parent!, type: "msg.system", data: { text, shown: true } });
   }
