@@ -4,7 +4,7 @@
 // upgrade pass guard.check (Host, Origin, the cookie and the page token),
 // then the switch in permissions.json. No tool, chat or peer reaches here.
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { z } from "zod";
 import { config } from "../config.ts";
@@ -67,10 +67,12 @@ function realFolder(folder: string): string | undefined {
 
 // Golden paths run the fake shell instead of the owner's (decision 11), and
 // only under `bun run dev`, which sets DESK_DEV; an installed desk ignores it.
-function fakeShell(): TerminalsOptions["argv"] {
+// The script is resolved against desk's own folder, because the fake runs in
+// the terminal's, and the golden paths give it relative to the repo.
+export function fakeShell(): TerminalsOptions["argv"] {
   const script = process.env.DESK_TERMINAL_FAKE;
   if (!config.dev || !script) return undefined;
-  return () => [process.execPath, script];
+  return () => [process.execPath, resolve(script)];
 }
 
 export function createTerminalRoutes(deps: TerminalRouteDeps) {

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createGuard, guardMigrations, type Guard } from "../../src/http/guard.ts";
-import { createTerminalRoutes, type TerminalRouteDeps } from "../../src/http/terminals.ts";
+import { createTerminalRoutes, fakeShell, type TerminalRouteDeps } from "../../src/http/terminals.ts";
 import type { PtyEvents } from "../../src/terminal/pty.ts";
 import { migrate } from "../../src/store/db.ts";
 import { coreMigrations } from "../../src/store/events.ts";
@@ -275,4 +275,30 @@ test("switching off ends every terminal at the next check; a file that doesn't p
   expect(ptys.map((pty) => pty.closed)).toEqual([true, true]);
   // Nothing is left to watch, so the check stops.
   expect(timers.filter((timer) => timer.ms === 1000)).toEqual([]);
+});
+
+// The golden paths give DESK_TERMINAL_FAKE relative to the repo, and a terminal
+// runs in its own folder. config.dev is read when desk loads, hence the process.
+test("a relative DESK_TERMINAL_FAKE starts in a folder other than the repo, under DESK_DEV only", async () => {
+  const repo = join(import.meta.dir, "../..");
+  const folder = realpathSync(mkdtempSync(join(root, "elsewhere-")));
+  const script = `
+    import { fakeShell } from "${repo}/src/http/terminals.ts";
+    import { createTerminals } from "${repo}/src/terminal/sessions.ts";
+    import { TERMINAL_DEFAULTS } from "${repo}/src/permissions/terminal.ts";
+    const terminals = createTerminals({ setting: () => ({ ...TERMINAL_DEFAULTS, on: true }), argv: fakeShell(), log: () => {} });
+    const { id } = terminals.create(${JSON.stringify(folder)}, 80, 24);
+    let seen = "";
+    const socket = { send: (frame) => (seen += typeof frame === "string" ? frame : new TextDecoder().decode(frame), 1), close: () => {}, getBufferedAmount: () => 0 };
+    terminals.attach(id, socket);
+    const deadline = Date.now() + 20000;
+    while (!seen.includes("READY") && !seen.includes("exited") && Date.now() < deadline) await Bun.sleep(10);
+    terminals.endAll();
+    console.log(seen.includes("READY") ? "STARTED" : seen);
+  `;
+  const env = { ...process.env, HOME: root, DESK_HOME: join(root, "desk-home"), DESK_DEV: "1", DESK_TERMINAL_FAKE: "test/terminal/fake-shell.ts" };
+  const run = Bun.spawnSync([process.execPath, "-e", script], { cwd: repo, env });
+  expect(run.stdout.toString().trim()).toBe("STARTED");
+  // Without DESK_DEV, desk's own fake is never used, so its shell is the owner's.
+  expect(fakeShell()).toBeUndefined();
 });
