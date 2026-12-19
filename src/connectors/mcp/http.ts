@@ -214,7 +214,14 @@ async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: strin
         line("");
         return;
       }
-      const lines = (pending + decoder.decode(value, { stream: true })).split("\n");
+      const text = decoder.decode(value, { stream: true });
+      // Split only when a line ended: re-splitting one long unfinished line on
+      // every small chunk would cost quadratic time on desk's one thread.
+      if (!text.includes("\n")) {
+        pending += text;
+        continue;
+      }
+      const lines = (pending + text).split("\n");
       pending = lines.pop()!;
       for (const text of lines) if (line(text.replace(/\r$/, ""))) return;
     }

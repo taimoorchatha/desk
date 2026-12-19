@@ -164,3 +164,22 @@ test("every request goes through connectorFetch's checks", async () => {
   const { client } = setup({}, {}, { net: { ...NET, localAddress: false } });
   expect(((await client.connect().catch((error) => error)) as Error).message).toStartWith("Refused: that address is on this machine");
 });
+
+test("one long SSE line in small chunks is read in linear time", async () => {
+  const answer = `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { text: "a".repeat(4_000_000) } })}\n\n`;
+  const bytes = new TextEncoder().encode(answer);
+  let offset = 0;
+  // 1 KB at a time, as a hostile server can send it; injected, so no socket merges the chunks.
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      controller.enqueue(bytes.subarray(offset, offset + 1024));
+      offset += 1024;
+    },
+  });
+  const fetch = async () => new Response(body, { headers: { "content-type": "text/event-stream" } });
+  const http = createHttpTransport({ url: "http://127.0.0.1:4199/mcp", net: { ...NET, fetch } });
+  const started = performance.now();
+  await http.send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { protocolVersion: "2026-07-28" });
+  expect(performance.now() - started).toBeLessThan(1000);
+});
