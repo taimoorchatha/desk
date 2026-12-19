@@ -179,3 +179,38 @@ test("a new chat starts only under a chat that exists and replies", async () => 
   }
   expect(listThreads(desk.db).length).toBe(before + 3);
 });
+
+const idOf = async (res: Response) => ((await res.json()) as { id: string }).id;
+const isArchived = (id: string) => listThreads(desk.db).find((thread) => thread.id === id)?.archived === true;
+
+test("archiving a chat archives the chats under it in one go, and restoring brings them back", async () => {
+  const parent = await newThread();
+  const child = await idOf(await childOf(parent));
+  const grandchild = await idOf(await childOf(child));
+  const other = await newThread();
+  const published: string[] = [];
+  desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.thread));
+
+  expect((await archive(parent, true)).status).toBe(200);
+  expect([parent, child, grandchild].map(isArchived)).toEqual([true, true, true]);
+  expect(isArchived(other)).toBe(false);
+  expect(published.sort()).toEqual([parent, child, grandchild].sort());
+
+  expect((await archive(parent, false)).status).toBe(200);
+  expect([parent, child, grandchild].map(isArchived)).toEqual([false, false, false]);
+  expect(ofType(child, "thread.archived").map((event) => event.data)).toEqual([{ archived: true }, { archived: false }]);
+});
+
+test("a chat under another archives alone; archiving its parent is refused while it runs", async () => {
+  const parent = await newThread();
+  const child = await idOf(await childOf(parent));
+  expect((await archive(child, true)).status).toBe(200);
+  expect([isArchived(parent), isArchived(child)]).toEqual([false, true]);
+  await archive(child, false);
+
+  desk.running.add(child);
+  const refused = await archive(parent, true);
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toBe("Stop the chats running under this one before archiving it");
+  expect([isArchived(parent), isArchived(child)]).toEqual([false, false]);
+});

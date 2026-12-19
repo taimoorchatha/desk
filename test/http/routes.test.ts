@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { threadEvents } from "../../src/store/events.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { StoredEvent, ThreadSummary } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
@@ -163,6 +163,28 @@ test("stop says whether a reply was running, and 404s an unknown thread", async 
   expect(await (await stop(id)).json()).toEqual({ stopped: true });
   expect(desk.stopped).toEqual([id, id]);
   expect((await stop("nope")).status).toBe(404);
+});
+
+// A chat under `parent`, written as start_chat or the new-thread route writes one.
+function childUnder(parent: string, id: string, depth: number) {
+  const data = { title: id, model: "fake", effort: "medium", system: "", tools: [], parent: { thread: parent, by: "model", depth } };
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: id, type: "thread.created", data });
+}
+
+test("stop with children stops the chats running under this one, then this one", async () => {
+  const id = await newThread();
+  childUnder(id, "child", 1);
+  childUnder("child", "grandchild", 2);
+  childUnder(id, "idle", 1);
+  desk.running.add(id).add("grandchild");
+  const stop = (body: unknown) => desk.api(`/api/threads/${id}/stop`, body);
+
+  expect(await (await stop({})).json()).toEqual({ stopped: true });
+  expect(desk.stopped).toEqual([id]);
+  expect(await (await stop({ children: true })).json()).toEqual({ stopped: true });
+  // An idle child is left alone: stop there would withdraw its peer messages.
+  expect(desk.stopped).toEqual([id, "grandchild", id]);
+  expect((await stop({ children: "yes" })).status).toBe(400);
 });
 
 test("the log pages after a cursor and rejects a bad one", async () => {

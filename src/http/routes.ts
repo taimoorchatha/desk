@@ -10,6 +10,7 @@ import { config } from "../config.ts";
 import { threadProvider, threadSettings } from "../loop/request.ts";
 import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
+import { descendants } from "../store/lineage.ts";
 import type { Metrics } from "../store/metrics.ts";
 import { readSettings } from "../settings/file.ts";
 import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
@@ -88,6 +89,9 @@ const newMessageBody = z.object({
   clientId: z.string().min(1).max(200),
   delivery: z.enum(["steer", "queue"]).optional(),
 });
+
+// children: also stop every chat running under this one (docs/spec/child-chats.md, decision 9).
+const stopBody = z.object({ children: z.literal(true).optional() });
 
 const redactBody = z.object({
   eventId: z.string().min(1),
@@ -179,9 +183,17 @@ export function createRoutes(deps: HttpDeps) {
   }
 
   // Answers once the reply has ended, so the client sees its execution.ended first.
+  // Only running children are stopped: stop on an idle chat would also
+  // withdraw the peer messages it began.
   async function postStop(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, stopBody);
+    if (typeof body === "string") return badRequest(body);
+    if (body.children) {
+      const running = descendants(db, thread).filter((child) => deps.replies.isRunning(child));
+      await Promise.all(running.map((child) => deps.replies.stop(child)));
+    }
     return Response.json({ stopped: await deps.replies.stop(thread) });
   }
 

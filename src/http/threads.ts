@@ -11,6 +11,7 @@ import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
+import { descendants } from "../store/lineage.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { ChildOf, EventData } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
@@ -162,7 +163,9 @@ export function createThreadRoutes(deps: HttpDeps) {
   }
 
   // Archiving is refused while the thread replies, so nothing out of sight is
-  // working; restoring never is.
+  // working; restoring never is. The chats under it go and come back with it,
+  // in one transaction (docs/spec/child-chats.md, decision 9); a chat under
+  // another can still be archived alone.
   // AB has no function to release a chat's claims or withdraw its waiting
   // messages yet; claims lapse 10 minutes after the last reply anyway.
   async function postArchive(req: Request & { params: { id: string } }): Promise<Response> {
@@ -173,8 +176,12 @@ export function createThreadRoutes(deps: HttpDeps) {
     const archivesRunning = body.archived && deps.replies.isRunning(thread);
     if (archivesRunning) return new Response("Stop the reply before archiving this thread", { status: 409 });
     // Read after the body arrives, as in postRename.
-    const isArchived = findThread.get(thread)!.archived === 1;
-    if (body.archived !== isArchived) append(thread, "thread.archived", { archived: body.archived });
+    const below = descendants(deps.db, thread);
+    const archivesRunningChild = body.archived && below.some((child) => deps.replies.isRunning(child));
+    if (archivesRunningChild) return new Response("Stop the chats running under this one before archiving it", { status: 409 });
+    const changing = [thread, ...below].filter((id) => (findThread.get(id)!.archived === 1) !== body.archived);
+    const store = () => changing.map((id) => appendEvent(deps.db, deps.node, deps.clock, { thread: id, type: "thread.archived", data: { archived: body.archived } }));
+    for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
   }
 
