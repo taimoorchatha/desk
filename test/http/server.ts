@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createSessions } from "../../src/browser/sessions.ts";
 import { createBus } from "../../src/bus.ts";
 import { changedSince, restore, snapshot } from "../../src/checkpoints/git.ts";
 import { createGuard, guardMigrations, type Guard, type SessionTokens } from "../../src/http/guard.ts";
@@ -71,6 +72,8 @@ export function startDesk(opts: StartOptions = {}) {
     changedSince: (workspace, commit) => changedSince(workspace, commit, { storeRoot }),
     restore: (workspace, commit) => restore(workspace, commit, { storeRoot }),
   };
+  // Never desk's own: making it ends the leftover browsers in the owner's ~/.desk.
+  const browserSessions = createSessions({ pidFile: join(storeRoot, "browser-hosts.json") });
   const deps = {
     db,
     node: "node-test",
@@ -91,6 +94,7 @@ export function startDesk(opts: StartOptions = {}) {
       system: "Be brief.",
       workspace: realpathSync(mkdtempSync(join(tmpdir(), "desk-ws-"))),
     },
+    browser: { sessions: () => browserSessions },
   };
   const typing = createTyping((thread) => replies.start(thread));
   const live = createLive({ ...deps, typing });

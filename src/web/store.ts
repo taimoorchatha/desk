@@ -240,6 +240,8 @@ export function createStore() {
       state = { ...state, compacting };
       return notify([`compacting:${frame.thread}`]);
     }
+    // The Browser panel package reads it (docs/spec/browser.md, BR10a).
+    if (frame.type === "live.browser") return;
     notify(applyLive(frame));
   }
 

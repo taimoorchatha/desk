@@ -17,6 +17,7 @@ import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "./branches.ts";
+import { type BrowserRouteOptions, createBrowserRoutes } from "./browser.ts";
 import { createCompactionRoutes } from "./compaction.ts";
 import { createConnectorRoutes } from "./connectors.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
@@ -80,6 +81,8 @@ export type HttpDeps = {
   metrics?: Metrics;
   // The chats' model connection, for /compact; unset means /compact answers 503.
   llm?: Llm;
+  // The agent's browser; unset means desk's own sessions and installer (src/http/browser.ts).
+  browser?: BrowserRouteOptions;
 };
 
 const LOG_LIMIT = 500;
@@ -338,5 +341,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createUpdateRoutes(deps),
     ...createInstructionsRoutes(deps),
     ...createConnectorRoutes(deps),
+    ...createBrowserRoutes(deps),
   };
 }

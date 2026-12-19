@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
+import type { BrowserView } from "../types.ts";
 import { browserPolicy, browsersFolder, defaultPolicy, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { allowedEnv } from "../tools/run-command.ts";
 import { bundleHost } from "./dev-host.ts";
@@ -24,15 +25,6 @@ export interface BrowserChat {
 
 // note is for the chat's next result: why its browser is a new, empty one.
 export type CallResult = { ok: true; result: Record<string, unknown>; note?: string } | { ok: false; error: string; note?: string };
-
-// What the owner's live view shows: the page as a JPEG, the tabs as plain
-// text, which tab is current, and whether this browser has the network.
-export interface BrowserView {
-  jpeg: string;
-  tabs: { id: string; url: string; title: string }[];
-  current: string;
-  network: boolean;
-}
 
 // Gets a view a second while watched, and null when the browser closes.
 export type Watcher = (view: BrowserView | null) => void;

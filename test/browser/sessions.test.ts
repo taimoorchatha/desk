@@ -6,9 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { identityOf, writeHostEntries } from "../../src/browser/host-pids.ts";
-import { type BrowserChat, type BrowserView, createSessions, type SessionOptions, type Sessions } from "../../src/browser/sessions.ts";
+import { type BrowserChat, createSessions, type SessionOptions, type Sessions } from "../../src/browser/sessions.ts";
 import { config } from "../../src/config.ts";
 import { browsersFolder, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
+import type { BrowserView } from "../../src/types.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
