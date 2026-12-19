@@ -6,6 +6,7 @@ import {
   dropMissing,
   EMPTY_LAYOUT,
   focusPane,
+  itemKey,
   leaves,
   moveThread,
   openBeside,
@@ -22,7 +23,7 @@ import {
 // a split is row(...) or column(...).
 function shape(pane: Pane | null): string {
   if (!pane) return "empty";
-  if (pane.type === "leaf") return pane.tabs.map((tab, i) => (i === pane.active ? `*${tab.thread}` : tab.thread)).join(",");
+  if (pane.type === "leaf") return pane.tabs.map((tab, i) => (i === pane.active ? `*${itemKey(tab)}` : itemKey(tab))).join(",");
   return `${pane.direction}(${shape(pane.first)} | ${shape(pane.second)})`;
 }
 
@@ -30,7 +31,7 @@ function shape(pane: Pane | null): string {
 // main and focused name leaves that exist.
 function expectValid(layout: Layout) {
   const all = leaves(layout.root);
-  const threads = all.flatMap((leaf) => leaf.tabs.map((tab) => tab.thread));
+  const threads = all.flatMap((leaf) => leaf.tabs.map((tab) => itemKey(tab)));
   expect(new Set(threads).size).toBe(threads.length);
   for (const leaf of all) {
     expect(leaf.tabs.length).toBeGreaterThan(0);
@@ -48,7 +49,7 @@ function open(...threads: string[]): Layout {
 }
 
 function leafOf(layout: Layout, thread: string): string {
-  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === thread))!.id;
+  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === thread))!.id;
 }
 
 test("opening chats adds tabs to the main pane, and opening an open one focuses it", () => {
@@ -141,7 +142,7 @@ test("arranging the tree gives each pane and split its box, in percent of the wh
   const layout = openBeside(openBeside(open("a"), "b"), "c");
   const outer = layout.root as Split;
   const placed = arrange(resize(layout, outer.id, 0.6).root);
-  const boxOf = (thread: string) => placed.leaves.find(([leaf]) => leaf.tabs[0]!.thread === thread)![1];
+  const boxOf = (thread: string) => placed.leaves.find(([leaf]) => itemKey(leaf.tabs[0]!) === thread)![1];
   const pct = (pct: number) => ({ pct, px: 0 });
   expect(boxOf("a")).toEqual({ left: pct(0), top: pct(0), width: pct(60), height: pct(100) });
   expect(boxOf("b")).toEqual({ left: pct(60), top: pct(0), width: pct(20), height: pct(100) });

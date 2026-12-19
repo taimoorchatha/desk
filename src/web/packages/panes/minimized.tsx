@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { useTabLabel } from "../../branch-labels.ts";
 import type { ClientState, Store } from "../../store.ts";
-import type { Leaf } from "./layout.ts";
+import { terminalName, type Leaf } from "./layout.ts";
 import "./minimized.css";
 
 export type BarState = "needs" | "running" | "done" | "idle";
@@ -44,9 +44,13 @@ function useBarState(store: Store, threads: string[]): BarState {
 type Props = { store: Store; leaf: Leaf; direction: "vertical" | "horizontal"; onRestore: () => void };
 
 export function MinimizedBar({ store, leaf, direction, onRestore }: Props) {
-  const shown = leaf.tabs[leaf.active]!.thread;
-  const label = useTabLabel(store, shown);
-  const state = useBarState(store, leaf.tabs.map((tab) => tab.thread));
+  const shown = leaf.tabs[leaf.active]!;
+  // A hook can't be skipped, so a terminal asks for the label of no thread and ignores it.
+  const chatLabel = useTabLabel(store, shown.kind === "chat" ? shown.thread : "");
+  const terminal = shown.kind === "terminal" ? terminalName(shown.folder) : "";
+  const label = shown.kind === "chat" ? chatLabel : { shown: `>_ ${terminal}`, full: `terminal ${terminal}` };
+  const chats = leaf.tabs.flatMap((tab) => (tab.kind === "chat" ? [tab.thread] : []));
+  const state = useBarState(store, chats);
   const title = label?.full ?? "chat";
   const words = WORDS[state] ? `, ${WORDS[state]}` : "";
   return (

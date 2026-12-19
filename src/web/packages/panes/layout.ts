@@ -1,9 +1,19 @@
 // The pane layout is a tree: a leaf holds tabs, a split holds two panes. Every
 // change is a pure function from one layout to the next, so the UI can't leave
-// the tree half-changed. A chat is open in at most one tab, so tabs are found
-// by their thread.
+// the tree half-changed. A chat or a terminal is open in at most one tab, so
+// tabs are found by their key.
 
-export type Item = { kind: "chat"; thread: string };
+export type Item = { kind: "chat"; thread: string } | { kind: "terminal"; id: string; folder: string };
+
+// A chat's key is its thread, so nothing that finds chats by thread changed.
+export function itemKey(item: Item): string {
+  return item.kind === "chat" ? item.thread : `terminal:${item.id}`;
+}
+
+// The folder's last part, which names a terminal's tab until the program sets a title.
+export function terminalName(folder: string): string {
+  return folder.split("/").filter(Boolean).at(-1) ?? folder;
+}
 // A minimized leaf keeps its place in its split but shows only as a thin bar.
 export type Leaf = { type: "leaf"; id: string; tabs: Item[]; active: number; minimized?: boolean };
 // "row" puts the two panes side by side, "column" one above the other, as in
@@ -16,8 +26,8 @@ export type Edge = "left" | "right" | "top" | "bottom" | "middle";
 
 export const EMPTY_LAYOUT: Layout = { root: null, main: "", focused: "" };
 
-function newLeaf(thread: string): Leaf {
-  return { type: "leaf", id: crypto.randomUUID(), tabs: [{ kind: "chat", thread }], active: 0 };
+function newLeaf(item: Item): Leaf {
+  return { type: "leaf", id: crypto.randomUUID(), tabs: [item], active: 0 };
 }
 
 export function leaves(pane: Pane | null): Leaf[] {
@@ -26,13 +36,24 @@ export function leaves(pane: Pane | null): Leaf[] {
   return [...leaves(pane.first), ...leaves(pane.second)];
 }
 
-function leafWith(layout: Layout, thread: string): Leaf | undefined {
-  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === thread));
+function leafWith(layout: Layout, key: string): Leaf | undefined {
+  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === key));
 }
 
-export function activeThread(layout: Layout): string | null {
+export function activeItem(layout: Layout): Item | null {
   const leaf = leaves(layout.root).find((each) => each.id === layout.focused);
-  return leaf?.tabs[leaf.active]?.thread ?? null;
+  return leaf?.tabs[leaf.active] ?? null;
+}
+
+export function activeKey(layout: Layout): string | null {
+  const item = activeItem(layout);
+  return item ? itemKey(item) : null;
+}
+
+// The chat the focused pane shows; null when it shows a terminal.
+export function activeThread(layout: Layout): string | null {
+  const item = activeItem(layout);
+  return item?.kind === "chat" ? item.thread : null;
 }
 
 function replace(pane: Pane, id: string, change: (pane: Pane) => Pane): Pane {
@@ -47,8 +68,8 @@ function opened(leaf: Leaf): Leaf {
   return leaf.minimized ? { ...leaf, minimized: false } : leaf;
 }
 
-function addTab(leaf: Leaf, thread: string): Leaf {
-  return { ...opened(leaf), tabs: [...leaf.tabs, { kind: "chat", thread }], active: leaf.tabs.length };
+function addTab(leaf: Leaf, item: Item): Leaf {
+  return { ...opened(leaf), tabs: [...leaf.tabs, item], active: leaf.tabs.length };
 }
 
 function splitOff(old: Pane, added: Leaf, edge: Edge): Split {
@@ -59,15 +80,15 @@ function splitOff(old: Pane, added: Leaf, edge: Edge): Split {
 }
 
 // A pane whose last tab goes is removed, and its split gives its place to the other pane.
-function removeTab(pane: Pane | null, thread: string): Pane | null {
+function removeTab(pane: Pane | null, key: string): Pane | null {
   if (!pane) return null;
   if (pane.type === "split") {
-    const first = removeTab(pane.first, thread);
-    const second = removeTab(pane.second, thread);
+    const first = removeTab(pane.first, key);
+    const second = removeTab(pane.second, key);
     if (!first || !second) return first ?? second;
     return { ...pane, first, second };
   }
-  const at = pane.tabs.findIndex((tab) => tab.thread === thread);
+  const at = pane.tabs.findIndex((tab) => itemKey(tab) === key);
   if (at === -1) return pane;
   const tabs = pane.tabs.filter((_, index) => index !== at);
   if (tabs.length === 0) return null;
@@ -122,10 +143,11 @@ export function restoreAll(layout: Layout): Layout {
   return { ...layout, root };
 }
 
-export function selectThread(layout: Layout, thread: string): Layout {
-  const holder = leafWith(layout, thread);
+// The functions below that take a key find a tab by `itemKey`: a chat's thread, or `terminal:<id>`.
+export function selectThread(layout: Layout, key: string): Layout {
+  const holder = leafWith(layout, key);
   if (!holder || !layout.root) return layout;
-  const active = holder.tabs.findIndex((tab) => tab.thread === thread);
+  const active = holder.tabs.findIndex((tab) => itemKey(tab) === key);
   const root = replace(layout.root, holder.id, () => ({ ...opened(holder), active }));
   return { ...layout, root, focused: holder.id };
 }
@@ -134,11 +156,12 @@ export function selectThread(layout: Layout, thread: string): Layout {
 // main pane, so it never replaces the tab you're working in.
 export function openThread(layout: Layout, thread: string): Layout {
   if (leafWith(layout, thread)) return selectThread(layout, thread);
+  const item: Item = { kind: "chat", thread };
   if (!layout.root) {
-    const leaf = newLeaf(thread);
+    const leaf = newLeaf(item);
     return { root: leaf, main: leaf.id, focused: leaf.id };
   }
-  const root = replace(layout.root, layout.main, (main) => addTab(main as Leaf, thread));
+  const root = replace(layout.root, layout.main, (main) => addTab(main as Leaf, item));
   return { ...layout, root, focused: layout.main };
 }
 
@@ -147,7 +170,7 @@ export function openThread(layout: Layout, thread: string): Layout {
 export function switchThread(layout: Layout, leaf: string, from: string, to: string): Layout {
   if (leafWith(layout, to)) return selectThread(layout, to);
   const target = leaves(layout.root).find((each) => each.id === leaf);
-  const at = target?.tabs.findIndex((tab) => tab.thread === from) ?? -1;
+  const at = target?.tabs.findIndex((tab) => itemKey(tab) === from) ?? -1;
   if (!target || at === -1) return openThread(layout, to);
   const tabs = target.tabs.map((tab, index): Item => (index === at ? { kind: "chat", thread: to } : tab));
   return { ...layout, root: replace(layout.root!, leaf, () => ({ ...opened(target), tabs })), focused: leaf };
@@ -160,23 +183,24 @@ export function openBeside(layout: Layout, thread: string): Layout {
   const holder = leafWith(layout, thread);
   if (holder && holder.tabs.length > 1) return moveThread(layout, thread, holder.id, "right");
   if (!layout.root || holder) return openThread(layout, thread);
-  const leaf = newLeaf(thread);
+  const leaf = newLeaf({ kind: "chat", thread });
   const root = replace(layout.root, layout.focused, (old) => splitOff(old, leaf, "right"));
   return { ...layout, root, focused: leaf.id };
 }
 
 // Moves a tab into a pane's tabs ("middle"), or into a new pane split off one of its edges.
-export function moveThread(layout: Layout, thread: string, target: string, edge: Edge): Layout {
-  const source = leafWith(layout, thread);
+export function moveThread(layout: Layout, key: string, target: string, edge: Edge): Layout {
+  const source = leafWith(layout, key);
   const targetLeaf = leaves(layout.root).find((leaf) => leaf.id === target);
   if (!source || !targetLeaf) return layout;
   const staysPut = source.id === target && (edge === "middle" || source.tabs.length === 1);
-  if (staysPut) return selectThread(layout, thread);
+  if (staysPut) return selectThread(layout, key);
 
-  const rest = removeTab(layout.root, thread);
+  const rest = removeTab(layout.root, key);
   if (!rest) return layout;
-  if (edge === "middle") return settle(replace(rest, target, (leaf) => addTab(leaf as Leaf, thread)), layout.main, target);
-  const leaf = newLeaf(thread);
+  const item = source.tabs.find((tab) => itemKey(tab) === key)!;
+  if (edge === "middle") return settle(replace(rest, target, (leaf) => addTab(leaf as Leaf, item)), layout.main, target);
+  const leaf = newLeaf(item);
   return settle(replace(rest, target, (old) => splitOff(old, leaf, edge)), layout.main, leaf.id);
 }
 
@@ -191,8 +215,8 @@ function neighbourOf(pane: Pane, id: string): string | null {
 }
 
 // When the focused pane goes with its last tab, focus moves to a neighbour.
-export function closeThread(layout: Layout, thread: string): Layout {
-  const root = removeTab(layout.root, thread);
+export function closeThread(layout: Layout, key: string): Layout {
+  const root = removeTab(layout.root, key);
   const focusedStays = leaves(root).some((leaf) => leaf.id === layout.focused);
   if (focusedStays || !layout.root) return settle(root, layout.main, layout.focused);
   return settle(root, layout.main, neighbourOf(layout.root, layout.focused) ?? "");
@@ -204,10 +228,13 @@ export function resize(layout: Layout, split: string, ratio: number): Layout {
   return { ...layout, root: replace(layout.root, split, (pane) => ({ ...pane, ratio: clamped }) as Split) };
 }
 
+// Only chats are checked: a terminal outlives desk's memory of it, and its tab
+// stays so Restart can start it again in its folder.
 export function dropMissing(layout: Layout, known: Set<string>): Layout {
-  const missing = leaves(layout.root).flatMap((leaf) => leaf.tabs.filter((tab) => !known.has(tab.thread)));
+  const tabs = leaves(layout.root).flatMap((leaf) => leaf.tabs);
+  const missing = tabs.filter((tab) => tab.kind === "chat" && !known.has(tab.thread));
   if (missing.length === 0) return layout;
-  const root = missing.reduce<Pane | null>((pane, tab) => removeTab(pane, tab.thread), layout.root);
+  const root = missing.reduce<Pane | null>((pane, tab) => removeTab(pane, itemKey(tab)), layout.root);
   return settle(root, layout.main, layout.focused);
 }
 
@@ -232,8 +259,8 @@ export function collapsed(layout: Layout): Leaf | null {
   const focused = all.find((leaf) => leaf.id === layout.focused);
   if (!focused) return null;
   const tabs = all.flatMap((leaf) => leaf.tabs);
-  const shown = focused.tabs[focused.active]!.thread;
-  return { ...focused, tabs, active: tabs.findIndex((tab) => tab.thread === shown) };
+  const shown = itemKey(focused.tabs[focused.active]!);
+  return { ...focused, tabs, active: tabs.findIndex((tab) => itemKey(tab) === shown) };
 }
 
 // A place on screen: percent of the whole pane area plus pixels, because a

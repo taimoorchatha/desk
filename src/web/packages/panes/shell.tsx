@@ -30,6 +30,7 @@ import {
   edgeAt,
   leaves as leavesOf,
   focusPane,
+  itemKey,
   minimizePane,
   moveThread,
   openBeside,
@@ -38,6 +39,7 @@ import {
   restorePane,
   selectThread,
   switchThread,
+  terminalName,
   type Box,
   type Edge,
   type Layout,
@@ -113,7 +115,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
 
   // Every chat with a tab counts as open, visible or not: desk turns YOLO off
   // in a chat no tab has, after its grace period.
-  const openThreads = leavesOf(layout.root).flatMap((leaf) => leaf.tabs.map((tab) => tab.thread));
+  const openThreads = leavesOf(layout.root).flatMap((leaf) => leaf.tabs.flatMap((tab) => (tab.kind === "chat" ? [tab.thread] : [])));
   const openKey = openThreads.join("\n");
   useEffect(() => {
     showingChats(store, openThreads);
@@ -142,7 +144,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
       const { from, thread, beside } = (e as CustomEvent<OpenThread>).detail;
       if (beside) return setLayout((now) => openBeside(now, thread));
       setLayout((now) => {
-        const holder = leavesOf(now.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === from));
+        const holder = leavesOf(now.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === from));
         return holder ? switchThread(now, holder.id, from, thread) : openThread(now, thread);
       });
     };
@@ -275,7 +277,7 @@ type LeafProps = { leaf: Leaf; ctx: Ctx; style: CSSProperties; bar: "vertical" |
 function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   const { store, layout, setLayout } = ctx;
   const [dropEdge, setDropEdge] = useState<Edge | null>(null);
-  const shown = leaf.tabs[leaf.active]!.thread;
+  const shown = leaf.tabs[leaf.active]!;
   const isFocused = leaf.id === layout.focused;
 
   // Over the tab bar a dragged tab joins the tabs; over the chat, the nearest edge decides.
@@ -290,18 +292,18 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     if (!stillInside) setDropEdge(null);
   }
   function onDrop(e: DragEvent<HTMLElement>, edge: Edge) {
-    const thread = e.dataTransfer.getData(DRAG_TYPE);
+    const key = e.dataTransfer.getData(DRAG_TYPE);
     e.preventDefault();
     e.stopPropagation();
     setDropEdge(null);
-    if (thread) setLayout((now) => moveThread(now, thread, leaf.id, edge));
+    if (key) setLayout((now) => moveThread(now, key, leaf.id, edge));
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
   // The closed tab's button leaves the page, so the caret goes to the composer
   // of whichever pane has focus now.
-  function close(thread: string) {
-    const next = closeThread(layout, thread);
+  function close(key: string) {
+    const next = closeThread(layout, key);
     setLayout(next);
     focusComposer(next.focused);
   }
@@ -316,8 +318,8 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     focusComposer(leaf.id);
   }
   // auxclick also fires for the right button, so only the middle one closes.
-  function onAuxClick(e: MouseEvent, thread: string) {
-    if (e.button === 1) close(thread);
+  function onAuxClick(e: MouseEvent, key: string) {
+    if (e.button === 1) close(key);
   }
 
   return (
@@ -334,24 +336,22 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
       {bar && <MinimizedBar store={store} leaf={leaf} direction={bar} onRestore={restore} />}
       {dropEdge && <div className={`drop-hint ${dropEdge}`} />}
       <div className="tabs" role="tablist" onDragOver={(e) => onDragOver(e, "middle")} onDrop={(e) => onDrop(e, "middle")}>
-        {leaf.tabs.map(({ thread }, index) => (
-          <div
-            key={thread}
-            className={index === leaf.active ? "tab active" : "tab"}
-            draggable
-            onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, thread)}
-            onAuxClick={(e) => onAuxClick(e, thread)}
-          >
-            <TabLabel
-              store={store}
-              thread={thread}
-              selected={index === leaf.active}
-              onSelect={() => setLayout((now) => selectThread(now, thread))}
-              onClose={() => close(thread)}
-            />
-            <TabMenu thread={thread} leaf={leaf.id} setLayout={setLayout} />
-          </div>
-        ))}
+        {leaf.tabs.map((item, index) => {
+          const key = itemKey(item);
+          const label = { selected: index === leaf.active, onSelect: () => setLayout((now) => selectThread(now, key)), onClose: () => close(key) };
+          return (
+            <div
+              key={key}
+              className={index === leaf.active ? "tab active" : "tab"}
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, key)}
+              onAuxClick={(e) => onAuxClick(e, key)}
+            >
+              {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel folder={item.folder} {...label} />}
+              <TabMenu tab={key} leaf={leaf.id} setLayout={setLayout} />
+            </div>
+          );
+        })}
         {canMinimize && (
           <button className="pane-minimize" aria-label="Minimize pane" title="Minimize this pane to a bar (Ctrl+M)" onClick={minimize}>
             –
@@ -359,7 +359,12 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
         )}
       </div>
       {/* Only the focused pane's composer takes the caret, so keyboard focus and the focused pane agree. */}
-      <Slot key={shown} name="panel" keyedBy="chat" props={{ store, thread: shown, autoFocus: isFocused }} />
+      <Slot
+        key={itemKey(shown)}
+        name="panel"
+        keyedBy={shown.kind}
+        props={shown.kind === "chat" ? { store, thread: shown.thread, autoFocus: isFocused } : { id: shown.id, folder: shown.folder, autoFocus: isFocused }}
+      />
     </section>
   );
 }
@@ -389,9 +394,23 @@ function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps)
   );
 }
 
-type TabMenuProps = { thread: string; leaf: string; setLayout: Ctx["setLayout"] };
+function TerminalTabLabel({ folder, selected, onSelect, onClose }: Omit<TabLabelProps, "store" | "thread"> & { folder: string }) {
+  const name = terminalName(folder);
+  return (
+    <>
+      <button role="tab" aria-selected={selected} title={folder} onClick={onSelect}>
+        {`>_ ${name}`}
+      </button>
+      <button className="tab-close" aria-label={`Close terminal ${name}`} title="Close this tab" onClick={onClose}>
+        ×
+      </button>
+    </>
+  );
+}
 
-function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
+type TabMenuProps = { tab: string; leaf: string; setLayout: Ctx["setLayout"] };
+
+function TabMenu({ tab, leaf, setLayout }: TabMenuProps) {
   const summary = useRef<HTMLElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   // The menu is position: fixed so the tab strip can't clip it, which also
@@ -422,9 +441,9 @@ function TabMenu({ thread, leaf, setLayout }: TabMenuProps) {
     <details className="tab-menu" onToggle={place} onKeyDown={closeOnEsc}>
       <summary ref={summary} aria-label="Tab menu">⋯</summary>
       <div ref={menu} className="menu">
-        <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "right"))}>Split right</button>
-        <button onClick={() => setLayout((now) => moveThread(now, thread, leaf, "bottom"))}>Split down</button>
-        <button onClick={() => setLayout((now) => closeThread(now, thread))}>Close</button>
+        <button onClick={() => setLayout((now) => moveThread(now, tab, leaf, "right"))}>Split right</button>
+        <button onClick={() => setLayout((now) => moveThread(now, tab, leaf, "bottom"))}>Split down</button>
+        <button onClick={() => setLayout((now) => closeThread(now, tab))}>Close</button>
       </div>
     </details>
   );

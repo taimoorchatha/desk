@@ -6,7 +6,7 @@ import { App } from "../../src/web/app.tsx";
 import { onKeyDown } from "../../src/web/keys.ts";
 import "../../src/web/packages/index.ts";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
-import { activeThread, collapsed, edgeAt, EMPTY_LAYOUT, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { activeThread, collapsed, edgeAt, EMPTY_LAYOUT, itemKey, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { parseLayout } from "../../src/web/packages/panes/saved.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -45,7 +45,7 @@ const cmd = (code: string) => press(code, { metaKey: true });
 const alt = (code: string) => press(code, { altKey: true });
 
 function tabsOf(layout: Layout): string[][] {
-  return leaves(layout.root).map((leaf) => leaf.tabs.map((tab) => tab.thread));
+  return leaves(layout.root).map((leaf) => leaf.tabs.map((tab) => itemKey(tab)));
 }
 
 // One pane with a and b (b showing), and c in a pane to its right, focused.
@@ -149,8 +149,8 @@ test("the mounted pane shell takes the keys the core listener hears, and an open
 test("collapsing for a narrow screen shows every tab in one pane, on the focused chat", () => {
   const layout = twoPanes();
   const leaf = collapsed(layout)!;
-  expect(leaf.tabs.map((tab) => tab.thread)).toEqual(["a", "b", "c"]);
-  expect(leaf.tabs[leaf.active]!.thread).toBe("c");
+  expect(leaf.tabs.map((tab) => itemKey(tab))).toEqual(["a", "b", "c"]);
+  expect(itemKey(leaf.tabs[leaf.active]!)).toBe("c");
   expect(leaf.id).toBe(layout.focused);
   expect(collapsed(EMPTY_LAYOUT)).toBeNull();
 });

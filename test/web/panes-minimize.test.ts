@@ -6,6 +6,7 @@ import {
   EMPTY_LAYOUT,
   focusNth,
   focusPane,
+  itemKey,
   leaves,
   minimizePane,
   moveThread,
@@ -24,15 +25,15 @@ function three(): Layout {
 }
 
 function leafOf(layout: Layout, thread: string) {
-  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => tab.thread === thread))!;
+  return leaves(layout.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === thread))!;
 }
 
-const minimizedThreads = (layout: Layout) => leaves(layout.root).filter((leaf) => leaf.minimized).map((leaf) => leaf.tabs[0]!.thread);
+const minimizedThreads = (layout: Layout) => leaves(layout.root).filter((leaf) => leaf.minimized).map((leaf) => itemKey(leaf.tabs[0]!));
 
 test("a minimized pane keeps its place in the tree, and focus moves to its open neighbour", () => {
   const layout = three();
   const next = minimizePane(layout, leafOf(layout, "c").id);
-  expect(leaves(next.root).map((leaf) => leaf.tabs[0]!.thread)).toEqual(["a", "b", "c"]);
+  expect(leaves(next.root).map((leaf) => itemKey(leaf.tabs[0]!))).toEqual(["a", "b", "c"]);
   expect(minimizedThreads(next)).toEqual(["c"]);
   expect(next.focused).toBe(leafOf(layout, "b").id);
   const restored = restorePane(next, leafOf(layout, "c").id);
@@ -104,7 +105,7 @@ test("minimized panes are saved, and a saved layout with nothing open opens its 
   expect(allMinimized.root).toEqual({ ...leaf, minimized: false } as never);
 });
 
-const boxOf = (layout: Layout, thread: string) => arrange(layout.root).leaves.find(([leaf]) => leaf.tabs[0]!.thread === thread)![1];
+const boxOf = (layout: Layout, thread: string) => arrange(layout.root).leaves.find(([leaf]) => itemKey(leaf.tabs[0]!) === thread)![1];
 
 test("a minimized pane is a bar as thick as BAR_PX, and its open sibling takes the rest", () => {
   let layout = three();

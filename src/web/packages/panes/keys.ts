@@ -2,7 +2,7 @@
 // core key listener runs. The mounted shell lends its layout here; with no
 // pane shell on the page, the keys stay the browser's.
 import type { Command, Keybinding } from "../../slots.tsx";
-import { activeThread, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, restoreAll, type Layout } from "./layout.ts";
+import { activeKey, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, restoreAll, type Layout } from "./layout.ts";
 
 // narrow: whether the splits have collapsed into one pane of tabs.
 type Shell = { layout: () => Layout; change: (next: Layout) => void; narrow?: () => boolean };
@@ -23,13 +23,13 @@ function paneCommand(id: string, title: string, step: (layout: Layout) => Layout
 }
 
 function closeTab(layout: Layout): Layout | null {
-  const thread = activeThread(layout);
-  return thread ? closeThread(layout, thread) : null;
+  const key = activeKey(layout);
+  return key ? closeThread(layout, key) : null;
 }
 
 function splitRight(layout: Layout): Layout | null {
-  const thread = activeThread(layout);
-  return thread ? moveThread(layout, thread, layout.focused, "right") : null;
+  const key = activeKey(layout);
+  return key ? moveThread(layout, key, layout.focused, "right") : null;
 }
 
 // Going forward round the focused pane's tabs, one short of a full turn.
@@ -60,7 +60,7 @@ export const paneCommands: Command[] = [
 ];
 
 const shellIsOn = () => shell !== null;
-const hasTab = () => shell !== null && activeThread(shell.layout()) !== null;
+const hasTab = () => shell !== null && activeKey(shell.layout()) !== null;
 
 // The Alt keys are for the browsers that keep Mod+W and Mod+1..9 for
 // themselves. Every pane key works from the message box too, except Alt on a

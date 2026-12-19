@@ -5,6 +5,11 @@ import { EMPTY_LAYOUT, settle, type Layout, type Pane } from "./layout.ts";
 
 const KEY = "desk.panes";
 
+function isItem(tab: any): boolean {
+  if (tab?.kind === "chat") return typeof tab.thread === "string";
+  return tab?.kind === "terminal" && typeof tab.id === "string" && typeof tab.folder === "string";
+}
+
 function isPane(value: any): value is Pane {
   if (typeof value?.id !== "string") return false;
   if (value.type === "split") {
@@ -12,7 +17,7 @@ function isPane(value: any): value is Pane {
     return hasDirection && typeof value.ratio === "number" && isPane(value.first) && isPane(value.second);
   }
   if (value.type !== "leaf" || !Array.isArray(value.tabs)) return false;
-  const tabsValid = value.tabs.every((tab: any) => tab?.kind === "chat" && typeof tab.thread === "string");
+  const tabsValid = value.tabs.every(isItem);
   const activeValid = Number.isInteger(value.active) && value.active >= 0 && value.active < value.tabs.length;
   // Layouts saved before panes could be minimized have no minimized field.
   const minimizedValid = value.minimized === undefined || typeof value.minimized === "boolean";

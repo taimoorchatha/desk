@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inputLatency, sideBySide } from "../../bench/isolation/page/bench.ts";
 import { heavyScript, startPageBench } from "../../bench/isolation/page/serve.ts";
-import { leaves } from "../../src/web/packages/panes/layout.ts";
+import { itemKey, leaves } from "../../src/web/packages/panes/layout.ts";
 import { parseLayout } from "../../src/web/packages/panes/saved.ts";
 import type { LlmRequest } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
@@ -73,7 +73,7 @@ test("the page script lays out side by side a layout desk's own panes accept, li
   const layout = sideBySide(["light", "h1", "h2"]);
   expect(parseLayout(JSON.stringify(layout))).toEqual(layout);
   const panes = leaves(layout.root);
-  expect(panes.map((leaf) => leaf.tabs[0]!.thread)).toEqual(["light", "h1", "h2"]);
+  expect(panes.map((leaf) => itemKey(leaf.tabs[0]!))).toEqual(["light", "h1", "h2"]);
   expect(layout.focused).toBe(panes[0]!.id);
   expect(layout.root).toMatchObject({ type: "split", ratio: 1 / 3, second: { type: "split", ratio: 1 / 2 } });
 });

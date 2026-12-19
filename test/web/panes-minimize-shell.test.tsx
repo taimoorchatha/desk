@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { onKeyDown } from "../../src/web/keys.ts";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
-import { EMPTY_LAYOUT, leaves, minimizePane, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { EMPTY_LAYOUT, itemKey, leaves, minimizePane, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { barState } from "../../src/web/packages/panes/minimized.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
@@ -43,9 +43,9 @@ function storeWith(...threads: string[]): Store {
 
 // t1, t2 and t3 side by side, with t3 focused.
 const threePanes = () => openBeside(openBeside(openThread(EMPTY_LAYOUT, "t1"), "t2"), "t3");
-const leafOf = (layout: Layout, thread: string) => leaves(layout.root).find((leaf) => leaf.tabs[0]!.thread === thread)!.id;
+const leafOf = (layout: Layout, thread: string) => leaves(layout.root).find((leaf) => itemKey(leaf.tabs[0]!) === thread)!.id;
 const savedLayout = (): Layout => JSON.parse(saved.get("desk.panes")!);
-const minimized = (layout: Layout) => leaves(layout.root).filter((leaf) => leaf.minimized).map((leaf) => leaf.tabs[0]!.thread);
+const minimized = (layout: Layout) => leaves(layout.root).filter((leaf) => leaf.minimized).map((leaf) => itemKey(leaf.tabs[0]!));
 
 test("a minimized pane draws as an upright bar with its chat's title, and open panes offer to minimize", () => {
   const layout = threePanes();
