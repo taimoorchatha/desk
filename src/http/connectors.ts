@@ -36,7 +36,13 @@ const addBody = z.union([
   }),
 ]);
 const toolsBody = z.strictObject({ tools: z.record(z.string().min(1).max(500), z.boolean()).refine(fewKeys(1000), "at most 1000 tools") });
-const acceptBody = z.strictObject({ tools: z.array(z.string().min(1).max(500)).min(1).max(1000) });
+// Each tool with the textHash of the text the owner was shown.
+const acceptBody = z.strictObject({
+  tools: z
+    .record(z.string().min(1).max(500), z.string().regex(/^[0-9a-f]{64}$/))
+    .refine((tools) => Object.keys(tools).length > 0, "at least one tool")
+    .refine(fewKeys(1000), "at most 1000 tools"),
+});
 const onBody = z.strictObject({ on: z.boolean() });
 const toggleBody = z.strictObject({ id: connectorId, on: z.boolean() });
 
@@ -146,7 +152,7 @@ export function createConnectorRoutes(deps: HttpDeps) {
     if (!isAdded(id)) return text("No such connector", 404);
     const body = await readBody(req, acceptBody);
     if (typeof body === "string") return text(body, 400);
-    manager.accept(id, body.tools);
+    if (!manager.accept(id, body.tools)) return text("It changed again; look again.", 409);
     return detail(id);
   }
 

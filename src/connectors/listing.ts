@@ -1,11 +1,17 @@
 // One server's tools/list as desk keeps it (docs/spec/connectors.md,
 // decision 4, package CNK): pure, so the manager in index.ts only fetches
 // and stores.
+import { createHash } from "node:crypto";
 import type { ConnectorServer } from "../settings/file.ts";
 import { type BoundTool, boundTools, type LeftOut } from "./tools.ts";
 
 // A tool's text as the server listed it: what the owner accepted, or sees now.
 export type ToolText = { description: string; inputSchema: unknown };
+
+// Names one text, so Accept can say which text the owner saw.
+export function textHash(text: ToolText): string {
+  return createHash("sha256").update(JSON.stringify(text)).digest("hex");
+}
 
 // What desk keeps of a listing: the tools that passed every bound, what was
 // left out and why, and each kept tool's text as the server listed it.

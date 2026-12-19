@@ -16,7 +16,7 @@ import { eventsOfTypes } from "../store/events.ts";
 import { startedAbove } from "../store/lineage.ts";
 import type { EventData, ToolDef } from "../types.ts";
 import type { ToolSource } from "../tools/registry.ts";
-import { keptTools, type ToolText } from "./listing.ts";
+import { keptTools, textHash, type ToolText } from "./listing.ts";
 import { createLocalServers } from "./local.ts";
 import { createMcpClient, type McpClient } from "./mcp/client.ts";
 import { createHttpTransport, Unauthorized } from "./mcp/http.ts";
@@ -60,7 +60,7 @@ export type ConnectorStatus = {
   tools: { on: number; total: number; changed: number };
   error: string | null;
 };
-export type ToolState = { name: string; mcpName: string; description: string; inputSchema: unknown; readOnly: boolean; on: boolean; changed: boolean; accepted?: ToolText };
+export type ToolState = { name: string; mcpName: string; description: string; inputSchema: unknown; readOnly: boolean; on: boolean; changed: boolean; textHash: string; accepted?: ToolText };
 
 export type ConnectorsOpts = {
   db: Database;
@@ -310,7 +310,7 @@ export function createConnectors(opts: ConnectorsOpts) {
     return listed.tools.map(({ pinned }) => {
       const text = listed.texts.get(pinned.mcpName)!;
       const changed = isChanged(server.id, pinned.mcpName, listed);
-      const state: ToolState = { name: pinned.name, mcpName: pinned.mcpName, ...text, readOnly: pinned.readOnly, on: !off.has(pinned.mcpName), changed };
+      const state: ToolState = { name: pinned.name, mcpName: pinned.mcpName, ...text, readOnly: pinned.readOnly, on: !off.has(pinned.mcpName), changed, textHash: textHash(text) };
       if (changed) state.accepted = accepted[server.id]![pinned.mcpName];
       return state;
     });
@@ -345,12 +345,18 @@ export function createConnectors(opts: ConnectorsOpts) {
   }
 
   // The owner looked at a changed tool's old and new text and took the new.
-  function accept(id: string, mcpNames: string[]): void {
+  // `shown` names each tool with the textHash of the text the owner saw; a
+  // listing since may have brought text they never saw, so then nothing is taken.
+  function accept(id: string, shown: Record<string, string>): boolean {
     const listed = cache.get(id);
-    if (!listed) return;
-    const taken = mcpNames.filter((name) => listed.texts.has(name)).map((name) => [name, listed.texts.get(name)!]);
+    if (!listed) return false;
+    const names = Object.keys(shown);
+    const isAsShown = (name: string) => listed.texts.has(name) && textHash(listed.texts.get(name)!) === shown[name];
+    if (!names.every(isAsShown)) return false;
+    const taken = names.map((name) => [name, listed.texts.get(name)!]);
     accepted = { ...accepted, [id]: { ...accepted[id], ...Object.fromEntries(taken) } };
     writeAccepted(acceptedFile, accepted);
+    return true;
   }
 
   // Its connection, its tools and its sign-in go; old chats' calls then say
