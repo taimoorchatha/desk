@@ -103,8 +103,10 @@ async function runStep(sessionId: string, step: Step): Promise<void> {
   if (step.wait === "cancel") await untilCancel();
   if (step.permission) {
     // A client that answers "cancelled" is stopping the turn; the loop above ends it.
-    const answer = await client.request("session/request_permission", { sessionId, ...step.permission });
-    logged("permission.answer", answer);
+    const asking = client.request("session/request_permission", { sessionId, ...step.permission }).then((answer) => logged("permission.answer", answer));
+    // noWait: an agent that gives up on its question and goes on without the answer.
+    if (step.noWait) asking.catch(() => {});
+    else await asking;
   }
   if (step.error) throw new AcpError(step.error.code, step.error.message);
   if (step.crash !== undefined) process.exit(step.crash);

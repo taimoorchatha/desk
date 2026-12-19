@@ -41,7 +41,7 @@ export type AgentTurnDeps = {
   bus: Bus;
   eventsOf: (thread: string) => StoredEvent[];
   append: (...inputs: AppendInput[]) => void;
-  endCalls: (thread: string, reply: Ledger, results: EventData["tool.ended"][]) => void;
+  endCalls: (thread: string, reply: Ledger, results: EventData["tool.ended"][], alongWith?: AppendInput[]) => void;
   asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
   isDraining: () => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
@@ -232,11 +232,24 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       return answerPermission(deps, { thread, workspace, profile }, reply, call, options);
     }
 
-    // A clean end with a call the agent never finished leaves no call open.
+    // A clean end leaves no call and no card open. A card stays open when a
+    // drain cancelled it and the agent went on, or when the agent ended its
+    // turn without waiting for the answer; runAndRelease answers open cards
+    // only after Stop or a failure. It is answered "cancelled" with the
+    // calls' ends, as endOpenCalls does, so the web stops showing it.
     function endUnreported() {
       const open = [...calls.values()].filter((call) => call.started && !reply.endedCalls.has(call.callId));
       const output = `${profile.name} didn't say how this ended.`;
-      deps.endCalls(thread, reply, open.map((call) => ({ executionId, callId: call.callId, status: "error" as const, output, ms: 0 })));
+      const results = open.map((call) => ({ executionId, callId: call.callId, status: "error" as const, output, ms: 0 }));
+      const view = deps.eventsOf(thread);
+      const answered = new Set(view.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
+      const cancelled: AppendInput[] = [];
+      for (const event of view) {
+        const asked = event.data as EventData["perm.asked"];
+        const isOpenAsk = event.type === "perm.asked" && asked.executionId === executionId && !answered.has(asked.askId);
+        if (isOpenAsk) cancelled.push({ thread, type: "perm.answered", data: { askId: asked.askId, decision: "cancelled" } });
+      }
+      deps.endCalls(thread, reply, results, cancelled);
     }
 
     const handlers = { onUpdate: (update: unknown) => readUpdate(update).forEach(onEvent), onPermission };

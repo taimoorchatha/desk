@@ -161,6 +161,24 @@ describe.skipIf(noSandbox)("an agent chat on the reply loop", () => {
     expect(fake.dataOf("execution.ended")).toMatchObject([{ outcome: "done" }]);
   });
 
+  test("a turn that ends done leaves no card open: one a drain cancelled, or one the agent gave up on", async () => {
+    const fetch = { toolCall: { toolCallId: "c1", title: "Fetch x.test", kind: "fetch" }, options: permission.options };
+    const drained = agentChat({ prompts: [{ steps: [chunk("Fetching. "), { permission: fetch }, chunk("Done.")] }] });
+    drained.send("Fetch x.test");
+    await until(() => drained.dataOf("perm.asked").length > 0);
+    await drained.replies.drain(5000);
+    const gaveUp = agentChat({ prompts: [{ steps: [{ permission: fetch, noWait: true }, { sleep: 200 }, chunk("Gave up waiting.")] }] });
+    gaveUp.send("Fetch x.test");
+    await gaveUp.idle();
+    for (const fake of [drained, gaveUp]) {
+      expect(fake.dataOf("execution.ended")).toMatchObject([{ outcome: "done" }]);
+      const [ask] = fake.dataOf("perm.asked");
+      expect(fake.dataOf("perm.answered")).toEqual([{ askId: ask.askId, decision: "cancelled" }]);
+      expect(fake.dataOf("tool.ended")).toMatchObject([{ callId: ask.callId, status: "error" }]);
+    }
+    expect(gaveUp.replies.answer(gaveUp.thread, gaveUp.dataOf("perm.asked")[0].askId, "allow_once")).toBe("closed");
+  });
+
   test("a crash leaves the owner's message waiting, and the loop doesn't try again on its own", async () => {
     const fake = agentChat({ prompts: [{ steps: [{ stderr: "panic: down" }, { crash: 1 }] }] });
     fake.send("go");
