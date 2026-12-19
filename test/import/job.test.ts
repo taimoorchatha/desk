@@ -254,3 +254,21 @@ test("two imports resuming the same unfinished chat write its items once", async
   await Promise.all(jobs.map((job) => job.done));
   expect(eventsOfTypes(deps.db, ["import.message"])).toHaveLength(600);
 });
+
+test("the disk estimate covers what desk.db grows by, in any script", async () => {
+  for (const words of ["lorem ipsum dolor sit amet ", "日本語の文章です。"]) {
+    const deps = deskDeps();
+    const lines: object[] = [];
+    for (let c = 0; c < 40; c++) {
+      lines.push({ type: "chat", id: `c${c}`, title: `Chat ${c}` });
+      for (let n = 0; n < 30; n++) lines.push({ type: "message", chat: `c${c}`, role: "user", text: `${n} ${words.repeat(40)}` });
+    }
+    const dbFiles = () => statSync(join(deps.home, "desk.db")).size + statSync(join(deps.home, "desk.db-wal")).size;
+    deps.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    const before = dbFiles();
+    const job = startJob(deps, { reader: "desk-import", path: importFile(`script-${words.length}.jsonl`, 0, lines), write: true });
+    await job.done;
+    expect(job.progress.status).toBe("done");
+    expect(job.progress.bytes).toBeGreaterThanOrEqual(dbFiles() - before);
+  }
+});

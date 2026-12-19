@@ -23,8 +23,12 @@ const PROBLEMS_POSTED = 100;
 
 // builtinReaders (readers/index.ts) replaces this list once the readers land.
 const readers: ChatReader[] = [deskImportReader];
-// Each event's envelope (ids, clock, type) on top of its text, about.
-const EVENT_BYTES = 200;
+// What an event takes in desk.db besides its text, measured on the real
+// schema: the row's ids, origin and clock, in its JSON and again in its
+// columns, and its entries in the events indexes.
+const PAGE = 4096;
+const ROW_BYTES = 300;
+const INDEX_BYTES = 400;
 
 let credits = WAITING;
 let wake = () => {};
@@ -86,7 +90,18 @@ function prepare(chat: ImportedChat, start: WorkerStart): PreparedChat {
   const known = start.known[keyOf(chat.source, chat.id)];
   const prefixHash = known === undefined ? undefined : importHash(scrubbed, known);
 
-  let bytes = 0;
-  for (const item of items) bytes += JSON.stringify(item).length + EVENT_BYTES;
+  // The record's thread.created and import.complete, then one per item.
+  let bytes = 2 * eventBytes(0);
+  for (const item of items) bytes += eventBytes(Buffer.byteLength(JSON.stringify(item)));
   return { chat: { ...chat, title: replace ? title : chat.title, items }, label: title ?? chat.id, hash: importHash(scrubbed), prefixHash, findings, bytes };
+}
+
+// SQLite puts only whole rows on a page, so a row just over half a page takes
+// one alone, and a longer row spills into overflow pages. Measured, this keeps
+// the estimate above the real growth: 2 KB items grow desk.db by 4 KB each.
+function eventBytes(textBytes: number): number {
+  const row = textBytes + ROW_BYTES;
+  const perPage = Math.floor(PAGE / row);
+  const table = perPage > 0 ? PAGE / perPage : Math.ceil(row / PAGE) * PAGE;
+  return table + INDEX_BYTES;
 }
