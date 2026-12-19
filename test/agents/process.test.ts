@@ -1,0 +1,94 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { AgentProfile } from "../../src/agents/profile.ts";
+import { startAgentProcess } from "../../src/agents/process.ts";
+import { sandboxAvailable } from "../../src/sandbox/index.ts";
+import { skipWithoutSandbox } from "../sandbox/required.ts";
+
+// The fake agent runs as a real child inside desk's sandbox, so its script and
+// log live in the chat's folder: the sandbox hides the rest of the temp folder.
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-agent-process-")));
+const home = join(base, "home");
+const ws = join(home, "ws");
+const savedHome = process.env.HOME;
+const found = { program: process.execPath, folders: [dirname(process.execPath)] };
+const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
+let runs = 0;
+
+beforeAll(() => {
+  mkdirSync(ws, { recursive: true });
+  process.env.HOME = home;
+});
+
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(base, { recursive: true, force: true });
+});
+
+function start(script: object, logPath = join(ws, `log-${++runs}.jsonl`)) {
+  const scriptPath = join(ws, `script-${runs}.json`);
+  writeFileSync(scriptPath, JSON.stringify(script));
+  const profile: AgentProfile = {
+    id: "fake",
+    name: "Fake agent",
+    program: ["bun"],
+    argv: (program) => [program.program, join(import.meta.dir, "fake-agent.ts")],
+    env: () => ({ FAKE_ACP_SCRIPT: scriptPath, FAKE_ACP_LOG: logPath }),
+    readable: [],
+    writable: [],
+    commandOf: () => undefined,
+    version: (program) => [program.program, "--version"],
+    status: (program) => [program.program, "status"],
+    signIn: "Run `fake login` in a terminal.",
+  };
+  const agent = startAgentProcess(profile, found, { thread: `t-process-${process.pid}-${runs}`, workspace: ws }, {});
+  return { agent, logPath };
+}
+
+const crash = (stderr: string) => ({
+  prompts: [{ steps: [{ stderr }, { crash: 1 }] }],
+});
+
+describe.skipIf(noSandbox)("an agent process", () => {
+  test("speaks ACP over its piped stdin and stdout, inside the sandbox", async () => {
+    const { agent, logPath } = start({});
+    const answer = (await agent.client.request("initialize", { protocolVersion: 1 })) as { protocolVersion: number };
+    expect(answer.protocolVersion).toBe(1);
+    expect(readFileSync(logPath, "utf8")).toContain('"method":"initialize"');
+    agent.stop();
+    await agent.exited;
+  });
+
+  test("is fenced by the sandbox: it can't write in home outside its folders", async () => {
+    const outside = join(home, "outside-log.jsonl");
+    const { agent } = start({}, outside);
+    await expect(agent.client.request("initialize", { protocolVersion: 1 })).rejects.toThrow(); // EPERM under seatbelt, ENOENT or EROFS under bwrap
+    agent.stop();
+    await agent.exited;
+    expect(existsSync(outside)).toBe(false);
+  });
+
+  test("a crash says why, from the last line of stderr, and fails what was open", async () => {
+    const { agent } = start(crash("starting\npanic: the model service is down"));
+    const prompt = agent.client.request("session/prompt", { sessionId: "s", prompt: [] });
+    await expect(prompt).rejects.toThrow("the agent exited");
+    expect(await agent.exited).toBe("Fake agent exited (code 1): panic: the model service is down");
+  });
+
+  test("keeps only the last 4 KB of stderr", async () => {
+    const { agent } = start(crash(`${"x".repeat(10_000)}\nthe end`));
+    agent.client.request("session/prompt", { sessionId: "s", prompt: [] }).catch(() => {});
+    expect(await agent.exited).toBe("Fake agent exited (code 1): the end");
+    expect(agent.stderrTail().length).toBeLessThanOrEqual(4096);
+    expect(agent.stderrTail()).toEndWith("the end\n");
+  });
+
+  test("stop kills the program", async () => {
+    const { agent } = start({});
+    agent.stop();
+    expect(await agent.exited).toBe("Fake agent exited (signal SIGKILL)");
+    await agent.client.closed;
+  });
+});

@@ -1,0 +1,57 @@
+// One agent program running as a child process (docs/spec/acp.md, decision 1):
+// started through desk's sandbox with its profile's policy, stdin piped for
+// ACP, and the last 4 KB of its stderr kept so a crash can say why.
+import { Readable } from "node:stream";
+import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { createAcpClient, type AcpClient, type AcpClientOptions } from "./acp/client.ts";
+import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.ts";
+
+const STDERR_KEPT = 4096;
+const LAST_LINE_CHARS = 500;
+
+export type AgentProcess = {
+  client: AcpClient;
+  // Resolves once the program has gone, with why in the owner's words:
+  // "Kiro exited (code 1): <the last line of its stderr>".
+  exited: Promise<string>;
+  stderrTail(): string;
+  stop(): void;
+};
+
+export type AgentChat = { thread: string; workspace: string };
+
+export function startAgentProcess(
+  profile: AgentProfile,
+  found: Found,
+  chat: AgentChat,
+  handlers: Pick<AcpClientOptions, "requests" | "onNotification">,
+): AgentProcess {
+  const threadTmp = threadTempDir(chat.thread);
+  const policy = agentPolicy(profile, found, chat.workspace, threadTmp);
+  const stopper = new AbortController();
+  const env = agentEnv(profile, found, threadTmp);
+  const child = sandboxedSpawn(profile.argv(found), policy, { cwd: chat.workspace, env, signal: stopper.signal, stdin: "pipe" });
+
+  let stderr = "";
+  child.stderr!.setEncoding("utf8");
+  child.stderr!.on("data", (text: string) => {
+    stderr = (stderr + text).slice(-STDERR_KEPT);
+  });
+  // Writing to a program that has exited fails with EPIPE; `exited` reports the exit.
+  child.stdin!.on("error", () => {});
+
+  const exited = new Promise<string>((resolve) => {
+    child.once("error", (err) => resolve(`${profile.name} couldn't start: ${err.message}`));
+    child.once("close", (code, signal) => resolve(exitWords(profile.name, code, signal, stderr)));
+  });
+  // The same stream at runtime; node's web stream types just aren't the DOM's.
+  const input = Readable.toWeb(child.stdout!) as unknown as ReadableStream<Uint8Array>;
+  const client = createAcpClient({ input, output: child.stdin!, ...handlers });
+  return { client, exited, stderrTail: () => stderr, stop: () => stopper.abort() };
+}
+
+function exitWords(name: string, code: number | null, signal: NodeJS.Signals | null, stderr: string): string {
+  const how = code === null ? `signal ${signal}` : `code ${code}`;
+  const lastLine = stderr.trim().split("\n").at(-1)?.slice(0, LAST_LINE_CHARS);
+  return lastLine ? `${name} exited (${how}): ${lastLine}` : `${name} exited (${how})`;
+}
