@@ -382,6 +382,18 @@ test("a navigation that turns into a download reports the download, not Playwrig
   expect(replies[0]).toEqual({ navigated: false, opened: [], downloads: [{ id: "d1", name: "data.csv", state: "finished", size: 3 }] });
 });
 
+test("an action's own error still fails the call when a download starts in its window", async () => {
+  const { fake } = formPage({});
+  const page = () => fake.pages[0] as FakePage;
+  // As a page that starts a download every 100 ms would.
+  const soon = () => void setTimeout(() => page().emit("download", download("x.txt", "x").fake), 50);
+  const replies = results(await run(fake, [START, soon, call("navigate", { url: "http://10.0.0.1/" }), soon, call("click", { ref: "e999" })]));
+  expect(replies).toEqual([
+    { id: 2, ok: false, error: expect.stringMatching(/^localhost and private addresses/) },
+    { id: 2, ok: false, error: "e999 isn't on the current page. Read the page again (browser_read) for fresh refs." },
+  ]);
+});
+
 test("a save goes to the host's saveAs only for a new path inside the workspace that isn't a .env file", async () => {
   const report = download("report.txt", "report body");
   const fake = standIn();

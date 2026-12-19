@@ -179,18 +179,18 @@ export async function observed<T extends object>(session: Session, action: () =>
   const pagesBefore = new Set(session.tabs.map((t) => t.page));
   const downloadsBefore = session.downloads.length;
   let result: T | undefined;
-  let failure: unknown;
-  let failed = false;
+  let downloadFailure: unknown;
   try {
     result = await action();
   } catch (err) {
-    failed = true;
-    failure = err;
+    // Playwright fails a navigation to a file as its download starts. That
+    // failure alone is the download's; any other error is the call's.
+    if (!/Download is starting/.test((err as Error).message)) throw err;
+    downloadFailure = err;
   }
   await sleep(SETTLE_MS);
   const started = session.downloads.slice(downloadsBefore);
-  // Playwright fails a navigation to a file as its download starts.
-  if (failed && started.length === 0) throw failure;
+  if (downloadFailure && started.length === 0) throw downloadFailure;
   await Promise.race([Promise.all(started.map((d) => d.done)), sleep(DOWNLOAD_WAIT_MS)]);
   const opened = session.tabs.filter((t) => !pagesBefore.has(t.page)).map((t) => t.id);
   return { ...result, navigated: page.url() !== urlBefore, opened, downloads: started.map(describeDownload) };
