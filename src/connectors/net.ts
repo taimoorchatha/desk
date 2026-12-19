@@ -96,12 +96,23 @@ async function systemResolve(host: string): Promise<string[]> {
 
 type Target = { addresses: string[]; isLocal: boolean };
 
-async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
+// The system resolver takes no signal and can take seconds (an offline .local
+// name) or never answer, so the lookup races the request's timeout and Stop.
+function resolveUntil(host: string, opts: NetOptions, signal: AbortSignal): Promise<string[]> {
+  const resolving = (opts.resolve ?? systemResolve)(host).catch(() => []);
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return Promise.race([resolving, aborted]);
+}
+
+async function checkTarget(url: URL, opts: NetOptions, signal: AbortSignal): Promise<Target> {
   if (url.username || url.password) throw new NetRefused("Refused: a connector address can't hold a user name or password.");
   const isHttps = url.protocol === "https:";
   if (!isHttps && url.protocol !== "http:") throw new NetRefused("Refused: a connector address must start with https://.");
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const found = isIP(host) ? [host] : await (opts.resolve ?? systemResolve)(host).catch(() => []);
+  const found = isIP(host) ? [host] : await resolveUntil(host, opts, signal);
   // A zoned address (fe80::1%lo0) can't be written into a URL, so it can never
   // be a target. macOS lists one for localhost, which would also fail the loopback check.
   const addresses = found.filter((ip) => !ip.includes("%"));
@@ -123,7 +134,7 @@ async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
 // For a URL desk will use later, such as a token endpoint, so a bad one is
 // refused before the owner signs in. connectorFetch still checks it again then.
 export async function checkConnectorUrl(url: string, opts: NetOptions): Promise<void> {
-  await checkTarget(new URL(url), opts);
+  await checkTarget(new URL(url), opts, AbortSignal.timeout(opts.timeoutMs ?? METADATA_LIMITS.timeoutMs));
 }
 
 // Errors from the connect step, before anything was sent, so the next address is safe to try.
@@ -194,7 +205,7 @@ export async function connectorFetch(url: string, init: BunFetchRequestInit, opt
   const headers = new Headers(init.headers);
   let current = new URL(url);
   for (let hop = 0; ; hop++) {
-    const target = await checkTarget(current, opts);
+    const target = await checkTarget(current, opts, signal);
     const res = await send(current, target, { ...init, headers, signal }, opts);
     const location = res.headers.get("location");
     const isRedirect = res.status >= 300 && res.status < 400 && location !== null;

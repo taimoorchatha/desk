@@ -175,6 +175,21 @@ test("a request that takes too long is aborted", async () => {
   await expect(connectorFetch("https://example.com/", {}, opts)).rejects.toThrow();
 });
 
+test("the timeout and the caller's abort cover looking up the name", async () => {
+  const never = () => new Promise<string[]>(() => {});
+  const settles = (promise: Promise<unknown>) => promise.then(() => "answered", () => "rejected");
+  const pending = Bun.sleep(1000).then(() => "pending");
+  const timed = fakeNet(ok, { resolve: never, timeoutMs: 30 });
+  const stopped = fakeNet(ok, { resolve: never });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 30);
+  const done = [settles(connectorFetch("https://example.com/", {}, timed.opts)), settles(connectorFetch("https://example.com/", { signal: stop.signal }, stopped.opts))];
+  expect(await Promise.all(done.map((one) => Promise.race([one, pending])))).toEqual(["rejected", "rejected"]);
+  const already = fakeNet(ok, { resolve: never });
+  await expect(connectorFetch("https://example.com/", { signal: AbortSignal.abort() }, already.opts)).rejects.toThrow();
+  expect(timed.sent.length + stopped.sent.length + already.sent.length).toBe(0);
+});
+
 // A certificate for a name that no real resolver answers, made with openssl at run time.
 function makeCertificate(): { cert: string; key: string } | null {
   if (!Bun.which("openssl")) return null;
