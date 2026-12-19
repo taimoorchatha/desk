@@ -1,0 +1,8 @@
+.compaction-divider details > summary { color: var(--muted); font-size: 12px; cursor: pointer; text-align: center; list-style-position: inside; }
+.compaction-divider details > summary::before, .compaction-divider details > summary::after { content: ""; display: inline-block; width: 24px; margin: 0 8px; vertical-align: middle; border-top: 1px solid var(--border); }
+.compaction-divider .compaction-summary { margin: 6px 0; padding: 8px 10px; border-left: 2px solid var(--border); white-space: pre-wrap; font-size: 13px; }
+.compaction-divider .notice { margin: 4px 0; }
+.compaction-failed { color: var(--muted); font-size: 13px; }
+.compaction-failed button, .compaction-overflow button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.compaction-overflow { font-style: normal; }
+.condensed-mark { font-size: 12px; }
