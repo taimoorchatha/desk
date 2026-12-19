@@ -177,6 +177,20 @@ test("a name listed twice keeps its first entry, whose text is what Settings sho
   expect(newChat(db, manager).tools).toEqual([]);
 });
 
+test("connector-tools.json keeps only the latest listing's tools; one that comes back counts as new", async () => {
+  const listed = [{ name: "a", description: "A.", inputSchema: schema("q") }];
+  const { home, manager } = setup({ server: { id: "wiki" }, script: { tools: listed } });
+  const file = () => JSON.parse(readFileSync(join(home, "connector-tools.json"), "utf8"));
+  await manager.refresh("wiki");
+  listed.splice(0, 1, { name: "b", description: "B.", inputSchema: schema("q") });
+  await manager.refresh("wiki");
+  expect(Object.keys(file().wiki)).toEqual(["b"]);
+  listed.splice(0, 1, { name: "a", description: "A, again.", inputSchema: schema("q") });
+  await manager.refresh("wiki");
+  expect(file().wiki).toEqual({ a: { description: "A, again.", inputSchema: schema("q") } });
+  expect(manager.list()[0]!.tools).toEqual({ on: 1, total: 1, changed: 0 });
+});
+
 test("a pinned tool calls the live server; off in the chat, or in a parent a model started it under, it is refused", async () => {
   const { db, fake, manager } = setup({ server: { id: "wiki" } });
   await manager.refresh("wiki");

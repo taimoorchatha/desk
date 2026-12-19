@@ -197,11 +197,14 @@ export function createConnectors(opts: ConnectorsOpts) {
   }
 
   // The first time desk sees a tool, its text is what the owner has; a
-  // preset's tools outside its starter set start off.
-  function noteNewTools(server: ConnectorServer, texts: Map<string, ToolText>): void {
+  // preset's tools outside its starter set start off. Only this listing's
+  // tools are kept, so the file stays the size of one listing: a tool that
+  // comes back counts as new, as a new name would.
+  function noteTools(server: ConnectorServer, texts: Map<string, ToolText>): void {
     const known = accepted[server.id] ?? {};
     const fresh = [...texts.keys()].filter((name) => !Object.hasOwn(known, name));
-    if (fresh.length === 0) return;
+    const gone = Object.keys(known).filter((name) => !texts.has(name));
+    if (fresh.length === 0 && gone.length === 0) return;
     // Settings first: a tool counts as seen only once it is off where it should be.
     const starter = STARTERS[server.id];
     const startOff = starter ? fresh.filter((name) => !starter.includes(name)) : [];
@@ -210,7 +213,8 @@ export function createConnectors(opts: ConnectorsOpts) {
         all.map((each) => (each.id === server.id ? { ...each, toolsOff: [...new Set([...(each.toolsOff ?? []), ...startOff])] } : each)),
       );
     }
-    accepted = { ...accepted, [server.id]: { ...known, ...Object.fromEntries(fresh.map((name) => [name, texts.get(name)!])) } };
+    const had = [...texts.keys()].map((name) => [name, Object.hasOwn(known, name) ? known[name]! : texts.get(name)!]);
+    accepted = { ...accepted, [server.id]: Object.fromEntries(had) };
     writeAccepted(acceptedFile, accepted);
   }
 
@@ -235,7 +239,7 @@ export function createConnectors(opts: ConnectorsOpts) {
         const raw = firsts.get(pinned.mcpName)!;
         texts.set(pinned.mcpName, { description: typeof raw.description === "string" ? raw.description : "", inputSchema: raw.inputSchema });
       }
-      noteNewTools(server, texts);
+      noteTools(server, texts);
       cache.set(server.id, { tools, leftOut, texts, ttlMs: Math.min(listed.ttlMs ?? MAX_TTL_MS, MAX_TTL_MS), listedAt: now() });
       errors.delete(server.id);
     } catch (error) {
