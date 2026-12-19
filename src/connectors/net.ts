@@ -94,7 +94,7 @@ async function systemResolve(host: string): Promise<string[]> {
   return found.map((entry) => entry.address);
 }
 
-type Target = { address: string; isLocal: boolean };
+type Target = { addresses: string[]; isLocal: boolean };
 
 async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
   if (url.username || url.password) throw new NetRefused("Refused: a connector address can't hold a user name or password.");
@@ -110,7 +110,11 @@ async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
   if (!isPublic && port === opts.deskPort) throw new NetRefused("Refused: that is desk's own address, which is never a connector.");
   const isPlainHttpAllowed = opts.localAddress && addresses.every(isLoopbackAddress);
   if (!isHttps && !isPlainHttpAllowed) throw new NetRefused("Refused: a connector address must start with https:// unless it is this machine and allowed in Guard rails.");
-  return { address: addresses[0]!, isLocal: !isPublic };
+  // IPv4 first: Bun's fetch has no separate connect timeout, so an IPv6 address
+  // with no route could use up the whole request's time before IPv4 is tried.
+  const ipv4 = addresses.filter((ip) => isIP(ip) === 4);
+  const ipv6 = addresses.filter((ip) => isIP(ip) === 6);
+  return { addresses: [...ipv4, ...ipv6], isLocal: !isPublic };
 }
 
 // For a URL desk will use later, such as a token endpoint, so a bad one is
@@ -119,12 +123,30 @@ export async function checkConnectorUrl(url: string, opts: NetOptions): Promise<
   await checkTarget(new URL(url), opts);
 }
 
-// Connects to the checked address. The name goes in Host and as the TLS server
+// Errors from the connect step, before anything was sent, so the next address is safe to try.
+const CONNECT_FAILED = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"]);
+
+// Tries each checked address in turn. They all come from the one lookup that
+// was checked, so trying the next never asks the resolver again.
+async function send(url: URL, target: Target, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
+  const last = target.addresses.length - 1;
+  for (let index = 0; ; index++) {
+    try {
+      return await sendTo(target.addresses[index]!, url, target, init, opts);
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      const isConnectError = typeof code === "string" && CONNECT_FAILED.has(code);
+      if (index === last || !isConnectError) throw error;
+    }
+  }
+}
+
+// Connects to one checked address. The name goes in Host and as the TLS server
 // name, which the certificate is verified against. A local address skips any
 // proxy, so a token meant for this machine or network never leaves it.
-function send(url: URL, target: Target, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
+function sendTo(address: string, url: URL, target: Target, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
   const direct = new URL(url);
-  direct.hostname = isIP(target.address) === 6 ? `[${target.address}]` : target.address;
+  direct.hostname = isIP(address) === 6 ? `[${address}]` : address;
   const headers = new Headers(init.headers);
   headers.set("host", url.host);
   const isByName = isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0;

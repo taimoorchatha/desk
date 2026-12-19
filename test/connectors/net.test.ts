@@ -103,6 +103,25 @@ test("the owner's switch allows local addresses, never desk's own port, and skip
   expect(sent).toHaveLength(2);
 });
 
+// On a Mac with no IPv6 route, a dual-stack name's IPv6 address fails at connect.
+test("a name with several addresses connects to the next one, IPv4 first, only after a connect error", async () => {
+  const unreachable = Object.assign(new Error("EHOSTUNREACH"), { code: "EHOSTUNREACH" });
+  const failIpv6: NetOptions["fetch"] = async (url) => {
+    if (url.includes("[")) throw unreachable;
+    return url.includes("208.103.161.2") ? ok() : Promise.reject(Object.assign(new Error("refused"), { code: "ECONNREFUSED" }));
+  };
+  const dual = fakeNet(ok, { resolve: async () => ["2602:f79a::1", "1.1.1.1", "208.103.161.2"], fetch: failIpv6 });
+  expect(await (await connectorFetch("https://mcp.notion.com/mcp", {}, dual.opts)).text()).toBe("ok");
+  const tried: string[] = [];
+  const tlsFails: NetOptions["fetch"] = async (url) => {
+    tried.push(url);
+    throw new Error("ERR_TLS_CERT_ALTNAME_INVALID");
+  };
+  const tls = fakeNet(ok, { resolve: async () => ["2602:f79a::1", "1.1.1.1"], fetch: tlsFails });
+  await expect(connectorFetch("https://mcp.notion.com/mcp", {}, tls.opts)).rejects.toThrow("ERR_TLS_CERT_ALTNAME_INVALID");
+  expect(tried).toEqual(["https://1.1.1.1/mcp"]);
+});
+
 const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
 
 test("a GET follows at most 3 redirects, each checked, and a token stays on its origin", async () => {
