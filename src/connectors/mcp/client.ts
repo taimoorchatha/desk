@@ -14,6 +14,9 @@ const MODERN_ERRORS = [-32020, -32021, UNSUPPORTED_VERSION];
 const CONNECT_MS = 15_000;
 const CALL_MS = 120_000;
 const MAX_PAGES = 50;
+// A chat takes at most 60 tools from a server. Without a bound on the total,
+// 50 pages of up to 10 MB each could fill desk's memory.
+const MAX_TOOLS = 1000;
 const CLIENT_INFO = { name: "desk", version: "0.1" };
 // No capabilities: no sampling, elicitation or roots (decision 1).
 const MODERN_META = {
@@ -116,7 +119,9 @@ export function createMcpClient(transport: McpTransport, limits = { connectMs: C
     let cursor: unknown;
     for (let page = 0; page < MAX_PAGES; page++) {
       const result = await request("tools/list", cursor === undefined ? {} : { cursor }, limits.connectMs);
-      if (Array.isArray(result.tools)) list.tools.push(...result.tools.filter(isObject));
+      const tools = Array.isArray(result.tools) ? result.tools.filter(isObject) : [];
+      if (list.tools.length + tools.length > MAX_TOOLS) throw new Error(`The server listed more than ${MAX_TOOLS} tools.`);
+      list.tools.push(...tools);
       if (page === 0 && typeof result.ttlMs === "number") list.ttlMs = result.ttlMs;
       const isLastPage = typeof result.nextCursor !== "string" || result.nextCursor === cursor;
       if (isLastPage) return list;

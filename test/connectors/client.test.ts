@@ -35,6 +35,18 @@ test("listTools reads every page and keeps the first page's ttlMs", async () => 
   expect(server.sent.map((s) => (s.message.params as any).cursor)).toEqual([undefined, undefined, "2", "4"]);
 });
 
+// A hostile server could otherwise send 50 pages of 10 MB each and fill desk's memory.
+test("listTools stops once the server lists more than 1,000 tools", async () => {
+  const many = Array.from({ length: 1_500 }, (_, i) => tool(`t${i}`));
+  const paged = setup({ tools: many, pageSize: 100 });
+  await expect(paged.client.listTools()).rejects.toThrow("The server listed more than 1000 tools.");
+  expect(paged.server.methods().filter((method) => method === "tools/list")).toHaveLength(11);
+  const onePage = setup({ tools: many.slice(0, 1_001) });
+  await expect(onePage.client.listTools()).rejects.toThrow("The server listed more than 1000 tools.");
+  const atTheLimit = setup({ tools: many.slice(0, 1_000), pageSize: 300 });
+  expect((await atTheLimit.client.listTools()).tools).toHaveLength(1_000);
+});
+
 test("a call's result: content objects, structuredContent, isError; no resultType counts as complete", async () => {
   const { client } = setup({ call: () => ({ content: [{ type: "text", text: "hi" }, "junk"], structuredContent: { n: 1 }, isError: true }) });
   expect(await client.callTool("x", {})).toEqual({ content: [{ type: "text", text: "hi" }], structuredContent: { n: 1 }, isError: true });
