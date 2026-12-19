@@ -1,12 +1,12 @@
 // Where a compaction cuts, and the token estimates around it
-// (docs/spec/compaction.md, decisions 3 and 7). The rule: summarise exactly
+// (docs/spec/compaction.md, decisions 3, 7 and 15). The rule: summarise exactly
 // the messages of a request the chat already sent, and keep that request's
 // reply and everything after it word for word. That request fit the window
 // once, so it fits again, and its prefix may still be in the prompt cache.
 // Pure: it reads only the chat's events.
 import { agentProfiles } from "../agents/index.ts";
 import { activeCompaction } from "../loop/compacted.ts";
-import { threadOrder } from "../loop/order.ts";
+import { isBefore, threadOrder } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 
@@ -21,8 +21,9 @@ export const NOT_COMPACTED = "Side questions, imported records and agent chats a
 // through: the last item summarised, the end of a request already sent.
 // before: the chat's estimated size now. summarised: that request's size,
 // which the summary replaces. pinned: the system prompt and tools, which are
-// never summarised.
-export type Cut = { through: string; before: number; summarised: number; pinned: number };
+// never summarised. percent: the N of /compact N%. share: the percent it
+// condenses, set only when even the oldest request end was over N.
+export type Cut = { through: string; before: number; summarised: number; pinned: number; percent?: number; share?: number };
 export type CutResult = Cut | { refused: string };
 
 // Side questions stay small, a record is never sent to a model, and an agent
@@ -120,4 +121,48 @@ export function wholeCut(view: StoredEvent[]): CutResult {
 // the pinned part is counted again, since that request held it too.
 export function tokensAfter(cut: Cut, summaryOutput: number): number {
   return Math.max(0, cut.before - cut.summarised + summaryOutput + cut.pinned);
+}
+
+// Where /compact N% may cut: the end of each request sent since the active
+// compaction, which its reply's usage sizes exactly. A reply whose parent is
+// a reply shares its turn, so it would split one; a reply with no usage has
+// no size. events: in thread order.
+export function candidates(events: StoredEvent[]): StoredEvent[] {
+  const order = conversationOrder(events);
+  const position = new Map(order.map((item, index) => [item.id, index]));
+  const active = activeCompaction(events, order);
+  const activeThrough = (active?.data as EventData["context.compacted"] | undefined)?.through ?? "";
+  const lastSummarised = position.get(activeThrough) ?? -1;
+
+  return events.filter((event) => {
+    if (event.type !== "msg.assistant") return false;
+    const parent = position.get(event.parent ?? "");
+    if (parent === undefined) return false;
+    const splitsATurn = order[parent]!.type === "msg.assistant";
+    const isSince = parent > lastSummarised && (!active || isBefore(active, event));
+    const hasSize = requestTokens(event) > 0;
+    return isSince && hasSize && !splitsATurn;
+  });
+}
+
+// Decision 15's cut: the newest request end that condenses at most `percent`
+// of the chat less its pinned part, rounding down so it never condenses more
+// than asked. When even the oldest condenses more (one very long first
+// turn), the oldest, with its share. With no earlier request end since the
+// last compaction, it is the whole cut.
+export function percentCut(view: StoredEvent[], percent: number): CutResult {
+  const whole = wholeCut(view);
+  if ("refused" in whole) return whole;
+  const events = threadOrder(view);
+  const options = candidates(events);
+  if (options.length === 0) return { ...whole, percent };
+
+  const condensable = Math.max(1, whole.before - whole.pinned);
+  const condenses = (reply: StoredEvent) => requestTokens(reply) - whole.pinned;
+  const fitting = options.findLast((reply) => condenses(reply) * 100 <= percent * condensable);
+  const picked = fitting ?? options[0]!;
+  const cut = cutAt(events, picked);
+  if ("refused" in cut) return cut;
+  if (fitting) return { ...cut, percent };
+  return { ...cut, percent, share: Math.round((condenses(picked) * 100) / condensable) };
 }
