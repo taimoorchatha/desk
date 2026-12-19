@@ -96,7 +96,7 @@ It lives in `src/terminal/env.ts`, one list and one function, beside `smallEnv` 
 | Direction | Binary | Text (JSON, checked with zod) |
 |---|---|---|
 | page → desk | bytes to write to the PTY, at most 64 KB a frame | `{type: "resize", cols, rows}` (cols 2 to 1000, rows 1 to 500); `{type: "ack", bytes}` |
-| desk → page | the program's output, coalesced, at most 64 KB a frame | `{type: "ready", cols, rows, title, state}`; `{type: "exited", code, signal}`; `{type: "taken"}` (opened in another tab); `{type: "skipped", bytes}` |
+| desk → page | the program's output, coalesced, at most 64 KB a frame | `{type: "ready", cols, rows, title, state}`; `{type: "exited", code, signal}`; `{type: "taken"}` (opened in another tab); `{type: "skipped", bytes}`; `{type: "dropped", bytes}` (input past the 8 MB cap) |
 
 A text frame that doesn't parse, or a binary frame over 64 KB, closes the socket (1008 or 1009). The page splits a paste into 64 KB frames.
 
@@ -106,6 +106,8 @@ A text frame that doesn't parse, or a binary frame over 64 KB, closes the socket
 - `DELETE /api/terminals/:id` (with a JSON content type, as the guard requires of every non-GET) ends it.
 
 **Ids** are 32 random hex characters. The guard is the gate; an unguessable id means one session can't stumble into another's by counting.
+
+**As built (TME, 2026-12-19):** `src/http/terminals.ts` returns `{routes, websocket}`; TMF spreads and dispatches them. A text frame over 1 KB closes with 1009; a socket whose terminal has ended closes with 4404, and a signed-out one with 4401. While any terminal is open the switch is read once a second, so Settings, a restored version and a hand edit all end every terminal within a second; a `permissions.json` that doesn't parse opens no new terminal but ends none, so a typo made mid-edit (perhaps in one of these terminals) doesn't kill the owner's programs. `DESK_TERMINAL_FAKE` is read here. The expiry watch is TMF's.
 
 ### 4. Sessions on the server: a bounded ring, survives a reload, ends with desk
 
