@@ -28,19 +28,28 @@ class Problem extends Error {
 
 export type CompactArgs = { percent?: number; focus: string };
 
-// N% is the first word, a whole number from 10 to 90. A bare number is
-// refused, so a focus that starts with a number is never read as a share.
+// N% leads, a whole number from 10 to 90, maybe in brackets, ended by a
+// space or one of , . : ; before the focus. A bare number is refused, so a
+// focus that starts with a number is never read as a share. So is anything
+// else that starts like a share: read as a focus, it would condense
+// everything but the last reply, many times what was asked.
+const SHARE_FIRST = /^(?:\((\d+(?:\.\d+)?)%\)|(\d+(?:\.\d+)?)%)(?=[,.:;\s]|$)[,.:;]?/;
+const LOOKS_LIKE_SHARE = /^\(?[\d.]+%/;
+
 export function parseCompact(args: string): CompactArgs | { problem: string } {
   const text = args.trim();
-  const first = text.split(/\s/, 1)[0]!;
-  const rest = text.slice(first.length).trim();
-  if (/^\d+$/.test(first)) return { problem: `Add % to condense a share: /compact ${first}%.` };
-  if (!/^[\d.]+%$/.test(first)) return { focus: text };
-  const percent = Number(first.slice(0, -1));
+  const share = SHARE_FIRST.exec(text);
+  if (!share) {
+    const first = text.split(/\s/, 1)[0]!;
+    if (/^\d+$/.test(first)) return { problem: `Add % to condense a share: /compact ${first}%.` };
+    if (LOOKS_LIKE_SHARE.test(text)) return { problem: RANGE };
+    return { focus: text };
+  }
+  const percent = Number(share[1] ?? share[2]);
   const isWhole = Number.isInteger(percent);
   const inRange = percent >= 10 && percent <= 90;
   if (!isWhole || !inRange) return { problem: RANGE };
-  return { percent, focus: rest };
+  return { percent, focus: text.slice(share[0].length).trim() };
 }
 
 function requestTokens(reply: StoredEvent): number {

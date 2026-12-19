@@ -21,6 +21,17 @@ test("a share is the first word, from 10% to 90%; the rest is the focus", () => 
   expect(parseCompact("90%")).toEqual({ percent: 90, focus: "" });
 });
 
+test("punctuation after a share separates it from the focus, and never turns it into the whole cut", () => {
+  expect(parseCompact("40%, keep file paths")).toEqual({ percent: 40, focus: "keep file paths" });
+  expect(parseCompact("40%.")).toEqual({ percent: 40, focus: "" });
+  expect(parseCompact("40%: keep paths")).toEqual({ percent: 40, focus: "keep paths" });
+  expect(parseCompact("40%;keep paths")).toEqual({ percent: 40, focus: "keep paths" });
+  expect(parseCompact("(40%) keep paths")).toEqual({ percent: 40, focus: "keep paths" });
+  for (const args of ["40%keep paths", "40%% keep", "(40% keep", "40.%"]) {
+    expect(parseCompact(args)).toEqual({ problem: "Pick a share from 10% to 90%, or /compact alone to condense everything but the last reply." });
+  }
+});
+
 test("a share out of range, or not whole, says how to pick one", () => {
   for (const args of ["5%", "95%", "40.5%", "0%"]) {
     expect(parseCompact(args)).toEqual({ problem: "Pick a share from 10% to 90%, or /compact alone to condense everything but the last reply." });
