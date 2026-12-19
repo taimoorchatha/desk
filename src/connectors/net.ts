@@ -4,7 +4,28 @@
 // redirect, must be https to public addresses. The request then goes to the
 // address that was checked, with the name kept for Host and for TLS, so a name
 // that resolves elsewhere a moment later (DNS rebinding) gets nothing.
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+
+export type Resolve = (host: string) => Promise<string[]>;
+export type NetOptions = {
+  // The owner's per-server switch in permissions.json: non-public addresses allowed.
+  localAddress: boolean;
+  deskPort: number;
+  timeoutMs?: number;
+  maxBytes?: number;
+  resolve?: Resolve;
+  fetch?: (url: string, init: BunFetchRequestInit) => Promise<Response>;
+};
+
+export const METADATA_LIMITS = { timeoutMs: 15_000, maxBytes: 1_000_000 };
+export const TOOL_CALL_LIMITS = { timeoutMs: 120_000, maxBytes: 10_000_000 };
+const MAX_REDIRECTS = 3;
+
+// Its message is plain words, safe to show the owner.
+export class NetRefused extends Error {}
+
+const NOT_PUBLIC = "Refused: that address is on this machine or a private network. Allow local addresses for this server in Guard rails.";
 
 // Everything a connector may never reach unless the owner allows it: this
 // network, private and shared ranges (cloud metadata, Tailscale), documentation,
@@ -66,4 +87,89 @@ export function isLoopbackAddress(ip: string): boolean {
   const isMapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff;
   if (isMapped) return Math.floor(groups[6]! / 256) === 127;
   return groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1;
+}
+
+async function systemResolve(host: string): Promise<string[]> {
+  const found = await lookup(host, { all: true, verbatim: true });
+  return found.map((entry) => entry.address);
+}
+
+type Target = { address: string; isLocal: boolean };
+
+async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
+  if (url.username || url.password) throw new NetRefused("Refused: a connector address can't hold a user name or password.");
+  const isHttps = url.protocol === "https:";
+  if (!isHttps && url.protocol !== "http:") throw new NetRefused("Refused: a connector address must start with https://.");
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(host) ? [host] : await (opts.resolve ?? systemResolve)(host).catch(() => []);
+  if (addresses.length === 0) throw new Error(`desk couldn't find ${host}.`);
+  const isPublic = addresses.every(isPublicAddress);
+  if (!isPublic && !opts.localAddress) throw new NetRefused(NOT_PUBLIC);
+  const port = Number(url.port || (isHttps ? 443 : 80));
+  // Nothing desk serves is an MCP server, and a connector's token has no business there.
+  if (!isPublic && port === opts.deskPort) throw new NetRefused("Refused: that is desk's own address, which is never a connector.");
+  const isPlainHttpAllowed = opts.localAddress && addresses.every(isLoopbackAddress);
+  if (!isHttps && !isPlainHttpAllowed) throw new NetRefused("Refused: a connector address must start with https:// unless it is this machine and allowed in Guard rails.");
+  return { address: addresses[0]!, isLocal: !isPublic };
+}
+
+// Connects to the checked address. The name goes in Host and as the TLS server
+// name, which the certificate is verified against. A local address skips any
+// proxy, so a token meant for this machine or network never leaves it.
+function send(url: URL, target: Target, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
+  const direct = new URL(url);
+  direct.hostname = isIP(target.address) === 6 ? `[${target.address}]` : target.address;
+  const headers = new Headers(init.headers);
+  headers.set("host", url.host);
+  const isByName = isIP(url.hostname.replace(/^\[|\]$/g, "")) === 0;
+  const tls = isByName ? { serverName: url.hostname } : undefined;
+  const proxy = target.isLocal ? { proxy: false as const } : {};
+  return (opts.fetch ?? fetch)(direct.toString(), { ...init, ...proxy, headers, redirect: "manual", tls });
+}
+
+function tooBig(maxBytes: number): NetRefused {
+  return new NetRefused(`Refused: the server's answer is over ${maxBytes / 1_000_000} MB.`);
+}
+
+// Counts the bytes as they arrive, so a streamed reply is cut off too.
+function limitBody(res: Response, maxBytes: number): Response {
+  const declared = Number(res.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    void res.body?.cancel();
+    throw tooBig(maxBytes);
+  }
+  if (!res.body) return res;
+  let seen = 0;
+  const counter = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > maxBytes) return controller.error(tooBig(maxBytes));
+      controller.enqueue(chunk);
+    },
+  });
+  return new Response(res.body.pipeThrough(counter), { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+// Only a GET follows redirects, each hop checked as the first was. Any other
+// method gets the redirect back as its answer, so a body or code never moves.
+export async function connectorFetch(url: string, init: BunFetchRequestInit, opts: NetOptions): Promise<Response> {
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? METADATA_LIMITS.timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  const followsRedirects = (init.method ?? "GET").toUpperCase() === "GET";
+  const headers = new Headers(init.headers);
+  let current = new URL(url);
+  for (let hop = 0; ; hop++) {
+    const target = await checkTarget(current, opts);
+    const res = await send(current, target, { ...init, headers, signal }, opts);
+    const location = res.headers.get("location");
+    const isRedirect = res.status >= 300 && res.status < 400 && location !== null;
+    if (!isRedirect || !followsRedirects) return limitBody(res, opts.maxBytes ?? METADATA_LIMITS.maxBytes);
+    void res.body?.cancel();
+    if (hop === MAX_REDIRECTS) throw new NetRefused(`Refused: more than ${MAX_REDIRECTS} redirects.`);
+    const next = new URL(location, current);
+    if (current.protocol === "https:" && next.protocol !== "https:") throw new NetRefused("Refused: a redirect from https to http.");
+    // A token goes only to the origin it was sent to.
+    if (next.origin !== current.origin) headers.delete("authorization");
+    current = next;
+  }
 }
