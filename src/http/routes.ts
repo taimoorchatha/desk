@@ -18,6 +18,7 @@ import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "./branches.ts";
 import { createCompactionRoutes } from "./compaction.ts";
+import { createConnectorRoutes } from "./connectors.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
@@ -336,5 +337,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createActivityRoutes(deps),
     ...createUpdateRoutes(deps),
     ...createInstructionsRoutes(deps),
+    ...createConnectorRoutes(deps),
   };
 }
