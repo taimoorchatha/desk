@@ -7,7 +7,7 @@ const workspace = "/Users/someone/desk-workspace/project";
 const facts = { label: "fake", provider: "Anthropic", price: "price unknown", workspace };
 
 function input(settings: Settings, ownerSystem: string, isYoloOn = false): SectionInput {
-  return { facts, settings, workspace, options: {}, ownerSystem, isYoloOn };
+  return { facts, settings, workspace, options: {}, ownerSystem, isYoloOn, dataDir: "/nowhere/.desk" };
 }
 
 // AWARE's chatSystem is what every existing chat was made with: the sections
@@ -28,8 +28,8 @@ test("the built-in sections give exactly the prompt AWARE's chatSystem gave", ()
   }
 });
 
-test("awareness comes first, then the owner's prompt", () => {
-  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner"]);
+test("awareness comes first, then the owner's prompt, then the project's instructions", () => {
+  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions"]);
   const { system } = composeSystem(builtinSections, input({}, "Be brief."));
   expect(system).toStartWith("You are a chat in desk");
   expect(system).toEndWith("\n\nBe brief.");

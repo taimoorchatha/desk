@@ -67,7 +67,8 @@ test("creating a thread appends thread.created with defaults and publishes it", 
 test("a new chat may start without instructions or memories, and only false is taken", async () => {
   const plain = threadEvents(desk.db, await newThread({ title: "Plans" }))[0]!.data;
   const without = threadEvents(desk.db, await newThread({ title: "Plans", instructions: false, memory: false }))[0]!.data;
-  expect(without).toEqual(plain);
+  // Started without instructions, it pins an empty list, which the header reads as "Instructions off".
+  expect(without).toEqual({ ...(plain as object), instructions: [] });
   expect((await desk.api("/api/threads", { instructions: true })).status).toBe(400);
   expect((await desk.api("/api/threads", { memory: "off" })).status).toBe(400);
 });

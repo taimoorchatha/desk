@@ -3,12 +3,14 @@
 // decision 2). A package adds a section by adding it to builtinSections.
 import { activeNotes, builtinNotes } from "../awareness/notes.ts";
 import { awarenessBlock, type ChatFacts } from "../awareness/prompt.ts";
+import { instructionsSection } from "../instructions/section.ts";
 import type { Settings } from "../settings/file.ts";
 import type { EventData } from "../types.ts";
 
 // The new-chat panel's per-chat switches, and Find memories' askAlways.
 export type NewChatOptions = { instructions?: false; memory?: false; askAlways?: true };
 // ownerSystem: the settings' defaults.system, or the built-in line.
+// dataDir: desk's data folder, which holds the owner's AGENTS.md and trust.json.
 export type SectionInput = {
   facts: ChatFacts;
   settings: Settings;
@@ -16,6 +18,7 @@ export type SectionInput = {
   options: NewChatOptions;
   ownerSystem: string;
   isYoloOn: boolean;
+  dataDir: string;
 };
 // pinned: the fields a section adds to thread.created.
 export type Section = {
@@ -37,7 +40,7 @@ const ownerPrompt: Section = {
   compose: ({ ownerSystem }) => ({ text: ownerSystem }),
 };
 
-export const builtinSections: Section[] = [awareness, ownerPrompt];
+export const builtinSections: Section[] = [awareness, ownerPrompt, instructionsSection];
 
 // Sections join with one blank line; an empty one adds nothing.
 export function composeSystem(sections: Section[], input: SectionInput) {

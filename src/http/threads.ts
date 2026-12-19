@@ -1,5 +1,6 @@
 // Listing threads, starting new ones, naming one from its first message, and
 // the owner renaming one.
+import { dirname } from "node:path";
 import { z } from "zod";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
@@ -97,7 +98,8 @@ export function createThreadRoutes(deps: HttpDeps) {
     // serve.ts passes the owner's yolo section; tests without one get the defaults, as the reply loop does.
     const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
     const options = { instructions: body.instructions, memory: body.memory };
-    const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn };
+    const dataDir = dirname(settingsFile(deps));
+    const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir };
     const composed = composeSystem(builtinSections, sectionInput);
     const data: EventData["thread.created"] = {
       title: body.title ?? defaults.title,
