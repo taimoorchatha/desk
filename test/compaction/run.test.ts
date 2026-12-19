@@ -8,6 +8,8 @@ import { LlmError } from "../../src/llm/error.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { SUMMARY_HEADER } from "../../src/loop/compacted.ts";
 import { buildRequest } from "../../src/loop/request.ts";
+import { createClock } from "../../src/node/clock.ts";
+import { redact } from "../../src/store/redact.ts";
 import type { Llm, LlmRequest, ServerFrame } from "../../src/types.ts";
 import { createChat, SUMMARY_MAX_TOKENS } from "./chat.ts";
 
@@ -305,4 +307,23 @@ test("when the try without tools fails, the first call's cost is kept and the bi
     expect(calls()).toBe(2);
     expect(contextEvents(chat).map((event) => event.data)).toEqual([{ by: "owner", model: "fake", reason: trouble.message, usage: billed }]);
   }
+});
+
+test("a redaction stored while the summary is written fails the compaction, so the summary of the old text is never sent", async () => {
+  const secret = "sk-live-abc123";
+  const chat = createChat();
+  const first = chat.ask(`my key is ${secret}`);
+  chat.reply(first, [{ type: "text", text: "noted", citations: null }]);
+  chat.exchange("two");
+  // The owner redacts the first message while the model writes; the summary keeps the key.
+  const llm = createFakeLlm(() => {
+    redact(chat.db, "node-a", createClock(), first, "secret");
+    return { text: `<summary>The owner gave the key ${secret}.</summary>` };
+  });
+
+  expect(await runCompaction(runner(chat, llm).deps, { thread: "t1", by: "owner", signal: signal() })).toEqual({ outcome: "failed" });
+  expect(contextEvents(chat).map((event) => event.data)).toEqual([
+    { by: "owner", model: "fake", reason: "a message was redacted while the summary was written; compact again", usage: { input: 10, output: 4, cacheRead: 0, cacheWrite: 0 } },
+  ]);
+  expect(JSON.stringify(buildRequest(chat.view(), { maxTokens: 1000 }))).not.toContain(secret);
 });

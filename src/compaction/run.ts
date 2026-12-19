@@ -13,6 +13,8 @@ import { type Failed, type Flavour, type FlavourRun, findFlavour, summaryFlavour
 // Room for the summary; the request itself already fit the window once.
 const SUMMARY_MAX_TOKENS = 16_000;
 
+const REDACTED_MEANWHILE = "a message was redacted while the summary was written; compact again";
+
 export type RunDeps = {
   llm: Llm;
   bus: Bus;
@@ -51,6 +53,15 @@ async function writeWithRetries(deps: RunDeps, flavour: Flavour, run: FlavourRun
       await waitToRetry(retryAfterMs(err) ?? delays[attempt]!, run.signal);
     }
   }
+}
+
+// A redaction stored after the runner read the view: the summary was
+// written from the text before it, and stored, it would send that text in
+// every later request. The redact route refuses only while a reply runs,
+// and a held thread isn't running.
+function redactedSince(deps: RunDeps, thread: string, view: StoredEvent[]): boolean {
+  const read = new Set(view.map((event) => event.id));
+  return deps.eventsOf(thread).some((event) => event.type === "event.redacted" && !read.has(event.id));
 }
 
 function failedEvent(run: CompactionRun, request: LlmRequest, failed: Failed): AppendInput {
@@ -108,6 +119,7 @@ export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<
       flavour = summaryFlavour;
       written = await writeWithRetries(deps, flavour, flavourRun);
     }
+    if (!("failed" in written) && redactedSince(deps, run.thread, view)) written = { failed: REDACTED_MEANWHILE, usage: written.usage };
     const share = cut.share === undefined ? {} : { share: cut.share };
     if ("failed" in written) {
       deps.append(...events, failedEvent(run, request, written));
