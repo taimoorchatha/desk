@@ -6,7 +6,7 @@
 import type { ITheme, Terminal } from "@xterm/xterm";
 
 // Chosen for contrast on #fbfaf8 and #161514. Every colour but black on dark
-// reaches 4.5:1 against its background; xterm.js lifts the rest (minimumContrastRatio).
+// reaches 4.5:1 against its background. xterm.js can't lift the rest: see minimumContrastRatio below.
 export const LIGHT_ANSI = [
   "#1f1d1a", "#b3261e", "#2e7d32", "#7a5900", "#2f5fd0", "#9b2fae", "#00696f", "#57534b",
   "#6b665e", "#c4281c", "#1f7a34", "#8a6100", "#2450c0", "#a8349a", "#0b6e7a", "#3d3a35",
@@ -57,8 +57,12 @@ export function terminalOptions(root: HTMLElement = document.documentElement) {
     fontFamily: getComputedStyle(root).getPropertyValue("--mono").trim() || FALLBACK_MONO,
     fontSize: isNarrow ? 12 : 13,
     lineHeight: 1,
-    // As VS Code: keeps Claude Code's dim text readable on the light background.
-    minimumContrastRatio: 4.5,
+    // Off on purpose. xterm.js's DOM renderer lifts a low-contrast cell with a
+    // style attribute, which desk's page refuses (style-src-attr; TMA's run in
+    // docs/uat/runs.md). A refused lift also drops the cell's palette class, so
+    // black text came out as the near-white default and greys looked like normal
+    // text. Lifting needs style attributes allowed or another renderer.
+    minimumContrastRatio: 1,
     cursorStyle: "block" as const,
     cursorBlink: true,
     scrollback: 5000,

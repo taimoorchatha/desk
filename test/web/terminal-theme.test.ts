@@ -76,12 +76,13 @@ test("a selection colour that isn't a six-digit hex is used whole", () => {
   expect(terminalTheme(root).selectionBackground).toBe("rgb(47, 95, 208)");
 });
 
-test("the font is desk's mono stack at 13 px, 12 on a narrow screen, with a one-line height and a 4.5 contrast floor", () => {
+test("the font is desk's mono stack at 13 px, 12 on a narrow screen, with a one-line height and no contrast lift", () => {
   expect(terminalOptions(root)).toMatchObject({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace',
     fontSize: 13,
     lineHeight: 1,
-    minimumContrastRatio: 4.5,
+    // The page refuses the style attributes a lift is written in, and a refused lift loses the cell's own colour.
+    minimumContrastRatio: 1,
     cursorStyle: "block",
     cursorBlink: true,
     scrollback: 5000,
@@ -135,4 +136,9 @@ test("the terminal repaints when desk's theme or the system's changes, and stops
   } finally {
     delete (globalThis as any).MutationObserver;
   }
+});
+
+test("the viewport xterm.css paints black is made see-through, so no black frame shows round a light terminal", async () => {
+  const css = await Bun.file(new URL("../../src/web/packages/terminal/terminal.css", import.meta.url)).text();
+  expect(css).toMatch(/\.terminal-screen \.xterm-viewport \{ background-color: transparent; \}/);
 });

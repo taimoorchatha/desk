@@ -367,7 +367,7 @@ test("the terminal is made with desk's looks and output rules, and plain https t
   const { dom, root } = await mount();
   try {
     const term = FakeTerm.all[0]!;
-    expect(term.options).toMatchObject({ minimumContrastRatio: 4.5, cursorStyle: "block", windowOptions: {}, linkHandler: { allowNonHttpProtocols: false } });
+    expect(term.options).toMatchObject({ minimumContrastRatio: 1, cursorStyle: "block", windowOptions: {}, linkHandler: { allowNonHttpProtocols: false } });
     expect((term.options.theme as any).background).toBeDefined();
     const links = term.addons.find((addon: any) => addon.hooks);
     expect(links).toBeDefined();
