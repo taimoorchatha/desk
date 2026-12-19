@@ -1,14 +1,17 @@
 // Listing threads, starting new ones, naming one from its first message, and
 // the owner renaming one.
 import { z } from "zod";
+import { isYoloOffered } from "../awareness/notes.ts";
+import { chatSystem, modelFacts } from "../awareness/prompt.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
-import { effortFor } from "../settings/file.ts";
+import { YOLO_DEFAULTS } from "../permissions/rules.ts";
+import { effortFor, readSettings } from "../settings/file.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { EventData } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
-import { newThreadDefaults, newThreadTools } from "./settings.ts";
+import { newThreadDefaults, newThreadTools, settingsFile } from "./settings.ts";
 import { chooseStart, listModelsQuickly } from "./thread-provider.ts";
 
 type Server = { upgrade?: unknown };
@@ -80,11 +83,16 @@ export function createThreadRoutes(deps: HttpDeps) {
     const { model } = start;
     const levels = listed?.find((info) => info.id === model && providerOf(info) === (start.provider ?? ANTHROPIC))?.efforts;
     const thread = Bun.randomUUIDv7();
+    // Composed once here, so the chat's requests read it back unchanged.
+    const settings = readSettings(settingsFile(deps)).settings;
+    const facts = { ...modelFacts(start.provider ?? ANTHROPIC, model, listed, settings), workspace };
+    // serve.ts passes the owner's yolo section; tests without one get the defaults, as the reply loop does.
+    const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
     const data: EventData["thread.created"] = {
       title: body.title ?? defaults.title,
       model,
       effort: body.effort ?? effortFor(defaults, model, levels),
-      system: defaults.system,
+      system: chatSystem(facts, settings, defaults.system, isYoloOn),
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
       tools: toApiTools(newThreadTools(deps)),

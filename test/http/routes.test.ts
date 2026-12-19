@@ -55,7 +55,7 @@ test("creating a thread appends thread.created with defaults and publishes it", 
     title: "Plans",
     model: "fake",
     effort: "medium",
-    system: "Be brief.",
+    system: expect.stringMatching(/^You are a chat in desk[^]*\n\nBe brief\.$/),
     workspace: desk.deps.defaults.workspace,
     tools: toApiTools(builtinTools),
   });
@@ -178,6 +178,7 @@ test("a settings change appends what changed, and nothing for what's already set
   expect(types().slice(1)).toEqual([
     ["thread.effort_changed", { effort: "high" }],
     ["thread.model_changed", { model: "claude-sonnet-5-5" }],
+    ["msg.system", { text: expect.stringContaining("You run on claude-sonnet-5-5 from Anthropic.") }],
   ]);
 });
 

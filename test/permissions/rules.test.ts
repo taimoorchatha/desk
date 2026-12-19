@@ -227,3 +227,7 @@ test("star matching: runs, empty runs, edges and newlines", () => {
   expect(on("RM *", "rm -rf x")).toBe("ask");
   expect(on("RM *", "rm -rf x", true)).toBe("allow");
 });
+
+test("desk_help runs without asking: it returns only text desk's packages registered", () => {
+  expect(BUILTIN_RULES).toContainEqual({ tool: "desk_help", effect: "allow" });
+});

@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
+import { modelFacts, switchNote } from "../awareness/prompt.ts";
 import { branchView } from "../branches/view.ts";
 import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
@@ -10,6 +11,7 @@ import { threadProvider, threadSettings } from "../loop/request.ts";
 import type { YoloSetting } from "../permissions/rules.ts";
 import { appendEvent, eventsAfter, threadEvents } from "../store/events.ts";
 import type { Metrics } from "../store/metrics.ts";
+import { readSettings } from "../settings/file.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
@@ -20,7 +22,7 @@ import { createActivityRoutes } from "./activity.ts";
 import { createMetricsRoutes } from "./metrics.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
-import { createSettingsRoutes } from "./settings.ts";
+import { createSettingsRoutes, settingsFile } from "./settings.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { listModelsQuickly, modelRefusal } from "./thread-provider.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
@@ -223,7 +225,14 @@ export function createRoutes(deps: HttpDeps) {
       if (refused) return new Response(refused, { status: 409 });
     }
     const changesEffort = body.effort !== undefined && body.effort !== now.effort;
-    if (changesModel) append(thread, "thread.model_changed", { model: body.model });
+    // The chat's system prompt named the model it started on; this note,
+    // read with the owner's next message, names the new one.
+    if (changesModel) {
+      append(thread, "thread.model_changed", { model: body.model });
+      const settings = readSettings(settingsFile(deps)).settings;
+      const facts = modelFacts(threadProvider(view), body.model!, listed, settings);
+      if (settings.awareness !== false) append(thread, "msg.system", { text: switchNote(facts) });
+    }
     if (changesEffort) append(thread, "thread.effort_changed", { effort: body.effort });
     return Response.json({ ok: true });
   }

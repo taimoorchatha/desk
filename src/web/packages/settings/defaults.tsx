@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
-import { SHOWS_GUARD_RAILS } from "../../disabled-packages.ts";
+import { SHOWS_GUARD_RAILS } from "../../guard-rail-packages.ts";
 import { ModelOptions } from "../../model-options.tsx";
 import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds } from "../../slots.tsx";

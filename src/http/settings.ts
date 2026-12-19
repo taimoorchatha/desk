@@ -15,7 +15,7 @@ const putBody = z.object({ settings: settingsSchema });
 const restoreBody = z.object({ stamp: z.string().min(1).max(100) });
 
 // Tests point deps.settingsFile at a temp folder; desk itself uses its home.
-function settingsFile(deps: HttpDeps): string {
+export function settingsFile(deps: HttpDeps): string {
   return deps.settingsFile ?? join(config.home, "settings.json");
 }
 

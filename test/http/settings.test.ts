@@ -56,7 +56,9 @@ test("a test desk has its own settings file, never the owner's", () => {
 
 test("no file gives today's thread.created", async () => {
   const { title, model, effort, system, workspace } = desk.deps.defaults;
-  expect(await created()).toEqual({ title, model, effort, system, workspace, tools: toApiTools(builtinTools) });
+  const made = await created();
+  expect(made).toEqual({ title, model, effort, system: expect.stringMatching(/^You are a chat in desk/), workspace, tools: toApiTools(builtinTools) });
+  expect(made.system).toEndWith(`\n\n${system}`);
 });
 
 test("a file's model, effort, folder, title and system prompt land on new threads, and a body still wins", async () => {
@@ -66,7 +68,7 @@ test("a file's model, effort, folder, title and system prompt land on new thread
   const defaults = { model: "claude-b", effort: "low", workspace: folder, title: "Chat", system: "Be kind." };
   expect((await send("PUT", "/api/settings", { settings: { defaults } })).status).toBe(200);
 
-  expect(await created()).toMatchObject(defaults);
+  expect(await created()).toMatchObject({ ...defaults, system: expect.stringMatching(/\n\nBe kind\.$/) });
   const chosen = { model: "claude-a", effort: "high", workspace: desk.deps.defaults.workspace };
   expect(await created(chosen)).toMatchObject(chosen);
   expect(earlier).toMatchObject({ model: "claude-a", title: "New thread" });

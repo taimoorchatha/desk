@@ -12,7 +12,7 @@ import { sinceWorkspaceChange } from "../workspace/current.ts";
 const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
 // The only calls that run unasked while working for another chat.
-const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message"]);
+const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message", "desk_help"]);
 // Calls only the owner's own message may cause, never another chat's,
 // under either peer-mode setting: a message can't send a chat elsewhere.
 const OWNER_ONLY = new Set(["change_workspace"]);

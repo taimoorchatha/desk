@@ -32,6 +32,9 @@ export const settingsSchema = z.looseObject({
   defaults: defaultsSchema.optional(),
   disabledTools: names.optional(),
   disabledPackages: names.optional(),
+  // false: new chats get only the owner's system prompt, without desk's
+  // awareness block (docs/spec/awareness.md), and a model switch adds no note.
+  awareness: z.boolean().optional(),
   // Model servers beyond Anthropic. Keys are not here: see credentials.json.
   endpoints: endpointsSchema.optional(),
 });

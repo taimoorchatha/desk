@@ -31,6 +31,8 @@ export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "read_message", effect: "allow" },
   { tool: "send_to_chat", effect: "allow" },
   { tool: "ask_chat", effect: "allow" },
+  // Returns only text desk's packages registered: no files, commands or network (owner, 2026-12-18).
+  { tool: "desk_help", effect: "allow" },
   // The tool asks the owner itself, every time, never "Always". Without this
   // row the `*` row would put a generic card, with "Always", in front of it.
   { tool: "change_workspace", effect: "allow" },

@@ -50,6 +50,7 @@ export const config = {
     effort: defaultEffort,
     // Created at start-up; a new thread's tools work in this folder unless it names another.
     workspace: resolve(expandHome(env.DESK_WORKSPACE ?? join(homedir(), "desk-workspace"))),
-    system: "You are a helpful assistant running inside desk, the owner's self-hosted workspace. Answer plainly and concisely, and use Markdown when it helps.",
+    // The awareness block before it already says where the chat runs (docs/spec/awareness.md).
+    system: "Answer plainly and concisely, and use Markdown when it helps.",
   },
 };
