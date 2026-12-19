@@ -21,7 +21,8 @@ test("a desk-import chat, with a key in it, is stored scrubbed and hashed after 
   const first = chat.items[0]!;
   if (first.kind !== "message") throw new Error("the fixture starts with a message");
   const items = [{ ...first, text: `${first.text} ${KEY}` }, ...chat.items.slice(1)];
-  const scrubbed = items.map((item) => (item.kind === "message" ? { ...item, text: scanSecrets(item.text, "replace").text } : item));
+  // The worker swaps a reader's files for what files.ts copied; this chat has none.
+  const scrubbed = items.map((item) => (item.kind === "message" ? { ...item, text: scanSecrets(item.text, "replace").text, files: undefined } : item));
 
   const db = openDb(":memory:");
   migrate(db, coreMigrations);

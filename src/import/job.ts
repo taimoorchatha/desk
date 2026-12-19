@@ -5,13 +5,18 @@
 // reads again and writes. Progress lives in memory, read by the Import screen.
 import type { Database } from "bun:sqlite";
 import { statfsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { StoredEvent } from "../types.ts";
 import { existingRecords, keyOf, planFor, type ImportRecord, type Plan } from "./existing.ts";
+import { emptyTally, FILE_LIMITS, type FileLimits, type FileTally } from "./files.ts";
 import type { ReadProblem } from "./form.ts";
+import { unzipExport, type Unzipped } from "./unzip.ts";
 import type { FromWorker, WorkerStart } from "./worker.ts";
 import { writeChat, type PreparedChat, type WriteDeps } from "./write.ts";
 
-export type JobOptions = { reader: string; path: string; flagSecrets?: boolean; write: boolean };
+// fileLimits: settings.json's import.fileLimits, when the owner set them.
+export type JobOptions = { reader: string; path: string; flagSecrets?: boolean; write: boolean; fileLimits?: FileLimits };
 // home: desk's data folder, whose disk the log grows on.
 export type JobDeps = WriteDeps & { home: string; freeBytes?: (folder: string) => number };
 
@@ -24,6 +29,8 @@ export type JobProgress = {
   // Totals, and only the first LISTED entries, so a small file can't fill memory.
   secrets: { count: number; byKind: Record<string, number>; byChat: { chat: string; count: number }[]; first: SecretFound[] };
   problems: { count: number; first: ReadProblem[] };
+  // From the check, then from the write: what was copied, and why the rest wasn't.
+  files: FileTally;
   error?: string;
 };
 export type SecretFound = { chat: string; message?: number; kind: string; mask: string; replaced: boolean };
@@ -51,10 +58,12 @@ function megabytes(bytes: number): string {
   return `${Math.ceil(bytes / 1e6).toLocaleString("en-US")} MB`;
 }
 
+type ReadEnd = { problems: number; files: FileTally };
+
 // Hands each chat the Worker reads to `take`, one at a time. Returns how many
-// problems the reader found at the end of the source, or undefined on cancel;
-// throws if the reader failed.
-async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<number | undefined> {
+// problems the reader found and its files tally at the end of the source, or
+// undefined on cancel; throws if the reader failed.
+async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<ReadEnd | undefined> {
   const worker = new Worker(WORKER_URL);
   const waiting: FromWorker[] = [];
   let wake = () => {};
@@ -72,7 +81,7 @@ async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: Pre
     while (!signal.aborted) {
       const message = waiting.shift();
       if (message === undefined) await new Promise<void>((resolve) => (wake = resolve));
-      else if ("done" in message) return message.problems;
+      else if ("done" in message) return message;
       else if ("failed" in message) throw new Error(message.failed);
       else if ("problem" in message) onProblem(message.problem);
       else {
@@ -96,13 +105,16 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     bytes: 0,
     secrets: { count: 0, byKind: {}, byChat: [], first: [] },
     problems: { count: 0, first: [] },
+    files: emptyTally(),
   };
+  // A zip is unpacked once, for both passes, and removed when the job ends.
+  let unzipped: Unzipped | undefined;
   // Read at the start of each pass, so the write pass sees the log as it is.
   let records = new Map<string, ImportRecord>();
-  const workerStart = (): WorkerStart => {
-    const known: Record<string, number> = {};
-    for (const [key, record] of records) known[key] = record.messages;
-    return { reader: options.reader, path: options.path, secrets: options.flagSecrets ? "flag" : "replace", known };
+  const workerStart = (store?: string): WorkerStart => {
+    const files = { store, limits: options.fileLimits ?? FILE_LIMITS };
+    const path = unzipped?.folder ?? options.path;
+    return { reader: options.reader, path, secrets: options.flagSecrets ? "flag" : "replace", records: Object.fromEntries(records), files };
   };
 
   function check(prepared: PreparedChat, plan: Plan): void {
@@ -152,16 +164,26 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
       progress.problems.count++;
       progress.problems.first.push(problem);
     };
+    if (/\.zip$/i.test(options.path)) {
+      unzipped = await unzipExport(options.path, { signal: controller.signal, freeBytes: deps.freeBytes });
+      for (const problem of unzipped.problems) noteProblem(problem);
+    }
+    const zipProblems = progress.problems.count;
     records = existingRecords(deps.db);
-    const problems = await readAll(workerStart(), controller.signal, (prepared) => check(prepared, planOf(prepared)), noteProblem);
-    if (problems !== undefined) progress.problems.count = problems;
+    const checked = await readAll(workerStart(), controller.signal, (prepared) => check(prepared, planOf(prepared)), noteProblem);
+    if (checked !== undefined) {
+      progress.problems.count = zipProblems + checked.problems;
+      progress.files = checked.files;
+    }
     if (!options.write || controller.signal.aborted) return;
     const free = (deps.freeBytes ?? freeBytesOn)(deps.home);
-    if (progress.bytes > free - SPARE_BYTES) throw new Error(`This import needs about ${megabytes(progress.bytes)}, and the disk has ${megabytes(free)} free; desk keeps 1 GB spare.`);
+    const needed = progress.bytes + progress.files.bytes;
+    if (needed > free - SPARE_BYTES) throw new Error(`This import needs about ${megabytes(needed)}, and the disk has ${megabytes(free)} free; desk keeps 1 GB spare.`);
     progress.status = "writing";
     records = existingRecords(deps.db);
     try {
-      await readAll(workerStart(), controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
+      const written = await readAll(workerStart(join(deps.home, "imports", "files")), controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
+      if (written !== undefined) progress.files = written.files;
     } finally {
       // A big import leaves a big WAL; checkpointing hands the space back now.
       // Another program reading desk.db (Litestream, `desk export`) blocks it,
@@ -186,12 +208,21 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     }
   }
 
-  const done = runAlone().then(
+  async function runAndTidy(): Promise<void> {
+    try {
+      await runAlone();
+    } finally {
+      if (unzipped) await rm(unzipped.temp, { recursive: true, force: true });
+    }
+  }
+
+  const done = runAndTidy().then(
     () => {
       progress.status = controller.signal.aborted ? "cancelled" : "done";
     },
     (error: unknown) => {
-      progress.status = "failed";
+      // Cancelling stops unzip mid-way, which then fails.
+      progress.status = controller.signal.aborted ? "cancelled" : "failed";
       progress.error = error instanceof Error ? error.message : String(error);
     },
   );

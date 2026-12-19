@@ -111,7 +111,7 @@ test("a reader's chat has a short title, model and cwd and no made-up times, so 
     JSON.stringify({ type: "assistant", uuid: "a", parentUuid: "u", timestamp: "2026-01-01T00:00:01Z", message: { id: "m", role: "assistant", model: "M".repeat(100_000), content: [{ type: "text", text: "ok" }] } }),
   ].join("\n") + "\n");
   const { chats } = await readAll(claudeCodeReader, join(dir, ".."));
-  const event = JSON.stringify(createdEvent(chats[0]!, "t1", "b1"));
+  const event = JSON.stringify(createdEvent({ ...chats[0]!, items: [] }, "t1", "b1"));
   expect(event.length).toBeLessThan(10_000);
   expect(chats[0]!.createdAt).toBeUndefined();
   expect(chats[0]!.items[0]!.at).toBeUndefined();

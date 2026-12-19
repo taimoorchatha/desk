@@ -3,11 +3,12 @@
 // slice, resume and re-import without knowing which reader made it.
 import { createHash } from "node:crypto";
 import type { AppendInput, EventData } from "../types.ts";
+import type { KeptFile } from "./files.ts";
 
-// The part of form.ts's ImportedChat the events are made from. Files are left
-// out: an import.message names a file only once it is copied (decision 8).
+// The part of form.ts's ImportedChat the events are made from, with each
+// file as files.ts left it: with its sha256 once copied (decision 8).
 export type ChatItem =
-  | { kind: "message"; role: "user" | "assistant" | "system"; text: string; thinking?: string; at?: string; id?: string; model?: string }
+  | { kind: "message"; role: "user" | "assistant" | "system"; text: string; thinking?: string; at?: string; id?: string; model?: string; files?: KeptFile[] }
   | { kind: "call"; id: string; name: string; input: string; at?: string }
   | { kind: "result"; call: string; status: "completed" | "error"; output: string; at?: string };
 
@@ -82,6 +83,7 @@ function messageOf(item: ChatItem, i: number): Message {
   } else {
     message = { i, role: item.role, text: cap(item.text, TEXT_CAP), at: item.at, id: item.id, model: item.model };
     if (item.thinking !== undefined) message.thinking = cap(item.thinking, TEXT_CAP);
+    if (item.files !== undefined) message.files = item.files;
   }
   if (cut > 0) message.cut = cut;
   return message;

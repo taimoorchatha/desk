@@ -99,6 +99,13 @@ async function* readSession(file: string, flavor: Flavor, blobs: string | undefi
   if (chat.items.length > 0) yield chat;
 }
 
+// Sessions sit at <agent>/sessions/<folder>/<file>, and the blobs at <agent>/blobs.
+async function blobsFolder(path: string): Promise<string> {
+  const isFile = (await stat(path).catch(() => undefined))?.isFile() === true;
+  const agentDir = isFile ? dirname(dirname(dirname(path))) : dirname(path);
+  return join(agentDir, "blobs");
+}
+
 function makeReader(flavor: Flavor): ChatReader {
   return {
     id: flavor.id,
@@ -109,11 +116,9 @@ function makeReader(flavor: Flavor): ChatReader {
       const total = countSessions(path);
       return total > 0 ? { path, count: total } : undefined;
     },
+    fileRoot: blobsFolder,
     async *read(path: string, options: ReadOptions) {
-      const isFile = (await stat(path).catch(() => undefined))?.isFile() === true;
-      // Sessions sit at <agent>/sessions/<folder>/<file>, and the blobs at <agent>/blobs.
-      const agentDir = isFile ? dirname(dirname(dirname(path))) : dirname(path);
-      const blobs = flavor.hasBlobs ? join(agentDir, "blobs") : undefined;
+      const blobs = flavor.hasBlobs ? await blobsFolder(path) : undefined;
       for (const file of await sessionFiles(path)) {
         if (options.signal?.aborted) return;
         yield* failAlone(file, readSession(file, flavor, blobs, options.signal));

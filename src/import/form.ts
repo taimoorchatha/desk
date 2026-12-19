@@ -44,6 +44,9 @@ export type ChatReader = {
   confidence: "documented" | "inferred";
   find(home: string, env: Env): Found | undefined;
   read(path: string, options: ReadOptions): AsyncIterable<ImportedChat | ReadProblem>;
+  // The folder a FileRef's path must really be inside (import.md, decision 8),
+  // when not the folder `path` is, or holds. oh-my-pi keeps blobs beside its sessions.
+  fileRoot?(path: string): Promise<string>;
 };
 
 // Date.parse would also take "1" or "March 2, 2026", and these strings go into

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { importHash } from "../../src/import/events.ts";
 import { existingRecords, keyOf } from "../../src/import/existing.ts";
+import { FILE_LIMITS } from "../../src/import/files.ts";
 import { startJob, type JobDeps } from "../../src/import/job.ts";
 import type { FromWorker, WorkerStart } from "../../src/import/worker.ts";
 import { createBus } from "../../src/bus.ts";
@@ -37,6 +38,11 @@ function startWorker(start: WorkerStart) {
   return { worker, got };
 }
 
+// A check's start: no earlier records, files only measured.
+function checkStart(reader: string, path: string, more: Partial<WorkerStart> = {}): WorkerStart {
+  return { reader, path, secrets: "replace", records: {}, files: { limits: FILE_LIMITS }, ...more };
+}
+
 async function until(done: () => boolean): Promise<void> {
   for (let tries = 0; !done(); tries++) {
     if (tries > 500) throw new Error("timed out");
@@ -50,7 +56,7 @@ const chatsIn = (got: FromWorker[]) => got.flatMap((message) => ("chat" in messa
 const WAITING = 4;
 
 test("the worker posts at most 4 chats that desk hasn't taken", async () => {
-  const { worker, got } = startWorker({ reader: "desk-import", path: importFile("ten.jsonl", 10), secrets: "replace", known: {} });
+  const { worker, got } = startWorker(checkStart("desk-import", importFile("ten.jsonl", 10)));
   await until(() => chatsIn(got).length === WAITING);
   await Bun.sleep(100);
   expect(chatsIn(got).length).toBe(WAITING);
@@ -69,7 +75,7 @@ test("secrets are replaced, or only flagged, and the hash is the same either way
   ];
   const path = importFile("secret.jsonl", 0, lines);
   const readOne = async (secrets: WorkerStart["secrets"]) => {
-    const { worker, got } = startWorker({ reader: "desk-import", path, secrets, known: { [keyOf("work-harness", "s1")]: 1 } });
+    const { worker, got } = startWorker(checkStart("desk-import", path, { secrets, records: { [keyOf("work-harness", "s1")]: { thread: "r1", messages: 1, hash: "earlier", next: 1, finished: true, importedOn: "2026-12-01" } } }));
     await until(() => got.some((message) => "done" in message));
     worker.terminate();
     return chatsIn(got)[0]!;
@@ -91,13 +97,13 @@ test("secrets are replaced, or only flagged, and the hash is the same either way
 });
 
 test("a reader desk doesn't have fails, and a read problem is passed on", async () => {
-  const missing = startWorker({ reader: "nowhere", path: scratch, secrets: "replace", known: {} });
+  const missing = startWorker(checkStart("nowhere", scratch));
   await until(() => missing.got.length > 0);
   expect(missing.got).toEqual([{ failed: "desk has no reader named nowhere" }]);
   missing.worker.terminate();
 
   const path = importFile("problem.jsonl", 1, [{ type: "message", chat: "c0", role: "user" }]);
-  const { worker, got } = startWorker({ reader: "desk-import", path, secrets: "replace", known: {} });
+  const { worker, got } = startWorker(checkStart("desk-import", path));
   await until(() => got.some((message) => "done" in message));
   expect(got.filter((message) => "problem" in message)).toHaveLength(1);
   worker.terminate();
