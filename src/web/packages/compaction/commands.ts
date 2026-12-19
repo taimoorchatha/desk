@@ -167,7 +167,9 @@ export async function startCompact(store: Store, thread: string, args: CompactAr
 
 // Stop on the live row: answers once the compaction has let go of the chat.
 export async function stopCompact(thread: string): Promise<void> {
-  const res = await deskFetch(`/api/threads/${thread}/compact`, { method: "DELETE" }).catch(() => null);
+  // The guard refuses any request but a GET that isn't JSON, a body or not.
+  const init = { method: "DELETE", headers: { "content-type": "application/json" } };
+  const res = await deskFetch(`/api/threads/${thread}/compact`, init).catch(() => null);
   if (res === null) throw new Problem("Can't reach desk. Is it running?");
   if (!res.ok) throw new Problem((await res.text()) || "desk refused that without saying why.");
 }
