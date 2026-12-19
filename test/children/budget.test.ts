@@ -66,3 +66,35 @@ test("a workflow agent stops at its own pinned budget, and a chat already stoppe
   expect(desk.stopped).toEqual(["w"]);
   expect(desk.events("w", "msg.system")).toHaveLength(1);
 });
+
+test("a chat the owner took over spends nothing from the budget of the chat above it", async () => {
+  const { desk, children, spend } = budgetDesk();
+  await children.startChat({ task: "job", budgetTokens: 1000 }, desk.ctx("a", ws));
+  const chat = desk.started[0]!;
+  desk.append({ thread: chat, type: "execution.started", data: { executionId: `e-${chat}` } });
+  await children.startChat({ task: "part" }, desk.ctx(chat, ws));
+  const taken = desk.started[1]!;
+  desk.running.delete(chat);
+  desk.append({ thread: taken, type: "msg.user", data: { text: "let me drive", clientId: "o" } });
+  spend(taken, 5000);
+  await tick();
+  expect(desk.stopped).toEqual([]);
+  expect(desk.events(chat, "msg.system")).toEqual([]);
+});
+
+test("when the budgeted chat is idle, the note goes in each chat under it that desk stops", async () => {
+  const { desk, children, spend } = budgetDesk();
+  await children.startChat({ task: "job", budgetTokens: 1000 }, desk.ctx("a", ws));
+  const chat = desk.started[0]!;
+  desk.append({ thread: chat, type: "execution.started", data: { executionId: `e-${chat}` } });
+  await children.startChat({ task: "part" }, desk.ctx(chat, ws));
+  const under = desk.started[1]!;
+  spend(chat, 600);
+  desk.running.delete(chat);
+  spend(under, 500);
+  await tick();
+  expect(desk.stopped).toEqual([under]);
+  expect(desk.events(chat, "msg.system")).toEqual([]);
+  const note = `${BUDGET_NOTE} last of the 1k-token budget chat a gave chat ${chat}, which this chat works under. Send a message to go on; what you ask for yourself isn't counted.`;
+  expect(desk.events(under, "msg.system")).toEqual([{ text: note, shown: true }]);
+});

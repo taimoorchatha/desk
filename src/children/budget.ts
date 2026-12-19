@@ -20,10 +20,19 @@ export function isTakenOver(db: Database, thread: string): boolean {
   return db.query<{ found: number }, [string]>(sql).get(thread) !== null;
 }
 
-// The tokens a chat and every chat under it used, counted as YOLO's cap
-// counts them, from the daily usage rows: no event is read.
+// The chats that spend from a chat's budget: it and every chat under it, less
+// those the owner took over and what is under them, which the owner spends.
+function spenders(db: Database, thread: string): string[] {
+  const below = descendants(db, thread);
+  const takenOver = below.filter((id) => isTakenOver(db, id));
+  const owners = new Set(takenOver.flatMap((id) => [id, ...descendants(db, id)]));
+  return [thread, ...below.filter((id) => !owners.has(id))];
+}
+
+// The tokens a chat's spenders used, counted as YOLO's cap counts them, from
+// the daily usage rows: no event is read.
 export function spentBy(db: Database, thread: string): number {
-  const threads = [thread, ...descendants(db, thread)];
+  const threads = spenders(db, thread);
   const marks = threads.map(() => "?").join(", ");
   const sql = `SELECT COALESCE(SUM(input + output + cache_write + (cache_read + 9) / 10), 0) AS spent FROM usage_daily WHERE thread IN (${marks})`;
   return db.query<{ spent: number }, string[]>(sql).get(...threads)!.spent;
@@ -52,12 +61,19 @@ export function watchBudgets(deps: ChildrenDeps): () => void {
     for (const chat of [thread, ...ancestors(deps.db, thread)]) {
       const link = budgeted(deps.db, chat);
       if (!link || stopping.has(chat) || spentBy(deps.db, chat) < link.budget) continue;
-      const running = [chat, ...descendants(deps.db, chat)].filter((each) => deps.replies.isRunning(each));
+      const running = spenders(deps.db, chat).filter((each) => deps.replies.isRunning(each));
       if (running.length === 0) continue;
       stopping.add(chat);
-      // Written before the stop, so a report made when the chat goes idle finds it.
-      const text = `${BUDGET_NOTE} ${thousands(link.budget)}-token budget chat ${link.thread} gave it. Send a message to go on; what you ask for yourself isn't counted.`;
-      deps.append({ thread: chat, type: "msg.system", data: { text, shown: true } });
+      // The note goes only in a chat desk stops: this one, or when it is idle,
+      // each running chat under it. Written before the stop, so a report made
+      // when the chat goes idle finds it.
+      const budget = `${thousands(link.budget)}-token budget chat ${link.thread} gave`;
+      const goOn = "Send a message to go on; what you ask for yourself isn't counted.";
+      const noted = running.includes(chat) ? [chat] : running;
+      for (const each of noted) {
+        const text = each === chat ? `${BUDGET_NOTE} ${budget} it. ${goOn}` : `${BUDGET_NOTE} last of the ${budget} chat ${chat}, which this chat works under. ${goOn}`;
+        deps.append({ thread: each, type: "msg.system", data: { text, shown: true } });
+      }
       void Promise.all(running.map((each) => deps.replies.stop(each))).finally(() => stopping.delete(chat));
     }
   }
