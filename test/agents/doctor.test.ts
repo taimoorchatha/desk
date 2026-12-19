@@ -38,7 +38,7 @@ const code = (line: string) => [bun, "-e", line];
 
 function fakeProfile(changes: Partial<AgentProfile> = {}): AgentProfile {
   return {
-    id: "fake",
+    id: "test-agent",
     name: "Fake agent",
     program: ["fake-agent"],
     argv: (program) => [program.program, join(import.meta.dir, "fake-agent.ts")],
@@ -69,8 +69,13 @@ test("an agent that is off gets a line and none of its programs run", async () =
   expect(existsSync(marker)).toBe(false);
 });
 
-test("the fake model lists no agent, as the picker does", async () => {
-  expect(await checkAgents({ agents: [on(fakeProfile())], fakeModel: true })).toEqual([]);
+// On the fake model every real agent is off, so only a dev desk's fake agent is listed.
+test("the fake model lists only the agents that are on, as the picker does", async () => {
+  const kiroLike = off(fakeProfile({ id: "kiro", name: "Kiro" }));
+  const missingFake: AgentBackend = { profile: fakeProfile({ id: "fake" }), state: () => ({ on: true }) };
+  expect(await checkAgents({ agents: [kiroLike, missingFake], fakeModel: true })).toEqual([
+    { name: "Fake agent", ok: true, detail: "Test agent; on, but not found", fix: "install fake-agent and sign in in a terminal, or turn Fake agent off in Settings, Agents." },
+  ]);
 });
 
 test("an agent that is on but not found, or whose sign-in program isn't on PATH, says what to install", async () => {
@@ -155,6 +160,25 @@ describe.skipIf(noSandbox)("the version and signed-in checks", () => {
     expect(line!.detail).toBe("bun 1.2.3, signed in");
     expect(existsSync(outside)).toBe(false);
   });
+});
+
+// acp.md decision 11: DESK_AGENT_FAKE adds the fake agent to doctor, marked "Test agent".
+test.skipIf(noSandbox)("a dev desk given DESK_AGENT_FAKE lists the fake agent on the fake model, marked Test agent", async () => {
+  const script = join(scripts, "dev.json");
+  writeFileSync(script, "{}");
+  const saved = { DESK_DEV: process.env.DESK_DEV, DESK_AGENT_FAKE: process.env.DESK_AGENT_FAKE };
+  process.env.DESK_DEV = "1";
+  process.env.DESK_AGENT_FAKE = script;
+  try {
+    expect(await checkAgents({ fakeModel: true, start: false })).toEqual([
+      { name: "Fake agent", ok: true, detail: `Test agent; bun ${Bun.version}, signed in` },
+    ]);
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 describe.skipIf(noSandbox)("desk doctor --agents", () => {

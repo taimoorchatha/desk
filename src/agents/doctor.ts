@@ -32,16 +32,19 @@ export type AgentCheckOptions = {
   startTimeoutMs?: number;
 };
 
-// No line under the fake model: no real agent runs there (decision 6).
+// Under the fake model no real agent runs (decision 6), so only the agents
+// that are on get a line: a dev desk's fake agent, marked as the picker marks it.
 export async function checkAgents(options: AgentCheckOptions = {}): Promise<Check[]> {
   const fakeModel = options.fakeModel ?? config.forceFakeLlm;
-  if (fakeModel) return [];
   const agents = options.agents ?? builtinAgents({ fakeModel });
   const start = options.start ?? process.argv.includes("--agents");
   const checks: Check[] = [];
   for (const agent of agents) {
     const state = agent.state();
-    checks.push(await checkAgent(agent.profile, state, options.timeoutMs ?? CHECK_TIMEOUT_MS));
+    if (fakeModel && !state.on) continue;
+    const check = await checkAgent(agent.profile, state, options.timeoutMs ?? CHECK_TIMEOUT_MS);
+    if (agent.profile.id === "fake") check.detail = `Test agent; ${check.detail}`;
+    checks.push(check);
     if (start && state.found) checks.push(await checkStart(agent.profile, state.found, options.startTimeoutMs ?? START_TIMEOUT_MS));
   }
   return checks;
