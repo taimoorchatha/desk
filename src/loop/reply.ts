@@ -5,14 +5,11 @@
 // streamed text lives here only while it runs.
 import type { Database } from "bun:sqlite";
 import { type AgentBackends, createAgentTurns } from "../agents/turn.ts";
-import { refuseCalls } from "../branches/btw.ts";
 import { createChildren } from "../children/report.ts";
 import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
 import { createPeerSeam } from "../peers/seam.ts";
-import { replyCalls } from "../llm/content.ts";
-import { ANTHROPIC } from "../llm/providers.ts";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
@@ -20,15 +17,14 @@ import { envFilesReadable, type PeerMode, type YoloSetting } from "../permission
 import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
 import { appendEvent, chatImages, threadMode } from "../store/events.ts";
 import { builtinTools } from "../tools/registry.ts";
-import { acceptShownChanges } from "../tools/write-file.ts";
-import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolCtx, ToolDef } from "../types.ts";
+import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolDef } from "../types.ts";
 import { createWorkspaceContexts } from "../workspace/context.ts";
 import { type YoloEnd, yoloEndAfterStep } from "../yolo/cap.ts";
 import { createAsks } from "./asks.ts";
-import { batches, createCalls, describe } from "./calls.ts";
-import { buildRequest, conversationOrder } from "./request.ts";
+import { createCalls } from "./calls.ts";
 import { resumeAfterRestart } from "./resume.ts";
-import { DrainedError, isAbortError, type StreamDeps, streamWithRetries } from "./stream.ts";
+import { type StepDeps, step } from "./step.ts";
+import { DrainedError, isAbortError, type StreamDeps } from "./stream.ts";
 import { createThreadCache } from "./thread-cache.ts";
 import { endsWithMessageSince, needsReply } from "./unanswered.ts";
 
@@ -75,9 +71,9 @@ const STOP_GRACE_MS = 3000;
 const DRAIN_GRACE_MS = 60_000;
 const STOPPED_OUTPUT = "Stopped by the user before this finished.";
 const DRAINED_OUTPUT = "desk restarted after a code change before this ran";
-const MOVED_OUTPUT = "Not run: this chat moved to another folder earlier in this step. Call it again to run it in the new folder.";
 
-type RunningReply = {
+// What reply.ts tracks of a running reply; a step (step.ts) works on it.
+export type RunningReply = {
   executionId: string;
   text: string; // streamed text already sent; see LiveReply
   pending: string;
@@ -124,86 +120,13 @@ export function createReplies(deps: ReplyDeps) {
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
   // A chat on an agent program runs its reply there, through this file's writer and asks.
   const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint });
+  const stepDeps: StepDeps = { llm: deps.llm, maxTokens: deps.maxTokens, stream, eventsOf: cache.viewOf, append, calls: { endCalls, runCall, checkpointStep }, asks, contexts, claims, isDraining: () => draining };
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
     const write = deps.db.transaction(() => inputs.map((input) => appendEvent(deps.db, deps.node, deps.clock, input)));
     const events = write.immediate();
     for (const event of events) deps.bus.publish({ type: "event", event });
-  }
-
-  // Asks the model once, stores its answer and runs the tools it called.
-  // Returns how the execution ends, or undefined when the model needs another step.
-  async function step(thread: string, reply: RunningReply, defs: ToolDef[], ctx: ToolCtx, stepNumber: number, sideQuestion: boolean): Promise<Ended | undefined> {
-    const { executionId } = reply;
-    let events = cache.viewOf(thread);
-    let request = buildRequest(events, { maxTokens: deps.maxTokens });
-    // A chat on an endpoint pins its model's facts in the log before its first
-    // request to that model, so a later change to the server's list, a Refresh
-    // or a restart never changes the bytes of its requests (invariant 3).
-    const { provider } = request;
-    const isOnEndpoint = provider !== undefined && provider !== ANTHROPIC;
-    if (isOnEndpoint && request.facts === undefined && deps.llm.modelFacts) {
-      const facts = await deps.llm.modelFacts(provider, request.model);
-      append({ thread, type: "thread.model_facts", data: { model: request.model, ...facts } });
-      events = cache.viewOf(thread);
-      request = buildRequest(events, { maxTokens: deps.maxTokens });
-    }
-    // The reply answers what the model saw, not messages that arrive while it streams.
-    const parent = conversationOrder(events).at(-1)?.id;
-
-    const result = await streamWithRetries(stream, thread, reply, request, ctx.signal);
-
-    // The answer and its tool.started events go in one transaction, so no crash
-    // can leave a tool_use the log doesn't know was started.
-    const calls = replyCalls(result.content);
-    const stepEvents: AppendInput[] = [{ thread, type: "msg.assistant", parent, data: { executionId, ...result } }];
-    for (const call of calls) {
-      const data = { executionId, callId: call.id, name: call.name, input: call.input, ...describe(call, defs) };
-      stepEvents.push({ thread, type: "tool.started", data });
-    }
-
-    // Tools run only on stop_reason "tool_use". Otherwise each call still gets a
-    // result in the same transaction, so every tool_use stays paired.
-    const isCut = calls.length > 0 && result.stopReason !== "tool_use";
-    if (isCut) {
-      const output = result.stopReason === "refusal" ? "the reply was refused" : "reply was cut off before this ran";
-      const aborted = calls.map((call) => ({ executionId, callId: call.id, status: "aborted" as const, output, ms: 0 }));
-      endCalls(thread, reply, aborted, stepEvents);
-      reply.text = "";
-      return { executionId, outcome: "done", error: `the reply stopped (${result.stopReason}) before its tools ran` };
-    }
-    // A side question's calls end refused with the reply that made them: none
-    // runs, asks or takes a checkpoint (src/branches/btw.ts).
-    if (sideQuestion && calls.length > 0) {
-      endCalls(thread, reply, refuseCalls(executionId, calls), stepEvents);
-      reply.text = "";
-      return undefined;
-    }
-    append(...stepEvents);
-    reply.text = "";
-    if (calls.length === 0) return { executionId, outcome: "done" };
-
-    const { commit, unrewindable, unrecorded } = await checkpointStep(thread, reply, stepNumber, calls, defs, ctx.workspace);
-
-    for (const batch of batches(calls, defs)) {
-      if (reply.stopped || draining) break;
-      // A move applies from the next step, so the rest of this one isn't run:
-      // a write the model meant for the new folder would land in the old one.
-      if (contexts.movedSince(thread, ctx.workspace)) {
-        const notRun = calls.filter((call) => !reply.endedCalls.has(call.id));
-        endCalls(thread, reply, notRun.map((call) => ({ executionId, callId: call.id, status: "error" as const, output: MOVED_OUTPUT, ms: 0 })));
-        break;
-      }
-      // A tool that ignores Stop is abandoned after the grace period; the
-      // single writer then drops its late result.
-      const runs = batch.map((call) => runCall(asks, thread, reply, call, defs, ctx, { unrewindable: unrewindable.includes(call), unrecorded }));
-      await Promise.race([Promise.all(runs), reply.abandoned]);
-    }
-    acceptShownChanges(ctx.seen);
-    const ranCommand = calls.some((call) => call.name === "run_command");
-    if (commit && ranCommand) await claims.afterCommand(thread, ctx.workspace, commit);
-    return undefined;
   }
 
   async function run(thread: string, reply: RunningReply): Promise<Ended | typeof DRAINED> {
@@ -252,7 +175,7 @@ export function createReplies(deps: ReplyDeps) {
         reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
         if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       }
-      const ended = await step(thread, reply, defs, ctx, steps, sideQuestion);
+      const ended = await step(stepDeps, thread, reply, defs, ctx, steps, sideQuestion);
       // YOLO's cap and the disk, after every step, the reply's last included,
       // so YOLO never idles past its cap. Only this file ends the execution.
       reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
