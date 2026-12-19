@@ -248,7 +248,7 @@ function sessionId(d: Desk, headers: Record<string, string>): string {
 }
 
 // A stand-in PTY, so this test controls time: the switch is read only when the test runs its timer.
-test("switching off ends every terminal at the next check; a file that doesn't parse ends none", async () => {
+test("switching off, or a file that doesn't parse, ends every terminal at the next check", async () => {
   const ptys: { closed: boolean }[] = [];
   const start = (_argv: string[], _cwd: string, _cols: number, _rows: number, _events: PtyEvents) => {
     const pty = { closed: false };
@@ -266,15 +266,19 @@ test("switching off ends every terminal at the next check; a file that doesn't p
   await newTerminal(desk);
   expect(timers.filter((timer) => timer.ms === 1000).length).toBe(1);
 
-  writeFileSync(desk.permissionsFile, "{ not json");
-  runSwitchCheck();
-  expect(ptys.map((pty) => pty.closed)).toEqual([false, false]);
-
   writeSwitch(desk.permissionsFile, { on: false });
   runSwitchCheck();
   expect(ptys.map((pty) => pty.closed)).toEqual([true, true]);
   // Nothing is left to watch, so the check stops.
   expect(timers.filter((timer) => timer.ms === 1000)).toEqual([]);
+
+  // Every route refuses while the file can't be read, so a terminal left
+  // running then could be neither listed nor closed.
+  writeSwitch(desk.permissionsFile, { on: true });
+  await newTerminal(desk);
+  writeFileSync(desk.permissionsFile, "{ not json");
+  runSwitchCheck();
+  expect(ptys.map((pty) => pty.closed)).toEqual([true, true, true]);
 });
 
 // The golden paths give DESK_TERMINAL_FAKE relative to the repo, and a terminal

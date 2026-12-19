@@ -94,17 +94,16 @@ export function createTerminalRoutes(deps: TerminalRouteDeps) {
   });
 
   // Switching off in Settings, restoring a version that had it off, or a
-  // hand edit all end every terminal within a second. A file that doesn't
-  // parse opens no new terminal but ends none: a typo mid-edit, perhaps made
-  // in one of these terminals, shouldn't kill the owner's running programs.
+  // hand edit all end every terminal within a second. So does a file that
+  // doesn't parse: it reads as off and every route refuses, so a terminal
+  // left running could be neither seen nor closed until a restart.
   let watching = false;
   function watchSwitch(): void {
     if (watching) return;
     watching = true;
     after(SWITCH_CHECK_MS, () => {
       watching = false;
-      const isReadable = loadTerminalSetting(permissionsFile).problem === undefined;
-      if (isReadable && switchRefusal()) terminals.endAll();
+      if (switchRefusal()) terminals.endAll();
       if (terminals.list().length > 0) watchSwitch();
     });
   }
