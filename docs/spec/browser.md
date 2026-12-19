@@ -590,7 +590,10 @@ The owner can watch the browser without desk ever rendering the page's HTML (inv
 - Clicking the image shows it larger inside desk, not in a new tab.
 
 **The Browser panel**, a `panel` slot contribution. While it is open, it shows:
-- **The page:** the chat's browser as it is now, at most one 640×400 JPEG frame a second.
+- **The page:** the chat's browser as it is now, at most one JPEG frame a second.
+  - Each frame is the whole 1280×800 viewport at quality 40, with credential fields masked as in the agent's screenshots.
+  - Measured with the real headless shell: about 27 KB a frame on a plain page, and 333 KB on a noisy one. A frame over 500 KB is skipped, since desk refuses a host line over 1 MB.
+  - Why not 640×400, a quarter of the pixels: Playwright can't scale a masked screenshot at deviceScaleFactor 1. A smaller frame needs another capture path that still applies the masks; that is later work.
 - **The tabs and the current URL**, as plain text.
   - The URL has a Copy button and is not a link, because a click would open the owner's own browser on an untrusted page.
 - **The network state:** "network on" or "off".
