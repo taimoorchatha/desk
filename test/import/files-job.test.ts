@@ -127,6 +127,16 @@ describe.skipIf(noSandbox)("a ChatGPT export zip", () => {
     expect(existsSync(temp!)).toBe(false);
   });
 
+  test("with many links lists only the first 100 problems, and counts them all", async () => {
+    const links = Array.from({ length: 150 }, (_, i) => ({ name: `link-${i}`, data: "/etc/hosts", link: true as const }));
+    const zip = join(home, "chatgpt-links.zip");
+    writeFileSync(zip, makeZip([{ name: "conversations.json", data: "[]" }, ...links]));
+    const check = startJob(deskDeps(), { reader: "chatgpt", path: zip, write: false });
+    await check.done;
+    expect(check.progress.problems.count).toBe(150);
+    expect(check.progress.problems.first).toHaveLength(100);
+  });
+
   // Info-ZIP gives each folder the mode the zip names.
   test("with folders it marks read-only or locked imports, and its temp folder is removed", async () => {
     const chatgpt = join(fixtures, "chatgpt");

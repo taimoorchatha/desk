@@ -156,7 +156,7 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
 
   function noteProblem(problem: ReadProblem): void {
     progress.problems.count++;
-    progress.problems.first.push(problem);
+    if (progress.problems.first.length < LISTED) progress.problems.first.push(problem);
   }
 
   async function run(): Promise<void> {
