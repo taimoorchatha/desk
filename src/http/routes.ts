@@ -16,7 +16,7 @@ import { readSettings } from "../settings/file.ts";
 import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
-import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
+import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "./branches.ts";
 import { createCompactionRoutes } from "./compaction.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
@@ -247,6 +247,8 @@ export function createRoutes(deps: HttpDeps) {
   async function postSettings(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const imported = importedRefusal(deps, thread);
+    if (imported) return new Response(imported, { status: 409 });
     const body = await readBody(req, settingsBody);
     if (typeof body === "string") return badRequest(body);
     // Read before the idle check: nothing may await between the check and the append.

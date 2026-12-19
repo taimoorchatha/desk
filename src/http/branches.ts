@@ -91,6 +91,13 @@ export function followUpRefusal(deps: HttpDeps, thread: string): string | undefi
   return answeringAtOnce(deps, row.chat);
 }
 
+// For routes that change a chat's settings: a record takes no change that
+// would only matter to a model reading it.
+export function importedRefusal(deps: HttpDeps, thread: string): string | undefined {
+  const row = deps.db.query<{ kind: string | null }, [string]>("SELECT kind FROM threads WHERE id = ?").get(thread);
+  return row?.kind === "imported" ? IMPORTED : undefined;
+}
+
 // Every thread of `thread`'s chat whose view holds the event, archived ones
 // and side questions included: redacting it blanks it in each of them.
 export function sharedBy(db: Database, thread: string, eventId: string): { id: string; title: string; archived: boolean }[] {

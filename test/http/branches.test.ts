@@ -400,3 +400,22 @@ test("an imported record refuses a message, a branch, a side question and a subt
   }
   expect(threadEvents(desk.db, "rec").length).toBe(before);
 });
+
+// The model and effort pickers show on a record until the page knows records
+// apart, and their route must still write nothing into it.
+test("an imported record refuses a model or effort change, and the owner's last pick survives", async () => {
+  const record = createdEvent({ source: "codex", id: "s1", title: "Old chat", items: [], skipped: {} }, "rec", "b1");
+  add(record.thread, record.type, record.data);
+  await desk.api("/api/threads", { model: "fake" });
+  const lastFile = join(desk.deps.settingsFile, "..", "last-model.json");
+  const lastBefore = readFileSync(lastFile, "utf8");
+  const before = threadEvents(desk.db, "rec").length;
+  const refused = { status: 409, text: "This chat was imported. Continue it to reply." };
+
+  for (const body of [{ model: "typed-model" }, { effort: "high" }]) {
+    const res = await desk.api("/api/threads/rec/settings", body);
+    expect({ status: res.status, text: await res.text() }).toEqual(refused);
+  }
+  expect(threadEvents(desk.db, "rec").length).toBe(before);
+  expect(readFileSync(lastFile, "utf8")).toBe(lastBefore);
+});
