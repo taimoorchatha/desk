@@ -171,9 +171,14 @@ export function createConnection(opts: ConnectionOpts) {
     },
     // On-demand compaction is Anthropic's alone; a chat anywhere else gets
     // desk's own summary from the runner (docs/spec/compaction.md, decision 14).
+    // With no working key, current is the canned fake, whose block carries a
+    // signature the API never issued: stored, it would fail the chat once a
+    // key works again, so nothing is compacted until then.
     async compact(req, instructions, signal) {
       const isAnthropic = req.provider === undefined || req.provider === "anthropic";
       if (!isAnthropic || !current.compact) throw new LlmError("This chat's provider can't compact on demand.", { retryable: false });
+      const hasClaude = status.llm === "anthropic";
+      if (!hasClaude) throw new LlmError("No working Anthropic key, so this chat can't be compacted on demand.", { retryable: false });
       return current.compact(req, instructions, signal);
     },
     async modelFacts(provider, model) {

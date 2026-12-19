@@ -8,7 +8,7 @@ import { createConnection } from "../../src/llm/connection.ts";
 import { LlmError } from "../../src/llm/error.ts";
 import { COMPACTION_BETA, EFFORT_MESSAGES_BETA } from "../../src/llm/models.ts";
 import type { LlmRequest } from "../../src/types.ts";
-import { GOOD_KEY, useFakeHome } from "./fake-api.ts";
+import { fakeApi, GOOD_KEY, useFakeHome } from "./fake-api.ts";
 
 const block = { type: "compaction", content: "Summary of the conversation: a recipe app.", signature: "EuYBCkQY..." };
 
@@ -208,14 +208,32 @@ describe("the connection routes compact", () => {
     expect(api.urls.length).toBe(asked);
   });
 
-  test("under DESK_LLM=fake the fake writes the block, and the API is never asked", async () => {
+  // The canned fake's block carries a signature the API never issued, so
+  // storing it would break the chat once a real key works again.
+  test("under DESK_LLM=fake it is refused, and the API is never asked", async () => {
     const api = apiFetch();
     const c = createConnection({ home: home.home, env: { ANTHROPIC_API_KEY: GOOD_KEY }, forceFake: true, fetch: api.fetch });
     await c.connect({ renews: false });
 
-    const result = await c.llm.compact!(request, "", signal());
+    const error = await c.llm.compact!(request, "", signal()).catch((e) => e);
 
-    expect(result.content).toEqual([{ type: "compaction", content: "Summary (fake) of 3 messages.", signature: "fake-signature" }]);
+    expect(error).toBeInstanceOf(LlmError);
+    expect(error.retryable).toBe(false);
+    expect(error.message).toBe("No working Anthropic key, so this chat can't be compacted on demand.");
     expect(api.urls).toEqual([]);
+  });
+
+  test("with no working key it is refused, and /v1/messages is never asked", async () => {
+    const api = fakeApi();
+    const c = createConnection({ home: home.home, env: { ANTHROPIC_API_KEY: "sk-ant-expired" }, forceFake: false, fetch: api.fetch });
+    await c.connect({ renews: false });
+    expect(c.status().llm).toBe("fake");
+    const asked = api.keysSeen.length;
+
+    const error = await c.llm.compact!(request, "", signal()).catch((e) => e);
+
+    expect(error).toBeInstanceOf(LlmError);
+    expect(error.retryable).toBe(false);
+    expect(api.keysSeen.length).toBe(asked);
   });
 });
