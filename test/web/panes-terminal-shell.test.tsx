@@ -67,6 +67,19 @@ test("a terminal tab shows its folder and its panel comes from the terminal pack
   expect(html).toContain("Title t1");
 });
 
+test("a package can say the words on a terminal's tab; the shell passes the tab's id, folder and folder name", () => {
+  const titled = { id: "titled", slots: { "tab.label": { kind: "terminal", render: (p: any) => <>{`${p.id}|${p.folder}|${p.name}`}</> } } };
+  register(titled);
+  try {
+    saved.set("desk.panes", JSON.stringify(chatAboveTerminal()));
+    const html = renderToStaticMarkup(<App store={storeWithChat("t1")} />);
+    expect(html).toContain(">a1|/work/desk|desk</button>");
+    expect(html).not.toContain("&gt;_ desk</button>");
+  } finally {
+    unregister("titled");
+  }
+});
+
 test("only chats go in the open frame, and closing a terminal tab leaves the chat", async () => {
   const sent: string[] = [];
   class FakeSocket {

@@ -352,7 +352,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
               onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, key)}
               onAuxClick={(e) => onAuxClick(e, key)}
             >
-              {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel folder={item.folder} {...label} />}
+              {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel id={item.id} folder={item.folder} {...label} />}
               <TabMenu tab={key} leaf={leaf.id} setLayout={setLayout} />
             </div>
           );
@@ -400,18 +400,23 @@ function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps)
   );
 }
 
-function TerminalTabLabel({ folder, selected, onSelect, onClose }: Omit<TabLabelProps, "store" | "thread"> & { folder: string }) {
+function TerminalTabLabel({ id, folder, selected, onSelect, onClose }: Omit<TabLabelProps, "store" | "thread"> & { id: string; folder: string }) {
   const name = terminalName(folder);
   return (
     <>
       <button role="tab" aria-selected={selected} title={folder} onClick={onSelect}>
-        {`>_ ${name}`}
+        <Slot name="tab.label" keyedBy="terminal" props={{ id, folder, name }} fallback={TerminalFolderName} />
       </button>
       <button className="tab-close" aria-label={`Close terminal ${name}`} title="Close this tab" onClick={onClose}>
         ×
       </button>
     </>
   );
+}
+
+// The tab's words when no package says more: the folder's name.
+function TerminalFolderName({ name }: { name: string }) {
+  return <>{`>_ ${name}`}</>;
 }
 
 // Shown where the terminal package's panel would draw, when that package is off.

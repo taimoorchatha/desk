@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
 import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
-import { outputOptions, setMarks, watchOutput, webLinksArgs, type OutputHooks } from "./osc.ts";
+import { cleanTitle, outputOptions, setMarks, watchOutput, webLinksArgs, type OutputHooks } from "./osc.ts";
 import { followTheme, terminalOptions } from "./theme.ts";
 import "./view.css";
 import "./terminal.css";
@@ -63,7 +63,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     let term: InstanceType<Xterm["Terminal"]> | undefined;
     let fit: InstanceType<Xterm["FitAddon"]> | undefined;
     let unwireKeys: (() => void) | undefined;
-    const handlers = { status: setStatus, notice: setNotice };
+    const handlers = { status: setStatus, notice: setNotice, title: (text: string) => setMarks(tab, { title: cleanTitle(text) }) };
     // A replay writes the ring's old bytes again, so its bells and clipboard
     // questions are skipped: ones already answered must not act a second time.
     // One asked while the tab was hidden is lost too; the program can ask again.

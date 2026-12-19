@@ -83,6 +83,8 @@ export type ThreadsPanelProps = {
   version: string;
   onThreadClick?: (thread: string, e: MouseEvent) => void; // lets a shell open a thread its own way
 };
+// The words on a pane tab of this kind, drawn inside the tab's button: a terminal's is its program's title.
+export type TabTitleProps = { id: string; folder: string; name: string };
 export type ChatPanelProps = { store: Store; thread: string; autoFocus?: boolean };
 // Above the main area, such as a banner saying desk runs on the fake model.
 // `page` is the page shown, if any; the status is null until it arrives.
@@ -91,6 +93,7 @@ export type StatusItemProps = { store: Store; status: Exclude<Status, "signed-ou
 const slotDefs = new Map<string, SlotDef>([
   ["shell", { kind: "single" }],
   ["panel", { kind: "many", keyedBy: "kind" }],
+  ["tab.label", { kind: "many", keyedBy: "kind" }],
   ["command", { kind: "many" }],
   ["keybinding", { kind: "many" }],
   ["theme", { kind: "many" }],

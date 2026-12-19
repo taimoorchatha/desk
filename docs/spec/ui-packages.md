@@ -27,6 +27,7 @@ A slot is a named, typed place where packages contribute UI. A slot's definition
 |---|---|---|---|
 | `shell` | single | `{}` | the whole layout: draws regions and other slots |
 | `panel` | many | `{}` | a sidebar or pane panel |
+| `tab.label` | many, keyed by tab `kind` | `{ id, folder, name }` | the words on a pane tab, such as a terminal's title |
 | `page` | many, keyed by `path` | `{ params }` | a full view at `#<path>` |
 | `message.renderer` | many, keyed by event `type` | `{ event }` | how an event shows in a chat |
 | `tool.renderer` | many, keyed by tool `name` | `{ started, ended }` | how a tool call shows in the timeline |

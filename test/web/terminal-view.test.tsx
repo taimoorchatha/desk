@@ -488,6 +488,33 @@ test("a clipboard question and a bell flash from the old shell don't carry over 
   }
 });
 
+test("the terminal's tab shows the program's title, cleaned, and the folder's name when there is none", async () => {
+  const { TerminalTabTitle } = await import("../../src/web/packages/terminal/tab-title.tsx");
+  const { createRoot } = await import("react-dom/client");
+  expect(terminal.slots!["tab.label"]).toEqual({ kind: "terminal", render: TerminalTabTitle });
+  const { dom, root } = await mount();
+  try {
+    const tabBox = document.createElement("div");
+    const tab = createRoot(tabBox);
+    await act(async () => tab.render(<TerminalTabTitle id="t1" folder="/work" name="work" />));
+    expect((tabBox as any).textContent).toBe(">_ work");
+    await act(async () => FakeTerm.all[0]!.titleHandler("pay\u202Eevil"));
+    expect((tabBox as any).textContent).toBe(">_ pay[U+202E]evil");
+
+    // After a reload the ring may no longer hold the title; desk's ready frame still does.
+    const socket = FakeSocket.all[0]!;
+    socket.readyState = 1;
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "vim\u202E notes", state: "running" }));
+    expect((tabBox as any).textContent).toBe(">_ vim[U+202E] notes");
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "", state: "running" }));
+    expect((tabBox as any).textContent).toBe(">_ work");
+    await act(async () => tab.unmount());
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("the address under a link shows as its real address, and goes when the pointer leaves", async () => {
   const { dom, root } = await mount();
   try {

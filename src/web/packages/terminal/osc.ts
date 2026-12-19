@@ -31,6 +31,10 @@ export function cleanText(raw: string, maxChars: number): string {
   return cut.replace(/[\n\t]/g, " ").replace(INVISIBLE, (char) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`);
 }
 
+export function cleanTitle(raw: string): string {
+  return cleanText(raw, TITLE_CHARS);
+}
+
 function parseUrl(text: string): URL | null {
   try {
     return new URL(text);
@@ -112,7 +116,7 @@ type Output = Pick<Terminal, "onTitleChange" | "onBell" | "parser">;
 // Subscribes to a terminal's titles, bell, OSC 7 and OSC 52; returns what
 // stops it. Every other sequence is left to xterm.js, which ignores the ones it doesn't know.
 export function watchOutput(term: Output, hooks: OutputHooks): () => void {
-  const title = term.onTitleChange((text) => hooks.title(cleanText(text, TITLE_CHARS)));
+  const title = term.onTitleChange((text) => hooks.title(cleanTitle(text)));
   const bell = term.onBell(() => hooks.bell());
   const cwd = term.parser.registerOscHandler(7, (data) => {
     const path = parseCwd(data);

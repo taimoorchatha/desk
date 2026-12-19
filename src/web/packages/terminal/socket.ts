@@ -36,7 +36,8 @@ type DeskFrame =
 
 // What this needs of xterm.js's Terminal, so tests can pass a plain object.
 export type Screen = { cols: number; rows: number; write(bytes: Uint8Array, done: () => void): void };
-type Handlers = { status(status: TerminalStatus): void; notice(notice: Notice): void };
+// title: the title desk holds for the terminal, said at each ready; the replay that follows can set a newer one.
+type Handlers = { status(status: TerminalStatus): void; notice(notice: Notice): void; title?(title: string): void };
 export type Attached = {
   input(data: string | Uint8Array<ArrayBuffer>): void;
   resize(cols: number, rows: number): void;
@@ -145,6 +146,7 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
     function onFrame(frame: DeskFrame): void {
       if (frame.type === "ready") {
         failures = 0;
+        on.title?.(frame.title);
         replayEnd = received + (frame.resync ?? 0);
         if (frame.state === "running") on.status({ kind: "running" });
         // The size belongs to whoever is attached; desk keeps the last page's until told.

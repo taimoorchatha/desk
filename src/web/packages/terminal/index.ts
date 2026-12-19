@@ -3,6 +3,10 @@
 // with this package off, the panes show "The terminal is off." in its place.
 import { definePackage } from "../../slots.tsx";
 import { terminalCommands, terminalKeys } from "./keys.tsx";
+import { TerminalTabTitle } from "./tab-title.tsx";
 import { TerminalView } from "./view.tsx";
 
-export const terminal = definePackage({ id: "terminal", slots: { panel: { kind: "terminal", render: TerminalView }, command: terminalCommands, keybinding: terminalKeys } });
+export const terminal = definePackage({
+  id: "terminal",
+  slots: { panel: { kind: "terminal", render: TerminalView }, "tab.label": { kind: "terminal", render: TerminalTabTitle }, command: terminalCommands, keybinding: terminalKeys },
+});
