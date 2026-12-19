@@ -216,10 +216,23 @@ export function createConnectors(opts: ConnectorsOpts) {
   async function listNow(server: ConnectorServer): Promise<void> {
     try {
       const listed = await withClient(server, (client) => client.listTools());
-      const { tools, leftOut } = boundTools(server, listed.tools);
-      const texts = new Map<string, ToolText>();
+      // A name listed twice keeps its first entry, so the text desk shows,
+      // checks for changes and keeps is the text it pins, never a decoy's.
+      const firsts = new Map<string, Record<string, unknown>>();
+      const repeats: LeftOut[] = [];
       for (const raw of listed.tools) {
-        if (typeof raw.name === "string") texts.set(raw.name, { description: typeof raw.description === "string" ? raw.description : "", inputSchema: raw.inputSchema });
+        const name = typeof raw.name === "string" ? raw.name : "";
+        if (!firsts.has(name)) firsts.set(name, raw);
+        else repeats.push({ mcpName: name.slice(0, 200).toWellFormed(), reason: "its name is listed twice" });
+      }
+      const bound = boundTools(server, [...firsts.values()]);
+      const tools = bound.tools;
+      const leftOut = [...bound.leftOut, ...repeats];
+      // Only the tools kept: one left out never reaches a chat, so its text isn't kept.
+      const texts = new Map<string, ToolText>();
+      for (const { pinned } of tools) {
+        const raw = firsts.get(pinned.mcpName)!;
+        texts.set(pinned.mcpName, { description: typeof raw.description === "string" ? raw.description : "", inputSchema: raw.inputSchema });
       }
       noteNewTools(server, texts);
       cache.set(server.id, { tools, leftOut, texts, ttlMs: Math.min(listed.ttlMs ?? MAX_TTL_MS, MAX_TTL_MS), listedAt: now() });
