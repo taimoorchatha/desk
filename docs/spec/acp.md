@@ -376,6 +376,12 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 
 Not edited: `guard.ts`, `serve.ts`, `link.ts`, `config.ts`, `src/permissions/`, the request builder, `appendEvent`, the Anthropic and Responses adapters.
 
+## Owner's decisions (2026-12-18)
+
+- **Approved as specced:** the reply.ts change and the `agent.session` event, the `stdin: "pipe"` option on `sandboxedSpawn`, and the looser policy for agent processes, including the agent's own login files being readable by the commands it runs.
+- Kiro and Codex stay off until the owner switches them on. Claude Agent is off by default and for personal use only.
+- Built right after v0.1 is green. The other open questions keep the spec's proposed answers until the real tests settle them.
+
 ## Open questions for the owner
 
 1. **On when found?** Should Kiro and Codex be on as soon as they are found and signed in, or off until you switch them on, like Claude Agent?
