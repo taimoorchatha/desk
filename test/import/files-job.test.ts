@@ -90,6 +90,27 @@ test("an import stores each message's files by sha256; a check and a same re-imp
   expect(again.progress.files.kept).toBe(0);
 });
 
+test("a message keeps at most 100 files; the rest are counted in the chat's skipped", async () => {
+  const deps = deskDeps();
+  const folder = join(home, "flood");
+  mkdirSync(folder, { recursive: true });
+  const attach = (i: number) => ({ type: "attachment", chat: "c1", message: "m1", name: `${i}.txt`, mime: "text/plain", base64: Buffer.from(`file ${i}`).toString("base64") });
+  const lines = [
+    { desk_import: 1, source: "harness" },
+    { type: "chat", id: "c1", title: "Flood" },
+    { type: "message", chat: "c1", id: "m1", role: "user", text: "many" },
+    ...Array.from({ length: 150 }, (_, i) => attach(i)),
+  ];
+  writeFileSync(join(folder, "chats.jsonl"), lines.map((line) => JSON.stringify(line)).join("\n"));
+
+  const job = startJob(deps, { reader: "desk-import", path: join(folder, "chats.jsonl"), write: true });
+  await job.done;
+  expect(storedFiles(deps)).toHaveLength(100);
+  expect(job.progress.files.kept).toBe(100);
+  const [complete] = eventsOfTypes(deps.db, ["import.complete"]);
+  expect((complete!.data as EventData["import.complete"]).skipped).toEqual({ "files past the first 100 in a message": 50 });
+});
+
 test("oh-my-pi's blobs, beside its sessions, are copied", async () => {
   const deps = deskDeps();
   const job = startJob(deps, { reader: "oh-my-pi", path: join(fixtures, "oh-my-pi", "agent", "sessions"), write: true });

@@ -25,6 +25,10 @@ const WAITING = 4;
 // Only this many problems are posted; the rest are only counted, so a small
 // file of bad lines can't flood desk's thread.
 const PROBLEMS_POSTED = 100;
+// One message keeps at most this many files, so a source can't make one
+// import.message row too big for its slice (decision 6) or the caps on text.
+const FILES_KEPT = 100;
+const TOO_MANY_FILES = `files past the first ${FILES_KEPT} in a message`;
 
 // What an event takes in desk.db besides its text, measured on the real
 // schema: the row's ids, origin and clock, in its JSON and again in its
@@ -95,7 +99,7 @@ async function prepare(chat: ImportedChat, start: WorkerStart, step: FileStep): 
   const prefixHash = record === undefined ? undefined : importHash(scrubbed, record.messages);
   const hash = importHash(scrubbed);
   const plan = planFor(record, { count: items.length, hash, prefixHash });
-  await keepFiles(chat.items, items, firstWritten(plan, items.length), step);
+  await keepFiles(chat, items, firstWritten(plan, items.length), step);
 
   // The record's thread.created and import.complete, then one per item.
   let bytes = 2 * eventBytes(0);
@@ -119,14 +123,17 @@ function firstWritten(plan: Plan, count: number): number {
   return 0;
 }
 
-async function keepFiles(read: ImportedItem[], items: ChatItem[], from: number, step: FileStep): Promise<void> {
-  for (let i = from; i < read.length; i++) {
-    const source = read[i]!;
+// Files past FILES_KEPT are counted in the chat's skipped, never read.
+async function keepFiles(chat: ImportedChat, items: ChatItem[], from: number, step: FileStep): Promise<void> {
+  for (let i = from; i < chat.items.length; i++) {
+    const source = chat.items[i]!;
     const item = items[i]!;
     if (source.kind !== "message" || !source.files || item.kind !== "message") continue;
     const kept = [];
-    for (const file of source.files) kept.push(await keepFile(step, file));
+    for (const file of source.files.slice(0, FILES_KEPT)) kept.push(await keepFile(step, file));
     item.files = kept;
+    const over = source.files.length - kept.length;
+    if (over > 0) chat.skipped[TOO_MANY_FILES] = (chat.skipped[TOO_MANY_FILES] ?? 0) + over;
   }
 }
 

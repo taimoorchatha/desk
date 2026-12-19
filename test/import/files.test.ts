@@ -73,6 +73,14 @@ test("only images, PDFs and text are kept; the type's case and parameters don't 
   expect(step.tally.otherType).toBe(1);
 });
 
+test("a name or type longer than 255 characters is cut there", async () => {
+  const { step } = setUp("long");
+  const base64 = Buffer.from("x").toString("base64");
+  const kept = await keepFile(step, { name: "n".repeat(1000), mime: `text/${"x".repeat(1000)}`, from: { base64 } });
+  expect(kept.name).toHaveLength(255);
+  expect(kept.mime).toHaveLength(255);
+});
+
 test("a file over the file limit, or past the batch limit, stays a reference with its size", async () => {
   const { step } = setUp("limits", { file: 10, batch: 15 });
   const of = (text: string) => ({ name: "t.txt", mime: "text/plain", from: { base64: Buffer.from(text).toString("base64") } });

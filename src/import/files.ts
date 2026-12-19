@@ -76,7 +76,7 @@ async function store(folder: string, target: string, data: Buffer): Promise<void
 
 export async function keepFile(step: FileStep, ref: FileRef): Promise<KeptFile> {
   const name = ref.name.slice(0, MAX_NAME);
-  const mime = ref.mime.split(";")[0]!.trim().toLowerCase();
+  const mime = ref.mime.split(";")[0]!.trim().toLowerCase().slice(0, MAX_NAME);
   const reference = (bytes: number, why: Reason): KeptFile => {
     step.tally[why]++;
     return { name, mime, bytes };
