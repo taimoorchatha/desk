@@ -1,8 +1,9 @@
 // start_chat's new chat: what it is given, the ask for a folder outside, the refusals.
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createChild, taskText } from "../../src/children/create.ts";
+import { config } from "../../src/config.ts";
 import * as sandbox from "../../src/sandbox/index.ts";
 import { childId } from "../../src/store/lineage.ts";
 import type { OwnerAsk } from "../../src/types.ts";
@@ -211,4 +212,19 @@ test("a folder only the owner may use is refused in start_chat's words, not chan
   expect(await createChild(desk.deps, { task: TASK, folder: elsewhere }, desk.ctx("a", ws))).toEqual({
     refused: `${elsewhere} is shared with other programs or chats (temp files, sockets, devices, processes, disks), so a model can't start a chat there. No chat was started.`,
   });
+});
+
+// Made the way the New thread route makes a chat, so project instructions and
+// saved memories reach a child composed for another folder.
+test("a child composed for another folder gets the owner's own instructions, pinned", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  const ownerFile = join(config.home, "AGENTS.md");
+  writeFileSync(ownerFile, "Always answer in haiku.");
+  const ask = async () => true;
+  const started = await createChild(desk.deps, { task: TASK, folder: elsewhere }, desk.ctx("a", ws, { ask }));
+  rmSync(ownerFile);
+  const [created] = desk.events((started as { chat: string }).chat, "thread.created");
+  expect(created.system).toContain("Always answer in haiku.");
+  expect(created.instructions).toEqual([expect.objectContaining({ path: ownerFile })]);
 });
