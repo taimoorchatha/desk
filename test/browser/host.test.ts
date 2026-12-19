@@ -1,0 +1,131 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Browser, LaunchOptions } from "playwright-core";
+import { NO_WEBRTC_SCRIPT, runHost, WEBRTC_FLAG } from "../../src/browser/host.ts";
+import { HELP, parseArgs } from "../../src/cli/args.ts";
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-host-")));
+const workspace = join(base, "ws");
+mkdirSync(join(base, "home"));
+mkdirSync(workspace);
+writeFileSync(join(workspace, "index.html"), "<h1>hi</h1>");
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const START = { id: 1, op: "start", args: { chromium: "/cr/chrome-headless-shell", workspace, readEnvFiles: false, localPorts: [5173] } };
+
+// A stand-in for the few Playwright calls the host makes.
+function standIn(serverAddr: { ipAddress: string; port: number } | null = null) {
+  const seen = { launch: [] as LaunchOptions[], contexts: [] as unknown[], scripts: [] as unknown[], gotos: [] as string[], closed: 0 };
+  const handlers: { route?: (route: unknown) => unknown; socket?: (socket: unknown) => unknown } = {};
+  let current = "about:blank";
+  const page = {
+    goto: async (url: string) => {
+      seen.gotos.push(url);
+      current = url;
+      return { url: () => url, status: () => 200, serverAddr: async () => serverAddr };
+    },
+    url: () => current,
+    title: async () => "Title",
+  };
+  const context = {
+    addInitScript: async (script: unknown) => seen.scripts.push(script),
+    route: async (_match: unknown, handler: (route: unknown) => unknown) => (handlers.route = handler),
+    routeWebSocket: async (_match: unknown, handler: (socket: unknown) => unknown) => (handlers.socket = handler),
+    newPage: async () => page,
+  };
+  const browser = {
+    newContext: async (options: unknown) => (seen.contexts.push(options), context),
+    close: async () => void (seen.closed += 1),
+  };
+  const launch = async (options: LaunchOptions) => (seen.launch.push(options), browser as unknown as Browser);
+  const route = async (url: string) => {
+    let outcome = "";
+    const fake = { request: () => ({ url: () => url }), continue: async () => void (outcome = "continue"), abort: async (code: string) => void (outcome = `abort ${code}`) };
+    await handlers.route!(fake);
+    return outcome;
+  };
+  const socket = (url: string) => {
+    let outcome: unknown;
+    handlers.socket!({ url: () => url, connectToServer: () => (outcome = "connected"), close: (options: unknown) => (outcome = options) });
+    return outcome;
+  };
+  return { launch, seen, route, socket };
+}
+
+async function run(fake: ReturnType<typeof standIn>, requests: (object | string)[]) {
+  const replies: unknown[] = [];
+  const lines = requests.map((r) => (typeof r === "string" ? r : JSON.stringify(r)));
+  await runHost({ launch: fake.launch, lines, write: (line) => replies.push(JSON.parse(line)) });
+  return replies;
+}
+
+test("bad lines and bad args are refused, unknown ops get an error, and nothing runs before start", async () => {
+  const replies = await run(standIn(), [
+    "not json",
+    '{"op":"navigate"}',
+    { id: 2, op: "fly", args: {} },
+    { id: 3, op: "navigate", args: { url: "https://example.com" } },
+    { id: 4, op: "start", args: { ...START.args, localPorts: [80] } },
+  ]);
+  const refused = { id: null, ok: false, error: "desk's browser host takes one JSON request per line: {id, op, args}" };
+  expect(replies.slice(0, 4)).toEqual([refused, refused, { id: 2, ok: false, error: 'unknown op "fly"' }, { id: 3, ok: false, error: "the browser isn't started" }]);
+  expect(replies[4]).toMatchObject({ id: 4, ok: false, error: expect.stringMatching(/^bad args for start: localPorts.0:/) });
+});
+
+test("Chromium gets the WebRTC flag and no sandbox of its own; the context gets the init script and blocks service workers", async () => {
+  const fake = standIn();
+  expect(await run(fake, [START])).toEqual([{ id: 1, ok: true, result: { started: true } }]);
+  expect(fake.seen.launch).toEqual([{ executablePath: "/cr/chrome-headless-shell", headless: true, chromiumSandbox: false, args: [WEBRTC_FLAG] }]);
+  expect(fake.seen.contexts[0]).toMatchObject({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block", permissions: [] });
+  expect(fake.seen.scripts).toEqual([NO_WEBRTC_SCRIPT]);
+});
+
+test("the end of stdin closes the browser, and the host returns", async () => {
+  const fake = standIn();
+  await run(fake, [START]);
+  expect(fake.seen.closed).toBe(1);
+});
+
+test("the route aborts file: URLs outside the workspace and local addresses, and lets the rest through", async () => {
+  const fake = standIn();
+  await run(fake, [START]);
+  expect(await fake.route(`file://${workspace}/index.html`)).toBe("continue");
+  expect(await fake.route("https://example.com/app.js")).toBe("continue");
+  expect(await fake.route("http://127.0.0.1:5173/")).toBe("continue");
+  for (const refused of ["file:///etc/hosts", `file://${workspace}/.env`, "http://127.0.0.1:8080/", "http://localhost/", "http://192.168.1.1/", "http://169.254.169.254/latest"]) {
+    expect([refused, await fake.route(refused)]).toEqual([refused, "abort accessdenied"]);
+  }
+});
+
+test("the WebSocket route closes a refused socket with code 1008 and connects the rest", async () => {
+  const fake = standIn();
+  await run(fake, [START]);
+  expect(fake.socket("wss://example.com/live")).toBe("connected");
+  expect(fake.socket("ws://127.0.0.1:5173/hmr")).toBe("connected");
+  expect(fake.socket("ws://127.0.0.1:9000/")).toMatchObject({ code: 1008, reason: expect.stringMatching(/^localhost and private addresses/) });
+});
+
+test("navigate refuses a local URL itself, and blanks a public name that landed on a local address", async () => {
+  const plain = await run(standIn({ ipAddress: "93.184.215.14", port: 443 }), [START, { id: 2, op: "navigate", args: { url: "https://example.com/" } }]);
+  expect(plain[1]).toEqual({ id: 2, ok: true, result: { url: "https://example.com/", title: "Title", status: 200 } });
+
+  const rebound = standIn({ ipAddress: "127.0.0.1", port: 443 });
+  const replies = await run(rebound, [START, { id: 2, op: "navigate", args: { url: "https://rebind.example/" } }, { id: 3, op: "navigate", args: { url: "http://10.0.0.1/" } }]);
+  expect(replies[1]).toEqual({ id: 2, ok: false, error: "rebind.example led to the local address 127.0.0.1, which is closed to the browser; desk blanked the tab." });
+  expect(replies[2]).toMatchObject({ id: 3, ok: false, error: expect.stringMatching(/^localhost and private addresses/) });
+  expect(rebound.seen.gotos).toEqual(["https://rebind.example/", "about:blank"]);
+});
+
+test("desk browser-host answers on stdout and exits when stdin ends", async () => {
+  expect(parseArgs(["browser-host"])).toEqual({ action: "browser-host" });
+  expect(HELP).not.toContain("browser-host");
+  const main = join(import.meta.dir, "../../src/main.ts");
+  const env = { PATH: process.env.PATH ?? "", HOME: join(base, "home") };
+  const proc = Bun.spawn([process.execPath, "--no-env-file", main, "browser-host"], { env, cwd: base, stdin: "pipe", stdout: "pipe" });
+  proc.stdin.write('{"id":7,"op":"fly","args":{}}\n');
+  await proc.stdin.end();
+  expect(await new Response(proc.stdout).text()).toBe('{"id":7,"ok":false,"error":"unknown op \\"fly\\""}\n');
+  expect(await proc.exited).toBe(0);
+});

@@ -18,6 +18,13 @@ if (command.action === "version") {
   console.log(`desk ${packageJson.version}`);
   process.exit(0);
 }
+// The agent's browser (browser.md, GR-B6, approved by the owner): desk runs its
+// own binary this way inside the sandbox, so Playwright travels inside it.
+if (command.action === "browser-host") {
+  const { runHostOnStdio } = await import("./browser/host.ts");
+  await runHostOnStdio();
+  process.exit(0);
+}
 if (command.port !== undefined) process.env.DESK_PORT = String(command.port);
 if (command.workspace !== undefined) process.env.DESK_WORKSPACE = command.workspace;
 

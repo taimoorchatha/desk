@@ -3,7 +3,7 @@
 // It imports nothing of desk's, so it runs before config.ts reads the environment.
 
 export type Command = {
-  action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "update" | "help" | "version";
+  action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "update" | "browser-host" | "help" | "version";
   update?: "update" | "check" | "rollback";
   service?: "install" | "uninstall" | "status";
   remote?: { verb: "add" | "ls" | "open" | "update" | "remove"; target?: string; name?: string };
@@ -52,7 +52,8 @@ export function parseArgs(args: string[]): Command | string {
     if (arg === "--help" || arg === "-h") return { action: "help" };
     if (arg === "--version" || arg === "-v") return { action: "version" };
 
-    const isPlainCommand = arg === "doctor" || arg === "link" || arg === "open" || arg === "uninstall" || arg === "update";
+    // browser-host is left out of HELP: only desk runs it (browser.md, GR-B6).
+    const isPlainCommand = arg === "doctor" || arg === "link" || arg === "open" || arg === "uninstall" || arg === "update" || arg === "browser-host";
     if (isPlainCommand) {
       if (command.action !== "serve") return `give one command at a time, not both ${command.action} and ${arg}`;
       command.action = arg;
