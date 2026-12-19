@@ -68,6 +68,8 @@ interface Host {
   child: ChildProcess;
   network: boolean;
   pending: Map<number, (result: CallResult) => void>;
+  // The last request in line; the next is written only once it is settled.
+  queue: Promise<unknown>;
   nextId: number;
   lastUsed: number;
   idle?: ReturnType<typeof setTimeout>;
@@ -137,9 +139,17 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return host.gone;
   }
 
+  // The host answers one request at a time, in order. Each request waits here
+  // for the one before it, so its time limit counts only its own work.
+  function send(host: Host, op: string, args: object, ms: number): Promise<CallResult> {
+    const turn = host.queue.then(() => write(host, op, args, ms));
+    host.queue = turn;
+    return turn;
+  }
+
   // A host that is still open settles every call: by its reply, its time
   // limit, or drop.
-  function send(host: Host, op: string, args: object, ms: number): Promise<CallResult> {
+  function write(host: Host, op: string, args: object, ms: number): Promise<CallResult> {
     if (hosts.get(host.thread) !== host) return Promise.resolve({ ok: false, error: "The browser was closed." });
     const id = host.nextId++;
     return new Promise((resolve) => {
@@ -183,7 +193,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   function track(chat: BrowserChat, child: ChildProcess): Host {
     let ended = () => {};
     const gone = new Promise<void>((resolve) => (ended = resolve));
-    const host: Host = { thread: chat.thread, child, network: chat.network, pending: new Map(), nextId: 1, lastUsed: performance.now(), exited: false, gone };
+    const host: Host = { thread: chat.thread, child, network: chat.network, pending: new Map(), queue: Promise.resolve(), nextId: 1, lastUsed: performance.now(), exited: false, gone };
     let buffer = "";
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (text: string) => {

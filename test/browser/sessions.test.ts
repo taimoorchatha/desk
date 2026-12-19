@@ -98,6 +98,18 @@ test.skipIf(noSandbox)("a hung host is killed at its time limit, and the chat's 
   expect(browsers.hostPid(a.thread)).not.toBe(pid);
 }, 30_000);
 
+// The host answers one request at a time, so a call's limit can't count the calls ahead of it.
+test.skipIf(noSandbox)("concurrent calls wait their turn, and each one's limit starts when it is sent", async () => {
+  const browsers = sessions({ callMs: 2_000 });
+  const a = chat("queued");
+  await browsers.call(a, "echo", {});
+  const pid = browsers.hostPid(a.thread)!;
+  const both = await Promise.all([browsers.call(a, "slow", { ms: 1_200 }), browsers.call(a, "slow", { ms: 1_200 })]);
+  const slept = { ok: true as const, result: { slept: 1_200 }, note: undefined };
+  expect(both).toEqual([slept, slept]);
+  expect(browsers.hostPid(a.thread)).toBe(pid);
+}, 30_000);
+
 test.skipIf(noSandbox)("a malformed or huge reply closes the host", async () => {
   const browsers = sessions();
   for (const op of ["malformed", "huge"]) {

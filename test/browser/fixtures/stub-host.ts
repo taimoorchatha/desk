@@ -17,6 +17,9 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   } else if (op === "env") {
     const { TMPDIR, MAC_CHROMIUM_TMPDIR } = process.env;
     send({ id, ok: true, result: { cwd: process.cwd(), TMPDIR, MAC_CHROMIUM_TMPDIR, names: Object.keys(process.env) } });
+  } else if (op === "slow") {
+    await Bun.sleep(args.ms);
+    send({ id, ok: true, result: { slept: args.ms } });
   } else if (op === "fail") {
     send({ id, ok: false, error: "e7 isn't on the current page." });
   } else if (op === "frame") {
