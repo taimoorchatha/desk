@@ -24,3 +24,11 @@
 /* Activity's fold of the chats under a chat, and their sub-rows. */
 .activity-fold { margin-left: 8px; border: 0; background: none; padding: 0; color: var(--muted); font: inherit; cursor: pointer; }
 .activity-sub td { color: var(--muted); }
+/* "↳ finished" on a top-level row, and the parent's "When a chat under this
+   one finishes" menu, which opens under its "⋯". */
+.sidebar a.child-finished { flex: none; width: auto; padding: 0 4px; color: var(--accent); font-size: 12px; }
+.child-header .when-done { position: relative; }
+.child-header .when-done-menu { position: absolute; z-index: 10; top: 100%; left: 0; display: flex; flex-direction: column; min-width: 220px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.child-header .when-done-menu span { padding: 4px 8px; font-size: 12px; }
+.child-header .when-done-menu button { min-height: 32px; border: 0; background: none; padding: 4px 8px; text-align: left; color: var(--text); font: inherit; cursor: pointer; }
+.child-header .when-done-menu button:hover { background: var(--sunken); }

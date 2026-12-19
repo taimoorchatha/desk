@@ -1,13 +1,14 @@
 // The chat header's lines for chats under chats (docs/spec/child-chats.md,
 // decision 11): a child says "↳ under <parent>" and, while it is on a model's
 // budget, how much is spent; a chat with chats under it says "↳ 3 chats", which
-// lists them.
+// lists them, with the choice of what happens when one finishes.
 import { useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { billedCall } from "../../../store/billed.ts";
 import { threadLabel, useStore, type Store } from "../../store.ts";
 import { chatsWord, hasOpenAsk } from "./tree.ts";
+import { WhenDone } from "./when-done.tsx";
 
 export const thousands = (tokens: number) => (tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens));
 
@@ -88,6 +89,7 @@ export function ChildHeader({ thread }: ChatHeaderProps) {
           ↳ {chatsWord(kids.length)}
         </button>
       )}
+      {kids.length > 0 && <WhenDone thread={thread} />}
       {isListed && (
         <ul className="child-list">
           {kids.map((kid) => (
