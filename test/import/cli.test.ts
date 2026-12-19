@@ -11,6 +11,7 @@ import { linkSocketPath } from "../../src/http/link.ts";
 import { runImportCommand } from "../../src/import/cli.ts";
 import { openDb } from "../../src/store/db.ts";
 import { eventsOfTypes } from "../../src/store/events.ts";
+import { freePort, leash, tempHome } from "../cli/run.ts";
 
 // Short, because the link socket's path must fit in about 100 bytes.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "dk-imk-")));
@@ -241,6 +242,56 @@ test("while desk runs, an import and an undo are refused and write nothing; a dr
   } finally {
     running.stop(true);
   }
+});
+
+// Each would plan from the log as it was before the other wrote, so both
+// would write every chat; a desk started meanwhile would never tell its tabs.
+test("while an import writes, a second import and a starting desk are refused, and the socket is free after", async () => {
+  const home = deskHome();
+  const before = process.listeners("SIGINT");
+  const first = capture();
+  const running = runImportCommand({ verb: "run", source: "desk-import", path: importFile("long.jsonl", 10_000) }, home, false, first.io);
+  while (!existsSync(linkSocketPath(home))) await Bun.sleep(5);
+
+  const second = capture();
+  expect(await runImportCommand({ verb: "run", source: "desk-import", path: importFile("short.jsonl", 2) }, home, false, second.io)).toBe(1);
+  expect(second.err).toEqual(["desk: another desk import is writing to this desk; wait for it to finish"]);
+
+  const { base, env } = tempHome();
+  try {
+    const deskEnv = { ...env, DESK_HOME: home, DESK_PORT: String(freePort()), DESK_DEV_NO_OPEN: "1" };
+    const desk = Bun.spawn([process.execPath, "--no-env-file", "--preload", leash, join(import.meta.dir, "../../src/main.ts")], { env: deskEnv, stdout: "ignore", stderr: "pipe" });
+    expect(await desk.exited).toBe(1);
+    expect(await new Response(desk.stderr).text()).toContain("desk is already running");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+
+  // Still writing, and cancelled, so the test needn't wait for all of it.
+  process.listeners("SIGINT").find((listener) => !before.includes(listener))!("SIGINT");
+  expect(await running).toBe(130);
+  const keys = eventsIn(home, ["thread.created"]).map((event) => (event.data as { imported: { id: string } }).imported.id);
+  expect(new Set(keys).size).toBe(keys.length);
+  const answer = await fetch("http://desk/", { unix: linkSocketPath(home) }).catch(() => null);
+  expect(answer).toBeNull();
+}, 60_000);
+
+test("of two imports started together, one writes and the other is refused", async () => {
+  const home = deskHome();
+  const path = importFile("together.jsonl", 20);
+  const [one, two] = [capture(), capture()];
+  const codes = await Promise.all([one, two].map((each) => runImportCommand({ verb: "run", source: "desk-import", path }, home, false, each.io)));
+  expect(codes.toSorted()).toEqual([0, 1]);
+  expect([...one.err, ...two.err]).toContain("desk: another desk import is writing to this desk; wait for it to finish");
+  expect(eventsIn(home, ["thread.created"])).toHaveLength(20);
+});
+
+test("a link socket file a crash left behind doesn't stop an import", async () => {
+  const home = deskHome();
+  mkdirSync(home, { mode: 0o700 });
+  writeFileSync(linkSocketPath(home), "");
+  expect(await runImportCommand({ verb: "run", source: "desk-import", path: importFile("stale.jsonl", 1) }, home, false, capture().io)).toBe(0);
+  expect(eventsIn(home, ["thread.created"])).toHaveLength(1);
 });
 
 test("settings.json's import.fileLimits is passed to the job, and a bad one is named", async () => {

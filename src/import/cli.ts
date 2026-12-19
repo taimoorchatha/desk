@@ -1,15 +1,17 @@
 // `desk import` (docs/spec/import.md, decisions 6 and 9): the readers, job and
 // writer that Settings, Import uses, run from the command line. Writing here
 // is fastest while desk is stopped, and two writers would plan from the same
-// log, so an import, undo or restore refuses while desk runs. The list and a
-// dry run write nothing, so they work either way.
+// log, so an import, undo or restore refuses while desk runs, and holds desk's
+// link socket while it writes. The list and a dry run write nothing, so they
+// work either way.
 import type { Database } from "bun:sqlite";
-import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { ImportArgs } from "../cli/args.ts";
 import { userHome } from "../config.ts";
 import { guardMigrations } from "../http/guard.ts";
+import { holdLinkSocket } from "../http/busy-socket.ts";
 import { linkSocketPath } from "../http/link.ts";
 import { createClock } from "../node/clock.ts";
 import { nodeId } from "../node/identity.ts";
@@ -27,6 +29,7 @@ export type Io = { out(text: string): void; err(text: string): void };
 const consoleIo: Io = { out: (text) => console.log(text), err: (text) => console.error(text) };
 
 const RUNNING = "desk is running: import from Settings, Import, or stop desk first";
+const WRITING = "another desk import is writing to this desk; wait for it to finish";
 
 const fileLimitsSchema = z.object({ file: z.number().int().positive(), batch: z.number().int().positive() }).partial();
 
@@ -37,22 +40,63 @@ export async function runImportCommand(args: ImportArgs, home: string, json: boo
 }
 
 // Asked as serve.ts asks: only a running desk answers on its link socket, and
-// a socket file a crash left behind refuses the connection.
-async function deskIsRunning(home: string): Promise<boolean> {
+// a socket file a crash left behind refuses the connection. An import that
+// holds the socket answers 503, with why.
+async function whyNotWrite(home: string): Promise<string | undefined> {
   const answer = await fetch("http://desk/", { unix: linkSocketPath(home), signal: AbortSignal.timeout(2000) }).catch(() => null);
-  return answer !== null;
+  if (answer === null) return undefined;
+  if (answer.status === 503) return answer.text();
+  return RUNNING;
 }
 
-// As a starting desk opens its data, so the events go in as this desk's node.
-async function openForWriting(home: string, io: Io) {
+type Server = ReturnType<typeof holdLinkSocket>;
+
+function bindLinkSocket(path: string): Server | Error {
+  try {
+    return holdLinkSocket(path, WRITING);
+  } catch (err) {
+    return err as Error;
+  }
+}
+
+const isTaken = (bound: Server | Error) => bound instanceof Error && (bound as { code?: string }).code === "EADDRINUSE";
+
+// Before an import, undo or restore writes: refuses while desk or another
+// import runs, and makes the home private as serve.ts does. Then it holds the
+// link socket to the end, as serve.ts holds it straight after its probe, so a
+// desk or import started meanwhile refuses in turn. Returns why it refuses,
+// or the socket it holds.
+async function claimHome(home: string, io: Io): Promise<string | Server | undefined> {
+  const refusal = await whyNotWrite(home);
+  if (refusal !== undefined) return refusal;
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  // As serve.ts does: mkdirSync's mode only applies when it creates the
-  // folder, and only the owner may read desk.db and the chats in it.
+  // mkdirSync's mode only applies when it creates the folder, and only the
+  // owner may read desk.db and the chats in it.
   const othersHaveAccess = (statSync(home).mode & 0o077) !== 0;
   if (othersHaveAccess) {
     chmodSync(home, 0o700);
     io.err(`desk: made ${home} private to you`);
   }
+
+  // The file is removed only once a bind fails and a second probe finds no
+  // one, so of two imports started together only one gets the socket.
+  const path = linkSocketPath(home);
+  let bound = bindLinkSocket(path);
+  if (isTaken(bound)) {
+    const again = await whyNotWrite(home);
+    if (again !== undefined) return again;
+    rmSync(path, { force: true }); // left by a desk or import that crashed
+    bound = bindLinkSocket(path);
+  }
+  if (isTaken(bound)) return WRITING;
+  if (!(bound instanceof Error)) return bound;
+  // As serve.ts does where no socket can be made, e.g. a path too long for one.
+  io.err(`desk: can't hold ${path} while this writes, so a desk started meanwhile won't know: ${bound.message}`);
+  return undefined;
+}
+
+// As a starting desk opens its data, so the events go in as this desk's node.
+async function openForWriting(home: string) {
   const db = openDb(join(home, "desk.db"));
   migrate(db, [...coreMigrations, ...guardMigrations], join(home, "desk.db.backup"));
   await adoptMachineKey(db, home);
@@ -116,12 +160,13 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
     return 1;
   }
   const write = args.dryRun !== true;
-  if (write && (await deskIsRunning(home))) {
-    io.err(`desk: ${RUNNING}`);
+  const claim = write ? await claimHome(home, io) : undefined;
+  if (typeof claim === "string") {
+    io.err(`desk: ${claim}`);
     return 1;
   }
 
-  const opened = write ? await openForWriting(home, io) : { db: openForChecking(home), node: "", clock: createClock() };
+  const opened = write ? await openForWriting(home) : { db: openForChecking(home), node: "", clock: createClock() };
   try {
     const fileLimits = fileLimitsFrom(home, io);
     const job = startJob({ ...opened, home, slices: STOPPED_DESK }, { reader: reader.id, path, flagSecrets: args.flagSecrets, write, fileLimits });
@@ -172,6 +217,7 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
     return 0;
   } finally {
     opened.db.close();
+    claim?.stop(true);
   }
 }
 
@@ -241,11 +287,12 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
     io.err(`desk: no import batch ${batch} in ${home}`);
     return 1;
   }
-  if (await deskIsRunning(home)) {
-    io.err(`desk: ${RUNNING}`);
+  const claim = await claimHome(home, io);
+  if (typeof claim === "string") {
+    io.err(`desk: ${claim}`);
     return 1;
   }
-  const { db, node, clock } = await openForWriting(home, io);
+  const { db, node, clock } = await openForWriting(home);
   try {
     const sql = `SELECT t.id AS thread,
         (SELECT json_extract(h.raw, '$.data.hidden') FROM events h WHERE h.type = 'import.hidden' AND h.thread = t.id ORDER BY h.cursor DESC LIMIT 1) AS hidden
@@ -268,5 +315,6 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
     return 0;
   } finally {
     db.close();
+    claim?.stop(true);
   }
 }
