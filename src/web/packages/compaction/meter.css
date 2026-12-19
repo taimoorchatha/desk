@@ -1,0 +1,6 @@
+.context-meter { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; cursor: default; }
+.context-meter svg circle { fill: none; stroke-width: 2; }
+.context-meter .context-track { stroke: var(--border); }
+.context-meter .context-fill { stroke: currentColor; }
+.context-meter[data-level="amber"] { color: #b26a00; }
+.context-meter[data-level="red"] { color: var(--danger); }
