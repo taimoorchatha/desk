@@ -19,6 +19,9 @@ const OWNER_ONLY = new Set(["change_workspace"]);
 const OWNER_ONLY_OUTPUT = "Only the owner's own messages can move this chat to another folder.";
 const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";
 const WANTS_NETWORK = "The command asks for network access.";
+// Fixed, with no page in it: redaction blanks an ask's summary but not its
+// reason, and the summary already shows the page.
+const BROWSER_WANTS_NETWORK = "The browser needs the network to open this page.";
 
 // What an ask for "network" is. A browser call that opens a web page needs the
 // network the chat's commands ask for, so its card and its "Always" are the
@@ -152,7 +155,7 @@ export function createAsks(deps: AskDeps) {
     if (reply.stopped) return false;
 
     const wantsNetwork = asks.some((resource) => isNetworkAsk(call.name, resource, summary));
-    const networkReason = call.name === "run_command" ? WANTS_NETWORK : `The browser needs the network to open ${summary}.`;
+    const networkReason = call.name === "run_command" ? WANTS_NETWORK : BROWSER_WANTS_NETWORK;
     const ruleReason = verdict.reason ?? (wantsNetwork ? networkReason : undefined);
     let reason = ruleReason ?? `No rule allows ${call.name} here.`;
     if (asksForPeer) reason = `A message from another chat caused this ${call.name}.`;
@@ -160,8 +163,10 @@ export function createAsks(deps: AskDeps) {
     // check flagged, so the card still says that.
     if (asksUnrewindable) reason = ruleReason === undefined ? UNREWINDABLE : `${UNREWINDABLE} ${ruleReason}`;
     const request: OwnerAsk & { asks: string[] } = { tool: call.name, reason, summary, asks };
-    // Allowed once only: no rule can stand in for a snapshot.
-    if (asksUnrewindable) request.once = true;
+    // Allowed once only: no rule can stand in for a snapshot, and a rule on
+    // upload paths can't name the site, so "Always" would send the same files
+    // to any page (docs/spec/browser.md says "to that site, in that chat").
+    if (asksUnrewindable || call.name === "browser_upload") request.once = true;
     const decision = await askOwner(thread, reply, call, request, peer);
     if (decision === "deny") refuse(DENIED_BY_OWNER);
     return decision === "allow_once" || decision === "allow_always";
