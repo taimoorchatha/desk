@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -76,4 +76,18 @@ test("a fork keeps its own id, because its parent's session_meta comes second in
   writeFileSync(join(root, "sessions", "rollout-fork.jsonl"), [meta("fork", "/f"), meta("parent", "/p"), user("question"), user("fork question")].join("\n") + "\n");
   const { chats } = await readAll(codexReader, root);
   expect(chats.map((chat) => [chat.id, chat.cwd]).sort()).toEqual([["fork", "/f"], ["parent", "/p"]]);
+});
+
+test("a symlinked folder is not entered, so nothing outside CODEX_HOME is read and a loop is harmless", async () => {
+  const root = join(scratch, "linked");
+  mkdirSync(join(root, "sessions"), { recursive: true });
+  mkdirSync(join(scratch, "outside"));
+  const rollout = JSON.stringify({ timestamp: "2026-01-01T00:00:01Z", type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "q" }] } });
+  writeFileSync(join(scratch, "outside", "rollout-outside.jsonl"), rollout + "\n");
+  writeFileSync(join(root, "sessions", "rollout-inside.jsonl"), rollout + "\n");
+  symlinkSync(join(scratch, "outside"), join(root, "sessions", "link"));
+  symlinkSync(".", join(root, "sessions", "loop"));
+  expect(codexReader.find("/nowhere", { CODEX_HOME: root })).toEqual({ path: root, count: 1 });
+  const { chats } = await readAll(codexReader, root);
+  expect(chats.map((chat) => chat.id)).toEqual(["rollout-inside"]);
 });

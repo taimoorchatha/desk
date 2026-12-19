@@ -4,7 +4,7 @@
 // Sources: https://github.com/openai/codex/tree/main/codex-rs/rollout (file
 // names, .zst compression) and .../protocol/src/models.rs (the items). Codex
 // documents no reader format, so every line is shape-checked and counted if odd.
-import { readdirSync } from "node:fs";
+import { readdirSync, type Dirent } from "node:fs";
 import { basename, join } from "node:path";
 import { stat } from "node:fs/promises";
 import { foreignRows } from "../../store/foreign.ts";
@@ -19,16 +19,23 @@ function codexHome(home: string, env: Record<string, string | undefined>): strin
   return env.CODEX_HOME ?? join(home, ".codex");
 }
 
-// Names only: sync, and no file is opened. A symlink is not a file, so none is followed.
+// Names only: sync, and no file is opened. Bun's recursive readdir follows a
+// symlinked folder (out of CODEX_HOME, or round a loop), so folders are walked by hand,
+// and a symlink, which is neither a file nor a directory to Dirent, is never entered.
 function rolloutFiles(root: string): string[] {
   const found: string[] = [];
-  for (const folder of ["sessions", "archived_sessions"]) {
+  const pending = [join(root, "sessions"), join(root, "archived_sessions")];
+  while (pending.length > 0) {
+    const folder = pending.pop()!;
+    let entries: Dirent[];
     try {
-      for (const entry of readdirSync(join(root, folder), { recursive: true, withFileTypes: true })) {
-        if (entry.isFile() && isRollout(entry.name)) found.push(join(entry.parentPath, entry.name));
-      }
+      entries = readdirSync(folder, { withFileTypes: true });
     } catch {
-      // that folder isn't there
+      continue; // that folder isn't there
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) pending.push(join(folder, entry.name));
+      else if (entry.isFile() && isRollout(entry.name)) found.push(join(folder, entry.name));
     }
   }
   return found.sort();
