@@ -10,7 +10,7 @@ import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import type { FieldInfo } from "./fields.ts";
 import { renderSnapshot, type SnapNode } from "./page-text.ts";
-import { addressAllowed, checkUrl, type UrlRules } from "./urls.ts";
+import { addressAllowed, CLOSED, checkUrl, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
   launch: (options: LaunchOptions) => Promise<Browser>;
@@ -93,6 +93,36 @@ async function checkLanding(session: Session, response: Response | null): Promis
   throw new Error(`${host} led to the local address ${server.ipAddress}, which is closed to the browser; desk blanked the tab.`);
 }
 
+// Playwright routes only a redirect's first URL, and a page served from a
+// speculation-rules prefetch skips the route, so a page or frame can still sit
+// on a refused address; its request was already sent (open question 9). What
+// it shows must not reach the agent: a refused frame is blanked, a refused page
+// blanks the tab. The URL isn't named: a refused server may have chosen it.
+// Returns how many frames were blanked.
+async function blankRefused(session: Session): Promise<number> {
+  const { page, rules } = session;
+  // about:, data: and blob: frames load nothing from the network.
+  const isRefused = (url: string) => /^(https?|file):/i.test(url) && !checkUrl(url, rules).ok;
+  if (isRefused(page.url())) {
+    await page.goto("about:blank");
+    throw new Error(`The page went on to a local or private address; desk blanked the tab. ${CLOSED}`);
+  }
+  const refused = page.frames().filter((frame) => isRefused(frame.url()));
+  // A frame can detach while it is blanked; then there is nothing left to show.
+  for (const frame of refused) await frame.goto("about:blank").catch(() => undefined);
+  return refused.length;
+}
+
+// Checked before and after, so nothing read while a frame sat on a refused
+// address comes back.
+async function withoutRefused<T>(session: Session, work: () => Promise<T>): Promise<T> {
+  await blankRefused(session);
+  const result = await work();
+  const blanked = await blankRefused(session);
+  if (blanked > 0) throw new Error("A frame went on to a local or private address while desk read the page; desk blanked it. Read the page again.");
+  return result;
+}
+
 async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   const { page } = session;
   let response: Response | null;
@@ -104,7 +134,7 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   else if (args.go === "forward") response = await page.goForward();
   else response = await page.reload();
   await checkLanding(session, response);
-  return { url: page.url(), title: await page.title(), status: response?.status() ?? null };
+  return withoutRefused(session, async () => ({ url: page.url(), title: await page.title(), status: response?.status() ?? null }));
 }
 
 // The roles a typed value shows under, so a password's value can be hidden.
@@ -164,8 +194,8 @@ async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>
 
 const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<unknown>>([
   ["navigate", (session, args) => navigate(session, argsOf(navigateArgs, "navigate", args))],
-  ["read", (session, args) => read(session, argsOf(readArgs, "read", args))],
-  ["screenshot", (session, args) => screenshot(session, argsOf(screenshotArgs, "screenshot", args))],
+  ["read", (session, args) => withoutRefused(session, () => read(session, argsOf(readArgs, "read", args)))],
+  ["screenshot", (session, args) => withoutRefused(session, () => screenshot(session, argsOf(screenshotArgs, "screenshot", args)))],
 ]);
 
 export async function runHost(io: HostIo): Promise<void> {

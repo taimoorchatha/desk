@@ -95,3 +95,43 @@ test.skipIf(!chromium)("outside the sandbox, only desk's checks stand between a 
     udp.close();
   }
 }, 60_000);
+
+// Playwright routes only a redirect's first URL, and a prefetched page loads
+// without the route, so these requests reach the refused port (open question
+// 9). What must hold is that nothing it serves comes back in a read.
+test.skipIf(!chromium)("a refused page reached by a redirect or a prefetch never comes back in a read", async () => {
+  const refused = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<!doctype html><title>SECRET</title><p>SECRET</p>", { headers: { "content-type": "text/html" } }) });
+  const secret = `http://127.0.0.1:${refused.port}/secret`;
+  const prefetch = JSON.stringify({ prefetch: [{ source: "list", urls: [secret] }] });
+  const pages: Record<string, string> = {
+    "/frame": '<p>outer</p><iframe src="/to-secret"></iframe>',
+    "/script": '<script>location = "/to-secret"</script>',
+    "/prefetch": `<script type="speculationrules">${prefetch}</script><script>setTimeout(() => (location = "${secret}"), 1000)</script>`,
+  };
+  const site = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/to-secret") return Response.redirect(secret, 302);
+      return new Response(`<!doctype html>${pages[path] ?? ""}`, { headers: { "content-type": "text/html" } });
+    },
+  });
+  const host = startHost();
+  try {
+    expect(await host.call("start", { chromium, workspace: join(base, "ws"), readEnvFiles: false, localPorts: [site.port] })).toMatchObject({ ok: true });
+    for (const path of Object.keys(pages)) {
+      const replies = [await host.call("navigate", { url: `http://127.0.0.1:${site.port}${path}` })];
+      await Bun.sleep(2_500);
+      replies.push(await host.call("read", { as: "text" }), await host.call("read", { as: "snapshot" }), await host.call("screenshot", {}));
+      const shown = `${path} ${JSON.stringify(replies)}`;
+      expect(shown).not.toContain("SECRET");
+      expect(shown).not.toContain(`:${refused.port}`);
+    }
+  } finally {
+    host.proc.stdin.end();
+    await host.proc.exited;
+    site.stop(true);
+    refused.stop(true);
+  }
+}, 60_000);

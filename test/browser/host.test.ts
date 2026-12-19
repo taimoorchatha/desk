@@ -28,6 +28,7 @@ function standIn(serverAddr: { ipAddress: string; port: number } | null = null, 
     },
     url: () => current,
     title: async () => "Title",
+    frames: () => [{ url: () => current }],
     ...pageParts,
   };
   const context = {
@@ -153,7 +154,7 @@ function formPage(sizes: Record<number, number> = {}, document: object = { body:
     getByRef,
     evaluate: async (read: () => unknown) => new Function("document", `return (${read})()`)(document),
     locator: (selector: string) => ({ selector }),
-    frames: () => ["main", "card"].map((frame) => ({ locator: (selector: string) => ({ frame, selector }) })),
+    frames: () => ["main", "card"].map((frame) => ({ url: () => "about:blank", locator: (selector: string) => ({ frame, selector }) })),
     screenshot: shoot("page"),
   };
   return { fake: standIn(null, parts), seen };
@@ -200,4 +201,34 @@ test("a text read of a page with no body, such as an SVG file, reads the root el
   const { fake } = formPage({}, { body: null, documentElement: { textContent: "a drawing" } });
   const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text" } }]));
   expect(replies[0]).toEqual({ url: "about:blank", content: "a drawing" });
+});
+
+// A redirect or a prefetch can leave a page or a frame on a refused address,
+// past the route. Each read checks every frame before and after it reads.
+test("a frame on a refused address is blanked before a read, and one that moves there during it fails the read", async () => {
+  let adUrl = "http://127.0.0.1:9000/secret";
+  const blanked: string[] = [];
+  const ad = { url: () => adUrl, goto: async (url: string) => void (blanked.push(adUrl), (adUrl = url)) };
+  let reads = 0;
+  const evaluate = async () => {
+    reads += 1;
+    if (reads === 2) adUrl = "http://10.0.0.1/";
+    return "outer";
+  };
+  const fake = standIn(null, { frames: () => [{ url: () => "about:blank" }, ad], evaluate });
+  const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text" } }, { id: 3, op: "read", args: { as: "text" } }]));
+  expect(replies[0]).toEqual({ url: "about:blank", content: "outer" });
+  expect(replies[1]).toEqual({ id: 3, ok: false, error: "A frame went on to a local or private address while desk read the page; desk blanked it. Read the page again." });
+  expect(blanked).toEqual(["http://127.0.0.1:9000/secret", "http://10.0.0.1/"]);
+});
+
+test("a page that went on to a refused address blanks the tab, and nothing is read", async () => {
+  let pageUrl = "http://127.0.0.1:9000/secret";
+  const gotos: string[] = [];
+  let reads = 0;
+  const goto = async (url: string) => void (gotos.push(url), (pageUrl = url));
+  const fake = standIn(null, { url: () => pageUrl, goto, evaluate: async () => ((reads += 1), "SECRET") });
+  const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text" } }]));
+  expect(replies[0]).toMatchObject({ id: 2, ok: false, error: expect.stringMatching(/^The page went on to a local or private address; desk blanked the tab\. localhost/) });
+  expect({ gotos, reads }).toEqual({ gotos: ["about:blank"], reads: 0 });
 });

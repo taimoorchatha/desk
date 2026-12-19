@@ -9,7 +9,7 @@ export interface UrlRules {
 export type UrlCheck = { ok: true; url: URL } | { ok: false; reason: string };
 export type AddressClass = "public" | "loopback" | "private" | "link-local" | "unspecified";
 
-const CLOSED = "localhost and private addresses are closed to the browser. The owner can open a local port with browser.localPorts in permissions.json.";
+export const CLOSED = "localhost and private addresses are closed to the browser. The owner can open a local port with browser.localPorts in permissions.json.";
 const refuse = (reason: string): UrlCheck => ({ ok: false, reason });
 
 function v4Class([a = 0, b = 0]: number[]): AddressClass {
