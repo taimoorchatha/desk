@@ -5,10 +5,24 @@
 import { randomBytes } from "node:crypto";
 import type { TerminalSetting } from "../permissions/terminal.ts";
 import { loginShell, type Pty, startPty } from "./pty.ts";
-import { Screen } from "./screen.ts";
+import { buildResync, Screen } from "./screen.ts";
+
+// What this needs of Bun's ServerWebSocket. send returns 0 when Bun drops the frame.
+export type TerminalSocket = {
+  send(frame: string | Uint8Array): number;
+  close(code?: number, reason?: string): void;
+  getBufferedAmount(): number;
+};
 
 export type TerminalInfo = { id: string; folder: string; title: string; state: "running" | "exited"; exitCode?: number; startedAt: number };
 
+const FRAME_BYTES = 64 << 10;
+// The most output the page holds unacknowledged, so Ctrl+C is felt at once in a flood.
+const WINDOW_BYTES = 256 << 10;
+const SOCKET_QUEUE_BYTES = 1 << 20;
+const FELL_BEHIND = 1013;
+
+type Attached = { socket: TerminalSocket; sentTo: number; unacked: number };
 type Terminal = {
   id: string;
   folder: string;
@@ -18,6 +32,7 @@ type Terminal = {
   cols: number;
   rows: number;
   exit?: { code: number | null; signal: string | null };
+  attached?: Attached;
 };
 
 export type TerminalsOptions = {
@@ -32,16 +47,58 @@ export function createTerminals(options: TerminalsOptions) {
   const start = options.start ?? startPty;
   const terminals = new Map<string, Terminal>();
 
+  // Bun drops a frame only past its own limit; a gap would garble the screen,
+  // so the socket closes and the page reattaches and resyncs.
+  function send(terminal: Terminal, frame: string | Uint8Array): boolean {
+    const attached = terminal.attached;
+    if (!attached) return false;
+    if (attached.socket.send(frame) !== 0) return true;
+    terminal.attached = undefined;
+    attached.socket.close(FELL_BEHIND, "Fell behind");
+    return false;
+  }
+
+  function resync(terminal: Terminal, attached: Attached): void {
+    const bytes = buildResync(terminal.screen);
+    for (let at = 0; at < bytes.length; at += FRAME_BYTES) send(terminal, bytes.subarray(at, at + FRAME_BYTES));
+    attached.sentTo = terminal.screen.resumeAt;
+    attached.unacked += bytes.length;
+  }
+
+  // Sends from the ring while the page's window and the socket's queue have room.
+  // A page that fell further behind than the ring is told so and resynced.
+  function pump(terminal: Terminal): void {
+    const attached = terminal.attached;
+    if (!attached) return;
+    while (attached.sentTo < terminal.screen.end) {
+      const room = Math.min(FRAME_BYTES, WINDOW_BYTES - attached.unacked);
+      const isQueueFull = attached.socket.getBufferedAmount() >= SOCKET_QUEUE_BYTES;
+      if (room <= 0 || isQueueFull) return;
+      if (attached.sentTo < terminal.screen.start) {
+        send(terminal, JSON.stringify({ type: "skipped", bytes: terminal.screen.start - attached.sentTo }));
+        resync(terminal, attached);
+        continue;
+      }
+      const bytes = terminal.screen.read(attached.sentTo, room);
+      if (!send(terminal, bytes)) return;
+      attached.sentTo += bytes.length;
+      attached.unacked += bytes.length;
+    }
+  }
+
   function output(id: string, bytes: Uint8Array): void {
     const terminal = terminals.get(id);
     if (!terminal) return;
     terminal.screen.write(bytes);
+    pump(terminal);
   }
 
   function exited(id: string, code: number | null, signal: string | null): void {
     const terminal = terminals.get(id);
     if (!terminal) return;
     terminal.exit = { code, signal };
+    pump(terminal);
+    send(terminal, JSON.stringify({ type: "exited", code, signal }));
   }
 
   function create(folder: string, cols: number, rows: number): { id: string; folder: string; shell: string } | { refused: string } {
@@ -73,6 +130,7 @@ export function createTerminals(options: TerminalsOptions) {
     if (!terminal) return false;
     terminals.delete(id);
     if (!terminal.exit) terminal.pty.close();
+    terminal.attached?.socket.close(1000, "Terminal closed");
     return true;
   }
 
@@ -81,5 +139,49 @@ export function createTerminals(options: TerminalsOptions) {
     for (const id of [...terminals.keys()]) close(id);
   }
 
-  return { create, list, close, endAll };
+  // One page at a time: a second attach takes the terminal from the first.
+  function attach(id: string, socket: TerminalSocket): boolean {
+    const terminal = terminals.get(id);
+    if (!terminal) return false;
+    const previous = terminal.attached;
+    const attached = { socket, sentTo: 0, unacked: 0 };
+    terminal.attached = attached;
+    if (previous) {
+      previous.socket.send(JSON.stringify({ type: "taken" }));
+      previous.socket.close(1000, "Opened in another tab");
+    }
+    const state = terminal.exit ? "exited" : "running";
+    send(terminal, JSON.stringify({ type: "ready", cols: terminal.cols, rows: terminal.rows, title: terminal.screen.title, state }));
+    resync(terminal, attached);
+    pump(terminal);
+    if (terminal.exit) send(terminal, JSON.stringify({ type: "exited", ...terminal.exit }));
+    return true;
+  }
+
+  // The terminal, if this socket is the one attached to it; a taken socket's
+  // late frames do nothing.
+  function attachedTo(id: string, socket: TerminalSocket): Terminal | undefined {
+    const terminal = terminals.get(id);
+    return terminal?.attached?.socket === socket ? terminal : undefined;
+  }
+
+  function detach(id: string, socket: TerminalSocket): void {
+    const terminal = attachedTo(id, socket);
+    if (terminal) terminal.attached = undefined;
+  }
+
+  function ack(id: string, socket: TerminalSocket, bytes: number): void {
+    const terminal = attachedTo(id, socket);
+    if (!terminal?.attached) return;
+    terminal.attached.unacked = Math.max(0, terminal.attached.unacked - bytes);
+    pump(terminal);
+  }
+
+  // Bun's drain: the socket's queue went down.
+  function drained(id: string, socket: TerminalSocket): void {
+    const terminal = attachedTo(id, socket);
+    if (terminal) pump(terminal);
+  }
+
+  return { create, list, close, endAll, attach, detach, ack, drained };
 }

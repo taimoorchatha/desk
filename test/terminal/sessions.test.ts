@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TERMINAL_DEFAULTS, type TerminalSetting } from "../../src/permissions/terminal.ts";
 import type { PtyEvents } from "../../src/terminal/pty.ts";
-import { createTerminals } from "../../src/terminal/sessions.ts";
+import { createTerminals, type TerminalSocket } from "../../src/terminal/sessions.ts";
 
 // Each real test starts a Bun process, which takes seconds on a loaded machine.
 setDefaultTimeout(30_000);
@@ -29,6 +29,28 @@ async function waitFor(isDone: () => boolean, what: string) {
 
 function settingOf(change: Partial<TerminalSetting> = {}) {
   return () => ({ ...TERMINAL_DEFAULTS, on: true, ...change });
+}
+
+function fakeSocket() {
+  const socket = {
+    texts: [] as any[],
+    binary: [] as Uint8Array[],
+    closed: undefined as number | undefined,
+    queued: 0,
+    sendResult: 1,
+    send(frame: string | Uint8Array) {
+      if (typeof frame === "string") socket.texts.push(JSON.parse(frame));
+      else socket.binary.push(frame.slice());
+      return socket.sendResult;
+    },
+    close(code?: number) {
+      socket.closed = code;
+    },
+    getBufferedAmount: () => socket.queued,
+    output: () => new TextDecoder().decode(Buffer.concat(socket.binary)),
+    bytesSent: () => socket.binary.reduce((sum, frame) => sum + frame.length, 0),
+  };
+  return socket satisfies TerminalSocket;
 }
 
 // A stand-in PTY: the test calls its events and reads what was written to it.
@@ -71,4 +93,109 @@ test("closing hangs up the PTY and forgets the terminal; endAll ends every one",
   terminals.endAll();
   expect(ptys.map((pty) => pty.closed)).toEqual([true, true, true]);
   expect(terminals.list()).toEqual([]);
+});
+
+test("a second page takes the terminal: the first is told and closed, the second gets ready and the ring", async () => {
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const first = fakeSocket();
+  terminals.attach(id, first);
+  await waitFor(() => first.output().includes("READY"), "the fake to start");
+
+  const second = fakeSocket();
+  terminals.attach(id, second);
+  expect(first.texts.at(-1)).toEqual({ type: "taken" });
+  expect(first.closed).toBe(1000);
+  expect(second.texts[0]).toEqual({ type: "ready", cols: 80, rows: 24, title: "", state: "running" });
+  expect(second.output()).toStartWith("\x1bc");
+  expect(second.output()).toContain("READY");
+  terminals.endAll();
+  expect(second.closed).toBe(1000);
+});
+
+test("the attached page is told when the shell exits, and a page attaching later too", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  ptys[0]!.events.exit(null, "SIGHUP");
+  expect(socket.texts.at(-1)).toEqual({ type: "exited", code: null, signal: "SIGHUP" });
+  const later = fakeSocket();
+  terminals.attach(id, later);
+  expect(later.texts).toEqual([{ type: "ready", cols: 80, rows: 24, title: "", state: "exited" }, { type: "exited", code: null, signal: "SIGHUP" }]);
+});
+
+const KB = 1024;
+const zs = (bytes: number) => new Uint8Array(bytes).fill(0x7a);
+
+test("output stops at 256 KB unacknowledged and goes on as the page acknowledges, in frames of at most 64 KB", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 2048 }), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+
+  ptys[0]!.events.data(zs(1024 * KB));
+  expect(socket.bytesSent()).toBe(256 * KB);
+  expect(Math.max(...socket.binary.map((frame) => frame.length))).toBe(64 * KB);
+
+  terminals.ack(id, socket, 100 * KB);
+  expect(socket.bytesSent()).toBe(356 * KB);
+  // An ack from a socket that isn't attached counts for nothing.
+  terminals.ack(id, fakeSocket(), 100 * KB);
+  expect(socket.bytesSent()).toBe(356 * KB);
+  // An ack past what was sent opens the whole window and no more.
+  terminals.ack(id, socket, 10_000 * KB);
+  expect(socket.bytesSent()).toBe(612 * KB);
+});
+
+test("a socket whose queue is full gets nothing more until Bun's drain", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const before = socket.bytesSent();
+  socket.queued = 1024 * KB;
+  ptys[0]!.events.data(zs(10 * KB));
+  expect(socket.bytesSent()).toBe(before);
+  socket.queued = 0;
+  terminals.drained(id, socket);
+  expect(socket.bytesSent()).toBe(before + 10 * KB);
+});
+
+test("a page that fell further behind than the ring is told what it skipped and resynced", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 64 }), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const resyncBytes = socket.bytesSent();
+  // The window fills a ring's worth at a time, then the ring moves on without the page.
+  for (const _ of [1, 2, 3, 4, 5, 6]) ptys[0]!.events.data(zs(64 * KB));
+  ptys[0]!.events.data(new TextEncoder().encode("\r\nthe end"));
+  expect(socket.bytesSent()).toBe(256 * KB);
+  expect(socket.texts.some((frame) => frame.type === "skipped")).toBe(false);
+
+  terminals.ack(id, socket, 10_000 * KB);
+  const sentTo = 256 * KB - resyncBytes;
+  const ringStart = 384 * KB + 9 - 64 * KB;
+  const skipped = ringStart - sentTo;
+  expect(socket.texts.at(-1)).toEqual({ type: "skipped", bytes: skipped });
+  expect(socket.output()).toEndWith("\x1bcthe end\x1b[?1000l\x1b[?1l\x1b[?25h\x1b[?1004l\x1b[?1006l\x1b[?2004l");
+});
+
+test("a frame Bun drops closes the socket, so the page reattaches instead of missing output", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  socket.sendResult = 0;
+  ptys[0]!.events.data(zs(10));
+  expect(socket.closed).toBe(1013);
+  socket.sendResult = 1;
+  ptys[0]!.events.data(zs(10));
+  expect(socket.binary.length).toBe(2);
 });
