@@ -1,0 +1,118 @@
+// /compact [N%] [focus]: its parsing, the hint line while it is typed, and
+// what it asks desk (docs/spec/compaction.md, decision 15).
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import "../../src/web/packages/index.ts";
+import { Composer } from "../../src/web/packages/chat-view/composer.tsx";
+import { StoreContext } from "../../src/web/store.ts";
+import { compactCommand, compactHint, parseCompact, planCompact } from "../../src/web/packages/compaction/commands.ts";
+import { answerWith, event, fakeFetch, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
+
+beforeEach(fakeFetch);
+afterEach(realFetchBack);
+
+test("a share is the first word, from 10% to 90%; the rest is the focus", () => {
+  expect(parseCompact("")).toEqual({ focus: "" });
+  expect(parseCompact("  keep every file path ")).toEqual({ focus: "keep every file path" });
+  expect(parseCompact("40%")).toEqual({ percent: 40, focus: "" });
+  expect(parseCompact("40% keep  file names")).toEqual({ percent: 40, focus: "keep  file names" });
+  expect(parseCompact("10%")).toEqual({ percent: 10, focus: "" });
+  expect(parseCompact("90%")).toEqual({ percent: 90, focus: "" });
+});
+
+test("a share out of range, or not whole, says how to pick one", () => {
+  for (const args of ["5%", "95%", "40.5%", "0%"]) {
+    expect(parseCompact(args)).toEqual({ problem: "Pick a share from 10% to 90%, or /compact alone to condense everything but the last reply." });
+  }
+});
+
+test("a bare number asks for the %, so a focus that starts with a number is never misread", () => {
+  expect(parseCompact("40")).toEqual({ problem: "Add % to condense a share: /compact 40%." });
+  expect(parseCompact("3 files matter")).toEqual({ problem: "Add % to condense a share: /compact 3%." });
+  expect(parseCompact("3rd file matters")).toEqual({ focus: "3rd file matters" });
+});
+
+test("N% cuts at the newest request end that condenses at most N% of the conversation", () => {
+  const events = threeExchanges();
+  expect(planCompact(events, 40)).toMatchObject({ through: "q1", condenses: 9_999, condensable: 64_999, turns: 1 });
+  expect(planCompact(events, 50)).toMatchObject({ through: "q2", condenses: 29_999, turns: 2 });
+  expect(planCompact(events, 40)?.share).toBeUndefined();
+});
+
+test("when even the first turn is over N%, the cut takes it and says its share", () => {
+  expect(planCompact(threeExchanges(), 10)).toMatchObject({ through: "q1", share: 15 });
+});
+
+test("with no share, the cut is the newest request: only the last reply is kept", () => {
+  expect(planCompact(threeExchanges())).toMatchObject({ through: "q3", condenses: 59_999, turns: 3 });
+});
+
+test("a cut never splits a turn: a reply whose parent is a reply is no request end", () => {
+  const events = threeExchanges();
+  const second = { ...event("msg.assistant", { executionId: "x-a3", model: "m", content: [], stopReason: "end_turn", usage: { input: 62_000, output: 10, cacheRead: 0, cacheWrite: 0 } }, "a3b"), parent: "a3" };
+  expect(planCompact([...events, second])?.through).toBe("q3");
+});
+
+test("the hint says what the cut condenses, keeps and costs at the full input price", () => {
+  const events = threeExchanges();
+  expect(compactHint(events, "40%")).toBe("Condenses ≈10k of 65k tokens (the first turn) and keeps ≈55k word for word · ≈ $0.02");
+  expect(compactHint(events, "50% keep names")).toBe("Condenses ≈30k of 65k tokens (the first 2 turns) and keeps ≈35k word for word · ≈ $0.06");
+  expect(compactHint(events, "10%")).toBe("Condenses ≈10k of 65k tokens (15%: the first turn alone is that long) and keeps ≈55k word for word · ≈ $0.02");
+  expect(compactHint(events, "")).toBe("Condenses ≈60k of 65k tokens and keeps the last reply word for word · ≈ $0.12");
+  expect(compactHint(events, "95%")).toContain("Pick a share from 10% to 90%");
+});
+
+test("the hint says when there is nothing to compact", () => {
+  const events = threeExchanges();
+  expect(compactHint(events.slice(0, 2), "")).toBe("Nothing to compact yet.");
+  const compacted = event("context.compacted", { how: "desk", by: "owner", through: "q3", model: "m", content: [], stopReason: "end_turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, tokens: { before: 65_000, after: 6_000 } });
+  expect(compactHint([...events, compacted], "")).toBe("Nothing new since the last compaction.");
+});
+
+test("the composer shows the hint while /compact is typed", () => {
+  const store = storeWith(threeExchanges());
+  const drafts = new Map([["desk.draft.t1", "/compact 40%"]]);
+  (globalThis as any).sessionStorage = { getItem: (key: string) => drafts.get(key) ?? null, setItem() {}, removeItem() {} };
+  try {
+    const composer = <Composer store={store} thread="t1" running={false} events={store.viewOf("t1")} autoFocus={false} />;
+    const html = renderToStaticMarkup(<StoreContext.Provider value={store}>{composer}</StoreContext.Provider>);
+    expect(html).toContain("Condenses ≈10k of 65k tokens (the first turn)");
+  } finally {
+    delete (globalThis as any).sessionStorage;
+  }
+});
+
+test("/compact posts the share, the focus and a clientId, and says nothing once compacted", async () => {
+  const store = storeWith(threeExchanges());
+  answerWith(() => Response.json({ outcome: "compacted", eventId: "c1" }));
+  expect(await compactCommand.run({ store, thread: "t1" }, "40% keep file names")).toBeUndefined();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.url).toBe("/api/threads/t1/compact");
+  expect(requests[0]!.body).toMatchObject({ percent: 40, instructions: "keep file names" });
+  expect(typeof requests[0]!.body.clientId).toBe("string");
+});
+
+test("/compact alone sends neither a share nor a focus", async () => {
+  const store = storeWith(threeExchanges());
+  await compactCommand.run({ store, thread: "t1" }, "");
+  expect(Object.keys(requests[0]!.body)).toEqual(["clientId"]);
+});
+
+test("a bad share runs nothing, and the composer shows the words alone", async () => {
+  const store = storeWith(threeExchanges());
+  const error = await compactCommand.run({ store, thread: "t1" }, "5%").catch((err) => err);
+  expect(String(error)).toBe("Pick a share from 10% to 90%, or /compact alone to condense everything but the last reply.");
+  expect(requests).toHaveLength(0);
+});
+
+test("desk's refusal comes back in its words; Stop and an over share are noted", async () => {
+  const store = storeWith(threeExchanges());
+  answerWith(() => new Response("This chat is replying. Compact when the reply ends.", { status: 409 }));
+  const refused = await compactCommand.run({ store, thread: "t1" }, "").catch((err) => err);
+  expect(String(refused)).toBe("This chat is replying. Compact when the reply ends.");
+
+  answerWith(() => Response.json({ outcome: "stopped" }));
+  expect(await compactCommand.run({ store, thread: "t1" }, "")).toBe("Stopped. Nothing was compacted.");
+  answerWith(() => Response.json({ outcome: "compacted", share: 15, eventId: "c1" }));
+  expect(await compactCommand.run({ store, thread: "t1" }, "10%")).toBe("Condensed the oldest 15%: the first turn alone was that long.");
+});

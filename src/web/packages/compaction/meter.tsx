@@ -4,6 +4,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { modelValue, useModels } from "../../models.ts";
 import type { ComposerActionProps } from "../../slots.tsx";
 import { formatTokens } from "../yolo/info.ts";
+import { MeterMenu } from "./menu.tsx";
 import "./meter.css";
 
 // Automatic compaction starts at 80% of the window, never above 400,000 tokens
@@ -37,7 +38,7 @@ function levelOf(tokens: number, window: number): Level {
   return tokens >= trigger * AMBER_FROM ? "amber" : "ok";
 }
 
-export function ContextMeter({ events: arrived }: ComposerActionProps) {
+export function ContextMeter({ thread, events: arrived }: ComposerActionProps) {
   const models = useModels();
   // The web store keeps arrival order; "newest reply" means thread order.
   const events = threadOrder(arrived);
@@ -51,19 +52,19 @@ export function ContextMeter({ events: arrived }: ComposerActionProps) {
   const used = tokens.toLocaleString("en-US");
   if (window <= 0) {
     const hover = `Context: ${used} tokens, from the last reply. This model's window isn't known.`;
-    return <span className="context-meter" tabIndex={0} title={hover} aria-label={hover}>{formatTokens(tokens)}</span>;
+    return <MeterMenu thread={thread} hover={hover}>{formatTokens(tokens)}</MeterMenu>;
   }
 
   const share = tokens / window;
   const hover = `Context: ${used} of ${window.toLocaleString("en-US")} tokens, from the last reply.`;
   const filled = RING_LENGTH * Math.min(share, 1);
   return (
-    <span className="context-meter" data-level={levelOf(tokens, window)} tabIndex={0} title={hover} aria-label={hover}>
+    <MeterMenu thread={thread} hover={hover} level={levelOf(tokens, window)}>
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
         <circle className="context-track" cx="6" cy="6" r={RING_RADIUS} />
         <circle className="context-fill" cx="6" cy="6" r={RING_RADIUS} strokeDasharray={`${filled} ${RING_LENGTH}`} transform="rotate(-90 6 6)" />
       </svg>
       {Math.round(share * 100)}%
-    </span>
+    </MeterMenu>
   );
 }

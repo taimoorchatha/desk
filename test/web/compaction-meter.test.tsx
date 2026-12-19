@@ -35,7 +35,7 @@ const used = (total: number) => reply({ input: total - 300, output: 100, cacheRe
 
 test("it is registered as a composer action", () => {
   const pkg = builtinPackages.find((each) => each.id === "compaction")!;
-  expect(Object.keys(pkg.slots ?? {})).toEqual(["composer.action"]);
+  expect([pkg.slots!["composer.action"]].flat().map((each) => each?.render)).toContain(ContextMeter);
 });
 
 test("a reply's input, cache and output make the percentage, and the hover gives the numbers", () => {

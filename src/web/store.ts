@@ -28,6 +28,8 @@ export type ClientState = {
   lostAt: number | null;
   // How the machine is doing, as the server last said; null until it does. Live only.
   pool: PoolState | null;
+  // Threads whose compaction is being written, with its estimated tokens. Live only.
+  compacting: Map<string, number>;
 };
 
 export type Connection = "connecting" | "live" | "lost";
@@ -43,7 +45,7 @@ export const DEFAULT_TITLE = "New thread";
 export const TYPING_EVERY_MS = 3000;
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null, compacting: new Map() };
   const listeners = new Map<string, Set<() => void>>();
   // How to reach the server: set by the live socket while it's open.
   let send: ((frame: ClientFrame) => void) | null = null;
@@ -207,8 +209,11 @@ export function createStore() {
     if (frame.type === "synced") {
       const cursor = Math.max(state.cursor, frame.cursor);
       if (state.synced) {
-        state = { ...state, cursor, restart: null, connection: "live", lostAt: null };
-        return notify(["restart", "connection"]);
+        // An "ended" frame sent while the socket was away is never replayed,
+        // so a row from before would stay with nothing to end it.
+        const stale = [...state.compacting.keys()].map((thread) => `compacting:${thread}`);
+        state = { ...state, cursor, restart: null, connection: "live", lostAt: null, compacting: new Map() };
+        return notify(["restart", "connection", ...stale]);
       }
       // New identities for everything the replay wrote in place, so React
       // sees the change.
@@ -228,7 +233,13 @@ export function createStore() {
       return notify(["pool"]);
     }
     // The compaction package's live row reads it (docs/spec/compaction.md, CPH).
-    if (frame.type === "compaction.live") return;
+    if (frame.type === "compaction.live") {
+      const compacting = new Map(state.compacting);
+      if (frame.state === "running") compacting.set(frame.thread, frame.before);
+      else compacting.delete(frame.thread);
+      state = { ...state, compacting };
+      return notify([`compacting:${frame.thread}`]);
+    }
     notify(applyLive(frame));
   }
 
@@ -385,6 +396,12 @@ export function useSynced(store: Store): boolean {
 export function useLive(store: Store, id: string): LiveReply | undefined {
   const snapshot = () => store.get().live.get(id);
   return useSyncExternalStore((fn) => store.subscribe(`live:${id}`, fn), snapshot, snapshot);
+}
+
+// The estimated tokens of the compaction being written for the thread, if any.
+export function useCompacting(store: Store, id: string): number | undefined {
+  const snapshot = () => store.get().compacting.get(id);
+  return useSyncExternalStore((fn) => store.subscribe(`compacting:${id}`, fn), snapshot, snapshot);
 }
 
 export function useHeld(store: Store, id: string): string | undefined {

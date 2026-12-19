@@ -19,8 +19,17 @@ export type Contribution = { render?: ComponentType<any>; [field: string]: unkno
 // there, and a thrown error keeps the text with the error's words. Run from a
 // key or the palette, `thread` is the URL's thread, or "" when none is open.
 // With `ask`, the palette asks for the args with that prompt before it runs.
+// With `hint`, the composer shows what it returns for the args being typed
+// in place of the title, such as what /compact 40% would condense.
 export type CommandContext = { store: Store; thread: string };
-export type Command = { id: string; title: string; slash?: string; ask?: string; run: (ctx: CommandContext, args: string) => Promise<string | void> };
+export type Command = {
+  id: string;
+  title: string;
+  slash?: string;
+  ask?: string;
+  hint?: (ctx: CommandContext, args: string) => string;
+  run: (ctx: CommandContext, args: string) => Promise<string | void>;
+};
 
 // A `keybinding` contribution: keys such as "Mod+K" (Mod is Cmd on macOS, Ctrl
 // elsewhere) run the command with that id. A key typed into a text field is

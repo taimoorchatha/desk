@@ -1,6 +1,16 @@
-.context-meter { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; cursor: default; }
+/* .composer-bar in front: styles.css draws every composer button as Stop. */
+.composer-bar button.context-meter { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .context-meter svg circle { fill: none; stroke-width: 2; }
 .context-meter .context-track { stroke: var(--border); }
 .context-meter .context-fill { stroke: currentColor; }
-.context-meter[data-level="amber"] { color: var(--text); background: var(--warn-bg); border-radius: 6px; padding: 0 4px; }
-.context-meter[data-level="red"] { color: var(--danger); }
+.composer-bar button.context-meter[data-level="amber"] { color: var(--text); background: var(--warn-bg); border-radius: 6px; padding: 0 4px; }
+.composer-bar button.context-meter[data-level="red"] { color: var(--danger); }
+.context-meter-menu { position: relative; display: inline-flex; }
+.compact-menu { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; max-width: 320px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.composer-bar .compact-menu button { margin: 0; padding: 2px 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.composer-bar .compact-menu button:hover { color: var(--accent); }
+.compact-menu .compact-oldest { display: inline-flex; align-items: center; gap: 6px; }
+.composer .compact-menu .compact-hint, .composer .compact-menu .error { max-width: none; margin: 0; font-size: 12px; white-space: normal; }
+.compact-menu .compact-hint { color: var(--muted); }
+.compacting { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.composer-bar .compacting button { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }

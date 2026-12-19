@@ -5,7 +5,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Delivery, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { deliveryForKey } from "../../delivery.ts";
-import { contributionsOf, Slot, type Command } from "../../slots.tsx";
+import { contributionsOf, Slot, type Command, type CommandContext } from "../../slots.tsx";
 import { useHeld, type Store } from "../../store.ts";
 import { StopButton } from "../children/stop.tsx";
 import "./composer.css";
@@ -63,10 +63,14 @@ function slashCommand(message: string): { command: Command; args: string } | und
   return command && { command, args: match[2]! };
 }
 
-// While a slash command is being typed, each command that fits says what it does.
-function slashHint(message: string): string {
+// While a slash command is being typed, each command that fits says what it
+// does, or one typed in full says what these args would do, if it can.
+function slashHint(message: string, ctx: CommandContext): string {
   const word = /^\/(\S*)/.exec(message)?.[1];
   if (word === undefined) return "";
+  const typed = slashCommand(message);
+  const own = typed?.command.hint?.(ctx, typed.args);
+  if (own) return own;
   const commands = (contributionsOf("command") as Command[]).filter((each) => each.slash?.startsWith(word));
   return commands.map((each) => `/${each.slash}: ${each.title}`).join(" · ");
 }
@@ -157,7 +161,7 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
     ? "Enter steers this reply · Alt+Enter queues for after it · Shift+Enter for a new line"
     : "Enter sends · Shift+Enter for a new line";
   if (touch) hint = running ? "Send steers this reply · Queue waits until it ends" : "";
-  const typingSlash = slashHint(text);
+  const typingSlash = slashHint(text, { store, thread });
   if (typingSlash) hint = typingSlash;
   if (held) hint = held;
   const cantSend = held !== undefined || posting !== null || text.trim() === "";
