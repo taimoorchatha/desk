@@ -1,0 +1,144 @@
+// A connector's OAuth sign-in (docs/spec/connectors.md, decision 7, package
+// CND): the 401's WWW-Authenticate, Protected Resource Metadata (RFC 9728), the
+// authorization server's metadata (RFC 8414, then OIDC), registration and PKCE.
+// Pure apart from connectorFetch, which checks every URL a server names. No
+// message made here holds a token or the server's own words.
+import { z } from "zod";
+import { checkConnectorUrl, connectorFetch, METADATA_LIMITS, type NetOptions, NetRefused } from "./net.ts";
+
+// name is how the owner knows the server, as in "Notion's sign-in ...".
+export type AuthContext = { name: string; net: NetOptions };
+
+// ended: the sign-in is over and its tokens go. retry: try again later, keeping
+// them. refused: this attempt failed, and nothing saved changes.
+export class ConnectorAuthError extends Error {
+  constructor(
+    message: string,
+    readonly outcome: "ended" | "retry" | "refused",
+  ) {
+    super(message);
+  }
+}
+
+export type Challenge = { resourceMetadata: string | null; scope: string | null };
+
+// The Bearer challenge's parameters, as `key=value` or `key="quoted \"value\""`.
+// Reading stops at the first thing that isn't one, such as the next scheme.
+export function readChallenge(header: string | null): Challenge {
+  const found: Record<string, string> = {};
+  const scheme = header ? /(?:^|[\s,])Bearer(?=\s|$)/i.exec(header) : null;
+  if (header && scheme) {
+    const param = /[\s,]*([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^\s,"]*)/y;
+    param.lastIndex = scheme.index + scheme[0].length;
+    for (let match = param.exec(header); match; match = param.exec(header)) {
+      const [, key, raw] = match as unknown as [string, string, string];
+      const value = raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, "$1") : raw;
+      found[key.toLowerCase()] ??= value;
+    }
+  }
+  return { resourceMetadata: found.resource_metadata ?? null, scope: found.scope ?? null };
+}
+
+function parseUrl(text: string, base?: URL): URL | null {
+  try {
+    return new URL(text, base);
+  } catch {
+    return null;
+  }
+}
+
+async function ask(ctx: AuthContext, url: string, init: BunFetchRequestInit): Promise<Response> {
+  try {
+    return await connectorFetch(url, init, { ...METADATA_LIMITS, ...ctx.net });
+  } catch (error) {
+    if (error instanceof NetRefused) throw new ConnectorAuthError(`${ctx.name}'s sign-in: ${error.message}`, "refused");
+    throw new ConnectorAuthError(`desk couldn't reach ${ctx.name}'s sign-in server.`, "retry");
+  }
+}
+
+// The first URL that answers 200 with a document the schema reads; a miss tries the next.
+async function firstDocument<T>(ctx: AuthContext, urls: string[], schema: z.ZodType<T>): Promise<T | null> {
+  for (const url of urls) {
+    const res = await ask(ctx, url, { method: "GET", headers: { accept: "application/json" } });
+    const parsed = schema.safeParse(res.ok ? await res.json().catch(() => null) : null);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
+
+// RFC 8414's form: the well-known part goes between the origin and the path.
+function insertWellKnown(url: URL, name: string): string {
+  const path = url.pathname.replace(/\/$/, "");
+  return `${url.origin}/.well-known/${name}${path}`;
+}
+
+const resourceMetadata = z.object({
+  resource: z.string(),
+  authorization_servers: z.array(z.string()).min(1),
+  scopes_supported: z.array(z.string()).optional(),
+});
+
+const serverMetadata = z.object({
+  issuer: z.string(),
+  authorization_endpoint: z.string(),
+  token_endpoint: z.string(),
+  registration_endpoint: z.string().optional(),
+  revocation_endpoint: z.string().optional(),
+  code_challenge_methods_supported: z.array(z.string()).optional(),
+  authorization_response_iss_parameter_supported: z.boolean().optional(),
+});
+
+// Everything a sign-in needs, read fresh at each Connect. issRequired: the
+// server said its callback carries `iss` (RFC 9207), so one without it is refused.
+export type AuthServer = {
+  resource: string;
+  issuer: string;
+  authorize: string;
+  token: string;
+  registration: string | null;
+  revocation: string | null;
+  scope: string | null;
+  issRequired: boolean;
+};
+
+// challengeHeader is the WWW-Authenticate of the server's 401, when it sent one.
+export async function discoverAuth(serverUrl: string, challengeHeader: string | null, ctx: AuthContext): Promise<AuthServer> {
+  const refuse = (words: string) => new ConnectorAuthError(`${ctx.name}${words}`, "refused");
+  const server = new URL(serverUrl);
+  const challenge = readChallenge(challengeHeader);
+  const pointed = challenge.resourceMetadata ? parseUrl(challenge.resourceMetadata, server) : null;
+  const resourceUrls = pointed ? [pointed.toString()] : [insertWellKnown(server, "oauth-protected-resource"), `${server.origin}/.well-known/oauth-protected-resource`];
+  const resource = await firstDocument(ctx, [...new Set(resourceUrls)], resourceMetadata);
+  if (!resource) throw refuse(" doesn't say how to sign in to it.");
+  const named = parseUrl(resource.resource);
+  const isSameResource = named?.origin === server.origin && named.pathname === server.pathname;
+  if (!isSameResource) throw refuse("'s sign-in names another server.");
+  const issuer = resource.authorization_servers[0]!;
+  const issuerUrl = parseUrl(issuer);
+  if (!issuerUrl) throw refuse("'s sign-in server isn't a web address.");
+  const hasPath = issuerUrl.pathname.replace(/\/$/, "") !== "";
+  const appended = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+  const metadataUrls = [insertWellKnown(issuerUrl, "oauth-authorization-server"), insertWellKnown(issuerUrl, "openid-configuration"), ...(hasPath ? [appended] : [])];
+  const meta = await firstDocument(ctx, metadataUrls, serverMetadata);
+  if (!meta) throw refuse("'s sign-in server sent nothing desk can read.");
+  if (meta.issuer !== issuer) throw refuse("'s sign-in server names another issuer.");
+  const hasPkce = meta.code_challenge_methods_supported?.includes("S256") ?? false;
+  if (!hasPkce) throw refuse("'s sign-in doesn't support PKCE, so desk won't use it.");
+  const endpoints = [meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint, meta.revocation_endpoint];
+  for (const endpoint of endpoints.filter((url) => url !== undefined)) {
+    await checkConnectorUrl(endpoint, ctx.net).catch((error: unknown) => {
+      throw error instanceof NetRefused ? refuse(`'s sign-in: ${error.message}`) : refuse("'s sign-in names an address desk can't use.");
+    });
+  }
+  const onlyScope = resource.scopes_supported?.length === 1 ? resource.scopes_supported[0]! : null;
+  return {
+    resource: resource.resource,
+    issuer,
+    authorize: meta.authorization_endpoint,
+    token: meta.token_endpoint,
+    registration: meta.registration_endpoint ?? null,
+    revocation: meta.revocation_endpoint ?? null,
+    scope: challenge.scope ?? onlyScope,
+    issRequired: meta.authorization_response_iss_parameter_supported ?? false,
+  };
+}

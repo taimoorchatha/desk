@@ -113,6 +113,12 @@ async function checkTarget(url: URL, opts: NetOptions): Promise<Target> {
   return { address: addresses[0]!, isLocal: !isPublic };
 }
 
+// For a URL desk will use later, such as a token endpoint, so a bad one is
+// refused before the owner signs in. connectorFetch still checks it again then.
+export async function checkConnectorUrl(url: string, opts: NetOptions): Promise<void> {
+  await checkTarget(new URL(url), opts);
+}
+
 // Connects to the checked address. The name goes in Host and as the TLS server
 // name, which the certificate is verified against. A local address skips any
 // proxy, so a token meant for this machine or network never leaves it.
