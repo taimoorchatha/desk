@@ -2,6 +2,7 @@
 // when the rules say to ask, and taking the owner's answer. Every write goes
 // through the reply loop's single writer, which it is given.
 import type { Database } from "bun:sqlite";
+import { inheritedRules } from "../children/rules.ts";
 import type { ToolCall } from "../llm/content.ts";
 import { alwaysRule, check, devCheckoutProblem, type PeerMode, threadRules, type Yolo, YOLO_DEFAULTS, type YoloSetting } from "../permissions/rules.ts";
 import { sandboxStatus } from "../sandbox/index.ts";
@@ -12,11 +13,15 @@ import { sinceWorkspaceChange } from "../workspace/current.ts";
 const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
 // The only calls that run unasked while working for another chat.
-const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message", "desk_help"]);
-// Calls only the owner's own message may cause, never another chat's,
-// under either peer-mode setting: a message can't send a chat elsewhere.
-const OWNER_ONLY = new Set(["change_workspace"]);
-const OWNER_ONLY_OUTPUT = "Only the owner's own messages can move this chat to another folder.";
+// read_chat reads only the chats this one started.
+const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message", "desk_help", "read_chat"]);
+// Calls only the owner's own message may cause, never another chat's, under
+// either peer-mode setting: a message can't send a chat elsewhere, nor make
+// it start chats that work on its behalf.
+const OWNER_ONLY = new Map([
+  ["change_workspace", "Only the owner's own messages can move this chat to another folder."],
+  ["start_chat", "Only the owner's own messages can start chats under this one."],
+]);
 const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";
 const WANTS_NETWORK = "The command asks for network access.";
 // Fixed, with no page in it: redaction blanks an ask's summary but not its
@@ -72,7 +77,6 @@ export function createAsks(deps: AskDeps) {
   // so turning YOLO off holds from the next call; a chat that isn't in YOLO
   // reads nothing more. Undefined means the chat asks as usual.
   function yoloFor(thread: string, reply: AskingReply, workspace: string, unrecorded: Yolo["unrecorded"]): Yolo | undefined {
-    // Threads have no parent yet, so each chat is its own root.
     const { mode } = threadMode(deps.db, thread);
     const isOwnersWork = reply.peer === undefined;
     if (mode === "default" || !isOwnersWork) return undefined;
@@ -119,9 +123,9 @@ export function createAsks(deps: AskDeps) {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
-    const isOwnerOnly = reply.peer !== undefined && OWNER_ONLY.has(call.name);
-    if (isOwnerOnly) {
-      refuse(OWNER_ONLY_OUTPUT);
+    const ownerOnly = OWNER_ONLY.get(call.name);
+    if (reply.peer !== undefined && ownerOnly) {
+      refuse(ownerOnly);
       return false;
     }
     // What the step's snapshot doesn't keep, listed only under YOLO, which may
@@ -139,8 +143,10 @@ export function createAsks(deps: AskDeps) {
     const isFromHere = caused?.workspace === workspace && originWorkspace === workspace;
     const isOwnRules = isFromHere && deps.peerMode?.(workspace) === "own_rules";
     const peer = isOwnRules ? undefined : caused;
-    // The thread's "always" answers apply only in the folder they were given in.
-    const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : threadRules(sinceWorkspaceChange(events)) };
+    // The thread's "always" answers apply only in the folder they were given
+    // in, as do those a chat a model started inherits from the chats above it.
+    const ownRules = () => [...inheritedRules(deps.db, deps.eventsOf, thread, workspace), ...threadRules(sinceWorkspaceChange(events))];
+    const rules = { owner: deps.ownerRules?.() ?? [], thread: peer ? [] : ownRules() };
     const yolo = yoloFor(thread, reply, workspace, unrecorded);
     const verdict = check(rules.owner, rules.thread, call.name, call.input, workspace, yolo);
     const { summary, asks } = verdict;
