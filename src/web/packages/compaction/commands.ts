@@ -78,10 +78,31 @@ function costText(events: StoredEvent[], inputTokens: number): string {
   return dollars < 0.01 ? " · under $0.01" : ` · ≈ $${dollars.toFixed(2)}`;
 }
 
+// Each view's hints by share, so a keystroke in the focus, which changes
+// nothing the hint says, only looks one up: planning reads the whole chat.
+// The length is kept too, since the store extends a list in place while it
+// replays.
+const hintsOf = new WeakMap<StoredEvent[], { length: number; hints: Map<string, string> }>();
+
 // The muted line under the composer while /compact is typed. No request is made.
 export function compactHint(view: StoredEvent[], args: string): string {
-  if (!view.some((event) => event.type === "thread.created")) return "";
   const parsed = parseCompact(args);
+  const key = "problem" in parsed ? parsed.problem : String(parsed.percent ?? "");
+  let cached = hintsOf.get(view);
+  if (cached?.length !== view.length) {
+    cached = { length: view.length, hints: new Map() };
+    hintsOf.set(view, cached);
+  }
+  let hint = cached.hints.get(key);
+  if (hint === undefined) {
+    hint = hintFor(view, parsed);
+    cached.hints.set(key, hint);
+  }
+  return hint;
+}
+
+function hintFor(view: StoredEvent[], parsed: CompactArgs | { problem: string }): string {
+  if (!view.some((event) => event.type === "thread.created")) return "";
   if ("problem" in parsed) return parsed.problem;
   const plan = planCompact(view, parsed.percent);
   if ("refused" in plan) return plan.refused;

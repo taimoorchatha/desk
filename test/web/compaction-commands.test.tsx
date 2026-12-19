@@ -94,6 +94,21 @@ test("after an Undo, the page plans the cut desk makes, not one sized under the 
   expect(compactHint(view, "40%")).toBe("Condenses ≈10k of 65k tokens (the first turn) and keeps ≈55k word for word · ≈ $0.02");
 });
 
+test("a keystroke in the focus doesn't plan the cut again: planning reads the whole chat", () => {
+  let reads = 0;
+  const view = new Proxy(threeExchanges(), {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const first = compactHint(view, "40% k");
+  expect(reads).toBeGreaterThan(0);
+  reads = 0;
+  expect(compactHint(view, "40% keep")).toBe(first);
+  expect(reads).toBe(0);
+});
+
 test("the hint says when there is nothing to compact", () => {
   const events = threeExchanges();
   expect(compactHint(events.slice(0, 2), "")).toBe("Nothing to compact yet.");
