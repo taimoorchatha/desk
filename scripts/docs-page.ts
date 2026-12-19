@@ -41,6 +41,7 @@ const docs = [
   { id: "terminal", title: "Terminal pane", file: "docs/spec/terminal.md" },
   { id: "connectors", title: "Connectors: Notion and other MCP servers", file: "docs/spec/connectors.md" },
   { id: "awareness", title: "Awareness: a chat knows its harness", file: "docs/spec/awareness.md" },
+  { id: "memory", title: "Memory: instructions, saved notes, long chats", file: "docs/spec/memory.md" },
   { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
 ];
