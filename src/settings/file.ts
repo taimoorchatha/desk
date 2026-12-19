@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { agentsSettingSchema } from "../agents/index.ts";
 import { endpointsSchema } from "../llm/endpoints.ts";
 import type { Effort, ToolDef } from "../types.ts";
 
@@ -66,6 +67,10 @@ export const settingsSchema = z.looseObject({
   // "Check for updates once a day", on unless the owner turns it off (docs/spec/update.md).
   updates: z.looseObject({ check: z.boolean().optional() }).optional(),
   compaction: compactionSchema.optional(),
+  // The switches for chats on agent programs, each off unless the owner turns
+  // it on (docs/spec/acp.md, decision 6). Lazy because src/agents/ reads this
+  // file: whichever of the two loads first, both are ready before a parse.
+  agents: z.lazy(() => agentsSettingSchema).optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

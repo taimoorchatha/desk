@@ -317,3 +317,23 @@ test("OPENAI_API_KEY goes only over https, even if the address is changed", () =
   expect(c.keyFor("http://api.openai.com/v1")).toBeUndefined();
   expect(c.keyFor("https://api.openai.com:443/v1/")?.apiKey).toBe("sk-openai-env");
 });
+
+test("the model list ends with each agent that is on and found, and no real one on the fake model", async () => {
+  const program = join(fake.home, "kiro-cli");
+  writeFileSync(program, "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(fake.home, "settings.json"), JSON.stringify({ agents: { kiro: { on: true, path: program }, codex: { on: false } } }));
+  const kiro = { id: "kiro", name: "Kiro", provider: "kiro", efforts: [], contextWindow: 0, tools: "native" as const, note: "Kiro's own agent, tools and history" };
+  const { connection: c } = connection();
+  await c.connect();
+  const listed = await c.llm.listModels();
+  expect(listed[0]!.id).toBe("fake");
+  expect(listed.at(-1)).toEqual(kiro);
+  expect(listed.filter((model) => model.provider === "codex")).toEqual([]);
+
+  const script = join(import.meta.dir, "..", "agents", "scripts", "hello.json");
+  const devEnv = { DESK_DEV: "1", DESK_AGENT_FAKE: script };
+  const onFake = createConnection({ home: fake.home, env: devEnv, forceFake: true, fetch: fakeApi().fetch });
+  await onFake.connect();
+  const agents = (await onFake.llm.listModels()).filter((model) => model.tools === "native");
+  expect(agents).toEqual([{ id: "fake", name: "Fake agent", provider: "fake", efforts: [], contextWindow: 0, tools: "native", note: "Test agent" }]);
+});

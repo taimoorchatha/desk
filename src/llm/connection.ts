@@ -5,7 +5,8 @@ import Anthropic, { type ClientOptions } from "@anthropic-ai/sdk";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { BackgroundCause, Llm } from "../types.ts";
+import { builtinAgents } from "../agents/index.ts";
+import type { BackgroundCause, Llm, ModelInfo } from "../types.ts";
 import { createAnthropicLlm } from "./anthropic.ts";
 import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
@@ -160,8 +161,9 @@ export function createConnection(opts: ConnectionOpts) {
       // A failing Claude list only matters when no endpoint has models to show.
       const claude = hasClaude ? await current.listModels().catch((err) => (fromEndpoints.length > 0 ? [] : Promise.reject(err))) : [];
       const merged = [...claude, ...fromEndpoints];
-      // The fake is listed only when no provider works.
-      return merged.length > 0 ? merged : current.listModels();
+      // The fake is listed only when no provider works; an agent isn't one.
+      const models = merged.length > 0 ? merged : await current.listModels();
+      return [...models, ...agentModels()];
     },
     async stream(req, onEvent, signal) {
       const isAnthropic = req.provider === undefined || req.provider === "anthropic";
@@ -310,6 +312,20 @@ export function createConnection(opts: ConnectionOpts) {
     return readSettings(settingsFile()).settings.endpoints ?? [];
   }
   const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
+
+  // The picker's "Agents" (docs/spec/acp.md, decision 9): each agent that is on
+  // and found, as the model of its own provider. No real one on the fake model.
+  function agentModels(): ModelInfo[] {
+    const agents = builtinAgents({ file: settingsFile(), fakeModel: opts.forceFake, env: opts.env });
+    const usable = agents.filter((agent) => {
+      const { on, found } = agent.state();
+      return on && found !== undefined;
+    });
+    return usable.map(({ profile }) => {
+      const note = profile.id === "fake" ? "Test agent" : `${profile.name}'s own agent, tools and history`;
+      return { id: profile.id, name: profile.name, provider: profile.id, efforts: [], contextWindow: 0, tools: "native", note };
+    });
+  }
   const chatgptServer = chatGptServer(opts.env);
   const signInFetch = (opts.fetch ?? fetchModelServer) as Fetch;
   const chatgpt = createChatGptSession({ home: opts.home, issuer: chatgptServer.issuer, fetch: signInFetch });

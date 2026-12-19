@@ -3,6 +3,7 @@
 // saved, read back from a hand-edited file, or asked for a key, so the
 // address a key is saved under is the address a request goes to.
 import { z } from "zod";
+import { agentName } from "../agents/names.ts";
 
 export const ENDPOINT_KINDS = ["openai", "ollama", "lmstudio", "vllm", "llamacpp", "openrouter", "groq", "together", "other", "chatgpt"] as const;
 export type EndpointKind = (typeof ENDPOINT_KINDS)[number];
@@ -73,7 +74,13 @@ export const endpointSchema = z
   .object({
     // "anthropic" is how the credentials routes name desk's own provider; an
     // endpoint with that id would get Anthropic's treatment, and its key.
-    id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(50).refine((id) => id !== "anthropic", "anthropic is desk's own provider"),
+    id: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+      .max(50)
+      .refine((id) => id !== "anthropic", "anthropic is desk's own provider")
+      // A chat's provider names an endpoint or an agent program, never both (docs/spec/acp.md, decision 1).
+      .refine((id) => agentName(id) === undefined, "that id is an agent's"),
     name: z.string().min(1).max(100),
     kind: z.enum(ENDPOINT_KINDS),
     baseUrl,

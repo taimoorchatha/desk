@@ -103,3 +103,16 @@ test("a disabledTools that isn't a list of names is a problem, and every tool st
   expect(problem).toContain("disabledTools");
   expect(enabledTools(settings, [{ name: "run_command" }] as ToolDef[])).toHaveLength(1);
 });
+
+test("the agents section is read with the file, and a broken one is a problem like any other", () => {
+  writeFileSync(file, JSON.stringify({ agents: { kiro: { on: true, path: "/opt/kiro-cli" }, maxLive: 2 } }));
+  const read = readSettings(file);
+  expect(read.problem).toBeUndefined();
+  expect(read.settings.agents).toEqual({ kiro: { on: true, path: "/opt/kiro-cli" }, maxLive: 2 });
+  for (const agents of [{ kiro: { on: "yes" } }, { maxLive: 0 }, { codex: { path: "" } }]) {
+    writeFileSync(file, JSON.stringify({ agents }));
+    const { settings, problem } = readSettings(file);
+    expect(settings).toEqual({});
+    expect(problem).toContain("agents");
+  }
+});

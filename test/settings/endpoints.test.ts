@@ -56,3 +56,12 @@ test("a key written into an endpoint is dropped, never saved with the settings",
   writeSettings(file, settings);
   expect(readFileSync(file, "utf8")).not.toContain("sk-secret");
 });
+
+test("an endpoint can't take an agent's id, so a chat's provider names one or the other", () => {
+  for (const id of ["kiro", "codex", "claude-code", "fake"]) {
+    writeFileSync(file, JSON.stringify({ endpoints: [{ ...ollama, id }] }));
+    const { settings, problem } = readSettings(file);
+    expect(settings).toEqual({});
+    expect(problem).toContain("agent");
+  }
+});
