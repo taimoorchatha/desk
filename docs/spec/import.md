@@ -307,7 +307,7 @@ The Import screen already shows what desk finds. Optionally (IMM, protected file
 
 ## Golden paths (G420 to G437)
 
-G364 to G373 are chatgpt.md's, G400 to G413 acp.md's, and ultracode's spec may take G380s to G390s, so this one starts at G420. Run each on a fresh `DESK_HOME` with `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, with `HOME` pointed at `test/import/home/`, which holds the synthetic fixtures.
+G364 to G373 are chatgpt.md's, G374 to G387 acp.md's and G390 to G409 ultracode.md's, so this one starts at G420. Run each on a fresh `DESK_HOME` with `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, with `HOME` pointed at `test/import/home/`, which holds the synthetic fixtures.
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|

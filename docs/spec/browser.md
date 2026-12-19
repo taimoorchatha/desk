@@ -903,6 +903,22 @@ With the fake model, script the tool calls. Flows marked "Real model" need crede
 - README, SECURITY.md and the audit describe the browser.
 - The "Desk docs" artifact shows this spec.
 
+## Owner's decisions (2026-12-18)
+
+- **Approved, build now** in parallel with the other work: GR-B1 to GR-B6 and CP-B1.
+- GR-B2 (`stdin: "pipe"`) is the same change as ACP's ACB. Whichever merges first carries it, and the other drops it.
+- **Questions 1 to 11 take the recommendations:**
+  - built now, not after v0.1;
+  - desk's own tools;
+  - no per-site ask;
+  - no sign-in in v1;
+  - screenshots kept, capped at 20;
+  - the browser stays open between replies;
+  - a weekly real-browser CI job;
+  - accept the Linux port behaviour for v1;
+  - the zip reader as the spec recommends;
+  - caps are constants in v1.
+
 ## Open questions for the owner
 
 | # | Question | Recommendation |
