@@ -6,10 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browsersFolder, CHROMIUM_REVISION, type Progress } from "../../src/browser/install.ts";
-import type { Sessions, Watcher } from "../../src/browser/sessions.ts";
+import { type CallResult, createSessions, type Sessions, type Watcher } from "../../src/browser/sessions.ts";
 import { createBrowserRoutes, INSTALL_STATUS } from "../../src/http/browser.ts";
+import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import { appendEvent } from "../../src/store/events.ts";
 import type { EventData, ServerFrame } from "../../src/types.ts";
+import { skipWithoutSandbox } from "../sandbox/required.ts";
 import { startDesk } from "./server.ts";
 
 // A fake home, so browsersFolder() is never the owner's cache.
@@ -121,7 +123,7 @@ test("install answers at once, reports progress as live.status frames, and refus
   expect(await (await desk.api("/api/browser")).json()).toMatchObject({ installing: false, error: "download does not match the pinned SHA-256" });
 });
 
-test("removing Chromium closes every chat's browser first", async () => {
+test("removing Chromium closes every chat's browser", async () => {
   const folder = join(browsersFolder(), `chromium-headless-shell-${CHROMIUM_REVISION}`);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, ".desk-installed"), "161.0.8219.4\n");
@@ -133,6 +135,42 @@ test("removing Chromium closes every chat's browser first", async () => {
   expect(existsSync(folder)).toBe(false);
   expect(await (await desk.api("/api/browser")).json()).toMatchObject({ installed: false });
 });
+
+// Real sessions, with the stub host inside the sandbox. Another chat's call
+// that comes while Remove closes the open browsers must find Chromium gone,
+// not start a browser that nothing closes.
+test.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("a browser call while Remove closes the others starts nothing", async () => {
+  const folder = join(browsersFolder(), `chromium-headless-shell-${CHROMIUM_REVISION}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, ".desk-installed"), "161.0.8219.4\n");
+  const workspace = join(home, "ws");
+  mkdirSync(workspace, { recursive: true });
+  const stubHost = [process.execPath, "--no-env-file", join(import.meta.dir, "../browser/fixtures/stub-host.ts")];
+  const real = createSessions({ hostArgv: async () => stubHost, pidFile: join(home, "pids.json") });
+  const chat = (name: string) => ({ thread: `t-remove-${name}-${process.pid}`, workspace, network: false, readEnvFiles: false, localPorts: [] });
+  const [first, late] = [chat("first"), chat("late")];
+  let lateCall: Promise<CallResult> | undefined;
+  const closeAll = async () => {
+    const closing = real.closeAll();
+    // Past the moment closeAll looks for open browsers, before they are closed.
+    await Bun.sleep(1);
+    lateCall = real.call(late, "echo", {});
+    await closing;
+  };
+  const sessions = { ...real, closeAll };
+  desk.stop();
+  desk = startDesk({ extraRoutes: (_guard, deps) => createBrowserRoutes({ ...deps, browser: { sessions: () => sessions } }) });
+  try {
+    expect(await real.call(first, "echo", {})).toMatchObject({ ok: true });
+    const res = await send("DELETE", "/api/browser");
+    expect([res.status, await res.json()]).toEqual([200, { installed: false }]);
+    expect(await lateCall).toMatchObject({ ok: false, error: expect.stringMatching(/^The browser isn't installed/) });
+    expect([existsSync(folder), real.hostPid(first.thread), real.hostPid(late.thread)]).toEqual([false, undefined, undefined]);
+  } finally {
+    await real.closeAll();
+    for (const each of [first, late]) rmSync(threadTempDir(each.thread), { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("Stop, archive and a move each close the chat's browser; a reply that simply ends doesn't", () => {
   publish("execution.ended", { executionId: "x1", outcome: "done" });

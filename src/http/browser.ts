@@ -113,11 +113,16 @@ export function createBrowserRoutes(deps: HttpDeps) {
     return Response.json({ installing: true }, { status: 202 });
   }
 
-  // Every chat's browser closes first: none can run once Chromium is gone.
+  // Removed before the browsers close, so a call that comes while they close
+  // finds Chromium gone instead of starting one that nothing closes. closeAll
+  // waits for any browser already starting.
   async function deleteBrowser(): Promise<Response> {
     if (installing) return new Response("Chromium is being installed; remove it once that ends.", { status: 409 });
-    await sessions().closeAll();
-    remove();
+    try {
+      remove();
+    } finally {
+      await sessions().closeAll();
+    }
     return Response.json({ installed: false });
   }
 
