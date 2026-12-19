@@ -30,6 +30,12 @@ export type SecretFound = { chat: string; message?: number; kind: string; mask: 
 
 export type Job = { batch: string; progress: JobProgress; cancel(): void; done: Promise<void> };
 
+// From source the worker sits beside this file. In the compiled binary every
+// module is bundled into one file at the root of Bun's embedded files, and the
+// worker, a second entry point (scripts/build.ts), sits at import/worker.ts.
+const isCompiled = import.meta.url.startsWith("file:///$bunfs/");
+const WORKER_URL = new URL(isCompiled ? "./import/worker.ts" : "./worker.ts", import.meta.url).href;
+
 const SPARE_BYTES = 1024 ** 3;
 const LISTED = 100;
 // One write job per database: each plans from the log as it stood when it
@@ -49,7 +55,7 @@ function megabytes(bytes: number): string {
 // problems the reader found at the end of the source, or undefined on cancel;
 // throws if the reader failed.
 async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<number | undefined> {
-  const worker = new Worker(new URL("./worker.ts", import.meta.url).href);
+  const worker = new Worker(WORKER_URL);
   const waiting: FromWorker[] = [];
   let wake = () => {};
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
