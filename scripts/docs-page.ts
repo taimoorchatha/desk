@@ -21,6 +21,7 @@ const docs = [
   { id: "cloud", title: "Cloud: your own servers, in sync", file: "docs/spec/cloud.md" },
   { id: "v01-plan", title: "v0.1 plan: waves and decisions", file: "docs/spec/v0.1-plan.md" },
   { id: "security-audit", title: "Security audit log", file: "docs/security/audit.md" },
+  { id: "review-followups", title: "Review follow-ups", file: "docs/review/followups.md" },
   { id: "signin", title: "Sign-in", file: "docs/spec/signin.md" },
   { id: "yolo", title: "YOLO", file: "docs/spec/yolo.md" },
   { id: "workspace-change", title: "Workspace change", file: "docs/spec/workspace-change.md" },
