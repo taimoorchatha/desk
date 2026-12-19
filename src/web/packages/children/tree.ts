@@ -52,6 +52,22 @@ export function ancestorsOf(thread: ThreadSummary | undefined, byId: Map<string,
   return ids;
 }
 
+// The top-level row the list draws a thread in, as buildTree places it: a
+// branch sits in its chat's row, a chat in the row of the chat it hangs
+// under, and a chat whose parent is archived, or that is archived itself,
+// is a row of its own.
+export function topRowOf(thread: ThreadSummary, byId: Map<string, ThreadSummary>): ThreadSummary {
+  let row = byId.get(thread.chat ?? thread.id) ?? thread;
+  const passed = new Set([row.id]);
+  while (!row.archived) {
+    const anchor = anchorOf(row, byId);
+    if (!anchor || anchor.archived || passed.has(anchor.id)) break;
+    passed.add(anchor.id);
+    row = anchor;
+  }
+  return row;
+}
+
 // An ask of the owner that no perm.answered closed. Remembered per event list,
 // which is a new array whenever the thread gains an event.
 const asks = new WeakMap<StoredEvent[], boolean>();

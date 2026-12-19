@@ -108,6 +108,41 @@ test("a notify shows ↳ finished on the family's top row, linked to the chat it
   expect(find(dom!.container, (node) => node.tagName === "a")?.attributes.href).toBe("#t-m1");
 });
 
+test("↳ finished rolls up as the list draws rows: a branch's child under its chat, and a chat whose parent is archived on its own row", () => {
+  const store = storeWith([
+    created("A", "Top"),
+    created("A2", "Branch of top", { branch: { chat: "A", from: "A", after: null } }),
+    created("C", "Child of the branch", childOf("A2", "model")),
+    triaged("A2", "C", { choice: "notify" }),
+    created("P", "Archived parent"),
+    event("P", "thread.archived", { archived: true }),
+    created("Q", "Child of the archived parent", childOf("P", "model")),
+    created("R", "Grandchild", { parent: { thread: "Q", by: "model", depth: 2 } }),
+    triaged("Q", "R", { choice: "notify" }),
+  ]);
+  const marks = Object.fromEntries(["A", "A2", "C", "P", "Q", "R"].map((thread) => [thread, draw(store, <FinishedMark thread={thread} />)]));
+  expect(marks.A).toContain('href="#t-A2"');
+  expect(marks.Q).toContain('href="#t-Q"');
+  expect([marks.A2, marks.C, marks.P, marks.R]).toEqual(["", "", "", ""]);
+});
+
+test("every row's mark after one more event costs a lookup, not a walk of every chat", () => {
+  const events: StoredEvent[] = [];
+  for (let i = 0; i < 2000; i++) events.push(created(`t${i}`, `Chat ${i}`), created(`t${i}k`, "Child", childOf(`t${i}`, "model")));
+  const store = storeWith(events);
+  const rows = Array.from({ length: 2000 }, (_, i) => <FinishedMark key={i} thread={`t${i}`} />);
+  draw(store, <>{rows}</>);
+  const times: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    store.apply({ type: "event", event: event("t7", "msg.user", { text: `more ${i}`, clientId: `m${i}` }) });
+    const started = performance.now();
+    draw(store, <>{rows}</>);
+    times.push(performance.now() - started);
+  }
+  console.log("ms per event for 2,000 rows:", times.map((t) => t.toFixed(1)).join(" "));
+  expect(Math.min(...times)).toBeLessThan(60);
+});
+
 test("a note or continue never marks the list", () => {
   const store = storeWith([created("n1", "Top"), created("n2", "Child", childOf("n1", "model")), triaged("n1", "n2", { choice: "continue" })]);
   expect(draw(store, <FinishedMark thread="n1" />)).toBe("");

@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { StoredEvent } from "../../../types.ts";
 import type { ChatHeaderProps, MessageRendererProps, ThreadMarkProps } from "../../slots.tsx";
 import { threadLabel, useStore, useThread, type ClientState } from "../../store.ts";
-import { descendantsOf } from "./tree.ts";
+import { topRowOf } from "./tree.ts";
 
 // The children package's event on the parent, written by the triage worker
 // (src/children/triage.ts). Typed here: the core's types don't name package events.
@@ -52,11 +52,35 @@ export function markSeen(thread: string, cursor: number): void {
   for (const listener of seenListeners) listener();
 }
 
-const isUnseen = (state: ClientState, thread: string) => newestNotify(state.events.get(thread)) > (seenCursors()[thread] ?? 0);
+// Which top-level row shows "↳ finished", and the chat it links to. Worked
+// out once per change of the log, the list or the seen notices, starting
+// from the few chats with an unseen notify, so each row's snapshot is a
+// lookup: every row reads it on every event of any chat.
+type Marks = { events: ClientState["events"]; threads: ClientState["threads"]; seen: Record<string, number>; byRow: Map<string, string> };
+let marks: Marks | null = null;
 
-// Drawn on every row, it shows only on a top-level chat, the row that is
-// always in view, so a folded family never hides it. It links to the chat
-// whose child finished, since opening that chat is what clears it.
+function marksOf(state: ClientState): Map<string, string> {
+  const seenNow = seenCursors();
+  const isCurrent = marks?.events === state.events && marks.threads === state.threads && marks.seen === seenNow;
+  if (isCurrent) return marks!.byRow;
+  const byRow = new Map<string, string>();
+  for (const [thread, events] of state.events) {
+    if (newestNotify(events) <= (seenNow[thread] ?? 0)) continue;
+    const summary = state.threads.get(thread);
+    if (!summary) continue;
+    const row = topRowOf(summary, state.threads).id;
+    // The row's own chat first: opening the row clears it.
+    if (!byRow.has(row) || thread === row) byRow.set(row, thread);
+  }
+  marks = { events: state.events, threads: state.threads, seen: seenNow, byRow };
+  return byRow;
+}
+
+// Drawn on every row, it shows only on a top-level row, the one that is
+// always in view, so a folded family never hides it. That row holds the
+// chats under it and their branches, and its own branches and the chats
+// under those, as the sidebar's "!" does. It links to the chat whose child
+// finished, since opening that chat is what clears it.
 export function FinishedMark({ thread }: ThreadMarkProps) {
   const store = useStore();
   const subscribe = (fn: () => void) => {
@@ -67,14 +91,7 @@ export function FinishedMark({ thread }: ThreadMarkProps) {
       unsubscribe();
     };
   };
-  const holder = () => {
-    const state = store.get();
-    const summary = state.threads.get(thread);
-    const isTop = summary !== undefined && summary.parent === undefined && (summary.chat ?? thread) === thread;
-    if (!isTop) return "";
-    const family = [thread, ...descendantsOf(state.threads.values(), thread).map((each) => each.id)];
-    return family.find((each) => isUnseen(state, each)) ?? "";
-  };
+  const holder = () => marksOf(store.get()).get(thread) ?? "";
   const chat = useSyncExternalStore(subscribe, holder, holder);
   if (!chat) return null;
   return <a className="child-finished" href={`#t-${chat}`} title="A chat under this one finished">↳ finished</a>;
