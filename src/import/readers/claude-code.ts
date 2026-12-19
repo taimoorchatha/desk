@@ -36,23 +36,25 @@ function parseJson(text: string): unknown {
   }
 }
 
-function chainOf(records: Rec[], chat: ImportedChat): Rec[] {
-  const byId = new Map<string, Rec>();
-  for (const record of records) if (asString(record.uuid)) byId.set(record.uuid as string, record);
+// `links` holds every record that has a uuid, whatever its type: Claude Code 2.1
+// puts progress, attachment and meta records inside the parentUuid chain, so a
+// walk that knew only the turns would stop at the first one.
+function chainOf(records: Rec[], links: Map<string, Rec>, chat: ImportedChat): Rec[] {
   const newest = records.findLast((record) => record.type === "user" || record.type === "assistant");
-  const chain: Rec[] = [];
+  const walked: Rec[] = [];
   const seen = new Set<string>();
   // A compaction cuts parentUuid but keeps the thread in logicalParentUuid.
-  for (let at = newest; at; at = byId.get(asString(at.parentUuid) ?? asString(at.logicalParentUuid) ?? "")) {
+  for (let at = newest; at; at = links.get(asString(at.parentUuid) ?? asString(at.logicalParentUuid) ?? "")) {
     const id = asString(at.uuid);
     if (id && seen.has(id)) break;
     if (id) seen.add(id);
-    chain.push(at);
+    walked.push(at);
   }
-  chain.reverse();
-  const onChain = new Set(chain);
+  walked.reverse();
+  const onChain = new Set(walked);
   for (const record of records) if ((record.type === "user" || record.type === "assistant") && !onChain.has(record)) count(chat.skipped, "branch");
-  return chain;
+  const isKept = new Set(records);
+  return walked.filter((record) => isKept.has(record));
 }
 
 async function* readSession(file: string, signal?: AbortSignal): AsyncGenerator<ImportedChat | ReadProblem> {
@@ -61,6 +63,7 @@ async function* readSession(file: string, signal?: AbortSignal): AsyncGenerator<
 
   const chat: ImportedChat = { source: "claude-code", id: basename(file, ".jsonl"), items: [], skipped: {} };
   const records: Rec[] = [];
+  const links = new Map<string, Rec>();
   let summary: string | undefined;
   for await (const { n, text } of readLines(file, signal)) {
     if (text === undefined) {
@@ -74,17 +77,23 @@ async function* readSession(file: string, signal?: AbortSignal): AsyncGenerator<
       continue;
     }
 
+    // A stub is enough for a record that is not kept: only its parent is followed.
+    const uuid = asString(json.uuid);
+    if (uuid) links.set(uuid, { uuid, parentUuid: json.parentUuid, logicalParentUuid: json.logicalParentUuid });
     const isTurn = json.type === "user" || json.type === "assistant";
     if (json.type === "summary") summary = asString(json.summary) ?? summary;
     else if (json.isSidechain === true) count(chat.skipped, "sidechain");
     else if (json.isMeta === true) count(chat.skipped, "meta record");
     else if (isTurn && !isObject(json.message)) yield { problem: `${json.type} record has no message`, file, line: n };
-    else if (isTurn || json.type === "system") records.push(json);
+    else if (isTurn || json.type === "system") {
+      records.push(json);
+      if (uuid) links.set(uuid, json);
+    }
     else count(chat.skipped, json.type === "file-history-snapshot" ? "file-history-snapshot" : "unknown record");
   }
   if (signal?.aborted) return;
 
-  const chain = chainOf(records, chat);
+  const chain = chainOf(records, links, chat);
   for (const group of mergeReplies(chain)) {
     const first = group[0]!;
     if (first.type === "system") count(chat.skipped, "system record");

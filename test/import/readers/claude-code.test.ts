@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCodeReader } from "../../../src/import/readers/claude-code.ts";
 import { readAll } from "./helpers.ts";
@@ -46,4 +48,26 @@ test("a single session file can be read by its path, and an abort stops it", asy
   const controller = new AbortController();
   controller.abort();
   expect((await readAll(claudeCodeReader, projects, controller.signal)).chats).toEqual([]);
+});
+
+test("progress, attachment and meta records inside the chain do not cut it short", async () => {
+  const turn = (type: string, uuid: string, parentUuid: string | null, message: unknown, extra = {}) => ({ type, uuid, parentUuid, timestamp: "2026-03-02T09:00:00Z", message, ...extra });
+  const records = [
+    turn("user", "u1", null, { role: "user", content: "First question" }),
+    turn("assistant", "side", "u1", { id: "m9", role: "assistant", content: [{ type: "text", text: "abandoned" }] }),
+    turn("assistant", "a1", "u1", { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] }),
+    { type: "progress", uuid: "p1", parentUuid: "a1", data: { type: "bash_progress" } },
+    turn("user", "u2", "p1", { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a.txt" }] }),
+    { type: "attachment", uuid: "at1", parentUuid: "u2", attachment: {} },
+    turn("assistant", "a2", "at1", { id: "m2", role: "assistant", content: [{ type: "text", text: "One file." }] }),
+    turn("user", "meta1", "a2", { role: "user", content: "<caveat>" }, { isMeta: true }),
+    turn("user", "u3", "meta1", { role: "user", content: "Second question" }),
+    turn("assistant", "a3", "u3", { id: "m3", role: "assistant", content: [{ type: "text", text: "Second answer" }] }),
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "desk-cc-chain-"));
+  writeFileSync(join(dir, "s.jsonl"), records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+  const { chats } = await readAll(claudeCodeReader, join(dir, "s.jsonl"));
+  const shape = chats[0]!.items.map((item) => (item.kind === "message" ? `${item.role}:${item.text}` : item.kind));
+  expect(shape).toEqual(["user:First question", "call", "result", "assistant:One file.", "user:Second question", "assistant:Second answer"]);
+  expect(chats[0]!.skipped).toEqual({ "unknown record": 2, "meta record": 1, branch: 1 });
 });
