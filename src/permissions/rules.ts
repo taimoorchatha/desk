@@ -7,12 +7,13 @@
 // answering an ask in the UI. No tool can add or change a rule.
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { expandHome, isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
+import { expandHome, isInside, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
+import { opensWebPage, pageOf, uploadsOf, workspacePath } from "./browser.ts";
 import { partsOf } from "./command-parts.ts";
 import { type Flag, riskOf } from "./risk.ts";
 
@@ -163,56 +164,6 @@ export function resourceOf(tool: string, input: unknown, workspace: string): str
   return workspacePath(path, workspace);
 }
 
-function workspacePath(path: string, workspace: string): string {
-  const given = resolve(workspace, path);
-  try {
-    return relative(realish(workspace), realish(given)) || ".";
-  } catch (err) {
-    // A symlink loop: the tool refuses that path anyway.
-    if (!(err instanceof OutsideWorkspaceError)) throw err;
-    return relative(workspace, given) || ".";
-  }
-}
-
-function parsedUrl(raw: unknown): URL | undefined {
-  if (typeof raw !== "string") return undefined;
-  try {
-    return new URL(raw);
-  } catch {
-    return undefined;
-  }
-}
-
-// "" for a page no rule can name: back, forward, an unreadable address. The
-// tool refuses what it can't open.
-function pageOf(raw: unknown, workspace: string): string {
-  const url = parsedUrl(raw);
-  if (url === undefined) return "";
-  if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
-  if (url.protocol !== "file:") return "";
-  try {
-    return workspacePath(fileURLToPath(url), workspace);
-  } catch (err) {
-    // fileURLToPath refuses a file: URL that names another host.
-    if (err instanceof TypeError) return "";
-    throw err;
-  }
-}
-
-// Sorted, so "Always" on a card allows these files in any order.
-function uploadsOf(paths: unknown, workspace: string): string {
-  const given = Array.isArray(paths) ? paths.filter((path): path is string => typeof path === "string") : [];
-  return given.map((path) => workspacePath(path, workspace)).sort().join("\n");
-}
-
-// A browser opens a web page only through browser_navigate, and the page
-// needs the network the chat's commands ask for.
-function opensWebPage(tool: string, input: unknown): boolean {
-  if (tool !== "browser_navigate") return false;
-  const protocol = parsedUrl(fieldsOf(input).url)?.protocol;
-  return protocol === "http:" || protocol === "https:";
-}
-
 // True when the workspace's filesystem ignores letter case, as macOS's does
 // by default. There a folder the model creates as `SECRETS` is the owner's
 // `secrets`, so path rules must match regardless of case. Found by asking for
@@ -300,7 +251,7 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const isNetworkCommand = tool === "run_command" && fieldsOf(input).network === true;
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
   const calls: PermissionCall[] = [{ tool, resource: summary, ignoreCase }];
-  if (isNetworkCommand || opensWebPage(tool, input)) calls.push({ tool: "run_command", resource: "network" });
+  if (isNetworkCommand || opensWebPage(tool, fieldsOf(input).url)) calls.push({ tool: "run_command", resource: "network" });
   const effects = calls.map((call) => decideWithThread(owner, thread, call, yolo));
   const asks = calls.filter((_, index) => effects[index] === "ask").map((call) => call.resource);
   if (effects.includes("deny")) return { effect: "deny", summary, asks };
