@@ -1,0 +1,150 @@
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createClock } from "../../src/node/clock.ts";
+import { createSearchIndex } from "../../src/search/index.ts";
+import { migrate, openDb } from "../../src/store/db.ts";
+import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
+import { redact } from "../../src/store/redact.ts";
+import type { EventData } from "../../src/types.ts";
+
+let folder: string;
+let db: Database;
+const clock = createClock();
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "desk-search-import-"));
+  db = openDb(join(folder, "desk.db"));
+  migrate(db, coreMigrations);
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+function append(thread: string, type: string, data: unknown) {
+  return appendEvent(db, "node-test", clock, { thread, type, data });
+}
+
+type Message = Pick<EventData["import.message"], "role" | "text"> & Partial<EventData["import.message"]>;
+
+// A finished record: thread.created, its messages, then import.complete.
+function importRecord(thread: string, batch: string, messages: Message[]) {
+  append(thread, "thread.created", {
+    title: "Imported chat",
+    model: "unknown",
+    effort: "medium",
+    system: "",
+    tools: [],
+    kind: "imported",
+    provider: "imported",
+    imported: { source: "pi", id: thread, batch, format: 1 },
+  });
+  messages.forEach((message, i) => append(thread, "import.message", { i, ...message }));
+  append(thread, "import.complete", { messages: messages.length, hash: "h" });
+}
+const hide = (thread: string, batch: string, hidden: boolean) => append(thread, "import.hidden", { batch, hidden });
+
+function indexed() {
+  const index = createSearchIndex(db)!;
+  index.catchUp();
+  return index;
+}
+
+test("an imported record's user and assistant text is found, with its thread", () => {
+  importRecord("r1", "b1", [
+    { role: "user", text: "How do I pickle a walrus?" },
+    { role: "assistant", text: "Use plenty of brine, said the answer" },
+  ]);
+  const index = indexed();
+  expect(index.search("walrus", 50)).toMatchObject([{ thread: "r1" }]);
+  expect(index.search("brine", 50)).toMatchObject([{ thread: "r1" }]);
+});
+
+test("an imported record's tool calls, results, thinking and system notes are not found", () => {
+  importRecord("r1", "b1", [
+    { role: "system", text: "sysnoteword" },
+    { role: "assistant", text: "visible answer", thinking: "thinkingword" },
+    { role: "call", text: '{"command":"echo callword"}', name: "bash", call: "c1" },
+    { role: "result", text: "resultword", call: "c1", status: "completed" },
+  ]);
+  const index = indexed();
+  expect(index.search("visible", 50)).toHaveLength(1);
+  for (const word of ["sysnoteword", "thinkingword", "callword", "resultword"]) {
+    expect(index.search(word, 50)).toEqual([]);
+  }
+});
+
+test("a hidden batch's hits are dropped, and only that batch's", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "kumquat in batch one" }]);
+  importRecord("r2", "b2", [{ role: "user", text: "kumquat in batch two" }]);
+  const index = indexed();
+  expect(index.search("kumquat", 50)).toHaveLength(2);
+
+  hide("r1", "b1", true);
+  index.catchUp();
+
+  expect(index.search("kumquat", 50).map((hit) => hit.thread)).toEqual(["r2"]);
+});
+
+test("a hide written while desk was off is applied when it starts again", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "persimmon note" }]);
+  indexed();
+  hide("r1", "b1", true);
+
+  expect(indexed().search("persimmon", 50)).toEqual([]);
+});
+
+test("a hide and the record's messages indexed in one catch-up leave no hits", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "quince note" }]);
+  hide("r1", "b1", true);
+
+  expect(indexed().search("quince", 50)).toEqual([]);
+});
+
+test("restoring a hidden batch brings its hits back", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "lychee note" }]);
+  const index = indexed();
+  hide("r1", "b1", true);
+  index.catchUp();
+  expect(index.search("lychee", 50)).toEqual([]);
+
+  hide("r1", "b1", false);
+  index.catchUp();
+
+  expect(index.search("lychee", 50)).toMatchObject([{ thread: "r1" }]);
+});
+
+test("a redacted imported message is no longer found", () => {
+  importRecord("r1", "b1", [
+    { role: "user", text: "my token is hamster-9921" },
+    { role: "assistant", text: "an ordinary reply" },
+  ]);
+  const index = indexed();
+  expect(index.search("hamster", 50)).toHaveLength(1);
+
+  const target = threadEvents(db, "r1").find((event) => event.type === "import.message")!;
+  redact(db, "node-test", clock, target, "leak");
+  index.catchUp();
+
+  expect(index.search("hamster", 50)).toEqual([]);
+  expect(index.search("ordinary", 50)).toHaveLength(1);
+});
+
+test("redacting in a hidden record keeps it out of search after a restore of other records", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "damson secretish" }]);
+  const index = indexed();
+  hide("r1", "b1", true);
+  index.catchUp();
+  const target = threadEvents(db, "r1").find((event) => event.type === "import.message")!;
+  redact(db, "node-test", clock, target, "leak");
+  index.catchUp();
+  expect(index.search("damson", 50)).toEqual([]);
+
+  hide("r1", "b1", false);
+  index.catchUp();
+  expect(index.search("damson", 50)).toEqual([]);
+});

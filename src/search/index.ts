@@ -25,7 +25,9 @@ const MAX_WORDS = 10;
 const SNIPPET_CHARS = 300;
 
 // What a search finds in an event: the owner's words, the model's text blocks
-// (never its thinking or tool calls) and titles. An automatic title is the
+// (never its thinking or tool calls) and titles. An imported record's user and
+// assistant messages count the same way; its tool calls, results, system notes
+// and thinking do not. An automatic title is the
 // first message's own first line, so it would only make that hit appear twice.
 // A new thread's title is not indexed: it is nearly always the default, which
 // would crowd every search for "new" or "thread" with one row per thread.
@@ -35,6 +37,10 @@ function textOf(event: StoredEvent): string {
     return auto ? "" : title;
   }
   if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text;
+  if (event.type === "import.message") {
+    const { role, text } = event.data as EventData["import.message"];
+    return role === "user" || role === "assistant" ? text : "";
+  }
   if (event.type === "msg.assistant") {
     return replyText((event.data as EventData["msg.assistant"]).content, "\n");
   }
@@ -94,8 +100,8 @@ export function createSearchIndex(db: Database): SearchIndex | null {
 
   // Rows whose text is unchanged are left alone: with secure-delete, replacing
   // a row costs a rewrite of its words, and a redaction touches few of them.
-  function indexEvent(event: StoredEvent): void {
-    const text = textOf(event);
+  function indexEvent(event: StoredEvent, isHidden = false): void {
+    const text = isHidden ? "" : textOf(event);
     const hasText = text.trim() !== "" && text !== REDACTED;
     const newText = hasText ? text : "";
     const oldText = storedText.get(event.cursor)?.text ?? "";
@@ -104,10 +110,15 @@ export function createSearchIndex(db: Database): SearchIndex | null {
     if (hasText) addRow.run(event.cursor, text, event.thread, event.id);
   }
 
-  // A redaction rewrites earlier events in place, so the rows of the whole
-  // thread are made again from what the log holds now.
+  // A redaction rewrites earlier events in place, and hiding an imported batch
+  // (or restoring it) changes what its records show, so the rows of the whole
+  // thread are made again from what the log holds now. A hidden record keeps
+  // no rows: nothing is deleted, so a restore finds its words again.
   function reindexThread(thread: string): void {
-    for (const event of threadEvents(db, thread)) indexEvent(event);
+    const events = threadEvents(db, thread);
+    const lastHide = events.findLast((event) => event.type === "import.hidden");
+    const isHidden = lastHide !== undefined && (lastHide.data as EventData["import.hidden"]).hidden;
+    for (const event of events) indexEvent(event, isHidden);
   }
 
   // The old text stays in freed pages until the WAL reaches the file, so a
@@ -131,6 +142,10 @@ export function createSearchIndex(db: Database): SearchIndex | null {
       if (!last) break;
       db.transaction(() => {
         for (const event of events) {
+          if (event.type === "import.hidden") {
+            reindexThread(event.thread);
+            continue;
+          }
           if (event.type !== "event.redacted") {
             indexEvent(event);
             continue;
