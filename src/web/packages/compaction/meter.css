@@ -2,5 +2,5 @@
 .context-meter svg circle { fill: none; stroke-width: 2; }
 .context-meter .context-track { stroke: var(--border); }
 .context-meter .context-fill { stroke: currentColor; }
-.context-meter[data-level="amber"] { color: #b26a00; }
+.context-meter[data-level="amber"] { color: var(--text); background: var(--warn-bg); border-radius: 6px; padding: 0 4px; }
 .context-meter[data-level="red"] { color: var(--danger); }
