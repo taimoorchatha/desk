@@ -3,8 +3,8 @@
 // the model, stores its answer with the tool calls it made, then runs them.
 // Everything it writes goes through the event log and is published on the bus;
 // streamed text lives here only while it runs.
-import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Database } from "bun:sqlite";
+import { type AgentBackends, createAgentTurns } from "../agents/turn.ts";
 import { refuseCalls } from "../branches/btw.ts";
 import { createChildren } from "../children/report.ts";
 import type { Bus } from "../bus.ts";
@@ -28,7 +28,7 @@ import { createAsks } from "./asks.ts";
 import { batches, createCalls, describe } from "./calls.ts";
 import { buildRequest, conversationOrder } from "./request.ts";
 import { resumeAfterRestart } from "./resume.ts";
-import { DrainedError, type StreamDeps, streamWithRetries } from "./stream.ts";
+import { DrainedError, isAbortError, type StreamDeps, streamWithRetries } from "./stream.ts";
 import { createThreadCache } from "./thread-cache.ts";
 import { endsWithMessageSince, needsReply } from "./unanswered.ts";
 
@@ -68,6 +68,7 @@ export type ReplyDeps = {
   changedSince?: (workspace: string, commit: string) => Promise<string[]>;
   typing?: (thread: string) => boolean;
   now?: () => number;
+  agents?: AgentBackends; // chats on an agent program (docs/spec/acp.md); builtinAgents by default
 };
 
 const STOP_GRACE_MS = 3000;
@@ -93,13 +94,6 @@ type RunningReply = {
 type Ended = EventData["execution.ended"];
 // A reply cut short by a drain has no end yet: resume ends it after the restart.
 const DRAINED = "drained";
-
-// Stop aborts the model call: the fake model rejects with a DOMException
-// AbortError, the SDK with its own APIUserAbortError (#7).
-export function isAbortError(err: unknown): boolean {
-  if (err instanceof APIUserAbortError) return true;
-  return err instanceof Error && err.name === "AbortError";
-}
 
 export function createReplies(deps: ReplyDeps) {
   const running = new Map<string, RunningReply>();
@@ -128,6 +122,8 @@ export function createReplies(deps: ReplyDeps) {
   const claims = createClaims({ db: deps.db, append, now: deps.now ?? Date.now, titleOf: peers.titleOf, changedSince: deps.changedSince });
   // Each step's folder, and what goes with it: what the model saw there, its claims.
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
+  // A chat on an agent program runs its reply there, through this file's writer and asks.
+  const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint });
 
   // In one transaction, published only once it has committed.
   function append(...inputs: AppendInput[]) {
@@ -226,6 +222,7 @@ export function createReplies(deps: ReplyDeps) {
     const created = events.find((event) => event.type === "thread.created");
     if (!created) throw new Error("thread has no thread.created event");
     const data = created.data as EventData["thread.created"];
+    if (agentTurns.handles(data)) return draining ? DRAINED : agentTurns.run(thread, reply, data);
 
     // Only the thread's pinned tools run; a call to any other is an unknown tool.
     const pinned = new Set((data.tools ?? []).map((tool) => tool.name));

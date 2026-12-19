@@ -1,0 +1,58 @@
+// The agent programs desk can run a chat on (docs/spec/acp.md, decisions 1
+// and 6): one list, read the way builtinTools is, with the owner's switches
+// from settings.json. Each switch is read as a turn starts, so turning an
+// agent off holds from the next message.
+import { join } from "node:path";
+import { z } from "zod";
+import { config } from "../config.ts";
+import { readSettings } from "../settings/file.ts";
+import { type AgentProfile, findProgram } from "./profile.ts";
+import { claudeAgent } from "./profiles/claude.ts";
+import { codex } from "./profiles/codex.ts";
+import { kiro } from "./profiles/kiro.ts";
+import type { AgentBackend } from "./turn.ts";
+
+export const agentProfiles: AgentProfile[] = [kiro, codex, claudeAgent];
+
+// settings.json's `agents`: a switch per agent, by its id, with the owner's
+// own path to its program; and the limits on live processes.
+const agentSwitch = z.looseObject({ on: z.boolean().optional(), path: z.string().min(1).max(4096).optional() });
+export const agentsSettingSchema = z.looseObject({
+  ...Object.fromEntries(agentProfiles.map((profile) => [profile.id, agentSwitch.optional()])),
+  maxLive: z.number().int().min(1).max(20).optional(),
+  idleMinutes: z.number().positive().max(24 * 60).optional(),
+});
+type AgentSwitch = { on?: boolean; path?: string };
+type AgentsSetting = { maxLive?: number; idleMinutes?: number } & Record<string, unknown>;
+
+// file: the settings file, by default desk's own. fakeModel: tests and a
+// dev desk with no key run on the fake model, where no real agent runs.
+export type AgentSettingsSource = { file?: string; fakeModel?: boolean };
+
+// A broken `agents` section switches every agent off, as a missing one does.
+function agentsSetting(source: AgentSettingsSource): AgentsSetting {
+  const file = source.file ?? join(config.home, "settings.json");
+  const { settings } = readSettings(file);
+  const parsed = agentsSettingSchema.safeParse((settings as { agents?: unknown }).agents ?? {});
+  return parsed.success ? (parsed.data as AgentsSetting) : {};
+}
+
+// Every agent stays off until the owner switches it on (owner, 2026-12-18).
+export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] {
+  const fakeModel = source.fakeModel ?? config.forceFakeLlm;
+  return agentProfiles.map((profile) => ({
+    profile,
+    state() {
+      const setting = agentsSetting(source)[profile.id] as AgentSwitch | undefined;
+      const isOn = setting?.on === true && !fakeModel;
+      if (!isOn) return { on: false };
+      return { on: true, found: findProgram(profile, setting?.path) };
+    },
+  }));
+}
+
+// Read once, when desk starts its agent sessions.
+export function agentLimits(source: AgentSettingsSource = {}): { maxLive?: number; idleMinutes?: number } {
+  const { maxLive, idleMinutes } = agentsSetting(source);
+  return { maxLive, idleMinutes };
+}

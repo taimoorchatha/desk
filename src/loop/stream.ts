@@ -1,6 +1,7 @@
 // One model call of a reply, streamed live: its text and status go out on the
 // bus as they arrive, and a call that failed for a passing reason is retried,
 // showing each wait.
+import { APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Bus } from "../bus.ts";
 import { noteRateLimit } from "../pool/rate-limits.ts";
 import type { Llm, LlmEvent, LlmRequest, LlmResult } from "../types.ts";
@@ -39,6 +40,13 @@ export function flush(bus: Bus, thread: string, reply: LiveReply) {
 export function liveText(bus: Bus, thread: string, reply: LiveReply, delta: string) {
   reply.pending += delta;
   reply.flushTimer ??= setTimeout(() => flush(bus, thread, reply), FLUSH_MS);
+}
+
+// Stop aborts the model call: the fake model rejects with a DOMException
+// AbortError, the SDK with its own APIUserAbortError (#7).
+export function isAbortError(err: unknown): boolean {
+  if (err instanceof APIUserAbortError) return true;
+  return err instanceof Error && err.name === "AbortError";
 }
 
 // Thrown when a drain catches a reply waiting to retry, to leave it open as DRAINED.

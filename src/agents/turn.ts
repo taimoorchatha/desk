@@ -15,6 +15,7 @@ import { threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
 import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDisplay, ToolKind } from "../types.ts";
 import { AcpError } from "./acp/client.ts";
+import { agentLimits, builtinAgents } from "./index.ts";
 import { type AgentEvent, foldKind, outputOf, readUpdate } from "./acp/updates.ts";
 import { type AgentCall, answerPermission, readPermissionRequest } from "./permission.ts";
 import type { AgentProfile, Found } from "./profile.ts";
@@ -33,8 +34,9 @@ type Ended = EventData["execution.ended"];
 type Ledger = { executionId: string; endedCalls: Set<string> };
 type TurnReply = LiveReply & Ledger & { stopped: boolean; controller: AbortController; peer?: PeerStart };
 
+// agents defaults to builtinAgents, and limits to settings.json's.
 export type AgentTurnDeps = {
-  agents: AgentBackends;
+  agents?: AgentBackends;
   db: Database;
   bus: Bus;
   eventsOf: (thread: string) => StoredEvent[];
@@ -51,8 +53,10 @@ export type AgentTurnDeps = {
 type CallState = AgentCall & { kind: ToolKind; started: boolean; content?: string; display?: ToolDisplay; rawOutput?: string };
 
 export function createAgentTurns(deps: AgentTurnDeps) {
-  const byId = new Map(deps.agents.map((agent) => [agent.profile.id, agent]));
-  const sessions = createAgentSessions(deps.limits);
+  const agents = deps.agents ?? builtinAgents();
+  const byId = new Map(agents.map((agent) => [agent.profile.id, agent]));
+  // Made on the first agent turn, so a desk with no agent chat never reads the limits.
+  let sessions: ReturnType<typeof createAgentSessions> | undefined;
 
   function handles(data: EventData["thread.created"]): boolean {
     return data.provider !== undefined && byId.has(data.provider);
@@ -83,6 +87,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     let stopReason: string | null = null;
     const onWaiting = (text: string) => deps.bus.publish({ type: "live.status", thread, executionId, text });
     try {
+      sessions ??= createAgentSessions(deps.limits ?? agentLimits());
       const answer = await sessions.run(chat, async (session) => {
         if (session.isNew) recordSession(thread, profile, session.sessionId, workspace, session.note);
         return session.prompt(prompt, turn.handlers, reply.controller.signal);
@@ -143,8 +148,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     function callOf(toolCallId: string): CallState {
       const known = calls.get(toolCallId);
       if (known) return known;
-      const call: CallState = { callId: `${executionId}:${toolCallId}`, name: "", title: "", rawKind: "", kind: "other", input: undefined, locations: [], started: false };
-      setKind(call, "other");
+      const call: CallState = { callId: `${executionId}:${toolCallId}`, name: `${profile.id}:other`, title: "other", rawKind: "other", kind: "other", input: undefined, locations: [], started: false };
       calls.set(toolCallId, call);
       return call;
     }
@@ -207,8 +211,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       if (requested.rawInput !== undefined) call.input = requested.rawInput;
       if (requested.locations) call.locations = requested.locations;
       start(call);
-      const permissionDeps = { asks: deps.asks, endCalls: deps.endCalls, isDraining: deps.isDraining };
-      return answerPermission(permissionDeps, { thread, workspace, profile }, reply, call, options);
+      return answerPermission(deps, { thread, workspace, profile }, reply, call, options);
     }
 
     // A clean end with a call the agent never finished leaves no call open.
@@ -222,7 +225,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     return { handlers, writeText, endUnreported };
   }
 
-  return { handles, run, stopAll: sessions.stopAll };
+  return { handles, run, stopAll: () => sessions?.stopAll() };
 }
 
 // What the agent is sent: the owner's messages it hasn't answered, and
