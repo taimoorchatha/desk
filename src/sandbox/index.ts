@@ -59,6 +59,8 @@ const GUARD_RAILS = [
   "src/pool/procs.ts",
   "src/pool/watch.ts",
   "src/pool/probe",
+  // Calls libSystem through bun:ffi and kills the browser hosts a pid file names (GR-B9).
+  "src/browser/host-pids.ts",
   "src/cli/remote.ts",
   "src/cli/doctor.ts",
   "src/tools/paths.ts",

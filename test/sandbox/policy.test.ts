@@ -78,6 +78,15 @@ test("every source file that spawns a process is protected", () => {
   expect(unprotected).toEqual([]);
 });
 
+// Native code runs in desk's own process, outside every sandbox, so desk
+// must not be able to edit a file that calls it (GR-B9, SECFIN-3).
+test("every source file that calls native code through bun:ffi is protected", () => {
+  const files = readdirSync(join(checkout, "src"), { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
+  const native = files.filter((name) => /from "bun:ffi"/.test(readFileSync(join(checkout, "src", name), "utf8")));
+  expect(native.length).toBeGreaterThan(2);
+  expect(native.filter((name) => !isProtected(join(checkout, "src", name)))).toEqual([]);
+});
+
 // macOS volumes ignore letter case, so the file tools must too (B-8).
 test.skipIf(process.platform !== "darwin")("a guard-rail path that doesn't exist yet is protected in any letter case", () => {
   expect(isProtected(join(checkout, "DIST/new.js"))).toBe(true);
