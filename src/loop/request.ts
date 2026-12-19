@@ -222,6 +222,31 @@ function pinnedFacts(events: StoredEvent[], model: string): ModelFacts | undefin
   return { efforts, maxOutput };
 }
 
+// The effort each compaction hid: the last change placed before an item it
+// summarised, if that isn't the top-level effort. It is restated once, right
+// after the first owner message after the last reply stored before that
+// compaction: that message's reply is the first that needs it, and no kept
+// turns or one step's tool results get split. A change placed since the cut
+// makes it moot. Keyed by that message's id. A later compaction that keeps
+// the message keeps the restatement too, so kept turns go exactly as sent.
+// changesBefore[i]: how many changes the uncompacted request places before order[i].
+function effortRestatements(order: StoredEvent[], changes: StoredEvent[], changesBefore: number[], compactions: StoredEvent[], topLevel: Effort): Map<string, Effort> {
+  const restatements = new Map<string, Effort>();
+  for (const compaction of compactions) {
+    const cut = order.findIndex((item) => item.id === (compaction.data as EventData["context.compacted"]).through);
+    const summarisedChanges = cut === -1 ? 0 : changesBefore[cut]!;
+    if (summarisedChanges === 0) continue;
+    const hidden = (changes[summarisedChanges - 1]!.data as EventData["thread.effort_changed"]).effort;
+    if (hidden === topLevel) continue;
+
+    const lastOldReply = order.findLastIndex((item) => item.type === "msg.assistant" && isBefore(item, compaction));
+    const at = order.findIndex((item, index) => index > Math.max(cut, lastOldReply) && item.type === "msg.user");
+    const noNewerChange = at !== -1 && changesBefore[at] === summarisedChanges;
+    if (noNewerChange) restatements.set(order[at]!.id, hidden);
+  }
+  return restatements;
+}
+
 // endAt: stop right after this item and place no later effort change, to
 // rebuild a request already sent (the compaction runner's request).
 export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number; endAt?: string }): LlmRequest {
@@ -293,23 +318,17 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
     });
   }
 
-  // A summarised item's notes and the effort changes placed before it were
-  // summarised with it. The last such change is the effort the summary hides.
-  let hiddenEffort: Effort | undefined;
-  for (const item of order.slice(0, lastSummarised + 1)) {
-    while (nextChange < effortChanges.length && isBefore(effortChanges[nextChange]!, item)) {
-      hiddenEffort = (effortChanges[nextChange]!.data as EventData["thread.effort_changed"]).effort;
-      nextChange++;
-    }
-    takeDueNotes(item);
+  // How many changes the uncompacted request places before each item. A
+  // summarised item's changes were summarised with it, as were its notes.
+  const changesBefore: number[] = [];
+  let placed = 0;
+  for (const item of order) {
+    while (placed < effortChanges.length && isBefore(effortChanges[placed]!, item)) placed++;
+    changesBefore.push(placed);
   }
-  const changesSummarised = nextChange;
-  // A hidden effort is restated once, right after the first owner message
-  // after the last reply sent before the compaction. That message's reply is
-  // the first that needs it, and no kept turns or tool results get split.
-  const restatedEffort = hiddenEffort === thread.effort ? undefined : hiddenEffort;
-  const lastOldReply = order.findLastIndex((item) => item.type === "msg.assistant" && !isStoredAfterCompaction(item));
-  const restateAfter = restatedEffort && order.slice(Math.max(lastOldReply, lastSummarised) + 1).find((item) => item.type === "msg.user");
+  nextChange = lastSummarised === -1 ? 0 : changesBefore[lastSummarised]!;
+  for (const item of order.slice(0, lastSummarised + 1)) takeDueNotes(item);
+  const restatements = effortRestatements(order, effortChanges, changesBefore, liveCompactions, thread.effort);
 
   let reachedEnd = false;
   for (const item of order.slice(lastSummarised + 1)) {
@@ -325,11 +344,8 @@ export function buildRequest(logEvents: StoredEvent[], opts: { maxTokens: number
     const extendsPrevious = previous?.role === role && previous !== compactionMessage;
     if (extendsPrevious) (previous.content as Anthropic.ContentBlockParam[]).push(...blocks);
     else messages.push({ role, content: blocks } as LlmRequest["messages"][number]);
-    // A newer change placed since the cut already says which effort is in force.
-    const noNewerChange = nextChange === changesSummarised;
-    if (restatedEffort && item === restateAfter && noNewerChange) {
-      messages.push({ role: "system", content: [], output_config: { effort: restatedEffort } });
-    }
+    const restated = restatements.get(item.id);
+    if (restated) messages.push({ role: "system", content: [], output_config: { effort: restated } });
     // A request's last item ends it: what follows, even in the same turn, came later.
     reachedEnd = item.id === opts.endAt;
     if (reachedEnd) break;

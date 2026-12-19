@@ -225,6 +225,20 @@ test("an effort change placed after the cut stays where it was sent, kept turns 
   expect(build().messages.slice(1)).toEqual(keptAsSent);
 });
 
+test("a newer compaction keeps an older one's restated effort among its kept turns", () => {
+  start();
+  append("thread.effort_changed", { effort: "low" });
+  const one = exchange("one");
+  const two = exchange("two");
+  compact(one);
+  exchange("three");
+  const sent = build().messages;
+  expect(sent.at(-2)).toEqual(low);
+
+  compact(two);
+  expect(build().messages.slice(1)).toEqual(sent.slice(3));
+});
+
 test("an effort picked right before the message that triggers a compaction reaches its reply", () => {
   start();
   const one = exchange("one");
