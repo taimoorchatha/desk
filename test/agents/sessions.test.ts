@@ -64,7 +64,8 @@ function fakeChat(script: object, profileChanges: Partial<AgentProfile> = {}) {
   return { chat, received, methods, scriptPath };
 }
 
-const open = (chat: ChatOnAgent) => sessions.run(chat, async (session) => session);
+// The session as data, without its prompt function.
+const open = (chat: ChatOnAgent) => sessions.run(chat, async ({ prompt, ...opened }) => opened);
 
 describe.skipIf(noSandbox)("an agent chat's sessions", () => {
   test("the first turn initializes with no fs or terminal, then opens a new session in the chat's folder", async () => {
@@ -174,5 +175,69 @@ describe.skipIf(noSandbox)("reopening an agent chat's session", () => {
       method: "session/set_config_option",
       params: { sessionId: "fake-session-1", configId: "mode", value: "ask" },
     });
+  });
+});
+
+describe.skipIf(noSandbox)("a turn on an agent chat's session", () => {
+  const chunk = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  const permission = {
+    toolCall: { toolCallId: "c1", title: "Run the tests", kind: "execute" },
+    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
+  };
+  const blocks = [{ type: "text", text: "hello" }];
+  const noCard = { onUpdate: () => {}, onPermission: () => new Promise<unknown>(() => {}) };
+
+  test("the turn gets its updates and permission requests, and the prompt's stop reason", async () => {
+    const fake = fakeChat({ prompts: [{ steps: [{ update: chunk("hi") }, { permission }], stopReason: "max_tokens" }] });
+    const updates: unknown[] = [];
+    const allow = { outcome: { outcome: "selected", optionId: "allow" } };
+    const handlers = { onUpdate: (update: unknown) => updates.push(update), onPermission: async () => allow };
+    expect(await sessions.run(fake.chat, (session) => session.prompt(blocks, handlers))).toEqual({ stopReason: "max_tokens" });
+    expect(updates).toEqual([chunk("hi")]);
+    expect(fake.received().find((message) => message.method === "session/prompt")!.params).toEqual({ sessionId: "fake-session-1", prompt: blocks });
+    expect(fake.received().at(-1)).toEqual({ method: "permission.answer", params: allow });
+  });
+
+  test("a load's replay reaches no turn", async () => {
+    const fake = fakeChat({ capabilities: { loadSession: true }, savedSessions: { "old-1": [chunk("earlier")] } });
+    const updates: unknown[] = [];
+    const handlers = { ...noCard, onUpdate: (update: unknown) => updates.push(update) };
+    await sessions.run({ ...fake.chat, saved: { sessionId: "old-1" }, hadTurns: true }, (session) => session.prompt(blocks, handlers));
+    expect(updates).toEqual([chunk("ok")]);
+  });
+
+  test("Stop answers an open permission request cancelled, then sends session/cancel", async () => {
+    const fake = fakeChat({ cancelDelayMs: 50, prompts: [{ steps: [{ permission }, { sleep: 30000 }] }] });
+    const stopper = new AbortController();
+    const handlers = { ...noCard, onPermission: () => (setTimeout(() => stopper.abort(), 10), new Promise<unknown>(() => {})) };
+    const ended = await sessions.run(fake.chat, (session) => session.prompt(blocks, handlers, stopper.signal));
+    expect(ended).toEqual({ stopReason: "cancelled" });
+    expect(fake.methods().slice(-3)).toEqual(["session/prompt", "permission.answer", "session/cancel"]);
+    expect(fake.received().at(-2)!.params).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  test("an agent that doesn't end the prompt within the stop grace is killed", async () => {
+    const fake = fakeChat({ cancelDelayMs: 30000, prompts: [{ steps: [{ update: chunk("hi") }, { sleep: 30000 }] }] });
+    const stopper = new AbortController();
+    const handlers = { ...noCard, onUpdate: () => stopper.abort() };
+    const ended = await sessions.run(fake.chat, (session) => session.prompt(blocks, handlers, stopper.signal));
+    expect(ended).toEqual({ stopReason: "cancelled" });
+    await open(fake.chat);
+    expect(fake.methods().filter((method) => method === "initialize")).toHaveLength(2);
+  }, 15_000);
+
+  test("a crash mid-turn says why, and the next turn starts a new process", async () => {
+    const fake = fakeChat({ prompts: [{ steps: [{ update: chunk("hi") }, { stderr: "panic: down" }, { crash: 1 }] }] });
+    const crashed = sessions.run(fake.chat, (session) => session.prompt(blocks, noCard));
+    await expect(crashed).rejects.toThrow("Fake agent exited (code 1): panic: down");
+    expect(await open(fake.chat)).toEqual({ sessionId: "fake-session-1", isNew: true });
+  });
+
+  test("the agent's errors reach the turn, and -32000 reads as signed out", async () => {
+    const fail = (code: number) => ({ steps: [{ error: { code, message: "boom" } }] });
+    const fake = fakeChat({ prompts: [fail(-32603), fail(-32000)] });
+    const turn = () => sessions.run(fake.chat, (session) => session.prompt(blocks, noCard));
+    await expect(turn()).rejects.toMatchObject({ code: -32603, message: "boom" });
+    await expect(turn()).rejects.toThrow("Fake agent isn't signed in. Run `fake login` in a terminal, then send again.");
   });
 });

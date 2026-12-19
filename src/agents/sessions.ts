@@ -8,6 +8,8 @@ import type { AgentProfile, Found } from "./profile.ts";
 
 const PROTOCOL_VERSION = 1;
 const SIGNED_OUT = -32000;
+const STOP_GRACE_MS = 3000;
+const CANCELLED = { outcome: { outcome: "cancelled" } };
 
 // The turn can't go on, and the message says why in the owner's words.
 export class AgentFailed extends Error {}
@@ -21,13 +23,20 @@ export type ChatOnAgent = {
   hadTurns: boolean;
 };
 
+export type TurnHandlers = {
+  onUpdate(update: unknown): void;
+  onPermission(params: unknown): Promise<unknown>;
+};
+
 export type AgentSession = {
   sessionId: string;
   isNew: boolean; // the caller records it as an agent.session event
   note?: string; // the caller shows it in the chat
+  prompt(blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal): Promise<{ stopReason: string }>;
 };
 
-type Live = { agent: AgentProcess; profile: AgentProfile; workspace: string; sessionId: string };
+type Turn = { handlers: TurnHandlers; signal?: AbortSignal };
+type Live = { agent: AgentProcess; profile: AgentProfile; workspace: string; sessionId: string; turn?: Turn };
 type Capabilities = { loadSession?: unknown; sessionCapabilities?: { resume?: unknown } };
 
 export function createAgentSessions() {
@@ -36,7 +45,13 @@ export function createAgentSessions() {
   function start(chat: ChatOnAgent): Live {
     let agent: AgentProcess;
     try {
-      agent = startAgentProcess(chat.profile, chat.found, chat, {});
+      agent = startAgentProcess(chat.profile, chat.found, chat, {
+        requests: { "session/request_permission": (params) => askOwner(entry, params) },
+        onNotification: (method, params) => {
+          const isOurs = method === "session/update" && isThisSession(entry, params);
+          if (isOurs) entry.turn?.handlers.onUpdate((params as { update?: unknown }).update);
+        },
+      });
     } catch (err) {
       throw new AgentFailed(`${chat.profile.name} couldn't start: ${(err as Error).message}`);
     }
@@ -46,6 +61,16 @@ export function createAgentSessions() {
       if (live.get(chat.thread) === entry) live.delete(chat.thread);
     });
     return entry;
+  }
+
+  // A request outside a turn, such as one during a load's replay, gets no card.
+  // Stop answers an open one "cancelled" at once, as ACP asks, whatever the card does.
+  async function askOwner(entry: Live, params: unknown): Promise<unknown> {
+    const turn = entry.turn;
+    const isOpen = turn && !turn.signal?.aborted && isThisSession(entry, params);
+    if (!isOpen) return CANCELLED;
+    const stopped = new Promise((resolve) => turn.signal?.addEventListener("abort", () => resolve(CANCELLED), { once: true }));
+    return Promise.race([turn.handlers.onPermission(params), stopped]);
   }
 
   // Every request goes through here, so a dead process or a sign-out reads the same everywhere.
@@ -61,7 +86,7 @@ export function createAgentSessions() {
   }
 
   // No fs or terminal capabilities: the agent uses its own tools, inside the sandbox.
-  async function open(entry: Live, chat: ChatOnAgent): Promise<AgentSession> {
+  async function open(entry: Live, chat: ChatOnAgent): Promise<{ isNew: boolean; note?: string }> {
     const name = chat.profile.name;
     const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false };
     const clientInfo = { name: "desk", version: packageJson.version };
@@ -77,9 +102,9 @@ export function createAgentSessions() {
       entry.sessionId = created.sessionId;
     }
     await setAskingMode(entry);
-    if (isReopened) return { sessionId: entry.sessionId, isNew: false };
+    if (isReopened) return { isNew: false };
     const note = chat.hadTurns ? `${name} started a new session, so it doesn't remember this chat's earlier turns.` : undefined;
-    return { sessionId: entry.sessionId, isNew: true, note };
+    return { isNew: true, note };
   }
 
   // desk never calls `authenticate`: the owner signs in in their own terminal.
@@ -128,6 +153,33 @@ export function createAgentSessions() {
     }
   }
 
+  // On Stop: open permission requests are answered first, then the agent gets
+  // `session/cancel` and the stop grace to end the prompt before it is killed.
+  async function prompt(entry: Live, blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal) {
+    if (signal?.aborted) return { stopReason: "cancelled" };
+    let graceTimer: Timer | undefined;
+    const onStop = () => {
+      // A timer, not a microtask, so the permission answers above are written first.
+      setTimeout(() => entry.agent.client.notify("session/cancel", { sessionId: entry.sessionId }), 0);
+      graceTimer = setTimeout(() => entry.agent.stop(), STOP_GRACE_MS);
+    };
+    signal?.addEventListener("abort", onStop, { once: true });
+    entry.turn = { handlers, signal };
+    try {
+      const answer = await call(entry, "session/prompt", { sessionId: entry.sessionId, prompt: blocks });
+      if (typeof answer?.stopReason !== "string") throw new AgentFailed(`${entry.profile.name} ended the turn without a stop reason.`);
+      return { stopReason: answer.stopReason };
+    } catch (err) {
+      const wasKilledOnStop = signal?.aborted && err instanceof AgentFailed;
+      if (wasKilledOnStop) return { stopReason: "cancelled" };
+      throw err;
+    } finally {
+      entry.turn = undefined;
+      clearTimeout(graceTimer);
+      signal?.removeEventListener("abort", onStop);
+    }
+  }
+
   function stop(thread: string): void {
     live.get(thread)?.agent.stop();
     live.delete(thread);
@@ -137,14 +189,19 @@ export function createAgentSessions() {
   async function run<T>(chat: ChatOnAgent, turn: (session: AgentSession) => Promise<T>): Promise<T> {
     const current = live.get(chat.thread);
     const isReusable = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
-    if (current && isReusable) return turn({ sessionId: current.sessionId, isNew: false });
+    if (current && isReusable) return turn(sessionOf(current, { isNew: false }));
     stop(chat.thread);
     const entry = start(chat);
     const opened = await open(entry, chat).catch((err) => {
       stop(chat.thread);
       throw err;
     });
-    return turn(opened);
+    return turn(sessionOf(entry, opened));
+  }
+
+  function sessionOf(entry: Live, opened: { isNew: boolean; note?: string }): AgentSession {
+    const promptHere = (blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal) => prompt(entry, blocks, handlers, signal);
+    return { sessionId: entry.sessionId, ...opened, prompt: promptHere };
   }
 
   function stopAll(): void {
@@ -152,6 +209,10 @@ export function createAgentSessions() {
   }
 
   return { run, stopAll };
+}
+
+function isThisSession(entry: { sessionId: string }, params: unknown): boolean {
+  return (params as { sessionId?: unknown } | undefined)?.sessionId === entry.sessionId;
 }
 
 function signedOut(profile: AgentProfile): string {
