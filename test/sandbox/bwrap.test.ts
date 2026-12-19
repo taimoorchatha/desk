@@ -272,3 +272,35 @@ test("a hidden permissions.json link's target inside the workspace is covered, n
   expect(cover).toBeGreaterThan(workspaceBind);
   rmSync(target);
 });
+
+// gitBinds binds .git back read-write, so a cover pushed before it would be
+// mounted over again and the owner's rules left writable.
+test("a hidden permissions.json link's target inside .git is covered after the .git binds", () => {
+  const data = join(base, "data-linked-in-git");
+  mkdirSync(data, { recursive: true });
+  mkdirSync(join(ws, ".git"), { recursive: true });
+  const target = join(ws, ".git", "perms.json");
+  const link = join(data, "permissions.json");
+  writeFileSync(target, "{}");
+  symlinkSync(target, link);
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [link, target], network: false };
+  const args = bwrapArgs(["true"], policy, [ws], ws).join(" ");
+  const gitBind = args.lastIndexOf(`--bind ${join(ws, ".git")} ${join(ws, ".git")}`);
+  const cover = args.indexOf(`--ro-bind /dev/null ${target}`);
+  expect(gitBind).toBeGreaterThan(-1);
+  expect(cover).toBeGreaterThan(gitBind);
+  rmSync(target);
+});
+
+test("a hidden permissions.json link to a folder is left alone, so commands still start", () => {
+  const data = join(base, "data-linked-dir");
+  mkdirSync(data, { recursive: true });
+  const target = join(ws, "perms-dir");
+  mkdirSync(target);
+  const link = join(data, "permissions.json");
+  symlinkSync(target, link);
+  const policy = { workspace: ws, writable: [], readable: [], hidden: [data], protected: [link, target], network: false };
+  const args = bwrapArgs(["true"], policy, [ws], ws).join(" ");
+  expect(args).not.toContain(`/dev/null ${target}`);
+  rmSync(target, { recursive: true });
+});

@@ -26,7 +26,8 @@ export const claudeAgent: AgentProfile = {
   // which holds every project's memory and transcripts: writing either would
   // reach the owner's unsandboxed sessions. If the adapter can't run without
   // them, it gets its own config folder instead, never these.
-  writable: [".claude/todos", ".claude/statsig"],
+  // statsig is the feature-flag cache the owner's own Claude Code reads.
+  writable: [".claude/todos"],
   // "default" asks before edits and commands.
   askingMode: { modeId: "default" },
   commandOf: commandFromInput,

@@ -136,14 +136,17 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   // it is a symlink, its target elsewhere is covered with /dev/null like a
   // hidden .env: skipping it would leave it writable inside a chat's folder.
   const isInHidden = (path: string) => policy.hidden.some((hidden) => isInside(hidden, path));
-  const hiddenTargets = policy.protected.filter(isInHidden).map(realish).filter((path) => !isInHidden(path));
+  const isFile = (path: string) => isRealEntry(path) && statSync(path).isFile();
+  const hiddenTargets = policy.protected.filter(isInHidden).map(realish).filter((path) => !isInHidden(path) && isFile(path));
   const covered = [...hiddenEnv, ...hiddenTargets];
   const bound = [...policy.protected, ...envFiles(policy.workspace)].filter((path) => isRealEntry(path) && !isInHidden(path));
   for (const folder of foldersAbove(bound, roots)) args.push("--bind", folder, folder);
+  // After the .git binds, which would otherwise mount a file inside .git back
+  // over its read-only bind or its cover.
+  args.push(...gitBinds(policy.workspace));
   for (const path of bound.filter((path) => !covered.includes(path))) args.push("--ro-bind", path, path);
   for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);
   for (const path of bound.filter((path) => hiddenTargets.includes(path))) args.push("--ro-bind", "/dev/null", path);
-  args.push(...gitBinds(policy.workspace));
   // On most distros /var/run links to /run, and bwrap can't bind through a
   // link, so each socket is covered once at its real path.
   const dockerSockets = new Set(DOCKER_SOCKETS.filter(existsSync).map((socket) => realpathSync(socket)));

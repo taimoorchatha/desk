@@ -263,3 +263,13 @@ test("Kiro's shell folder stays read-only inside its writable data folder, and e
   expect(policy.protected).toContain(shell);
   expect(existsSync(shell)).toBe(true);
 });
+
+test("a read-only folder that is a link refuses to start the agent", () => {
+  const tmp = threadTempDir(`t-profiles-ro-link-${process.pid}`);
+  const real = join(home, "elsewhere-shell");
+  mkdirSync(real, { recursive: true });
+  const linked = { ...profile, writable: [".linked/data"], readOnly: [".linked/data/shell"] };
+  mkdirSync(join(home, ".linked", "data"), { recursive: true });
+  symlinkSync(real, join(home, ".linked", "data", "shell"));
+  expect(() => agentPolicy(linked, { program: "x", folders: [] }, ws, tmp)).toThrow("is a link");
+});

@@ -1,7 +1,7 @@
 // What differs between ACP agents (docs/spec/acp.md, decision 1): one small
 // data object per vendor, plus the code every profile shares to find its
 // program and to build the sandbox policy its process runs under.
-import { accessSync, constants, mkdirSync, statSync, realpathSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, statSync, realpathSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { userHome } from "../config.ts";
 import { defaultPolicy, workspaceProblem } from "../sandbox/index.ts";
@@ -102,6 +102,9 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
   // then source; protected, so it can't write inside an existing one.
   const readOnly = inHome(profile.readOnly ?? []).flatMap((folder) => {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // A link sits in the writable folder, so the agent could swap it for a
+    // folder of its own; only a real folder can be held read-only.
+    if (lstatSync(folder).isSymbolicLink()) throw new Error(`${folder} is a link; desk needs it to be a real folder before ${profile.name} can run.`);
     return [folder, realish(folder)];
   });
   return {
