@@ -9,17 +9,32 @@ import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import { instructionsToAsk, InstructionsQuestion, type ToAsk } from "../instructions/question.tsx";
+import type { UnderChoices } from "../children/under.ts";
 import "./new-thread.css";
 
 const RECENT_KEY = "desk.recentFolders";
 const RECENT_LIMIT = 8;
 
 type Defaults = { model: string; provider?: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
-// What New thread posts; anything left out is the server's default.
-type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string };
+// What New thread posts; anything left out is the server's default. parent and
+// carry make the chat one under another (docs/spec/child-chats.md, decision 2).
+type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string; parent?: string; carry?: true };
+// "New chat under this one", asked for from a row's menu. A new `request` opens
+// the panel again, even for the same parent.
+export type Under = UnderChoices & { request: number };
 // An empty model or effort is left to the server; serverPicks offers that as a
 // choice when the default model isn't known or isn't listed.
-type Panel = { defaults: Defaults | null; folders: string[]; folder: string; model: string; effort: string; serverPicks: boolean; top: number };
+type Panel = {
+  defaults: Defaults | null;
+  folders: string[];
+  folder: string;
+  model: string;
+  effort: string;
+  serverPicks: boolean;
+  top: number;
+  under?: { id: string; title: string };
+  carry: boolean;
+};
 
 // Settings' effective defaults, or null when they can't be read.
 async function loadDefaults(): Promise<Defaults | null> {
@@ -60,7 +75,7 @@ function rememberFolder(folder: string) {
   localStorage.setItem(RECENT_KEY, JSON.stringify([folder, ...others].slice(0, RECENT_LIMIT)));
 }
 
-export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
+export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: string; under?: Under }) {
   const models = useModels();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,22 +139,31 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
     void start({});
   }
 
-  async function toggle() {
-    if (isOpen) {
-      setPanel(null);
-      return;
-    }
+  // With a parent, the panel starts from the parent's choices instead of Settings'.
+  async function openPanel(parent?: UnderChoices) {
     // On a narrow screen the panel floats, so it needs to know where the bar ends.
     const top = (splitRef.current?.getBoundingClientRect().bottom ?? 0) + 6;
     const defaults = await loadDefaults();
-    const defaultValue = defaults ? modelValue({ id: defaults.model, provider: defaults.provider }) : "";
-    const listed = models.some((each) => modelValue(each) === defaultValue);
-    const model = listed ? defaultValue : "";
+    const wantedModel = parent ? parent.model : defaults ? modelValue({ id: defaults.model, provider: defaults.provider }) : "";
+    const listed = models.some((each) => modelValue(each) === wantedModel);
+    const model = listed ? wantedModel : "";
+    const wantedFolder = parent?.folder || defaults?.workspace || "";
     const defaultFolder = defaults ? [defaults.workspace] : [];
-    const folders = [...new Set([...defaultFolder, ...recentFolders()])];
-    const effort = effortFor(model, defaults, models);
-    setPanel({ defaults, folders, folder: defaults?.workspace ?? "", model, effort, serverPicks: !listed, top });
+    const folders = [...new Set([...(parent?.folder ? [parent.folder] : []), ...defaultFolder, ...recentFolders()])];
+    const levels = models.find((each) => modelValue(each) === model)?.efforts ?? [];
+    const effort = parent && levels.includes(parent.effort as Effort) ? parent.effort : effortFor(model, defaults, models);
+    const under = parent && { id: parent.id, title: parent.title };
+    setPanel({ defaults, folders, folder: wantedFolder, model, effort, serverPicks: !listed, top, under, carry: false });
   }
+
+  async function toggle() {
+    if (isOpen) return setPanel(null);
+    await openPanel();
+  }
+
+  useEffect(() => {
+    if (under) void openPanel(under);
+  }, [under?.request]);
 
   // Use and Not now both start the chat: the server loads what is approved.
   function startAnswered() {
@@ -155,7 +179,9 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
     const chosen = models.find((each) => modelValue(each) === panel.model);
     // Claude is what a new chat is without a provider, so only another one is named.
     const provider = chosen?.provider === "anthropic" ? undefined : chosen?.provider;
-    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined }, folder);
+    const parent = panel.under?.id;
+    const carry = panel.under && panel.carry ? (true as const) : undefined;
+    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined, parent, carry }, folder);
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -190,7 +216,8 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
         </button>
       </div>
       {panel && (
-        <div className="nt-panel" role="dialog" aria-label="New thread options" style={{ top: panel.top }} onKeyDown={onKeyDown}>
+        <div className="nt-panel" role="dialog" aria-label={panel.under ? `New chat under "${panel.under.title}"` : "New thread options"} style={{ top: panel.top }} onKeyDown={onKeyDown}>
+          {panel.under && <p className="nt-title">New chat under "{panel.under.title}"</p>}
           <FolderPicker
             label="Folder"
             value={panel.folder}
@@ -213,6 +240,11 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
                   <option key={level} value={level}>{level}</option>
                 ))}
               </select>
+            </label>
+          )}
+          {panel.under && (
+            <label className="nt-carry">
+              <input type="checkbox" checked={panel.carry} onChange={(e) => setPanel({ ...panel, carry: e.target.checked })} /> Carry this conversation
             </label>
           )}
           <button type="button" className="nt-start" onClick={startChosen}>Start</button>

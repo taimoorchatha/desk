@@ -1,0 +1,101 @@
+// The chat header's lines for chats under chats (docs/spec/child-chats.md,
+// decision 11): a child says "↳ under <parent>" and, while it is on a model's
+// budget, how much is spent; a chat with chats under it says "↳ 3 chats", which
+// lists them.
+import { useState, useSyncExternalStore } from "react";
+import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
+import type { ChatHeaderProps } from "../../slots.tsx";
+import { threadLabel, useStore, type Store } from "../../store.ts";
+import { chatsWord, hasOpenAsk } from "./tree.ts";
+
+export const thousands = (tokens: number) => (tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens));
+
+// Desk's own messages, a task or another chat's, always carry `from`, so a
+// message without it is the owner writing in the chat.
+const isOwnersMessage = (event: StoredEvent) => event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+
+// Tokens counted as the server's budget counts them: a cache read costs a tenth.
+// Remembered per event list, which is a new array whenever the chat gains an event.
+const spentByEvents = new WeakMap<StoredEvent[], number>();
+function spentIn(events: StoredEvent[]): number {
+  const known = spentByEvents.get(events);
+  if (known !== undefined) return known;
+  let spent = 0;
+  for (const event of events) {
+    if (event.type !== "msg.assistant") continue;
+    const { input, output, cacheWrite, cacheRead } = (event.data as EventData["msg.assistant"]).usage;
+    spent += input + output + cacheWrite + Math.floor((cacheRead + 9) / 10);
+  }
+  spentByEvents.set(events, spent);
+  return spent;
+}
+
+// The chat and every chat under it that the owner hasn't taken over.
+function budgetSpent(store: Store, thread: string): number {
+  const { events, threads } = store.get();
+  const mine = events.get(thread) ?? [];
+  if (mine.some(isOwnersMessage)) return 0;
+  const kids = [...threads.values()].filter((each) => each.parent === thread);
+  return spentIn(mine) + kids.reduce((total, kid) => total + budgetSpent(store, kid.id), 0);
+}
+
+// Shown until the owner writes in the chat: from then on it is theirs.
+function budgetText(store: Store, thread: string): string | null {
+  const events = store.get().events.get(thread) ?? [];
+  const created = events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+  const budget = created?.parent?.budget;
+  if (budget === undefined || events.some(isOwnersMessage)) return null;
+  return `budget ${thousands(budgetSpent(store, thread))} of ${thousands(budget)}`;
+}
+
+type Kid = { id: string; label: string; running: boolean; asks: boolean };
+type Lines = { parent?: { id: string; label: string }; budget: string | null; kids: Kid[] };
+
+function linesOf(store: Store, thread: string): Lines {
+  const { threads } = store.get();
+  const summary = threads.get(thread);
+  const parent = summary?.parent ? threads.get(summary.parent) : undefined;
+  const isListed = (each: ThreadSummary) => each.parent === thread && each.childBy !== "workflow" && !each.archived;
+  const kids = [...threads.values()].filter(isListed).map((kid) => ({ id: kid.id, label: threadLabel(store.get(), kid.id) ?? kid.id, running: kid.running, asks: hasOpenAsk(store.get().events.get(kid.id)) }));
+  return {
+    parent: parent && { id: parent.id, label: threadLabel(store.get(), parent.id) ?? parent.id },
+    budget: parent ? budgetText(store, thread) : null,
+    kids,
+  };
+}
+
+export function ChildHeader({ thread }: ChatHeaderProps) {
+  const store = useStore();
+  const [isListed, setListed] = useState(false);
+  // A string, so another chat's events don't re-render every header.
+  const snapshot = () => JSON.stringify(linesOf(store, thread));
+  const { parent, budget, kids }: Lines = JSON.parse(useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot));
+  if (!parent && kids.length === 0) return null;
+
+  return (
+    <div className="child-header">
+      {parent && (
+        <span>
+          ↳ under <a href={`#t-${parent.id}`}>{parent.label}</a>
+          {budget && <span> · {budget}</span>}
+        </span>
+      )}
+      {kids.length > 0 && (
+        <button className="link" aria-expanded={isListed} onClick={() => setListed(!isListed)}>
+          ↳ {chatsWord(kids.length)}
+        </button>
+      )}
+      {isListed && (
+        <ul className="child-list">
+          {kids.map((kid) => (
+            <li key={kid.id}>
+              <a href={`#t-${kid.id}`}>{kid.label}</a>
+              {kid.running && <span>replying</span>}
+              {kid.asks && <span className="child-needs">! needs you</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

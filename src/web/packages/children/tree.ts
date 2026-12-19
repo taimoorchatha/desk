@@ -1,0 +1,94 @@
+// How chats nest in the sidebar and the headers (docs/spec/child-chats.md,
+// decision 11). Pure: it reads thread summaries and events, nothing else.
+import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
+
+export type Tree = {
+  top: ThreadSummary[]; // chats that sit at the top of the list
+  under: Map<string, ThreadSummary[]>; // chat id: the chats started under it, in list order
+  archived: ThreadSummary[]; // archived chats that no archived parent already holds
+};
+
+const isChatRoot = (thread: ThreadSummary) => (thread.chat ?? thread.id) === thread.id;
+
+// A child of a branch hangs under that branch's chat, the one row the list has.
+function anchorOf(thread: ThreadSummary, byId: Map<string, ThreadSummary>): ThreadSummary | undefined {
+  if (thread.parent === undefined) return undefined;
+  const parent = byId.get(thread.parent);
+  if (!parent) return undefined;
+  return byId.get(parent.chat ?? parent.id) ?? parent;
+}
+
+export function buildTree(threads: ThreadSummary[]): Tree {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const tree: Tree = { top: [], under: new Map(), archived: [] };
+  for (const thread of threads) {
+    // A workflow's agents show on the run's card, never in the list.
+    if (!isChatRoot(thread) || thread.childBy === "workflow") continue;
+    const anchor = anchorOf(thread, byId);
+    // An archived chat whose parent is archived too leaves with that parent.
+    if (thread.archived) {
+      if (!anchor?.archived) tree.archived.push(thread);
+      continue;
+    }
+    if (!anchor) {
+      tree.top.push(thread);
+      continue;
+    }
+    if (anchor.archived) continue;
+    tree.under.set(anchor.id, [...(tree.under.get(anchor.id) ?? []), thread]);
+  }
+  return tree;
+}
+
+// The chats above this one, nearest first.
+export function ancestorsOf(thread: ThreadSummary | undefined, byId: Map<string, ThreadSummary>): string[] {
+  const ids: string[] = [];
+  for (let at = thread && anchorOf(thread, byId); at && !ids.includes(at.id); at = anchorOf(at, byId)) ids.push(at.id);
+  return ids;
+}
+
+// An ask of the owner that no perm.answered closed. Remembered per event list,
+// which is a new array whenever the thread gains an event.
+const asks = new WeakMap<StoredEvent[], boolean>();
+export function hasOpenAsk(events: StoredEvent[] | undefined): boolean {
+  if (!events) return false;
+  const known = asks.get(events);
+  if (known !== undefined) return known;
+  const answered = new Set<string>();
+  let isOpen = false;
+  for (const event of events.toReversed()) {
+    if (event.type === "perm.answered") answered.add((event.data as EventData["perm.answered"]).askId);
+    const isAsk = event.type === "perm.asked";
+    if (isAsk && !answered.has((event.data as EventData["perm.asked"]).askId)) {
+      isOpen = true;
+      break;
+    }
+  }
+  asks.set(events, isOpen);
+  return isOpen;
+}
+
+export type Family = { count: number; running: number; needsYou: boolean };
+
+// Everything under a chat, however deep: what a folded line says.
+export function familyOf(tree: Tree, chat: string, events: Map<string, StoredEvent[]>): Family {
+  const family: Family = { count: 0, running: 0, needsYou: false };
+  const pending = [...(tree.under.get(chat) ?? [])];
+  for (let child = pending.pop(); child; child = pending.pop()) {
+    family.count += 1;
+    if (child.running) family.running += 1;
+    if (hasOpenAsk(events.get(child.id))) family.needsYou = true;
+    pending.push(...(tree.under.get(child.id) ?? []));
+  }
+  return family;
+}
+
+export function chatsWord(count: number): string {
+  return count === 1 ? "1 chat" : `${count} chats`;
+}
+
+// The line under a folded or open chat: "3 chats · 1 running".
+export function familyText(family: Family): string {
+  const running = family.running > 0 ? ` · ${family.running} running` : "";
+  return `${chatsWord(family.count)}${running}`;
+}

@@ -1,0 +1,14 @@
+/* Chats under chats: the folded line in the sidebar, the "!" roll-up, and the
+   header lines. Quiet, like the branches' marks; `.sidebar button` boxes every
+   button, so these undo that. */
+.sidebar .child-line { padding-top: 0; padding-bottom: 0; }
+.sidebar .child-line button { width: auto; border: 0; background: none; padding: 0 4px; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.sidebar .child-arrow { flex: none; color: var(--muted); }
+.sidebar .child-needs { flex: none; color: var(--accent); font-weight: 700; }
+.child-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 0 12px; color: var(--muted); font-size: 13px; }
+.child-header a { color: var(--text); }
+.child-header .child-needs { color: var(--accent); font-weight: 700; }
+.child-header button.link { border: 0; background: none; padding: 0; color: var(--text); font: inherit; cursor: pointer; }
+.child-list { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
+.child-list li { display: flex; gap: 8px; }
+.msg.child-task .child-from { color: var(--muted); font-size: 12px; }

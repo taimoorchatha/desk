@@ -1,9 +1,7 @@
 import type { FeatureNote } from "../../../awareness/notes.ts";
 
-// package: "threads" until the children UI package lands (CCJ): every note
-// must belong to a shipped UI package, and child chats show in the thread list.
 export const childChatsNote: FeatureNote = {
-  package: "threads",
+  package: "children",
   tools: ["start_chat", "read_chat"],
   topic: "child chats",
   line: "Child chats: you can start a new chat under this one for a separate task, and read its reply.",

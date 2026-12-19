@@ -2,18 +2,18 @@
 // archived ones folded away at the bottom, a Settings link and desk's version.
 // On a narrow screen everything below New thread is a drawer under the bar,
 // opened by its Threads button and closed again by picking a link.
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
 import { Logo } from "../../logo.tsx";
 import type { ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
-import { NewThread } from "./new-thread.tsx";
+import { FamilyLine } from "../children/line.tsx";
+import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.ts";
+import { underChoices } from "../children/under.ts";
+import { NewThread, type Under } from "./new-thread.tsx";
 import { SearchBox, SearchResults } from "./search.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
-
-// The chat's first thread: not a branch, and not a side question of one.
-const isChatRoot = (thread: ThreadSummary) => (thread.chat ?? thread.id) === thread.id;
 
 const lastBranchKey = (chat: string) => `desk.lastBranch.${chat}`;
 
@@ -28,31 +28,62 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const threads = useThreads(store);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Chats whose chats are unfolded, and the New chat under this one asked for.
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
+  const [under, setUnder] = useState<Under | undefined>();
   const isSearching = query.trim() !== "";
   const pick = (thread: string, e: MouseEvent) => {
     setDrawerOpen(false);
     setQuery("");
     onThreadClick?.(thread, e);
   };
-  // Archiving a chat hides it with all its branches, so only first threads are listed.
-  const chats = threads.filter(isChatRoot);
-  const listed = chats.filter((thread) => !thread.archived);
-  const archived = chats.filter((thread) => thread.archived);
+  // Archiving a chat hides it with all its branches and the chats under it.
+  const tree = useMemo(() => buildTree(threads), [threads]);
   const activeSummary = threads.find((thread) => thread.id === active);
   const activeChat = activeSummary?.chat ?? active;
   useEffect(() => {
     const isBranchOfChat = activeSummary !== undefined && activeSummary.kind !== "btw";
     if (isBranchOfChat && typeof localStorage !== "undefined") localStorage.setItem(lastBranchKey(activeChat!), activeSummary.id);
   }, [activeSummary?.id, activeSummary?.kind, activeChat]);
+  // A chat opened from a link or a notice shows, so its parents unfold.
+  useEffect(() => {
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const parents = ancestorsOf(activeSummary, byId).filter((id) => !unfolded.has(id));
+    if (parents.length > 0) setUnfolded(new Set([...unfolded, ...parents]));
+  }, [activeSummary?.id, activeSummary?.parent]);
+  const toggleFamily = (chat: string) => {
+    const next = new Set(unfolded);
+    if (!next.delete(chat)) next.add(chat);
+    setUnfolded(next);
+  };
+  const askNewUnder = (parent: ThreadSummary) => {
+    setDrawerOpen(false);
+    setUnder({ ...underChoices(store, parent), request: (under?.request ?? 0) + 1 });
+  };
   const pickChat = (chat: string, e: MouseEvent) => {
     const branch = lastBranchOf(store, chat);
     // The link would open the chat's first thread, whatever this click opens.
     if (branch !== chat) e.preventDefault();
     pick(branch, e);
   };
-  const row = (thread: ThreadSummary) => (
-    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} onThreadClick={pickChat} />
+  const row = (thread: ThreadSummary, level = 0, needsYou = false) => (
+    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} />
   );
+  // A chat, then the line that unfolds the chats under it, then those chats.
+  function treeRows(thread: ThreadSummary, level: number): ReactNode[] {
+    const events = store.get().events;
+    // A "!" is for a chat that is in a family: a lone chat's ask has its own cards.
+    const asksItself = (level > 0 || tree.under.has(thread.id)) && hasOpenAsk(events.get(thread.id));
+    if (!tree.under.has(thread.id)) return [row(thread, level, asksItself)];
+    const family = familyOf(tree, thread.id, events);
+    const isOpen = unfolded.has(thread.id);
+    const rows = [
+      row(thread, level, asksItself || (!isOpen && family.needsYou)),
+      <FamilyLine key={`${thread.id}:chats`} family={family} level={level + 1} isOpen={isOpen} onToggle={() => toggleFamily(thread.id)} />,
+    ];
+    if (!isOpen) return rows;
+    return [...rows, ...tree.under.get(thread.id)!.flatMap((child) => treeRows(child, level + 1))];
+  }
 
   return (
     <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">
@@ -60,18 +91,18 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
         <Logo />
         <span>desk</span>
       </div>
-      <NewThread defaultWorkspace={defaultWorkspace} />
+      <NewThread defaultWorkspace={defaultWorkspace} under={under} />
       <SearchBox query={query} onQuery={setQuery} />
       <button className="drawer-toggle" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
         Threads
       </button>
       <div className="drawer">
         {isSearching && <SearchResults query={query.trim()} store={store} onPick={pick} />}
-        {!isSearching && <ul>{listed.map(row)}</ul>}
-        {!isSearching && archived.length > 0 && (
+        {!isSearching && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}
+        {!isSearching && tree.archived.length > 0 && (
           <details className="archived">
-            <summary>Archived ({archived.length})</summary>
-            <ul>{archived.map(row)}</ul>
+            <summary>Archived ({tree.archived.length})</summary>
+            <ul>{tree.archived.map((thread) => row(thread))}</ul>
           </details>
         )}
         <a className="settings-link" href="#settings" onClick={() => setDrawerOpen(false)}>Settings</a>

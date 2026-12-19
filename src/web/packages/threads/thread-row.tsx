@@ -7,10 +7,21 @@ import type { StoredEvent, ThreadSummary } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { Slot } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
+import { indentOf, NeedsYouMark } from "../children/line.tsx";
 
-type RowProps = { store: Store; thread: ThreadSummary; active: boolean; onThreadClick?: (thread: string, e: MouseEvent) => void };
+// level: how many chats it sits under. needsYou: it, or a chat folded under it,
+// asks the owner. onNewUnder: the menu's New chat under this one.
+type RowProps = {
+  store: Store;
+  thread: ThreadSummary;
+  active: boolean;
+  level?: number;
+  needsYou?: boolean;
+  onNewUnder?: (thread: ThreadSummary) => void;
+  onThreadClick?: (thread: string, e: MouseEvent) => void;
+};
 
-export function ThreadRow({ store, thread, active, onThreadClick }: RowProps) {
+export function ThreadRow({ store, thread, active, level = 0, needsYou = false, onNewUnder, onThreadClick }: RowProps) {
   const label = useThreadLabel(store, thread.id);
   const [draft, setDraft] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -72,6 +83,11 @@ export function ThreadRow({ store, thread, active, onThreadClick }: RowProps) {
     }
   }
 
+  function startChildHere() {
+    setMenuOpen(false);
+    onNewUnder?.(thread);
+  }
+
   function toggleMenu() {
     setError(null);
     setConfirmingRedact(false);
@@ -104,6 +120,7 @@ export function ThreadRow({ store, thread, active, onThreadClick }: RowProps) {
   // came from a rename, or one already blanked, has nothing to redact.
   const newestRename = store.get().events.get(thread.id)?.findLast((event) => event.type === "thread.renamed");
   const canRedactTitle = newestRename !== undefined && label !== REDACTED;
+  const canStartChild = onNewUnder !== undefined && !thread.archived && thread.kind !== "imported";
   // Redacting can't be undone, so the menu asks first.
   const menu = confirmingRedact ? (
     <div className="row-menu" role="menu">
@@ -114,13 +131,16 @@ export function ThreadRow({ store, thread, active, onThreadClick }: RowProps) {
   ) : (
     <div className="row-menu" role="menu">
       <button role="menuitem" onClick={startRename}>Rename</button>
+      {canStartChild && <button role="menuitem" onClick={startChildHere}>New chat under this one</button>}
       <button role="menuitem" onClick={() => setArchived(!thread.archived)}>{thread.archived ? "Restore" : "Archive"}</button>
       {canRedactTitle && <button role="menuitem" onClick={() => setConfirmingRedact(true)}>Redact title</button>}
     </div>
   );
   return (
-    <li ref={rowRef} className={active ? "active" : undefined}>
+    <li ref={rowRef} className={active ? "active" : undefined} style={level > 0 ? { paddingLeft: indentOf(level) } : undefined}>
+      {level > 0 && <span className="child-arrow" aria-hidden="true">↳</span>}
       {name}
+      {needsYou && <NeedsYouMark />}
       {thread.running && (
         <span className="running" title="Replying">
           <span className="visually-hidden">replying</span>

@@ -158,6 +158,7 @@ export function createStore() {
       const summary: ThreadSummary = { id: thread, title: data.title, model: data.model, updatedAt: event.at, running: false, workspace: data.workspace };
       if (branch) Object.assign(summary, { chat: branch.chat, branchFrom: branch.from, branchAfter: branch.after });
       if (data.kind === "btw") summary.kind = "btw";
+      if (data.parent) Object.assign(summary, { parent: data.parent.thread, childBy: data.parent.by, depth: data.parent.depth });
       setThread(summary);
       changed.push("threads", `chat:${branch?.chat ?? thread}`);
       return changed;
