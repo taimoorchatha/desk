@@ -84,7 +84,7 @@ async function noteRequest(session: Session, tab: Tab, request: Request, failure
   const response = hidden ? null : await request.response().catch(() => null);
   const sizes = hidden ? null : await request.sizes().catch(() => null);
   const url = request.url().split(/[?#]/, 1)[0]!.slice(0, ENTRY_CHARS);
-  const entry = { method: request.method(), url, type: request.resourceType(), status: response?.status() ?? null, size: sizes?.responseBodySize ?? null };
+  const entry = { method: request.method().slice(0, ENTRY_CHARS), url, type: request.resourceType(), status: response?.status() ?? null, size: sizes?.responseBodySize ?? null };
   keep<NetworkEntry>(tab, tab.network, NETWORK_KEPT, failure ? { ...entry, failed: failure.slice(0, ENTRY_CHARS) } : entry);
 }
 

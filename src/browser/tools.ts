@@ -413,7 +413,7 @@ const networkInput = z.object({ after: z.number().int().min(0).optional(), faile
 type NetworkInput = z.infer<typeof networkInput>;
 const networkEntry = z.object({
   n: z.number().int(),
-  method: z.string().max(20),
+  method: z.string().max(500),
   url: z.string().max(2_000),
   type: z.string().max(100),
   status: z.number().int().nullable(),
@@ -425,7 +425,8 @@ const networkResult = withTab({ entries: z.array(networkEntry).max(300) });
 function networkLine(e: z.infer<typeof networkEntry>): string {
   const outcome = e.failed !== undefined ? `failed (${flat(e.failed)})` : String(e.status ?? "no status");
   const size = e.size === null ? "" : ` ${sizeText(e.size)}`;
-  return `#${e.n} ${flat(e.method)} ${outcome} ${flat(e.type)}${size} ${flat(e.url)}`;
+  // A page picks its own methods, so a long one is cut rather than refused.
+  return `#${e.n} ${flat(e.method).slice(0, 20)} ${outcome} ${flat(e.type)}${size} ${flat(e.url)}`;
 }
 
 export function networkTool(deps: BrowserToolDeps): ToolDef<NetworkInput> {

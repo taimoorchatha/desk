@@ -398,3 +398,28 @@ test("a navigation that turns into a download names the download", async () => {
   expect(result.output).toContain("Download d1 finished: data.csv (1 KB). Save it with browser_save_download.");
   await host.sessions.closeAll();
 });
+
+// Any page can send a request with a method of its own choosing.
+test("a request with a long method doesn't hide the tab's other requests", async () => {
+  const host = hostSessions({});
+  const tools = toolsWith(host.sessions);
+  await runTool(tools.browser_navigate!, { url: "https://example.com/" });
+  const request = (method: string, path: string) => ({
+    frame: () => ({ url: () => "https://example.com/" }),
+    url: () => `https://example.com${path}`,
+    method: () => method,
+    resourceType: () => "fetch",
+    response: async () => ({ status: () => 200 }),
+    sizes: async () => ({ responseBodySize: 10 }),
+  });
+  const page = host.fake.pages[0] as FakePage;
+  page.emit("requestfinished", request("P".repeat(600), "/long"));
+  page.emit("requestfinished", request("GET", "/b"));
+  await Bun.sleep(10);
+  const network = await runTool(tools.browser_network!, {});
+  expect(network.isError).toBeUndefined();
+  expect(network.output).toContain(`#1 ${"P".repeat(20)} 200 fetch 1 KB https://example.com/long`);
+  expect(network.output).toContain("#2 GET 200 fetch 1 KB https://example.com/b");
+  expect((await runTool(tools.browser_network!, { failedOnly: true })).output).toStartWith("No network entries in t1");
+  await host.sessions.closeAll();
+});
