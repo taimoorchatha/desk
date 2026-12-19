@@ -1,16 +1,19 @@
 // Settings, Import's routes (docs/spec/import.md, decision 9): the sources
-// desk finds, a check or an import run as a job, its progress, and cancel.
-// The readers, the job and the writer live in src/import/; this file only
-// checks what the browser asks for and hands it to them.
-import { realpathSync } from "node:fs";
+// desk finds, a check or an import run as a job, its progress, and cancel;
+// then the records, their messages a page at a time, undo and restore, and
+// the files they keep. The readers, the job and the writer live in
+// src/import/; this file only checks what the browser asks for.
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { userHome } from "../config.ts";
-import { FILE_LIMITS, type FileLimits } from "../import/files.ts";
+import { FILE_LIMITS, type FileLimits, KEPT_TYPES } from "../import/files.ts";
 import { startJob, type Job } from "../import/job.ts";
 import { builtinReaders } from "../import/readers/index.ts";
 import { createSearchIndex } from "../search/index.ts";
 import { readSettings } from "../settings/file.ts";
+import { appendEvent } from "../store/events.ts";
+import type { EventData, StoredEvent } from "../types.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
 
@@ -25,6 +28,41 @@ const jobBody = z.strictObject({
 });
 
 const fileLimitsSchema = z.object({ file: z.number().int().positive(), batch: z.number().int().positive() }).partial();
+
+const hideBody = z.object({ hidden: z.boolean() });
+
+const PAGE = 200;
+const pageQuery = z.object({
+  after: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(PAGE).default(PAGE),
+});
+
+// thread: the record the file belongs to. Its type is looked up among that
+// record's messages only, so serving a file never scans every import.
+const fileQuery = z.object({ thread: z.string().min(1).max(200) });
+const SHA256 = /^[0-9a-f]{64}$/;
+// Shown in the page; every other kept type is a download. An SVG can carry
+// script, so it is never shown as an image (decision 8, invariant 6).
+const INLINE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+// Undo and restore write in the import's own slice size, yielding between.
+const HIDE_SLICE = 300;
+
+export type ImportedRecordView = {
+  thread: string;
+  title: string;
+  source: string;
+  id: string;
+  batch: string;
+  model: string;
+  createdAt?: string;
+  updatedAt?: string;
+  cwd?: string;
+  importedAt: string; // ISO, when its last import finished
+  messages: number;
+  hidden: boolean;
+  archived: boolean;
+};
 
 // Finished jobs kept for the screen to read; older ones are forgotten.
 const KEPT_JOBS = 20;
@@ -127,6 +165,120 @@ export function createImportRoutes(deps: HttpDeps) {
     return Response.json({ id: req.params.id, source: entry.source, write: entry.write, progress: entry.job.progress });
   }
 
+  // Finished records only: one without an import.complete is still being
+  // written, or was cut off, and the next run finishes it (decision 5).
+  // Read by type, as existing.ts reads them: never the records' messages.
+  function getRecords(): Response {
+    type Row = { thread: string; title: string; archived: number; model: string; imported: string };
+    const rows = deps.db
+      .query<Row, []>(
+        `SELECT t.id AS thread, t.title, t.archived, json_extract(e.raw, '$.data.model') AS model, json_extract(e.raw, '$.data.imported') AS imported
+         FROM threads t JOIN events e ON e.type = 'thread.created' AND e.thread = t.id WHERE t.kind = 'imported'`,
+      )
+      .all();
+    const completes = new Map<string, { messages: number; at: string }>();
+    const completeSql = "SELECT thread, json_extract(raw, '$.data.messages') AS messages, json_extract(raw, '$.at') AS at FROM events WHERE type = 'import.complete' ORDER BY cursor";
+    for (const row of deps.db.query<{ thread: string; messages: number; at: string }, []>(completeSql).all()) completes.set(row.thread, row);
+    const hidden = new Map<string, boolean>();
+    const hiddenSql = "SELECT thread, json_extract(raw, '$.data.hidden') AS hidden FROM events WHERE type = 'import.hidden' ORDER BY cursor";
+    for (const row of deps.db.query<{ thread: string; hidden: number }, []>(hiddenSql).all()) hidden.set(row.thread, row.hidden === 1);
+
+    const records: ImportedRecordView[] = [];
+    for (const row of rows) {
+      const complete = completes.get(row.thread);
+      if (!complete) continue;
+      const imported = JSON.parse(row.imported) as NonNullable<EventData["thread.created"]["imported"]>;
+      const { source, id, batch, createdAt, updatedAt, cwd } = imported;
+      const importedAt = new Date(Number(complete.at.slice(0, 13))).toISOString();
+      const isHidden = hidden.get(row.thread) === true;
+      const isArchived = row.archived === 1;
+      records.push({ thread: row.thread, title: row.title, source, id, batch, model: row.model, createdAt, updatedAt, cwd, importedAt, messages: complete.messages, hidden: isHidden, archived: isArchived });
+    }
+    // Newest first by the chat's own dates; one with none goes by its import.
+    const dateOf = (record: ImportedRecordView) => Date.parse(record.updatedAt ?? record.createdAt ?? record.importedAt) || 0;
+    records.sort((a, b) => dateOf(b) - dateOf(a));
+    return Response.json({ records });
+  }
+
+  function isRecord(thread: string): boolean {
+    const row = deps.db.query<{ kind: string | null }, [string]>("SELECT kind FROM threads WHERE id = ?").get(thread);
+    return row?.kind === "imported";
+  }
+
+  // A record's messages are cold: never on the live socket, so the record
+  // view loads them here as it scrolls (decision 6). after: the cursor of the
+  // last one the page has; a grown record's new messages come after it.
+  function getMessages(req: Request & { params: { thread: string } }): Response {
+    const { thread } = req.params;
+    if (!isRecord(thread)) return new Response("No such imported chat", { status: 404 });
+    const query = pageQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+    if (!query.success) return badRequest(z.prettifyError(query.error));
+    const { after, limit } = query.data;
+    const sql = "SELECT cursor, raw FROM events WHERE type = 'import.message' AND thread = ? AND cursor > ? ORDER BY cursor LIMIT ?";
+    const rows = deps.db.query<{ cursor: number; raw: string }, [string, number, number]>(sql).all(thread, after, limit);
+    const messages: StoredEvent[] = rows.map((row) => ({ ...(JSON.parse(row.raw) as StoredEvent), cursor: row.cursor }));
+    const isFull = messages.length === limit;
+    return Response.json({ messages, next: isFull ? messages.at(-1)!.cursor : null });
+  }
+
+  // Undo (hidden: true) or restore a batch: one import.hidden on each record
+  // whose state changes. Nothing is deleted (decision 5).
+  async function postHide(req: Request & { params: { batch: string } }): Promise<Response> {
+    const body = await readBody(req, hideBody);
+    if (typeof body === "string") return badRequest(body);
+    const { batch } = req.params;
+    // Records it writes after the undo would come in shown.
+    const job = jobs.get(batch);
+    const isImporting = job !== undefined && job.write && !isFinished(job);
+    if (isImporting) return new Response("This import is still running; cancel it first, then undo it.", { status: 409 });
+    const sql = `SELECT t.id AS thread,
+        (SELECT json_extract(h.raw, '$.data.hidden') FROM events h WHERE h.type = 'import.hidden' AND h.thread = t.id ORDER BY h.cursor DESC LIMIT 1) AS hidden
+      FROM threads t JOIN events e ON e.type = 'thread.created' AND e.thread = t.id
+      WHERE t.kind = 'imported' AND json_extract(e.raw, '$.data.imported.batch') = ?`;
+    const threads = deps.db.query<{ thread: string; hidden: number | null }, [string]>(sql).all(batch);
+    if (threads.length === 0) return new Response("No such import batch", { status: 404 });
+    const changing = threads.filter((row) => (row.hidden === 1) !== body.hidden);
+    for (let start = 0; start < changing.length; start += HIDE_SLICE) {
+      const slice = changing.slice(start, start + HIDE_SLICE);
+      const writeSlice = deps.db.transaction(() =>
+        slice.map(({ thread }) => appendEvent(deps.db, deps.node, deps.clock, { thread, type: "import.hidden", data: { batch, hidden: body.hidden } })),
+      );
+      for (const event of writeSlice.immediate()) deps.bus.publish({ type: "event", event });
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return Response.json({ batch, hidden: body.hidden, chats: changing.length });
+  }
+
+  // Served only as a type the record itself names for this file, and only
+  // one desk keeps, with nosniff (withSecurityHeaders): never as whatever
+  // the bytes look like. Anything but a plain image is a download.
+  function getFile(req: Request & { params: { sha256: string } }): Response {
+    const { sha256 } = req.params;
+    if (!SHA256.test(sha256)) return badRequest("Not a file's sha256.");
+    const query = fileQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+    if (!query.success) return badRequest(z.prettifyError(query.error));
+    const { thread } = query.data;
+    const notFound = new Response("No such file in this chat", { status: 404 });
+    if (!isRecord(thread)) return notFound;
+
+    const sql = "SELECT raw FROM events WHERE type = 'import.message' AND thread = ? AND instr(raw, ?) > 0";
+    const rows = deps.db.query<{ raw: string }, [string, string]>(sql).all(thread, sha256);
+    const entries = rows.flatMap((row) => (JSON.parse(row.raw) as { data: EventData["import.message"] }).data.files ?? []);
+    const entry = entries.find((file) => file.sha256 === sha256);
+    const type = KEPT_TYPES.find((kept) => kept === entry?.mime);
+    const path = join(home, "imports", "files", sha256);
+    if (!entry || !type || !existsSync(path)) return notFound;
+
+    const headers: Record<string, string> = { "Content-Type": type };
+    if (!INLINE_TYPES.includes(type)) {
+      // RFC 5987 form: the name came from another program's transcript, so
+      // it is percent-encoded and can't break out of the header.
+      const name = encodeURIComponent(entry.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+      headers["Content-Disposition"] = `attachment; filename*=UTF-8''${name}`;
+    }
+    return new Response(Bun.file(path), { headers });
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -137,5 +289,9 @@ export function createImportRoutes(deps: HttpDeps) {
     "/api/imports/start": { POST: guarded((req) => postJob(req, true)) },
     "/api/imports/jobs/:id": { GET: guarded(getJob) },
     "/api/imports/jobs/:id/cancel": { POST: guarded(postCancel) },
+    "/api/imports/records": { GET: guarded(getRecords) },
+    "/api/imports/records/:thread/messages": { GET: guarded(getMessages) },
+    "/api/imports/batches/:batch/hide": { POST: guarded(postHide) },
+    "/api/imports/files/:sha256": { GET: guarded(getFile) },
   };
 }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { JobProgress } from "../../src/import/job.ts";
 import { claudeCodeReader } from "../../src/import/readers/claude-code.ts";
+import { appendEvent } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
@@ -41,13 +42,13 @@ const KEY = "sk-ant-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5";
 const PNG = Buffer.from("89504e470d0a1a0a" + "00".repeat(92), "hex").toString("base64");
 
 // A desk-import file of `count` chats under the fake home, each a question
-// (with an image on the first) and an answer.
-function importFile(name: string, count: number): string {
+// (with an image, and `attachments`, on the first) and an answer.
+function importFile(name: string, count: number, attachments: object[] = []): string {
   const lines: object[] = [{ desk_import: 1, source: "work-harness" }];
   for (let n = 0; n < count; n++) {
     lines.push({ type: "chat", id: `c${n}`, title: `Chat ${n}`, created_at: `2026-03-0${(n % 9) + 1}T09:00:00Z` });
     lines.push({ type: "message", chat: `c${n}`, id: `q${n}`, role: "user", text: `question ${n} about walrus ${n === 0 ? KEY : ""}` });
-    if (n === 0) lines.push({ type: "attachment", chat: "c0", message: "q0", name: "shot.png", mime: "image/png", base64: PNG });
+    if (n === 0) lines.push({ type: "attachment", chat: "c0", message: "q0", name: "shot.png", mime: "image/png", base64: PNG }, ...attachments);
     lines.push({ type: "message", chat: `c${n}`, id: `a${n}`, role: "assistant", text: `answer ${n}` });
   }
   const path = join(fakeHome, name);
@@ -180,4 +181,119 @@ test("~/ names a path under HOME", async () => {
   importFile("tilde.jsonl", 1);
   const view = await finished(await startJob("check", { source: "desk-import", path: "~/tilde.jsonl" }));
   expect(view.progress.chats.new).toBe(1);
+});
+
+// ---------- Records, pages, undo and files ----------
+
+type RecordView = { thread: string; title: string; source: string; id: string; batch: string; messages: number; hidden: boolean; createdAt?: string };
+type Page = { messages: { id: string; cursor: number; type: string; data: { i: number; text: string; files?: { name: string; sha256?: string }[] } }[]; next: number | null };
+
+async function importNow(name: string, count: number, attachments: object[] = []): Promise<string> {
+  const view = await finished(await startJob("start", { source: "desk-import", path: importFile(name, count, attachments) }));
+  expect(view.progress.status).toBe("done");
+  return view.id;
+}
+
+async function records(): Promise<RecordView[]> {
+  const res = await desk.api("/api/imports/records");
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { records: RecordView[] }).records;
+}
+
+const byTitle = async (title: string) => (await records()).find((record) => record.title === title)!;
+
+test("records lists finished imports, newest first by their own dates", async () => {
+  const batch = await importNow("records.jsonl", 3);
+  // A record cut off before its import.complete is not listed.
+  const imported = { source: "work-harness", id: "cut", batch, format: 1 as const };
+  const created = { title: "Cut off", model: "unknown", effort: "medium" as const, system: "", kind: "imported" as const, imported };
+  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "cut-thread", type: "thread.created", data: created });
+
+  const listed = await records();
+  expect(listed.map((record) => record.title)).toEqual(["Chat 2", "Chat 1", "Chat 0"]);
+  expect(listed[2]).toMatchObject({ source: "work-harness", id: "c0", batch, messages: 2, hidden: false, createdAt: "2026-03-01T09:00:00Z" });
+});
+
+test("a record's messages come a page at a time, and only a record's", async () => {
+  await importNow("pages.jsonl", 1);
+  const { thread } = await byTitle("Chat 0");
+  const page = async (query: string) => (await (await desk.api(`/api/imports/records/${thread}/messages${query}`)).json()) as Page;
+
+  const first = await page("?limit=1");
+  expect(first.messages.map((message) => message.data.i)).toEqual([0]);
+  expect(first.messages[0]!.type).toBe("import.message");
+  const second = await page(`?limit=1&after=${first.next}`);
+  expect(second.messages.map((message) => message.data.i)).toEqual([1]);
+  expect((await page(`?limit=1&after=${second.next}`)).messages).toEqual([]);
+  expect((await page("")).next).toBeNull();
+
+  expect((await desk.api(`/api/imports/records/${thread}/messages?limit=201`)).status).toBe(400);
+  const plain = ((await (await desk.api("/api/threads", {})).json()) as { id: string }).id;
+  expect((await desk.api(`/api/imports/records/${plain}/messages`)).status).toBe(404);
+});
+
+test("undo hides a batch from the list and search, and restore brings it back", async () => {
+  const batch = await importNow("undo.jsonl", 2);
+  const hide = (hidden: unknown) => desk.api(`/api/imports/batches/${batch}/hide`, { hidden });
+  const walrus = async () => ((await (await desk.api("/api/search?q=walrus")).json()) as unknown[]).length;
+  expect(await walrus()).toBe(2);
+
+  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2 });
+  expect((await records()).every((record) => record.hidden)).toBe(true);
+  expect(await walrus()).toBe(0);
+  const published = frames.flatMap((frame) => (frame.type === "event" && frame.event.type === "import.hidden" ? [frame.event.thread] : []));
+  expect(published).toHaveLength(2);
+  expect(((await (await hide(true)).json()) as { chats: number }).chats).toBe(0);
+
+  expect(((await (await hide(false)).json()) as { chats: number }).chats).toBe(2);
+  expect((await records()).some((record) => record.hidden)).toBe(false);
+  expect(await walrus()).toBe(2);
+
+  expect((await hide("yes")).status).toBe(400);
+  const running = await startJob("start", { source: "desk-import", path: importFile("running.jsonl", 200) });
+  expect((await desk.api(`/api/imports/batches/${running}/hide`, { hidden: true })).status).toBe(409);
+  await finished(running);
+  expect((await desk.api(`/api/imports/batches/${running}/hide`, { hidden: true })).status).toBe(200);
+  expect((await desk.api("/api/imports/batches/no-such-batch/hide", { hidden: true })).status).toBe(404);
+});
+
+test("a kept file is served as the type its record names, an SVG only as a download", async () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64");
+  await importNow("files.jsonl", 1, [{ type: "attachment", chat: "c0", message: "q0", name: "it's (a) \"logo\".svg", mime: "image/svg+xml", base64: svg }]);
+  const { thread } = await byTitle("Chat 0");
+  const page = (await (await desk.api(`/api/imports/records/${thread}/messages`)).json()) as Page;
+  const files = page.messages[0]!.data.files!;
+  const sha = (name: string) => files.find((file) => file.name.endsWith(name))!.sha256!;
+
+  const png = await desk.api(`/api/imports/files/${sha(".png")}?thread=${thread}`);
+  expect(png.status).toBe(200);
+  expect(png.headers.get("content-type")).toBe("image/png");
+  expect(png.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(png.headers.get("content-disposition")).toBeNull();
+  expect(Buffer.from(await png.arrayBuffer()).toString("base64")).toBe(PNG);
+
+  const logo = await desk.api(`/api/imports/files/${sha(".svg")}?thread=${thread}`);
+  expect(logo.headers.get("content-type")).toBe("image/svg+xml");
+  expect(logo.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''it%27s%20%28a%29%20%22logo%22.svg");
+
+  expect((await desk.api(`/api/imports/files/${sha(".png")}`)).status).toBe(400);
+  expect((await desk.api(`/api/imports/files/not-a-hash?thread=${thread}`)).status).toBe(400);
+  const plain = ((await (await desk.api("/api/threads", {})).json()) as { id: string }).id;
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?thread=${plain}`)).status).toBe(404);
+});
+
+test("a file is never served as a type desk doesn't keep, whatever its record says", async () => {
+  await importNow("html.jsonl", 1);
+  const { thread, batch } = await byTitle("Chat 0");
+  const page = (await (await desk.api(`/api/imports/records/${thread}/messages`)).json()) as Page;
+  const stored = page.messages[0]!.data.files![0]!.sha256!;
+  // Another record that names the same stored bytes as HTML.
+  const imported = { source: "elsewhere", id: "h", batch, format: 1 as const };
+  const created = { title: "Forged", model: "unknown", effort: "medium" as const, system: "", kind: "imported" as const, imported };
+  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "forged", type: "thread.created", data: created });
+  const message = { i: 0, role: "user" as const, text: "hi", files: [{ name: "page.html", mime: "text/html", bytes: 100, sha256: stored }] };
+  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "forged", type: "import.message", data: message });
+
+  expect((await desk.api(`/api/imports/files/${stored}?thread=forged`)).status).toBe(404);
+  expect((await desk.api(`/api/imports/files/${stored}?thread=${thread}`)).status).toBe(200);
 });
