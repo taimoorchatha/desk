@@ -13,6 +13,9 @@ const STDERR_KEPT = 4096;
 const MAX_LINE = 10 * 1024 * 1024;
 // Bun keeps queued writes out of writableLength, so desk counts them itself.
 const STDIN_QUEUE_MAX = 8_000_000;
+// Bun's JSON.stringify takes seconds on arrays about 27,000 deep, and desk
+// stringifies what it echoes or shows: the bound acp/client.ts uses.
+const MAX_NESTING = 64;
 
 export type StdioPipes = { stdin: Writable; stdout: Readable; stderr: Readable };
 export type StdioTransport = McpTransport & { stderrTail(): string };
@@ -34,7 +37,7 @@ export function createStdioTransport(pipes: StdioPipes, stop: () => void): Stdio
 
   function deliver(line: string): void {
     const text = line.trim();
-    if (!text) return;
+    if (!text || isNestedTooDeep(text)) return;
     let message: unknown;
     try {
       message = JSON.parse(text);
@@ -125,4 +128,21 @@ export function createStdioTransport(pipes: StdioPipes, stop: () => void): Stdio
     },
     stderrTail: () => stderr,
   };
+}
+
+// A scan of the text, so a line that deep never reaches JSON.parse's result.
+function isNestedTooDeep(line: string): boolean {
+  let depth = 0;
+  let isInString = false;
+  for (let i = 0; i < line.length; i++) {
+    const char = line.charCodeAt(i);
+    if (isInString) {
+      if (char === 92) i++; // a backslash escapes the next character
+      else if (char === 34) isInString = false;
+    } else if (char === 34) isInString = true;
+    else if (char === 91 || char === 123) {
+      if (++depth > MAX_NESTING) return true;
+    } else if (char === 93 || char === 125) depth--;
+  }
+  return false;
 }

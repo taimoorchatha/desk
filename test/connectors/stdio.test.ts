@@ -120,6 +120,30 @@ describe("the stdio transport", () => {
     expect(written()).toBe("");
   });
 
+  // Bun's JSON.stringify takes seconds on arrays tens of thousands deep, so a
+  // deep id would stall desk when the -32601 reply echoes it.
+  test("a server's request nested deeper than 64 is dropped, so desk never echoes it", async () => {
+    const { stdout, got } = pipes();
+    const id = (depth: number) => `${"[".repeat(depth)}1${"]".repeat(depth)}`;
+    stdout.write(`{"jsonrpc":"2.0","id":${id(63)},"method":"ping"}\n`);
+    stdout.write(`{"jsonrpc":"2.0","id":${id(50_000)},"method":"ping"}\n`);
+    await tick();
+    await tick();
+    expect(got).toHaveLength(1);
+    expect((got[0] as { method: string }).method).toBe("ping");
+  });
+
+  test("an answer nested deeper than 64 is dropped; brackets inside strings don't count", async () => {
+    const { stdout, got } = pipes();
+    const deep = `${"[".repeat(30_000)}${"]".repeat(30_000)}`;
+    stdout.write(`{"jsonrpc":"2.0","id":1,"result":{"structuredContent":${deep}}}\n`);
+    stdout.write(`{"jsonrpc":"2.0","id":2,"result":{"text":"${"[{".repeat(100)} \\" ["}}\n`);
+    await tick();
+    await tick();
+    expect(got).toHaveLength(1);
+    expect((got[0] as { id: number }).id).toBe(2);
+  });
+
   test("a server that never ends a line is stopped at 10 MB", async () => {
     const { stdout, transport, got, stopped } = pipes();
     const chunk = "x".repeat(1024 * 1024);
