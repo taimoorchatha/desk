@@ -15,8 +15,9 @@ import type { Metrics } from "../store/metrics.ts";
 import { readSettings } from "../settings/file.ts";
 import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
 import { redact, redactableTypes } from "../store/redact.ts";
-import type { Effort, EventData, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
+import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, sharedBy } from "./branches.ts";
+import { createCompactionRoutes } from "./compaction.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
 import { createGuardRailRoutes } from "./guard-rails.ts";
@@ -73,6 +74,8 @@ export type HttpDeps = {
   yoloSetting?: () => YoloSetting;
   // metrics.db; unset means the page's numbers have nowhere to go, and the route isn't served.
   metrics?: Metrics;
+  // The chats' model connection, for /compact; unset means /compact answers 503.
+  llm?: Llm;
 };
 
 const LOG_LIMIT = 500;
@@ -159,6 +162,16 @@ export function createRoutes(deps: HttpDeps) {
     return event;
   }
 
+  // Held by a rewind, a folder move or /compact, or desk is draining.
+  // reply.ts says so only by refusing a hold, so this takes one and gives it
+  // straight back, with no await between. Call it after isRunning: a running
+  // thread refuses a hold too.
+  function isHeld(thread: string): boolean {
+    if (!deps.replies.hold(thread)) return true;
+    deps.replies.release(thread);
+    return false;
+  }
+
   async function postMessage(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
@@ -208,14 +221,19 @@ export function createRoutes(deps: HttpDeps) {
     const body = await readBody(req, redactBody);
     if (typeof body === "string") return badRequest(body);
     if (deps.replies.isRunning(thread)) return new Response("Stop the reply before redacting", { status: 409 });
+    // A summary being written now would keep the text it read.
+    if (isHeld(thread)) return new Response("Wait for this chat's compaction or rewind to end before redacting.", { status: 409 });
 
     const target = threadEvents(db, thread).find((event) => event.id === body.eventId);
     if (!target) return new Response("No such event in this thread", { status: 404 });
     if (!redactableTypes.includes(target.type)) return badRequest(`a ${target.type} event can't be redacted`);
     // A reply streaming in any branch that holds the target was asked with the
     // old text too. No await from here to the write, so none starts between.
-    const isRunningElsewhere = sharedBy(db, thread, target.id).some((holder) => deps.replies.isRunning(holder.id));
+    const holders = sharedBy(db, thread, target.id);
+    const isRunningElsewhere = holders.some((holder) => deps.replies.isRunning(holder.id));
     if (isRunningElsewhere) return new Response("Stop the replies in this chat's branches before redacting.", { status: 409 });
+    const isHeldElsewhere = holders.some((holder) => isHeld(holder.id));
+    if (isHeldElsewhere) return new Response("Wait for the compactions or rewinds in this chat's branches to end before redacting.", { status: 409 });
     for (const event of redact(db, deps.node, deps.clock, target, body.reason)) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
   }
@@ -231,6 +249,7 @@ export function createRoutes(deps: HttpDeps) {
     // Read before the idle check: nothing may await between the check and the append.
     const listed = body.model === undefined ? undefined : await listModelsQuickly(deps.models);
     if (deps.replies.isRunning(thread)) return new Response("Wait for the reply to end before changing its model or effort", { status: 409 });
+    if (isHeld(thread)) return new Response("Wait for this chat's compaction or rewind to end before changing its model or effort.", { status: 409 });
 
     // A branch's model and effort include the changes it inherited.
     const view = branchView((id) => threadEvents(db, id), thread);
@@ -298,6 +317,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
     ...createRewindRoutes(deps),
     ...createBranchRoutes(deps),
+    ...createCompactionRoutes(deps),
     // Last of the workspace-change work on purpose: served only now that the
     // loop, checkpoints, permissions and peers all read where a chat works.
     ...createWorkspaceRoutes(deps),

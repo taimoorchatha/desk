@@ -1,0 +1,149 @@
+// /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
+// and 15), as owner routes behind the guard. Each runs under reply.ts's hold,
+// so no reply starts and the owner's new messages wait until it is stored;
+// reply.ts stays the one owner of reply state. Every refusal is a 409 that
+// says why in words the page can show as they are.
+import { z } from "zod";
+import { branchView } from "../branches/view.ts";
+import { summaryPrompt } from "../compaction/prompt.ts";
+import { runCompaction } from "../compaction/run.ts";
+import { readSettings } from "../settings/file.ts";
+import { appendEvent, threadEvents } from "../store/events.ts";
+import type { AppendInput, EventData, StoredEvent } from "../types.ts";
+import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
+import { settingsFile } from "./settings.ts";
+
+type Server = { upgrade?: unknown };
+
+// Anthropic takes at most 16,384 characters of compaction instructions, and
+// desk's prompt goes before the owner's focus, so the focus gets the rest.
+const INSTRUCTIONS_LIMIT = 16_384;
+export const MAX_FOCUS_CHARS = INSTRUCTIONS_LIMIT - (summaryPrompt("x").length - "x".length);
+
+const SHARE = "Pick a share from 10% to 90%, or leave it out to condense everything but the last reply.";
+
+const compactBody = z.object({
+  instructions: z.string().max(MAX_FOCUS_CHARS, `Keep the focus to ${MAX_FOCUS_CHARS} characters.`).optional(),
+  percent: z.number().int(SHARE).min(10, SHARE).max(90, SHARE).optional(),
+  clientId: z.string().min(1).max(200),
+});
+
+const undoBody = z.object({ compaction: z.string().min(1).max(200) });
+
+const COMPACTING = "This chat is compacting. Try again when it ends.";
+// reply.ts refuses a hold, without saying why, while another hold (a rewind,
+// a folder move) is taken or desk is draining for a restart.
+const BUSY = "This chat is busy with a rewind or a folder move, or desk is restarting. Try again in a moment.";
+
+// ended settles once the hold is released, so Stop answers after it.
+type Compacting = { controller: AbortController; ended: Promise<void> };
+type Answer = { outcome: "compacted" | "failed"; share?: number; eventId: string };
+
+const conflict = (text: string) => new Response(text, { status: 409 });
+
+export function createCompactionRoutes(deps: HttpDeps) {
+  const { db } = deps;
+  const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
+  const compacting = new Map<string, Compacting>();
+  // Each thread's newest answer, so a client retrying after a dropped
+  // response gets it again rather than starting a second compaction.
+  const answered = new Map<string, { clientId: string; answer: Answer }>();
+
+  // A branch compacts its own view: its inherited history, then its own events.
+  const viewOf = (thread: string) => branchView((id) => threadEvents(db, id), thread);
+
+  // In one transaction, published once it has committed, as reply.ts writes.
+  function store(inputs: AppendInput[]): StoredEvent[] {
+    const events = db.transaction(() => inputs.map((input) => appendEvent(db, deps.node, deps.clock, input))).immediate();
+    for (const event of events) deps.bus.publish({ type: "event", event });
+    return events;
+  }
+
+  // Takes reply.ts's hold, or says why it can't. The caller releases it.
+  function holdRefusal(thread: string, replying: string): Response | undefined {
+    if (compacting.has(thread)) return conflict(COMPACTING);
+    if (deps.replies.hold(thread)) return undefined;
+    return conflict(deps.replies.isRunning(thread) ? replying : BUSY);
+  }
+
+  // Answers once the compaction is stored, failed or stopped. The live
+  // frames (compaction.live) show it running meanwhile.
+  async function postCompact(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, compactBody);
+    if (typeof body === "string") return badRequest(body);
+    const earlier = answered.get(thread);
+    if (earlier?.clientId === body.clientId) return Response.json(earlier.answer);
+    const llm = deps.llm;
+    if (!llm) return new Response("This desk has no model connection for its routes, so it can't compact.", { status: 503 });
+    const refused = holdRefusal(thread, "This chat is replying. Compact when the reply ends.");
+    if (refused) return refused;
+
+    const controller = new AbortController();
+    const ended = Promise.withResolvers<void>();
+    compacting.set(thread, { controller, ended: ended.promise });
+    let stored: StoredEvent[] = [];
+    const append = (...inputs: AppendInput[]) => void (stored = store(inputs));
+    const flavour = readSettings(settingsFile(deps)).settings.compaction?.flavour;
+    try {
+      const run = { thread, by: "owner" as const, instructions: body.instructions, percent: body.percent, flavour, signal: controller.signal };
+      const result = await runCompaction({ llm, bus: deps.bus, append, eventsOf: viewOf }, run);
+      if ("refused" in result) return conflict(result.refused);
+      const answer: Answer = { ...result, eventId: stored.at(-1)!.id };
+      answered.set(thread, { clientId: body.clientId, answer });
+      return Response.json(answer);
+    } catch (err) {
+      // Stop: the runner wrote nothing.
+      if (controller.signal.aborted) return Response.json({ outcome: "stopped" });
+      throw err;
+    } finally {
+      compacting.delete(thread);
+      deps.replies.release(thread);
+      ended.resolve();
+    }
+  }
+
+  // Stop on the live row. Answers once the compaction has let go of the chat.
+  async function deleteCompact(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const running = compacting.get(thread);
+    if (!running) return conflict("This chat isn't compacting.");
+    running.controller.abort();
+    await running.ended;
+    return Response.json({ stopped: true });
+  }
+
+  // From the next request on, the chat sends what it would have without
+  // that compaction. Automatic compaction reads the Undo to pause itself.
+  async function postUndo(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, undoBody);
+    if (typeof body === "string") return badRequest(body);
+    // No await from here to the write, so nothing lands between.
+    const view = viewOf(thread);
+    const target = view.find((event) => event.id === body.compaction && event.type === "context.compacted");
+    if (!target) return new Response("No such compaction in this chat", { status: 404 });
+    const isUndone = view.some((event) => event.type === "context.compaction_undone" && (event.data as EventData["context.compaction_undone"]).compaction === target.id);
+    if (isUndone) return conflict("This compaction is already undone.");
+    const refused = holdRefusal(thread, "This chat is replying. Undo when the reply ends.");
+    if (refused) return refused;
+    try {
+      const [undone] = store([{ thread, type: "context.compaction_undone", data: { compaction: target.id } }]);
+      return Response.json({ eventId: undone!.id });
+    } finally {
+      deps.replies.release(thread);
+    }
+  }
+
+  function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
+    return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
+  }
+
+  return {
+    "/api/threads/:id/compact": { POST: guarded(postCompact), DELETE: guarded(deleteCompact) },
+    "/api/threads/:id/compact/undo": { POST: guarded(postUndo) },
+  };
+}
