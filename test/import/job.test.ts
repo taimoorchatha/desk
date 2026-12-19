@@ -9,7 +9,7 @@ import type { FromWorker, WorkerStart } from "../../src/import/worker.ts";
 import { createBus } from "../../src/bus.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
-import { coreMigrations, eventsAfter } from "../../src/store/events.ts";
+import { coreMigrations, eventsAfter, eventsOfTypes } from "../../src/store/events.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "desk-import-job-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -222,3 +222,35 @@ test("progress keeps totals and only the first 100 problems and secrets", async 
   expect(secrets.progress.secrets.first).toHaveLength(100);
   expect(JSON.stringify([check.progress, secrets.progress]).length).toBeLessThan(30_000);
 }, 30_000);
+
+test("a second import while one writes is refused, so no chat is written twice", async () => {
+  const deps = deskDeps();
+  const path = importFile("five.jsonl", 5);
+  const first = startJob(deps, { reader: "desk-import", path, write: true });
+  const second = startJob(deps, { reader: "desk-import", path, write: true });
+  const check = startJob(deps, { reader: "desk-import", path, write: false });
+  await Promise.all([first.done, second.done, check.done]);
+  expect(second.progress).toMatchObject({ status: "failed", error: "Another import is writing to desk; wait for it to finish, or cancel it." });
+  expect(check.progress.status).toBe("done");
+  expect(eventsOfTypes(deps.db, ["thread.created"])).toHaveLength(5);
+
+  const after = startJob(deps, { reader: "desk-import", path, write: true });
+  await after.done;
+  expect(after.progress).toMatchObject({ status: "done", chats: { same: 5 } });
+});
+
+test("two imports resuming the same unfinished chat write its items once", async () => {
+  const bus = createBus();
+  const deps = deskDeps({ bus, slices: { events: 100, ms: Infinity, yields: true } });
+  const long = [{ type: "chat", id: "big" }];
+  for (let n = 0; n < 600; n++) long.push({ type: "message", chat: "big", role: "user", text: `item ${n}` } as never);
+  const path = importFile("big.jsonl", 0, long);
+  const cut = startJob(deps, { reader: "desk-import", path, write: true });
+  bus.subscribe((frame) => frame.type === "event" && frame.event.type === "thread.created" && cut.cancel());
+  await cut.done;
+  expect(cut.progress.status).toBe("cancelled");
+
+  const jobs = [startJob(deps, { reader: "desk-import", path, write: true }), startJob(deps, { reader: "desk-import", path, write: true })];
+  await Promise.all(jobs.map((job) => job.done));
+  expect(eventsOfTypes(deps.db, ["import.message"])).toHaveLength(600);
+});

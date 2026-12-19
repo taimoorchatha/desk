@@ -3,8 +3,10 @@
 // counts what would come in, writing nothing. An import does the same check,
 // so it knows the total for its progress and can refuse a full disk, then
 // reads again and writes. Progress lives in memory, read by the Import screen.
+import type { Database } from "bun:sqlite";
 import { statfsSync } from "node:fs";
-import { existingRecords, keyOf, planFor, type Plan } from "./existing.ts";
+import type { StoredEvent } from "../types.ts";
+import { existingRecords, keyOf, planFor, type ImportRecord, type Plan } from "./existing.ts";
 import type { ReadProblem } from "./form.ts";
 import type { FromWorker, WorkerStart } from "./worker.ts";
 import { writeChat, type PreparedChat, type WriteDeps } from "./write.ts";
@@ -30,6 +32,9 @@ export type Job = { batch: string; progress: JobProgress; cancel(): void; done: 
 
 const SPARE_BYTES = 1024 ** 3;
 const LISTED = 100;
+// One write job per database: each plans from the log as it stood when it
+// read it, so two at once would both write the same chats.
+const writing = new WeakSet<Database>();
 
 function freeBytesOn(folder: string): number {
   const disk = statfsSync(folder);
@@ -86,10 +91,13 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     secrets: { count: 0, byKind: {}, byChat: [], first: [] },
     problems: { count: 0, first: [] },
   };
-  const records = existingRecords(deps.db);
-  const known: Record<string, number> = {};
-  for (const [key, record] of records) known[key] = record.messages;
-  const start: WorkerStart = { reader: options.reader, path: options.path, secrets: options.flagSecrets ? "flag" : "replace", known };
+  // Read at the start of each pass, so the write pass sees the log as it is.
+  let records = new Map<string, ImportRecord>();
+  const workerStart = (): WorkerStart => {
+    const known: Record<string, number> = {};
+    for (const [key, record] of records) known[key] = record.messages;
+    return { reader: options.reader, path: options.path, secrets: options.flagSecrets ? "flag" : "replace", known };
+  };
 
   function check(prepared: PreparedChat, plan: Plan): void {
     const { chat } = prepared;
@@ -115,8 +123,18 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
   }
 
   async function write(prepared: PreparedChat, plan: Plan): Promise<void> {
-    const onSlice = (events: { type: string }[]) => (progress.written += events.filter((event) => event.type === "import.message").length);
-    await writeChat(deps, prepared, plan, batch, { signal: controller.signal, onSlice });
+    let thread = plan.kind === "grown" || plan.kind === "unfinished" ? plan.thread : undefined;
+    const onSlice = (events: StoredEvent[]) => {
+      thread ??= events[0]?.thread;
+      progress.written += events.filter((event) => event.type === "import.message").length;
+    };
+    const finished = await writeChat(deps, prepared, plan, batch, { signal: controller.signal, onSlice });
+    if (!finished || thread === undefined) return;
+    // A reader that names one key twice has its second chat planned against
+    // what the first just wrote.
+    const { source, id, items } = prepared.chat;
+    const record: ImportRecord = { thread, messages: items.length, hash: prepared.hash, next: items.length, finished: true, importedOn: new Date().toISOString().slice(0, 10) };
+    records.set(keyOf(source, id), record);
   }
 
   async function run(): Promise<void> {
@@ -128,14 +146,16 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
       progress.problems.count++;
       progress.problems.first.push(problem);
     };
-    const problems = await readAll(start, controller.signal, (prepared) => check(prepared, planOf(prepared)), noteProblem);
+    records = existingRecords(deps.db);
+    const problems = await readAll(workerStart(), controller.signal, (prepared) => check(prepared, planOf(prepared)), noteProblem);
     if (problems !== undefined) progress.problems.count = problems;
     if (!options.write || controller.signal.aborted) return;
     const free = (deps.freeBytes ?? freeBytesOn)(deps.home);
     if (progress.bytes > free - SPARE_BYTES) throw new Error(`This import needs about ${megabytes(progress.bytes)}, and the disk has ${megabytes(free)} free; desk keeps 1 GB spare.`);
     progress.status = "writing";
+    records = existingRecords(deps.db);
     try {
-      await readAll(start, controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
+      await readAll(workerStart(), controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
     } finally {
       // A big import leaves a big WAL; checkpointing hands the space back now.
       // Another program reading desk.db (Litestream, `desk export`) blocks it,
@@ -149,7 +169,18 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     }
   }
 
-  const done = run().then(
+  async function runAlone(): Promise<void> {
+    if (!options.write) return run();
+    if (writing.has(deps.db)) throw new Error("Another import is writing to desk; wait for it to finish, or cancel it.");
+    writing.add(deps.db);
+    try {
+      await run();
+    } finally {
+      writing.delete(deps.db);
+    }
+  }
+
+  const done = runAlone().then(
     () => {
       progress.status = controller.signal.aborted ? "cancelled" : "done";
     },
