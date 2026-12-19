@@ -131,8 +131,9 @@ test("desk browser-host answers on stdout and exits when stdin ends", async () =
   expect(await proc.exited).toBe(0);
 }, 20_000);
 
-// A page with a password field, an email field and some text, for read and screenshot.
-function formPage(sizes: Record<number, number> = {}) {
+// A page with a password field, an email field and some text, for read and
+// screenshot. Its text is read through `document`, given here as a parameter.
+function formPage(sizes: Record<number, number> = {}, document: object = { body: { innerText: "Welcome\nSign in" } }) {
   const attributes: Record<string, Record<string, string>> = { e2: { type: "password" }, e3: { type: "email" } };
   const nodes = [{ role: "textbox", name: "Password", ref: "e2", text: "hunter2" }, { role: "textbox", name: "Email", ref: "e3", text: "me@example.com" }, "Welcome"];
   const seen = { snapshots: [] as unknown[], shots: [] as { from: string; options: { quality: number; mask: { selector: string }[] } }[] };
@@ -141,6 +142,7 @@ function formPage(sizes: Record<number, number> = {}) {
     return Buffer.alloc(sizes[options.quality] ?? 10, 1);
   };
   const getByRef = (ref: string) => ({
+    count: async () => (ref in attributes || ref === "e1" ? 1 : 0),
     evaluate: async (read: (el: unknown) => unknown) => read({ getAttribute: (name: string) => attributes[ref]?.[name] ?? null }),
     innerText: async () => `text of ${ref}`,
     ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push([ref, options]), nodes.slice(2)),
@@ -149,7 +151,8 @@ function formPage(sizes: Record<number, number> = {}) {
   const parts = {
     ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push(["page", options]), [{ role: "main", ref: "e1", children: nodes }]),
     getByRef,
-    locator: (selector: string) => ({ selector, innerText: async () => "Welcome\nSign in" }),
+    evaluate: async (read: () => unknown) => new Function("document", `return (${read})()`)(document),
+    locator: (selector: string) => ({ selector }),
     screenshot: shoot("page"),
   };
   return { fake: standIn(null, parts), seen };
@@ -180,4 +183,18 @@ test("a page too detailed at every quality sends no image", async () => {
   const replies = results(await run(fake, [START, { id: 2, op: "screenshot", args: {} }]));
   expect(replies[0]).toEqual({ url: "about:blank", tooDetailed: true });
   expect(seen.shots.map((shot) => shot.options.quality)).toEqual([70, 50, 35]);
+});
+
+test("a ref that isn't on the page fails at once, for reads and screenshots", async () => {
+  const { fake, seen } = formPage();
+  const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text", ref: "e99" } }, { id: 3, op: "read", args: { as: "snapshot", ref: "e99" } }, { id: 4, op: "screenshot", args: { ref: "e99" } }]));
+  const stale = "e99 isn't on the current page. Read the page again (browser_read) for fresh refs.";
+  expect(replies).toEqual([2, 3, 4].map((id) => ({ id, ok: false, error: stale })));
+  expect({ snapshots: seen.snapshots, shots: seen.shots }).toEqual({ snapshots: [], shots: [] });
+});
+
+test("a text read of a page with no body, such as an SVG file, reads the root element", async () => {
+  const { fake } = formPage({}, { body: null, documentElement: { textContent: "a drawing" } });
+  const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "text" } }]));
+  expect(replies[0]).toEqual({ url: "about:blank", content: "a drawing" });
 });

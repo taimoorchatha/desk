@@ -4,7 +4,7 @@
 // Chromium runs without its own sandbox, so desk's URL checks run here too.
 import { basename } from "node:path";
 import { createInterface } from "node:readline";
-import type { Browser, LaunchOptions, Response } from "playwright-core";
+import type { Browser, LaunchOptions, Page, Response } from "playwright-core";
 import { z } from "zod";
 import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
@@ -111,14 +111,28 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
 const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
 const fieldAttributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
 
+// Playwright would wait its 30 s for a ref that isn't there, past desk's time
+// limit, which kills the host and the agent's browser with it.
+async function byRef(page: Page, ref: string) {
+  const locator = page.getByRef(ref);
+  if ((await locator.count()) === 0) throw new Error(`${ref} isn't on the current page. Read the page again (browser_read) for fresh refs.`);
+  return locator;
+}
+
+// An SVG or XML file has no body, and its root element has no innerText.
+const PAGE_TEXT = () => {
+  const root = document.body ?? document.documentElement;
+  return (root as HTMLElement | null)?.innerText ?? root?.textContent ?? "";
+};
+
 async function read(session: Session, args: z.infer<typeof readArgs>) {
   const { page } = session;
   if (args.as === "text") {
-    const content = await (args.ref ? page.getByRef(args.ref) : page.locator("body")).innerText();
+    const content = await (args.ref ? (await byRef(page, args.ref)).innerText() : page.evaluate(PAGE_TEXT));
     return { url: page.url(), content };
   }
   const options = { mode: "ai" as const, depth: args.depth };
-  const json = await (args.ref ? page.getByRef(args.ref).ariaSnapshotJSON(options) : page.ariaSnapshotJSON(options));
+  const json = await (args.ref ? (await byRef(page, args.ref)).ariaSnapshotJSON(options) : page.ariaSnapshotJSON(options));
   const nodes = (Array.isArray(json) ? json : [json]) as (SnapNode | string)[];
   const fields: Record<string, FieldInfo> = {};
   const findFields = async (list: (SnapNode | string)[]) => {
@@ -141,7 +155,7 @@ async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>
   const { page } = session;
   for (const quality of [70, 50, 35]) {
     const options = { type: "jpeg" as const, quality, mask: [page.locator(MASKED)] };
-    const image = await (args.ref ? page.getByRef(args.ref).screenshot(options) : page.screenshot(options));
+    const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
     if (image.length <= IMAGE_CAP) return { url: page.url(), jpeg: image.toString("base64") };
   }
   return { url: page.url(), tooDetailed: true };
