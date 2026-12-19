@@ -17,3 +17,10 @@
 .step.child-card.failed { color: var(--danger); }
 .step.child-card a { color: var(--text); }
 .msg.child-ask { margin-left: 16px; }
+/* Stop's menu sits on its own line under the composer's buttons; each item is
+   at least 44px tall, a finger's width. */
+.composer-bar .stop-menu { order: 1; flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.composer-bar .stop-menu button { min-height: 44px; }
+/* Activity's fold of the chats under a chat, and their sub-rows. */
+.activity-fold { margin-left: 8px; border: 0; background: none; padding: 0; color: var(--muted); font: inherit; cursor: pointer; }
+.activity-sub td { color: var(--muted); }

@@ -7,6 +7,7 @@ import { postJson } from "../../api.ts";
 import { deliveryForKey } from "../../delivery.ts";
 import { contributionsOf, Slot, type Command } from "../../slots.tsx";
 import { useHeld, type Store } from "../../store.ts";
+import { StopButton } from "../children/stop.tsx";
 import "./composer.css";
 
 type ComposerProps = { store: Store; thread: string; running: boolean; events: StoredEvent[]; autoFocus: boolean };
@@ -170,7 +171,7 @@ export function Composer({ store, thread, running, events, autoFocus }: Composer
         <Slot name="composer.action" props={{ thread, running, events }} />
         <button className="send" disabled={cantSend} onClick={() => void send("steer")}>Send</button>
         {running && <button className="send" disabled={cantSend} onClick={() => void send("queue")}>Queue</button>}
-        {running && <button onClick={() => void post(`/api/threads/${thread}/stop`, {})}>Stop</button>}
+        {running && <StopButton store={store} thread={thread} post={post} />}
       </div>
     </div>
   );

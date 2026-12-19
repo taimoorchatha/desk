@@ -101,3 +101,17 @@ export function familyText(family: Family): string {
   const running = family.running > 0 ? ` · ${family.running} running` : "";
   return `${chatsWord(family.count)}${running}`;
 }
+
+// Every thread below a chat, as the server's descendants() reads it: its
+// children, theirs, and the branches of each, not the chat's own branches.
+export function descendantsOf(threads: Iterable<ThreadSummary>, chat: string): ThreadSummary[] {
+  const all = [...threads];
+  const found: ThreadSummary[] = [];
+  const pending = all.filter((each) => each.parent === chat);
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    found.push(next);
+    const id = next.id;
+    pending.push(...all.filter((each) => each.parent === id || (each.chat === id && each.id !== id)));
+  }
+  return found;
+}
