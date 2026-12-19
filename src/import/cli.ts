@@ -4,7 +4,7 @@
 // log, so an import, undo or restore refuses while desk runs. The list and a
 // dry run write nothing, so they work either way.
 import type { Database } from "bun:sqlite";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { ImportArgs } from "../cli/args.ts";
@@ -44,8 +44,15 @@ async function deskIsRunning(home: string): Promise<boolean> {
 }
 
 // As a starting desk opens its data, so the events go in as this desk's node.
-async function openForWriting(home: string) {
+async function openForWriting(home: string, io: Io) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  // As serve.ts does: mkdirSync's mode only applies when it creates the
+  // folder, and only the owner may read desk.db and the chats in it.
+  const othersHaveAccess = (statSync(home).mode & 0o077) !== 0;
+  if (othersHaveAccess) {
+    chmodSync(home, 0o700);
+    io.err(`desk: made ${home} private to you`);
+  }
   const db = openDb(join(home, "desk.db"));
   migrate(db, [...coreMigrations, ...guardMigrations], join(home, "desk.db.backup"));
   await adoptMachineKey(db, home);
@@ -114,7 +121,7 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
     return 1;
   }
 
-  const opened = write ? await openForWriting(home) : { db: openForChecking(home), node: "", clock: createClock() };
+  const opened = write ? await openForWriting(home, io) : { db: openForChecking(home), node: "", clock: createClock() };
   try {
     const fileLimits = fileLimitsFrom(home, io);
     const job = startJob({ ...opened, home, slices: STOPPED_DESK }, { reader: reader.id, path, flagSecrets: args.flagSecrets, write, fileLimits });
@@ -214,7 +221,7 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
     io.err(`desk: ${RUNNING}`);
     return 1;
   }
-  const { db, node, clock } = await openForWriting(home);
+  const { db, node, clock } = await openForWriting(home, io);
   try {
     const sql = `SELECT t.id AS thread,
         (SELECT json_extract(h.raw, '$.data.hidden') FROM events h WHERE h.type = 'import.hidden' AND h.thread = t.id ORDER BY h.cursor DESC LIMIT 1) AS hidden

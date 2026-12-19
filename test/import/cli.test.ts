@@ -3,7 +3,7 @@
 // while desk runs, and settings.json's file limits. Synthetic files only,
 // under a fake HOME.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
@@ -177,6 +177,17 @@ test("the text report prints no control character from the source", async () => 
   const printed = shown.out.join("\n");
   expect(printed).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
   expect(printed).toContain("\\u001b[3A");
+});
+
+// A home made by hand before desk's first start, to hold settings.json.
+test("an import makes an existing open home private, as a starting desk does", async () => {
+  const home = deskHome();
+  mkdirSync(home, { mode: 0o755 });
+  chmodSync(home, 0o755);
+  const shown = capture();
+  expect(await runImportCommand({ verb: "run", source: "desk-import", path: importFile("private.jsonl", 1) }, home, false, shown.io)).toBe(0);
+  expect(statSync(home).mode & 0o777).toBe(0o700);
+  expect(shown.err).toContain(`desk: made ${home} private to you`);
 });
 
 // Undo finds records by the batch on their thread.created, so a batch that
