@@ -1,0 +1,5 @@
+{"type":"user","uuid":"c1","parentUuid":null,"cwd":"/work/demo","timestamp":"2026-04-01T10:00:00Z","message":{"role":"user","content":"Before the compaction"}}
+{"type":"assistant","uuid":"c2","parentUuid":"c1","timestamp":"2026-04-01T10:00:01Z","message":{"id":"m1","role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Noted."}]}}
+{"type":"system","subtype":"compact_boundary","uuid":"c3","parentUuid":null,"logicalParentUuid":"c2","timestamp":"2026-04-01T10:05:00Z"}
+{"type":"user","uuid":"c4","parentUuid":"c3","isCompactSummary":true,"timestamp":"2026-04-01T10:05:01Z","message":{"role":"user","content":"Summary of what came before."}}
+{"type":"user","uuid":"c5","parentUuid":"c4","timestamp":"2026-04-01T10:06:00Z","message":{"role":"user","content":"Carry on"}}
