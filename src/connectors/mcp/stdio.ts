@@ -87,13 +87,18 @@ export function createStdioTransport(pipes: StdioPipes, stop: () => void): Stdio
     watching.set(id, () => signal.removeEventListener("abort", cancel));
   }
 
+  // Bun reads a pipe for as long as it holds data, so a server writing to
+  // either pipe faster than desk reads would keep desk's server and timers
+  // from running. Each pipe gets one chunk per turn of the event loop.
   pipes.stderr.setEncoding("utf8");
-  pipes.stderr.on("data", keepStderr);
+  pipes.stderr.on("data", (text: string) => {
+    keepStderr(text);
+    pipes.stderr.pause();
+    setImmediate(() => pipes.stderr.resume());
+  });
   pipes.stdout.setEncoding("utf8");
   pipes.stdout.on("data", (text: string) => {
     readStdout(text);
-    // Bun reads a pipe for as long as it holds data, so a server writing
-    // faster than desk parses would keep desk's server and timers from running.
     pipes.stdout.pause();
     setImmediate(() => pipes.stdout.resume());
   });

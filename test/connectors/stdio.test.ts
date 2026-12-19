@@ -95,6 +95,20 @@ describe("the stdio transport", () => {
     expect(transport.stderrTail().endsWith("\npanic: the last line")).toBe(true);
   });
 
+  // Bun reads a pipe for as long as it holds data, so an unpaced stderr would starve desk's timers.
+  test("a server flooding stderr doesn't stop desk's timers", async () => {
+    const flood = "const chunk = 'x'.repeat(65536); function pump() { while (process.stderr.write(chunk)) {} process.stderr.once('drain', pump); } pump();";
+    const child = spawn(process.execPath, ["-e", flood], { stdio: ["pipe", "pipe", "pipe"] });
+    stops.push(() => child.kill("SIGKILL"));
+    const transport = createStdioTransport({ stdin: child.stdin, stdout: child.stdout, stderr: child.stderr }, () => child.kill());
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 10);
+    await Bun.sleep(1500);
+    clearInterval(timer);
+    expect(transport.stderrTail()).toContain("xxx");
+    expect(ticks).toBeGreaterThan(80);
+  });
+
   test("no cancel for a request already answered", async () => {
     const { transport, stdout, written } = pipes();
     const stop = new AbortController();
