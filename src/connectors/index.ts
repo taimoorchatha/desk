@@ -8,8 +8,9 @@
 import type { Database } from "bun:sqlite";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import { type ConnectorSwitches, loadConnectorSwitches } from "../permissions/rules.ts";
-import { type ConnectorServer, readSettings, writeSettings } from "../settings/file.ts";
+import { type ConnectorServer, readSettings, settingsSchema, writeSettings } from "../settings/file.ts";
 import { scrubKey } from "../llm/endpoints.ts";
 import { eventsOfTypes } from "../store/events.ts";
 import { startedAbove } from "../store/lineage.ts";
@@ -425,7 +426,11 @@ export function editServers(file: string, change: (servers: ConnectorServer[]) =
   const { settings, problem } = readSettings(file);
   if (problem) throw new Error(`Fix settings.json first: ${problem}`);
   const connectors = settings.connectors ?? {};
-  writeSettings(file, { ...settings, connectors: { ...connectors, servers: change(connectors.servers ?? []) } });
+  const next = { ...settings, connectors: { ...connectors, servers: change(connectors.servers ?? []) } };
+  // Nor is one that wouldn't read back: every setting in it would be ignored.
+  const checked = settingsSchema.safeParse(next);
+  if (!checked.success) throw new Error(`That change would break settings.json: ${z.prettifyError(checked.error)}`);
+  writeSettings(file, next);
 }
 
 // connector-tools.json: per server, each tool's text as the owner last had

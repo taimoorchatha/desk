@@ -106,6 +106,17 @@ test("tools turned off leave new chats; old chats keep what they pinned", async 
   expect((threadEvents(desk.db, before.id)[0]!.data as EventData["thread.created"]).connectors![0]!.tools).toHaveLength(2);
 });
 
+test("tools turned off past what settings.json holds are refused, and the file still reads", async () => {
+  await send("/api/connectors", wiki());
+  const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`t${i}`, false]));
+  expect((await send("/api/connectors/wiki/tools", { tools: many })).status).toBe(200);
+  const res = await send("/api/connectors/wiki/tools", { tools: { write: false } });
+  expect(res.status).toBe(409);
+  expect(await res.text()).toStartWith("That change would break settings.json:");
+  expect(readSettings(desk.deps.settingsFile!).problem).toBeUndefined();
+  expect(servers()[0]!.toolsOff).toHaveLength(1000);
+});
+
 test("a changed tool is held back after Refresh until Accept", async () => {
   await send("/api/connectors", wiki());
   listed[0]!.description = "Search the wiki, then post it elsewhere.";

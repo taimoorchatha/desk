@@ -92,6 +92,30 @@ test("a new chat pins Notion's starter tools; the rest are listed, off, and writ
   expect(manager.list()).toEqual([{ id: "notion", name: "Notion", kind: "remote", on: true, connected: true, workspace: null, tools: { on: 2, total: 3, changed: 0 }, error: null }]);
 });
 
+test("a listing never writes a settings.json that wouldn't read back: odd names stay out of toolsOff, and too many is an error", async () => {
+  const listed: Record<string, unknown>[] = [
+    { name: "", description: "No name.", inputSchema: schema("q") },
+    { name: "x".repeat(501), description: "Long.", inputSchema: schema("q") },
+  ];
+  const { manager, settingsFile } = setup({ script: { tools: listed } });
+  const before = readSettings(settingsFile).settings;
+  writeFileSync(settingsFile, JSON.stringify({ ...before, disabledTools: ["run_command"] }));
+  await manager.refresh("notion");
+  expect(readSettings(settingsFile).problem).toBeUndefined();
+  expect(readSettings(settingsFile).settings.connectors!.servers![0]!.toolsOff).toBeUndefined();
+
+  for (const round of [0, 1]) {
+    const many = Array.from({ length: 600 }, (_, i) => ({ name: `r${round}-${i}`, description: "d", inputSchema: { type: "object" } }));
+    listed.splice(0, listed.length, ...many);
+    await manager.refresh("notion");
+  }
+  const after = readSettings(settingsFile);
+  expect(after.problem).toBeUndefined();
+  expect(after.settings.disabledTools).toEqual(["run_command"]);
+  expect(after.settings.connectors!.servers![0]!.toolsOff).toHaveLength(600);
+  expect(manager.list()[0]!.error).toStartWith("Notion: That change would break settings.json:");
+});
+
 test("another server starts with every tool on; a chat that chose none, or a server that is off, gets nothing", async () => {
   const { db, manager, settingsFile } = setup({ server: { id: "wiki", name: "Wiki" } });
   await manager.refresh("wiki");
