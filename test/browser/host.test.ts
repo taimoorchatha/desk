@@ -16,7 +16,7 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const START = { id: 1, op: "start", args: { chromium: "/cr/chrome-headless-shell", workspace, readEnvFiles: false, localPorts: [5173] } };
 
 // A stand-in for the few Playwright calls the host makes.
-function standIn(serverAddr: { ipAddress: string; port: number } | null = null) {
+function standIn(serverAddr: { ipAddress: string; port: number } | null = null, pageParts: object = {}) {
   const seen = { launch: [] as LaunchOptions[], contexts: [] as unknown[], scripts: [] as unknown[], gotos: [] as string[], closed: 0 };
   const handlers: { route?: (route: unknown) => unknown; socket?: (socket: unknown) => unknown } = {};
   let current = "about:blank";
@@ -28,6 +28,7 @@ function standIn(serverAddr: { ipAddress: string; port: number } | null = null) 
     },
     url: () => current,
     title: async () => "Title",
+    ...pageParts,
   };
   const context = {
     addInitScript: async (script: unknown) => seen.scripts.push(script),
@@ -128,4 +129,55 @@ test("desk browser-host answers on stdout and exits when stdin ends", async () =
   await proc.stdin.end();
   expect(await new Response(proc.stdout).text()).toBe('{"id":7,"ok":false,"error":"unknown op \\"fly\\""}\n');
   expect(await proc.exited).toBe(0);
+}, 20_000);
+
+// A page with a password field, an email field and some text, for read and screenshot.
+function formPage(sizes: Record<number, number> = {}) {
+  const attributes: Record<string, Record<string, string>> = { e2: { type: "password" }, e3: { type: "email" } };
+  const nodes = [{ role: "textbox", name: "Password", ref: "e2", text: "hunter2" }, { role: "textbox", name: "Email", ref: "e3", text: "me@example.com" }, "Welcome"];
+  const seen = { snapshots: [] as unknown[], shots: [] as { from: string; options: { quality: number; mask: { selector: string }[] } }[] };
+  const shoot = (from: string) => async (options: { quality: number; mask: { selector: string }[] }) => {
+    seen.shots.push({ from, options });
+    return Buffer.alloc(sizes[options.quality] ?? 10, 1);
+  };
+  const getByRef = (ref: string) => ({
+    evaluate: async (read: (el: unknown) => unknown) => read({ getAttribute: (name: string) => attributes[ref]?.[name] ?? null }),
+    innerText: async () => `text of ${ref}`,
+    ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push([ref, options]), nodes.slice(2)),
+    screenshot: shoot(ref),
+  });
+  const parts = {
+    ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push(["page", options]), [{ role: "main", ref: "e1", children: nodes }]),
+    getByRef,
+    locator: (selector: string) => ({ selector, innerText: async () => "Welcome\nSign in" }),
+    screenshot: shoot("page"),
+  };
+  return { fake: standIn(null, parts), seen };
+}
+const results = (replies: unknown[]) => replies.slice(1).map((reply) => (reply as { result?: unknown; error?: string }).result ?? reply);
+
+test("a snapshot read hides a password field's value and keeps the rest; a text read is the visible text", async () => {
+  const { fake, seen } = formPage();
+  const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "snapshot", depth: 4 } }, { id: 3, op: "read", args: { as: "text" } }, { id: 4, op: "read", args: { as: "text", ref: "e3" } }, { id: 5, op: "read", args: { as: "text", ref: "#x" } }]));
+  const snapshot = (replies[0] as { content: string }).content;
+  expect(snapshot.split("\n")).toEqual(['- main [ref=e1]:', '  - textbox "Password" [ref=e2]: (hidden by desk)', '  - textbox "Email" [ref=e3]: me@example.com', "  - text: Welcome"]);
+  expect(seen.snapshots).toEqual([["page", { mode: "ai", depth: 4 }]]);
+  expect(replies.slice(1, 3)).toEqual([{ url: "about:blank", content: "Welcome\nSign in" }, { url: "about:blank", content: "text of e3" }]);
+  expect(replies[3]).toMatchObject({ ok: false, error: expect.stringMatching(/^bad args for read: ref:/) });
+});
+
+test("a screenshot steps its JPEG quality down until it fits, and masks credential fields", async () => {
+  const { fake, seen } = formPage({ 70: 200_000, 50: 150_000 });
+  const replies = results(await run(fake, [START, { id: 2, op: "screenshot", args: {} }, { id: 3, op: "screenshot", args: { ref: "e3" } }]));
+  expect(replies[0]).toEqual({ url: "about:blank", jpeg: Buffer.alloc(150_000, 1).toString("base64") });
+  expect(seen.shots.map((shot) => [shot.from, shot.options.quality])).toEqual([["page", 70], ["page", 50], ["e3", 70], ["e3", 50]]);
+  const mask = seen.shots[0]!.options.mask[0]!.selector;
+  for (const field of ['[autocomplete*="cc-" i]', '[autocomplete*="one-time-code" i]', 'input[type="password" i]']) expect(mask).toContain(field);
+});
+
+test("a page too detailed at every quality sends no image", async () => {
+  const { fake, seen } = formPage({ 70: 150_001, 50: 150_001, 35: 150_001 });
+  const replies = results(await run(fake, [START, { id: 2, op: "screenshot", args: {} }]));
+  expect(replies[0]).toEqual({ url: "about:blank", tooDetailed: true });
+  expect(seen.shots.map((shot) => shot.options.quality)).toEqual([70, 50, 35]);
 });

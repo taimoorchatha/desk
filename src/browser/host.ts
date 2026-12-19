@@ -6,6 +6,8 @@ import { createInterface } from "node:readline";
 import type { Browser, LaunchOptions, Response } from "playwright-core";
 import { z } from "zod";
 import { insideWorkspace } from "../tools/paths.ts";
+import type { FieldInfo } from "./fields.ts";
+import { renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addressAllowed, checkUrl, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
@@ -27,6 +29,9 @@ const startArgs = z.object({
   localPorts: z.array(z.number().int().min(1024).max(65535)).max(10),
 });
 const navigateArgs = z.union([z.object({ url: z.string().max(4096) }), z.object({ go: z.enum(["back", "forward", "reload"]) })]);
+const ref = z.string().regex(/^(f\d+)?e\d+$/);
+const readArgs = z.object({ as: z.enum(["snapshot", "text"]), ref: ref.optional(), depth: z.number().int().min(1).max(30).optional() });
+const screenshotArgs = z.object({ ref: ref.optional() });
 
 function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
   const result = schema.safeParse(args);
@@ -89,6 +94,54 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   return { url: page.url(), title: await page.title(), status: response?.status() ?? null };
 }
 
+// The roles a typed value shows under, so a password's value can be hidden.
+const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
+
+async function read(session: Session, args: z.infer<typeof readArgs>) {
+  const { page } = session;
+  if (args.as === "text") {
+    const content = await (args.ref ? page.getByRef(args.ref) : page.locator("body")).innerText();
+    return { url: page.url(), content };
+  }
+  const options = { mode: "ai" as const, depth: args.depth };
+  const json = await (args.ref ? page.getByRef(args.ref).ariaSnapshotJSON(options) : page.ariaSnapshotJSON(options));
+  const nodes = (Array.isArray(json) ? json : [json]) as (SnapNode | string)[];
+  const fields: Record<string, FieldInfo> = {};
+  const findFields = async (list: (SnapNode | string)[]) => {
+    for (const node of list) {
+      if (typeof node === "string") continue;
+      if (node.ref && FIELD_ROLES.includes(node.role)) {
+        const attributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
+        fields[node.ref] = await page.getByRef(node.ref).evaluate(attributes);
+      }
+      await findFields(node.children ?? []);
+    }
+  };
+  await findFields(nodes);
+  return { url: page.url(), content: renderSnapshot(nodes, fields) };
+}
+
+// Password fields already draw as dots; payment and one-time-code fields are painted over.
+const MASKED = '[autocomplete*="cc-" i], [autocomplete*="one-time-code" i], input[type="password" i]';
+const IMAGE_CAP = 150_000;
+
+// The viewport's own pixels, never scaled, so a click's x and y match the image.
+async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>) {
+  const { page } = session;
+  for (const quality of [70, 50, 35]) {
+    const options = { type: "jpeg" as const, quality, mask: [page.locator(MASKED)] };
+    const image = await (args.ref ? page.getByRef(args.ref).screenshot(options) : page.screenshot(options));
+    if (image.length <= IMAGE_CAP) return { url: page.url(), jpeg: image.toString("base64") };
+  }
+  return { url: page.url(), tooDetailed: true };
+}
+
+const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<unknown>>([
+  ["navigate", (session, args) => navigate(session, argsOf(navigateArgs, "navigate", args))],
+  ["read", (session, args) => read(session, argsOf(readArgs, "read", args))],
+  ["screenshot", (session, args) => screenshot(session, argsOf(screenshotArgs, "screenshot", args))],
+]);
+
 export async function runHost(io: HostIo): Promise<void> {
   let session: Session | undefined;
   const closeBrowser = async () => {
@@ -105,9 +158,10 @@ export async function runHost(io: HostIo): Promise<void> {
       await closeBrowser();
       return { closed: true };
     }
-    if (op !== "navigate") throw new Error(`unknown op "${op}"`);
+    const sessionOp = SESSION_OPS.get(op);
+    if (!sessionOp) throw new Error(`unknown op "${op}"`);
     if (!session) throw new Error("the browser isn't started");
-    return navigate(session, argsOf(navigateArgs, op, args));
+    return sessionOp(session, args);
   };
 
   // One request at a time, in order: a hung one is desk's to time out and kill.
@@ -135,4 +189,10 @@ export async function runHostOnStdio(): Promise<void> {
   const { chromium } = await import("playwright-core");
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   await runHost({ launch: (options) => chromium.launch(options), lines, write: (line) => process.stdout.write(line) });
+}
+
+// Dev mode bundles this file and runs it directly with `bun --no-env-file`.
+if (import.meta.main) {
+  await runHostOnStdio();
+  process.exit(0);
 }
