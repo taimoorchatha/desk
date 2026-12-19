@@ -71,6 +71,7 @@ interface Host {
   // The last request in line; the next is written only once it is settled.
   queue: Promise<unknown>;
   nextId: number;
+  calls: number; // in flight or waiting their turn; idle only at none
   lastUsed: number;
   idle?: ReturnType<typeof setTimeout>;
   grace?: ReturnType<typeof setTimeout>;
@@ -193,7 +194,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   function track(chat: BrowserChat, child: ChildProcess): Host {
     let ended = () => {};
     const gone = new Promise<void>((resolve) => (ended = resolve));
-    const host: Host = { thread: chat.thread, child, network: chat.network, pending: new Map(), queue: Promise.resolve(), nextId: 1, lastUsed: performance.now(), exited: false, gone };
+    const host: Host = { thread: chat.thread, child, network: chat.network, pending: new Map(), queue: Promise.resolve(), nextId: 1, calls: 0, lastUsed: performance.now(), exited: false, gone };
     let buffer = "";
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (text: string) => {
@@ -299,12 +300,18 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     const note = notes.get(chat.thread);
     notes.delete(chat.thread);
     clearTimeout(host.idle);
+    host.calls += 1;
     host.lastUsed = performance.now();
     const navigates = op === "navigate" || (op === "tabs" && "url" in args);
     const result = await send(host, op, args, navigates ? navigateMs : callMs);
+    host.calls -= 1;
     host.lastUsed = performance.now();
-    const isOpen = hosts.get(chat.thread) === host;
-    if (isOpen && host.pending.size === 0) host.idle = setTimeout(() => void close(chat.thread, "idle"), idleMs);
+    const isIdle = hosts.get(chat.thread) === host && host.calls === 0;
+    // Bound to this host, not the thread: it must never close a newer browser.
+    if (isIdle) {
+      clearTimeout(host.idle);
+      host.idle = setTimeout(() => void stopGently(host, "The browser was closed (idle).", closedNote("idle")), idleMs);
+    }
     return { ...result, note };
   }
 

@@ -110,6 +110,19 @@ test.skipIf(noSandbox)("concurrent calls wait their turn, and each one's limit s
   expect(browsers.hostPid(a.thread)).toBe(pid);
 }, 30_000);
 
+test.skipIf(noSandbox)("after concurrent calls, a browser in steady use is never closed as idle", async () => {
+  const browsers = sessions({ idleMs: 1_000 });
+  const a = chat("busy");
+  await browsers.call(a, "echo", {});
+  const pid = browsers.hostPid(a.thread)!;
+  await Promise.all([browsers.call(a, "echo", { n: 1 }), browsers.call(a, "echo", { n: 2 })]);
+  for (let i = 0; i < 15; i++) {
+    await Bun.sleep(100);
+    expect(await browsers.call(a, "echo", { i })).toMatchObject({ ok: true, note: undefined });
+  }
+  expect(browsers.hostPid(a.thread)).toBe(pid);
+}, 30_000);
+
 test.skipIf(noSandbox)("a malformed or huge reply closes the host", async () => {
   const browsers = sessions();
   for (const op of ["malformed", "huge"]) {
