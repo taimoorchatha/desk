@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { identityOf, writeHostEntries } from "../../src/browser/host-pids.ts";
-import { type BrowserChat, createSessions, type Frame, type SessionOptions, type Sessions } from "../../src/browser/sessions.ts";
+import { type BrowserChat, type BrowserView, createSessions, type SessionOptions, type Sessions } from "../../src/browser/sessions.ts";
 import { config } from "../../src/config.ts";
 import { browsersFolder, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
@@ -62,8 +62,7 @@ async function waitGone(pid: number) {
 }
 
 test.skipIf(noSandbox)("two chats get two hosts, each in the browsers folder with the chat's temp folder for Chromium", async () => {
-  const frames: [string, Frame][] = [];
-  const browsers = sessions({ onFrame: (thread, frame) => frames.push([thread, frame]) });
+  const browsers = sessions();
   const [a, b] = [chat("a"), chat("b")];
   process.env.ANTHROPIC_API_KEY = "sk-not-for-the-host";
   const [first, second] = await Promise.all([browsers.call(a, "echo", { n: 1 }), browsers.call(b, "env", {})]);
@@ -81,8 +80,41 @@ test.skipIf(noSandbox)("two chats get two hosts, each in the browsers folder wit
 
   expect(await browsers.call(b, "fail", {})).toEqual({ ok: false, error: "e7 isn't on the current page.", note: undefined });
   expect(browsers.hostPid(b.thread)).toBe(pidB);
-  await browsers.call(b, "frame", {});
-  expect(frames).toEqual([[b.thread, { jpeg: "/9j/4AAQ" }]]);
+}, 30_000);
+
+const VIEW = { jpeg: "/9j/4AAQ", tabs: [{ id: "t1", url: "https://example.com/", title: "Example" }], current: "t1", network: false };
+
+test.skipIf(noSandbox)("a watcher gets its chat's frames and the close, and keeps the browser from idling out until it stops", async () => {
+  const browsers = sessions({ idleMs: 300 });
+  const [a, b] = [chat("watched"), chat("watched-other")];
+  const views: (BrowserView | null)[] = [];
+  // Watching before the browser opens starts the frames as it opens.
+  browsers.watch(a.thread, (view) => views.push(view));
+  await Promise.all([browsers.call(a, "echo", {}), browsers.call(b, "frame", {})]);
+  const pid = browsers.hostPid(a.thread)!;
+  await browsers.call(a, "frame", {});
+  expect(views).toEqual([VIEW, { ...VIEW, current: "t2" }]);
+  await Bun.sleep(1_000);
+  expect(browsers.hostPid(a.thread)).toBe(pid);
+
+  browsers.watch(a.thread, undefined);
+  expect(await waitGone(pid)).toBe(true);
+  expect(views).toHaveLength(2);
+
+  // b's browser idled out meanwhile; the next call opens one that is watched.
+  browsers.watch(b.thread, (view) => views.push(view));
+  await browsers.call(b, "echo", {});
+  await browsers.close(b.thread, "archived");
+  expect(views.slice(2)).toEqual([VIEW, null]);
+}, 30_000);
+
+test.skipIf(noSandbox)("a frame with anything more than desk reads closes the host", async () => {
+  const browsers = sessions();
+  const a = chat("bad-frame");
+  await browsers.call(a, "echo", {});
+  const pid = browsers.hostPid(a.thread)!;
+  expect(await browsers.call(a, "bad-frame", {})).toMatchObject({ ok: false, error: "The browser sent desk a reply it couldn't read, so desk closed it." });
+  expect(await waitGone(pid)).toBe(true);
 }, 30_000);
 
 test.skipIf(noSandbox)("a hung host is killed at its time limit, and the chat's next browser is a new one", async () => {
@@ -160,10 +192,12 @@ test.skipIf(noSandbox)("a call that needs the network replaces a host started wi
   const browsers = sessions();
   const offline = chat("network");
   await browsers.call(offline, "echo", {});
+  expect(browsers.hasNetwork(offline.thread)).toBe(false);
   const pid = browsers.hostPid(offline.thread)!;
   expect(await browsers.call({ ...offline, network: true }, "echo", {})).toMatchObject({ ok: true, note: "The browser restarted with the network, which closed its tabs; this is a new, empty one." });
   const withNetwork = browsers.hostPid(offline.thread)!;
   expect(withNetwork).not.toBe(pid);
+  expect(browsers.hasNetwork(offline.thread)).toBe(true);
   expect(await waitGone(pid)).toBe(true);
   // Once it has the network, it keeps it.
   await browsers.call(offline, "echo", {});

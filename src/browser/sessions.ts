@@ -25,15 +25,22 @@ export interface BrowserChat {
 // note is for the chat's next result: why its browser is a new, empty one.
 export type CallResult = { ok: true; result: Record<string, unknown>; note?: string } | { ok: false; error: string; note?: string };
 
-export interface Frame {
+// What the owner's live view shows: the page as a JPEG, the tabs as plain
+// text, which tab is current, and whether this browser has the network.
+export interface BrowserView {
   jpeg: string;
+  tabs: { id: string; url: string; title: string }[];
+  current: string;
+  network: boolean;
 }
+
+// Gets a view a second while watched, and null when the browser closes.
+export type Watcher = (view: BrowserView | null) => void;
 
 export interface SessionOptions {
   hostArgv?: () => Promise<string[]>;
   chromium?: string;
   pidFile?: string;
-  onFrame?: (thread: string, frame: Frame) => void;
   navigateMs?: number;
   callMs?: number;
   idleMs?: number;
@@ -45,6 +52,9 @@ export interface Sessions {
   close(thread: string, reason: string): Promise<void>;
   closeAll(): Promise<void>;
   hostPid(thread: string): number | undefined;
+  hasNetwork(thread: string): boolean;
+  // A watcher keeps the chat's browser from idling out; undefined stops watching.
+  watch(thread: string, watcher: Watcher | undefined): void;
 }
 
 const MAX_LINE = 1_000_000;
@@ -57,7 +67,14 @@ const RESTARTED_SETTINGS = "The browser restarted under new settings (the worksp
 const reply = z.union([
   z.object({ id: z.number().int(), ok: z.literal(true), result: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ id: z.number().int(), ok: z.literal(false), error: z.string().max(10_000) }).strict(),
-  z.object({ event: z.literal("frame"), jpeg: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict(),
+  z
+    .object({
+      event: z.literal("frame"),
+      jpeg: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/),
+      tabs: z.array(z.object({ id: z.string().regex(/^t\d{1,6}$/), url: z.string().max(5_000), title: z.string().max(1_000) }).strict()).max(10),
+      current: z.string().max(10),
+    })
+    .strict(),
 ]);
 
 // Named through sandboxedSpawn: test/sandbox/audit.test.ts refuses Node's
@@ -111,6 +128,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   const opening = new Map<string, Promise<Host | string>>();
   const notes = new Map<string, string>();
   const pids = new Map<number, string>();
+  const watchers = new Map<string, Watcher>();
   if (pidFile) endLeftoverHosts(pidFile);
 
   const savePids = () => pidFile && writeHostEntries(pidFile, [...pids].map(([pid, identity]) => ({ pid, identity })));
@@ -121,6 +139,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     hosts.delete(host.thread);
     clearTimeout(host.idle);
     if (note) notes.set(host.thread, note);
+    watchers.get(host.thread)?.(null);
     for (const settle of host.pending.values()) settle({ ok: false, error });
     host.pending.clear();
   }
@@ -182,7 +201,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
       return false;
     }
     if ("event" in parsed) {
-      options.onFrame?.(host.thread, { jpeg: parsed.jpeg });
+      const { jpeg, tabs, current } = parsed;
+      watchers.get(host.thread)?.({ jpeg, tabs, current, network: host.network });
       return true;
     }
     const settle = host.pending.get(parsed.id);
@@ -278,6 +298,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
       pids.set(host.child.pid!, identity);
       savePids();
     }
+    if (watchers.has(chat.thread)) void send(host, "watch", { on: true }, callMs);
     return host;
   }
 
@@ -320,13 +341,33 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     const result = await send(host, op, args, navigates ? navigateMs : callMs);
     host.calls -= 1;
     host.lastUsed = performance.now();
-    const isIdle = hosts.get(chat.thread) === host && host.calls === 0;
-    // Bound to this host, not the thread: it must never close a newer browser.
-    if (isIdle) {
-      clearTimeout(host.idle);
-      host.idle = setTimeout(() => void stopGently(host, "The browser was closed (idle).", closedNote("idle")), idleMs);
-    }
+    armIdle(host);
     return { ...result, note };
+  }
+
+  // Bound to this host, not the thread: it must never close a newer browser.
+  // While someone watches, the timer starts again instead.
+  function armIdle(host: Host) {
+    const isIdle = hosts.get(host.thread) === host && host.calls === 0;
+    if (!isIdle) return;
+    clearTimeout(host.idle);
+    host.idle = setTimeout(() => {
+      if (watchers.has(host.thread)) return armIdle(host);
+      void stopGently(host, "The browser was closed (idle).", closedNote("idle"));
+    }, idleMs);
+  }
+
+  // A browser that opens later starts its frames as it starts (launch). The
+  // idle time counts again from when watching ends.
+  function watch(thread: string, watcher: Watcher | undefined) {
+    const wasWatched = watchers.has(thread);
+    if (watcher) watchers.set(thread, watcher);
+    else watchers.delete(thread);
+    const host = hosts.get(thread);
+    const changed = wasWatched !== (watcher !== undefined);
+    if (!host || !changed) return;
+    void send(host, "watch", { on: watcher !== undefined }, callMs);
+    if (!watcher) armIdle(host);
   }
 
   // A browser still starting is let finish first, so a close can't miss it.
@@ -342,5 +383,6 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     await Promise.all([...hosts.keys()].map((thread) => close(thread, "desk is closing it")));
   }
 
-  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid };
+  const hasNetwork = (thread: string) => hosts.get(thread)?.network === true;
+  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch };
 }

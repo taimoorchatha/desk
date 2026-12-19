@@ -63,6 +63,7 @@ const consoleArgs = z.object({ after: z.number().int().min(0).optional(), errors
 const networkArgs = z.object({ after: z.number().int().min(0).optional(), failedOnly: z.boolean().optional() });
 const saveArgs = z.object({ download: z.string().regex(/^d\d+$/), path: z.string().min(1).max(4096) });
 const uploadArgs = z.object({ ref, paths: z.array(z.string().min(1).max(4096)).min(1).max(10) });
+const watchArgs = z.object({ on: z.boolean() });
 
 function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
   const result = schema.safeParse(args);
@@ -365,6 +366,25 @@ async function upload(session: Session, args: z.infer<typeof uploadArgs>) {
   return { uploaded: args.paths.map((path) => basename(path)) };
 }
 
+// The owner's live view (browser.md, "Watching the agent's browser"): the page,
+// its tabs and which is current, a frame a second while someone watches.
+// Never sent to the model. Nothing is blanked for it, so watching never changes
+// the agent's page; a tab on a refused address just sends no frame.
+const FRAME_MS = 1_000;
+const FRAME_QUALITY = 40;
+// desk refuses a line over 1 MB, which would close the browser.
+const FRAME_CAP = 500_000;
+
+async function liveFrame(session: Session) {
+  const tab = session.tabs.find((t) => t.id === session.current);
+  if (!tab || isRefused(tab.page.url(), session.rules)) return undefined;
+  const mask = tab.page.frames().map((frame) => frame.locator(MASKED));
+  const image = await tab.page.screenshot({ type: "jpeg", quality: FRAME_QUALITY, mask });
+  if (image.length > FRAME_CAP) return undefined;
+  const tabs = await Promise.all(session.tabs.map((t) => describeTab(session, t)));
+  return { event: "frame", jpeg: image.toString("base64"), tabs, current: session.current };
+}
+
 const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<object>>([
   ["navigate", (session, args) => {
     const parsed = argsOf(navigateArgs, "navigate", args);
@@ -388,8 +408,21 @@ const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise
 ]);
 
 export async function runHost(io: HostIo): Promise<void> {
+  const send = (reply: object) => io.write(`${JSON.stringify(reply)}\n`);
   let session: Session | undefined;
+  let frames: ReturnType<typeof setInterval> | undefined;
+  let capturing = false;
+  const sendFrame = async () => {
+    if (!session || capturing) return;
+    capturing = true;
+    // A page that is navigating or closing misses a frame; the next one comes in a second.
+    const frame = await liveFrame(session).catch(() => undefined);
+    capturing = false;
+    if (frame) send(frame);
+  };
   const closeBrowser = async () => {
+    clearInterval(frames);
+    frames = undefined;
     await session?.browser.close();
     session = undefined;
   };
@@ -403,6 +436,12 @@ export async function runHost(io: HostIo): Promise<void> {
       await closeBrowser();
       return { closed: true };
     }
+    if (op === "watch") {
+      const { on } = argsOf(watchArgs, op, args);
+      clearInterval(frames);
+      frames = on ? setInterval(() => void sendFrame(), FRAME_MS) : undefined;
+      return { watching: on };
+    }
     const sessionOp = SESSION_OPS.get(op);
     if (!sessionOp) throw new Error(`unknown op "${op}"`);
     if (!session) throw new Error("the browser isn't started");
@@ -413,7 +452,6 @@ export async function runHost(io: HostIo): Promise<void> {
   };
 
   // One request at a time, in order: a hung one is desk's to time out and kill.
-  const send = (reply: object) => io.write(`${JSON.stringify(reply)}\n`);
   for await (const line of io.lines) {
     let request: z.infer<typeof envelope>;
     try {

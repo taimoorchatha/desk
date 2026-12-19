@@ -41,6 +41,8 @@ function setup(answer: (op: string, args: Record<string, unknown>) => CallResult
     close: async () => {},
     closeAll: async () => {},
     hostPid: () => undefined,
+    hasNetwork: () => false,
+    watch: () => {},
   };
   const tools: Record<string, ToolDef> = Object.fromEntries(createBrowserTools({ sessions: () => sessions, localPorts: () => [] }).map((tool) => [tool.name, tool]));
   return { tools, sent };

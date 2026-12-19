@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 
 let chromium: ReturnType<typeof spawn> | undefined;
 const send = (reply: object) => process.stdout.write(`${JSON.stringify(reply)}\n`);
+const FRAME = { event: "frame", jpeg: "/9j/4AAQ", tabs: [{ id: "t1", url: "https://example.com/", title: "Example" }], current: "t1" };
 
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
   const { id, op, args } = JSON.parse(line);
@@ -23,8 +24,14 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   } else if (op === "fail") {
     send({ id, ok: false, error: "e7 isn't on the current page." });
   } else if (op === "frame") {
-    send({ event: "frame", jpeg: "/9j/4AAQ" });
+    send({ ...FRAME, current: "t2" });
     send({ id, ok: true, result: {} });
+  } else if (op === "watch") {
+    // One frame as watching starts, where the real host sends one a second.
+    send({ id, ok: true, result: { watching: args.on } });
+    if (args.on) send(FRAME);
+  } else if (op === "bad-frame") {
+    send({ ...FRAME, tabs: [{ id: "t1", url: "https://example.com", title: "x", html: "<b>" }] });
   } else if (op === "malformed") {
     process.stdout.write("this is not a reply\n");
   } else if (op === "huge") {

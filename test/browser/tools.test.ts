@@ -34,6 +34,8 @@ function fakeSessions(answer: (op: string, args: Record<string, unknown>) => Cal
     close: async (thread) => void closed.push(thread),
     closeAll: async () => {},
     hostPid: (thread) => (thread === "open" ? 1234 : undefined),
+    hasNetwork: () => false,
+    watch: () => {},
   };
   return { sessions, sent, closed };
 }
@@ -300,6 +302,8 @@ function hostSessions(elements: Record<string, object>, pageParts: object = {}) 
       await done;
     },
     hostPid: () => undefined,
+    hasNetwork: () => false,
+    watch: () => {},
   };
   return { sessions, filled, sent, fake };
 }

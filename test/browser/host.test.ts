@@ -204,3 +204,15 @@ test("a 2 MB page and a 1 MB title come back cut, well under desk's line limit",
   const [, failed] = await run(thrown, [START, { id: 2, op: "read", args: { as: "text" } }]);
   expect(failed).toMatchObject({ id: 2, ok: false, error: "e".repeat(2_000) });
 });
+
+// The owner's live view: a frame a second only while someone watches.
+test("watching sends a masked frame a second with the tabs, and nothing once watching ends", async () => {
+  const { fake, seen } = formPage();
+  const replies = await run(fake, [START, { id: 2, op: "watch", args: { on: true } }, () => Bun.sleep(1_150), { id: 3, op: "watch", args: { on: false } }, () => Bun.sleep(1_200)]);
+  const frames = replies.filter((reply) => (reply as { event?: string }).event === "frame");
+  expect(frames).toEqual([{ event: "frame", jpeg: Buffer.alloc(10, 1).toString("base64"), tabs: [{ id: "t1", url: "about:blank", title: "Title" }], current: "t1" }]);
+  expect(replies).toContainEqual({ id: 3, ok: true, result: { watching: false } });
+  expect(seen.shots.map((shot) => [shot.from, shot.options.quality])).toEqual([["page", 40]]);
+  const masks = seen.shots[0]!.options.mask as unknown as { frame: string }[];
+  expect(masks.map((mask) => mask.frame)).toEqual(["main", "card"]);
+});
