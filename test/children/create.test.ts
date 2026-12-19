@@ -169,3 +169,29 @@ test("a budgeted chat with nothing left starts no chat", async () => {
   desk.append({ thread: chat, type: "msg.assistant", data: { executionId: "e-c", model: "m", content: [], stopReason: "end_turn", usage } });
   expect(await createChild(desk.deps, { task: TASK }, desk.ctx(chat, ws))).toEqual({ refused: "This chat has used its token budget, so it has none to give a new chat." });
 });
+
+test("the limits are checked again after the owner's ask, and Stop during the model list starts nothing", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  desk.limits.children = { ...desk.limits.children, maxLive: 1 };
+  let allow!: (yes: boolean) => void;
+  const ask = () => new Promise<boolean>((resolve) => (allow = resolve));
+  const outside = createChild(desk.deps, { task: TASK, folder: elsewhere }, desk.ctx("a", ws, { ask, call: "call-out" }));
+  await Bun.sleep(5);
+  // Meanwhile a branch of a starts one in the folder and takes the one slot.
+  desk.chat("ab", ws, { branch: { chat: "a", from: "a", after: null, through: "x", how: "after" } });
+  const inside = (await createChild(desk.deps, { task: TASK }, desk.ctx("ab", ws))) as { chat: string };
+  allow(true);
+  expect(await outside).toEqual({ refused: "The chats models started in this family already run at the limit, 1 at once (limits.children.maxLive). Wait for one to finish." });
+  expect(desk.started).toEqual([inside.chat]);
+
+  desk.running.clear();
+  const slow = desk.deps.llm.listModels;
+  desk.deps.llm.listModels = async () => (await Bun.sleep(50), slow());
+  const stop = new AbortController();
+  const started = createChild(desk.deps, { task: TASK, model: "fake" }, desk.ctx("a", ws, { signal: stop.signal, call: "call-2" }));
+  await Bun.sleep(10);
+  stop.abort();
+  expect(await started).toEqual({ refused: "Stopped; no chat was started." });
+  expect(desk.started).toEqual([inside.chat]);
+});

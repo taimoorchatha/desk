@@ -33,6 +33,7 @@ export type ChildrenDeps = {
 
 export type Started = { chat: string; title: string; line: string } | { refused: string };
 type Created = EventData["thread.created"];
+const STOPPED = "Stopped; no chat was started.";
 
 export function taskText(parent: string, task: string): string {
   const line = `[desk] Chat ${parent} started this chat and gave it the task below. Your last reply goes back to that chat as your report. The owner can read this chat and join in.`;
@@ -150,6 +151,7 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   // its first request reads the parent's cache.
   const keepsSystem = isParentsModel && model === current.created.model && folder === current.created.workspace;
   const listed = keepsSystem ? undefined : await listModelsQuickly(() => deps.llm.listModels());
+  if (ctx.signal.aborted) return { refused: STOPPED };
   const info = listed?.find((each) => each.id === model && providerOf(each) === provider);
   if (!isParentsModel && !listed) return { refused: "The model list didn't answer; try again." };
   if (!isParentsModel && !info) return { refused: `${provider} doesn't list ${model}.` };
@@ -172,6 +174,11 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   // A retried call finds the chat its first try made.
   const exists = deps.db.query("SELECT 1 FROM threads WHERE id = ?").get(chat) !== null;
   if (exists) return { chat, title, line };
+  // The awaits above let the owner press Stop and other starts in the family
+  // finish. From here to the start nothing awaits, so this check holds.
+  if (ctx.signal.aborted) return { refused: STOPPED };
+  const limitedNow = refusedByLimits(deps, ctx.thread, family);
+  if (limitedNow) return { refused: limitedNow };
 
   const effort = effortFor({ effort: input.effort ?? current.effort, efforts: {} }, model, info?.efforts);
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
