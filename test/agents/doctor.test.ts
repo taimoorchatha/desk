@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkAgents } from "../../src/agents/doctor.ts";
 import type { AgentProfile } from "../../src/agents/profile.ts";
+import { claudeAgent } from "../../src/agents/profiles/claude.ts";
 import type { AgentBackend } from "../../src/agents/turn.ts";
 import { parseArgs } from "../../src/cli/args.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
@@ -118,6 +119,31 @@ describe.skipIf(noSandbox)("the version and signed-in checks", () => {
     const [line] = await check([on(fakeProfile({ status: () => code(leavesChild) }))], { timeoutMs: 1500 });
     expect(performance.now() - began).toBeLessThan(5000);
     expect(line).toEqual({ name: "Fake agent", ok: true, detail: "bun 1.2.3, signed in" });
+  }, 20_000);
+
+  // Claude Code's native installer links `claude` to versions/<number>.
+  test("Claude Agent's checks are shown as claude, not by the version-named file they run", async () => {
+    const versions = join(base, "claude", "versions");
+    const bin = join(base, "claude", "bin");
+    mkdirSync(versions, { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const real = join(versions, "2.1.353");
+    const fakeClaude = (auth: string) => {
+      writeFileSync(real, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.353 (Claude Code)"; exit 0; fi\n${auth}\n`, { mode: 0o755 });
+    };
+    if (!existsSync(join(bin, "claude"))) symlinkSync(real, join(bin, "claude"));
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath}`;
+    try {
+      const claudeFound = { program: bun, folders: [dirname(bun), versions] };
+      fakeClaude("exit 0");
+      expect(await check([on(claudeAgent, claudeFound)])).toEqual([{ name: "Claude Agent", ok: true, detail: "claude 2.1.353, signed in" }]);
+      fakeClaude("exec sleep 30");
+      const [line] = await check([on(claudeAgent, claudeFound)], { timeoutMs: 1500 });
+      expect(line!.fix).toBe("run `claude auth status --json` in a terminal to see why.");
+    } finally {
+      process.env.PATH = savedPath;
+    }
   }, 20_000);
 
   test("run inside the agent's sandbox, without desk's environment", async () => {

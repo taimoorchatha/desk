@@ -34,6 +34,9 @@ export type AgentProfile = {
   version(found: Found): string[]; // argv that prints the version
   minVersion?: string;
   status(found: Found): string[]; // argv of the signed-in check; it prints no secret
+  // How doctor names the program the two checks run, when its real file is
+  // named otherwise: Claude Code's native install is versions/<number>.
+  checkName?: string;
   signIn: string; // what to tell the owner when signed out
   personalOnly?: true;
 };

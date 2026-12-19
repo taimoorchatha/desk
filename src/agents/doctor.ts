@@ -71,7 +71,7 @@ async function checkAgent(profile: AgentProfile, state: { on: boolean; found?: F
     const isOld = version.number !== undefined && minVersion !== undefined && Bun.semver.order(version.number, minVersion) < 0;
     if (isOld) return { name, ok: true, detail: `${version.text}, older than ${minVersion}`, fix: `update it to ${minVersion} or later.` };
     if (signedIn.timedOut) {
-      const command = [basename(status[0]!), ...status.slice(1)].join(" ");
+      const command = [profile.checkName ?? basename(status[0]!), ...status.slice(1)].join(" ");
       return { name, ok: true, detail: `${version.text}; its sign-in check didn't answer in ${timeoutMs / 1000} s`, fix: `run \`${command}\` in a terminal to see why.` };
     }
     const signIn = profile.signIn.charAt(0).toLowerCase() + profile.signIn.slice(1);
@@ -85,7 +85,7 @@ async function checkAgent(profile: AgentProfile, state: { on: boolean; found?: F
 // Only the version number is kept from what the program prints.
 async function versionOf(profile: AgentProfile, found: Found, timeoutMs: number): Promise<{ text: string; number?: string }> {
   const argv = profile.version(found);
-  const label = basename(argv[0]!);
+  const label = profile.checkName ?? basename(argv[0]!);
   if (!isAbsolute(argv[0]!)) return { text: `${label} (version unknown)` };
   const ran = await runInAgentSandbox(argv, profile, found, timeoutMs, true);
   const number = ran.code === 0 ? ran.stdout.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined;

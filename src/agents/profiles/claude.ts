@@ -34,6 +34,7 @@ export const claudeAgent: AgentProfile = {
   version: () => [ownClaude() ?? "claude", "--version"],
   minVersion: "2.1.327",
   status: () => [ownClaude() ?? "claude", "auth", "status", "--json"],
+  checkName: "claude",
   signIn: "Run `claude` in a terminal, then `/login`.",
   // Anthropic's terms don't let an app offer Claude sign-in to other people.
   personalOnly: true,
