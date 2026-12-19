@@ -53,7 +53,7 @@ function credentialsPath(home: string): string {
 // leaves every other entry, and any key this desk doesn't know, as it was.
 type SavedFile = Record<string, unknown>;
 
-function readSavedFile(home: string): { saved: SavedFile; problem?: string } {
+export function readSavedFile(home: string): { saved: SavedFile; problem?: string } {
   const path = credentialsPath(home);
   if (!existsSync(path)) return { saved: {} };
   try {
@@ -82,7 +82,7 @@ function savedEndpointKeys(saved: SavedFile): Record<string, unknown> {
 
 // The file is made owner-only before any key goes in, and renamed into place,
 // so a key is never readable by others and a crash never leaves half of one.
-function writeSavedFile(home: string, saved: SavedFile): void {
+export function writeSavedFile(home: string, saved: SavedFile): void {
   const path = credentialsPath(home);
   const temp = `${path}.tmp`;
   writeFileSync(temp, "", { mode: 0o600 });
