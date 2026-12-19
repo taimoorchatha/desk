@@ -52,6 +52,7 @@ async function run(start: WorkerStart): Promise<void> {
   let problems = 0;
   try {
     const step: FileStep = { root: await fileRoot(reader, start.path), ...start.files, tally: emptyTally() };
+    const seen = new Set<string>();
     for await (const found of reader.read(start.path, {})) {
       if ("problem" in found) {
         problems++;
@@ -60,7 +61,7 @@ async function run(start: WorkerStart): Promise<void> {
       }
       while (credits === 0) await new Promise<void>((resolve) => (wake = resolve));
       credits--;
-      post({ chat: await prepare(found, start, step) });
+      post({ chat: await prepare(found, start, step, seen) });
     }
     post({ done: true, problems, files: step.tally });
   } catch (error) {
@@ -84,7 +85,8 @@ function withText(item: ImportedItem, change: (text: string) => string): ChatIte
 
 // The hash is over the replaced text in either mode (events.ts's importHash);
 // in flag-only mode the text is written as it was, and its findings listed.
-async function prepare(chat: ImportedChat, start: WorkerStart, step: FileStep): Promise<PreparedChat> {
+// seen: the keys prepared before in this pass.
+async function prepare(chat: ImportedChat, start: WorkerStart, step: FileStep, seen: Set<string>): Promise<PreparedChat> {
   const findings: Finding[] = [];
   const replace = start.secrets === "replace";
   const scrub = (text: string, message?: number) => {
@@ -95,11 +97,16 @@ async function prepare(chat: ImportedChat, start: WorkerStart, step: FileStep): 
   const scrubbed = chat.items.map((item, i) => withText(item, (text) => scrub(text, i)));
   const title = chat.title === undefined ? undefined : scrub(chat.title);
   const items = replace ? scrubbed : chat.items.map((item) => withText(item, (text) => text));
-  const record = start.records[keyOf(chat.source, chat.id)];
+  const key = keyOf(chat.source, chat.id);
+  const record = start.records[key];
   const prefixHash = record === undefined ? undefined : importHash(scrubbed, record.messages);
   const hash = importHash(scrubbed);
   const plan = planFor(record, { count: items.length, hash, prefixHash });
-  await keepFiles(chat, items, firstWritten(plan, items.length), step);
+  // desk plans a key seen again against what this pass just wrote for it,
+  // which start.records doesn't hold, so it may write every item.
+  const from = seen.has(key) ? 0 : firstWritten(plan, items.length);
+  seen.add(key);
+  await keepFiles(chat, items, from, step);
 
   // The record's thread.created and import.complete, then one per item.
   let bytes = 2 * eventBytes(0);

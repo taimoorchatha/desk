@@ -111,6 +111,37 @@ test("a message keeps at most 100 files; the rest are counted in the chat's skip
   expect((complete!.data as EventData["import.complete"]).skipped).toEqual({ "files past the first 100 in a message": 50 });
 });
 
+// The worker plans against the records at the start of the pass, desk
+// against the log as it writes, so a chat named twice can be written from
+// its start though the worker planned it as already there.
+test("a chat a source names twice keeps its files, however desk then plans it", async () => {
+  const deps = deskDeps();
+  const message = (id: string, parent: string | null, parts: unknown[], type = "text") => ({
+    id,
+    parent,
+    message: { id, author: { role: "user" }, create_time: 1772442001, content: { content_type: type, parts }, metadata: {} },
+  });
+  const picture = { content_type: "image_asset_pointer", asset_pointer: "file-service://file-img1" };
+  const mapping = { u1: message("u1", null, ["first"]), u2: message("u2", "u1", ["second", picture], "multimodal_text") };
+  const full = { id: "conv-x", title: "Picture", mapping, current_node: "u2" };
+  const shorter = { ...full, mapping: { u1: mapping.u1 }, current_node: "u1" };
+  const exportOf = (name: string, files: Record<string, unknown>) => {
+    const folder = join(home, name);
+    mkdirSync(folder, { recursive: true });
+    for (const [file, conversations] of Object.entries(files)) writeFileSync(join(folder, file), JSON.stringify(conversations));
+    writeFileSync(join(folder, "file-img1-pic.png"), PNG);
+    return folder;
+  };
+
+  await startJob(deps, { reader: "chatgpt", path: exportOf("dup-a", { "conversations.json": [full] }), write: true }).done;
+  const twice = exportOf("dup-b", { "conversations-000.json": [shorter], "conversations-001.json": [full] });
+  await startJob(deps, { reader: "chatgpt", path: twice, write: true }).done;
+
+  const pictures = eventsOfTypes(deps.db, ["import.message"]).filter((event) => (event.data as EventData["import.message"]).i === 1);
+  expect(pictures.length).toBeGreaterThan(1);
+  for (const event of pictures) expect((event.data as EventData["import.message"]).files?.[0]?.sha256).toBe(sha(PNG));
+});
+
 test("oh-my-pi's blobs, beside its sessions, are copied", async () => {
   const deps = deskDeps();
   const job = startJob(deps, { reader: "oh-my-pi", path: join(fixtures, "oh-my-pi", "agent", "sessions"), write: true });
