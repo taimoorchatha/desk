@@ -45,13 +45,12 @@ test("input_required is refused: desk gives no input", async () => {
   expect(await client.callTool("x", {}).catch((e) => e)).toBeInstanceOf(InputRequired);
 });
 
-test("a request from the server mid-call is answered with -32601", async () => {
-  const { server, client } = setup({ silent: ["tools/call"] });
-  const call = client.callTool("slow", {}, { signal: AbortSignal.timeout(50) }).catch((e) => e);
-  await Bun.sleep(5);
-  server.say({ id: "s1", method: "elicitation/create", params: {} });
-  await call;
-  expect(server.sent.at(-1)!.message).toEqual({ jsonrpc: "2.0", id: "s1", error: { code: -32601, message: "Method not found: elicitation/create" } });
+// Under 2026-07-28 a client MUST NOT send JSON-RPC responses.
+test("a modern server's request is dropped, with nothing sent back", async () => {
+  const { server, client } = setup();
+  await client.connect();
+  for (let i = 0; i < 100; i++) server.say({ id: `s${i}`, method: "elicitation/create", params: {} });
+  expect(server.methods()).toEqual(["server/discover"]);
 });
 
 test("Stop cancels a call, and the transport gets the signal", async () => {
@@ -87,6 +86,16 @@ test("-32601 to discover falls back to initialize; later requests carry no _meta
   expect(server.sent[1]!.message.params).toEqual({ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "desk", version: "0.1" } });
   expect(server.sent[3]!.message.params).toEqual({ name: "search", arguments: { q: "x" } });
   expect(server.sent.slice(1).map((s) => s.options.protocolVersion)).toEqual(["2025-11-25", "2025-11-25", "2025-11-25"]);
+});
+
+test("a legacy server's request mid-call is answered with -32601", async () => {
+  const { server, client } = setup({ ...LEGACY, silent: ["tools/call"] });
+  const call = client.callTool("slow", {}, { signal: AbortSignal.timeout(50) }).catch((e) => e);
+  await Bun.sleep(5);
+  server.say({ id: "s1", method: "elicitation/create", params: {} });
+  await call;
+  expect(server.sent.at(-1)!.message).toEqual({ jsonrpc: "2.0", id: "s1", error: { code: -32601, message: "Method not found: elicitation/create" } });
+  expect(server.sent.at(-1)!.options.protocolVersion).toBe("2025-11-25");
 });
 
 test("a discover with no answer in time falls back too", async () => {

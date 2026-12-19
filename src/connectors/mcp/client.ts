@@ -52,7 +52,10 @@ export function createMcpClient(transport: McpTransport, limits = { connectMs: C
   let version = MODERN_VERSION;
   transport.onMessage((message) => {
     const reply = rpc.receive(message);
-    if (reply) transport.send(reply, { protocolVersion: version }).catch(() => {});
+    // Under 2026-07-28 a client MUST NOT send responses (and a server sends no
+    // requests), so only a 2025 server, past initialize, gets the -32601.
+    const isLegacy = version !== MODERN_VERSION;
+    if (reply && isLegacy) transport.send(reply, { protocolVersion: version }).catch(() => {});
   });
 
   async function send(method: string, params: object, ms: number, options: CallOptions = {}): Promise<Record<string, unknown>> {
