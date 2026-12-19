@@ -1,7 +1,10 @@
 // Where a compaction cuts, and its estimates (docs/spec/compaction.md, decisions 3 and 7).
 import { expect, test } from "bun:test";
+import { branchView } from "../../src/branches/view.ts";
 import { estimateTokens, NOT_COMPACTED, NOTHING_NEW, NOTHING_YET, tokensAfter, wholeCut } from "../../src/compaction/cut.ts";
 import { SUMMARY_PROMPT, summaryPrompt } from "../../src/compaction/prompt.ts";
+import { createClock } from "../../src/node/clock.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { createChat } from "./chat.ts";
 
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
@@ -53,6 +56,20 @@ test("before any reply, the estimate counts the pinned system prompt and tools b
   chat.ask("x".repeat(24));
 
   expect(estimateTokens(chat.view())).toBe(Math.ceil((24 + 11) / 3.5));
+});
+
+test("a fresh branch counts its pinned part once: the inherited reply's request already holds it", () => {
+  const system = "x".repeat(35_000);
+  const chat = createChat({ system });
+  const reply = chat.exchange("one", 20_000);
+  // Branch from here: the branch's own thread.created comes after what it inherits.
+  const branch = { from: "t1", chat: "t1", after: reply.id, through: reply.id, how: "after", clientId: "b" };
+  // After the parent's newest stamp, so the branch's events sort after it.
+  const clock = createClock(Date.now, reply.at);
+  appendEvent(chat.db, "node-a", clock, { thread: "b1", type: "thread.created", data: { title: "T", model: "fake", effort: "high", system, branch } });
+  appendEvent(chat.db, "node-a", clock, { thread: "b1", type: "msg.user", data: { text: "x".repeat(35), clientId: "hi" } });
+
+  expect(estimateTokens(branchView((id) => threadEvents(chat.db, id), "b1"))).toBe(20_000 + 10 + 10);
 });
 
 test("the size after is the size before, less the summarised request, plus the summary and the pinned part", () => {

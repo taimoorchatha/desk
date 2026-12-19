@@ -49,15 +49,22 @@ function charsOf(event: StoredEvent): number {
   if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text.length;
   if (event.type === "msg.system") return (event.data as EventData["msg.system"]).text.length;
   if (event.type === "tool.ended") return (event.data as EventData["tool.ended"]).output.length;
-  if (event.type !== "thread.created") return 0;
-  const { system, tools } = event.data as EventData["thread.created"];
+  return 0;
+}
+
+function pinnedChars(events: StoredEvent[]): number {
+  const created = events.find((event) => event.type === "thread.created");
+  if (!created) return 0;
+  const { system, tools } = created.data as EventData["thread.created"];
   return system.length + JSON.stringify(tools ?? []).length;
 }
 
 // The chat's size now: the newest reply's request plus what it added, then
 // what was stored since, by its characters. It walks back only as far as
 // that reply, so its cost grows with what came since, not with history.
-// events: in thread order.
+// The pinned system prompt and tools are in every reply's request, so they
+// count only when no reply has: a branch's own thread.created comes after
+// the replies it inherits. events: in thread order.
 export function estimateTokens(events: StoredEvent[]): number {
   let chars = 0;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -68,12 +75,11 @@ export function estimateTokens(events: StoredEvent[]): number {
     }
     chars += charsOf(event);
   }
-  return Math.ceil(chars / CHARS_PER_TOKEN);
+  return Math.ceil((chars + pinnedChars(events)) / CHARS_PER_TOKEN);
 }
 
 function pinnedTokens(events: StoredEvent[]): number {
-  const created = events.find((event) => event.type === "thread.created");
-  return created ? Math.ceil(charsOf(created) / CHARS_PER_TOKEN) : 0;
+  return Math.ceil(pinnedChars(events) / CHARS_PER_TOKEN);
 }
 
 // The reply whose request a cut ends: two replies in a row share an
