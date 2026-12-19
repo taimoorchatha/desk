@@ -1,0 +1,5 @@
+{"type": "title", "title": "Blob chat", "source": "user"}                                                                                                                                                                                                      
+{"type": "session", "version": 3, "id": "omp-0001", "timestamp": "2026-04-01T10:00:00.000Z", "cwd": "/work/demo", "title": "Blob chat", "titleSource": "user"}
+{"type": "message", "id": "o1", "parentId": null, "timestamp": "2026-04-01T10:00:01.000Z", "message": {"role": "user", "content": [{"type": "text", "text": "Describe the picture"}, {"type": "image", "data": "blob:sha256:79ef31ac2846673973481d578566d85d6931726b76857726b4ba341e7a0f2b74", "mimeType": "image/png"}]}}
+{"type": "message", "id": "o2", "parentId": "o1", "timestamp": "2026-04-01T10:00:02.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "One pixel."}], "model": "model-o"}}
+{"type": "message", "id": "o3", "parentId": "o2", "timestamp": "2026-04-01T10:00:03.000Z", "message": {"role": "fileMention", "files": []}}

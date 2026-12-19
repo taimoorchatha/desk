@@ -1,0 +1,14 @@
+{"type": "session", "version": 3, "id": "pi-0001", "timestamp": "2026-03-02T09:00:00.000Z", "cwd": "/work/demo"}
+{"type": "message", "id": "a1", "parentId": null, "timestamp": "2026-03-02T09:00:01.000Z", "message": {"role": "user", "content": "List the files", "timestamp": 1}}
+{"type": "message", "id": "a2", "parentId": "a1", "timestamp": "2026-03-02T09:00:02.000Z", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "Use ls."}, {"type": "text", "text": "Running ls."}, {"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"command": "ls"}}], "provider": "p", "model": "model-p", "stopReason": "toolUse", "timestamp": 2}}
+{"type": "message", "id": "a3", "parentId": "a2", "timestamp": "2026-03-02T09:00:03.000Z", "message": {"role": "toolResult", "toolCallId": "tc1", "toolName": "bash", "content": [{"type": "text", "text": "a.txt\nb.txt"}], "isError": false, "timestamp": 3}}
+{"type": "message", "id": "b1", "parentId": "a3", "timestamp": "2026-03-02T09:00:04.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "An abandoned branch."}], "model": "model-p", "timestamp": 4}}
+{"type": "model_change", "id": "m1", "parentId": "a3", "timestamp": "2026-03-02T09:00:05.000Z", "provider": "p", "modelId": "model-q"}
+{"type": "message", "id": "a4", "parentId": "m1", "timestamp": "2026-03-02T09:00:06.000Z", "message": {"role": "bashExecution", "command": "false", "output": "", "exitCode": 1, "cancelled": false, "truncated": false, "timestamp": 6}}
+{"type": "compaction", "id": "c1", "parentId": "a4", "timestamp": "2026-03-02T09:00:07.000Z", "summary": "The owner listed files.", "firstKeptEntryId": "a4", "tokensBefore": 900}
+{"type": "message", "id": "a5", "parentId": "c1", "timestamp": "2026-03-02T09:00:08.000Z", "message": {"role": "user", "content": [{"type": "text", "text": "Look at this"}, {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"}], "timestamp": 8}}
+{"type": "message", "id": "a6", "parentId": "a5", "timestamp": "2026-03-02T09:00:09.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "A tiny image."}], "model": "model-q", "timestamp": 9}}
+{"type": "usage", "id": "u1", "parentId": null, "timestamp": "2026-03-02T09:00:10.000Z", "kind": "cache_warm", "usage": {}}
+{"type": "session_info", "id": "i1", "parentId": "a6", "timestamp": "2026-03-02T09:00:11.000Z", "name": "Listing files"}
+{"type": "thinking_level_change", "id": "t1", "parentId": "i1", "timestamp": "2026-03-02T09:00:12.000Z", "thinkingLevel": "high"}
+not json
