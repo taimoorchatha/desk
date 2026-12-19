@@ -13,7 +13,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
-import { opensWebPage, pageOf, uploadsOf, workspacePath } from "./browser.ts";
+import { opensWebPage, pageOf, uploadPathsOf, workspacePath } from "./browser.ts";
 import { partsOf } from "./command-parts.ts";
 import { type Flag, riskOf } from "./risk.ts";
 
@@ -158,7 +158,7 @@ export function resourceOf(tool: string, input: unknown, workspace: string): str
   const fields = fieldsOf(input);
   if (tool === "run_command") return typeof fields.command === "string" ? fields.command : "";
   if (tool === "browser_navigate") return pageOf(fields.url, workspace);
-  if (tool === "browser_upload") return uploadsOf(fields.paths, workspace);
+  if (tool === "browser_upload") return uploadPathsOf(fields.paths, workspace).join("\n");
   let path = typeof fields.path === "string" ? fields.path : ".";
   if (tool === "start_chat") path = typeof fields.folder === "string" ? expandHome(fields.folder) : ".";
   return workspacePath(path, workspace);
@@ -250,7 +250,11 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   const summary = resourceOf(tool, input, workspace);
   const isNetworkCommand = tool === "run_command" && fieldsOf(input).network === true;
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
-  const calls: PermissionCall[] = [{ tool, resource: summary, ignoreCase }];
+  // Each uploaded file is its own call: a `*` in a rule matches the newline
+  // between two paths, so a rule on one file would read a list as one path.
+  const uploads = tool === "browser_upload" ? uploadPathsOf(fieldsOf(input).paths, workspace) : [];
+  const resources = uploads.length > 0 ? uploads : [summary];
+  const calls: PermissionCall[] = resources.map((resource) => ({ tool, resource, ignoreCase }));
   if (isNetworkCommand || opensWebPage(tool, fieldsOf(input).url)) calls.push({ tool: "run_command", resource: "network" });
   const effects = calls.map((call) => decideWithThread(owner, thread, call, yolo));
   const asks = calls.filter((_, index) => effects[index] === "ask").map((call) => call.resource);

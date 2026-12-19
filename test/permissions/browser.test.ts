@@ -79,3 +79,18 @@ test("a workspace file named network is a path, not a need for the network", () 
   const verdict = check([{ tool: "browser_save_download", match: "network", effect: "ask" }], [], "browser_save_download", { download: "d1", path: "network" }, ws);
   expect(verdict).toMatchObject({ effect: "ask", summary: "network", asks: ["network"] });
 });
+
+test("an owner's rule on one uploaded file is read for each file, not for the whole list", () => {
+  const denySecrets: PermissionRule[] = [{ tool: "browser_upload", effect: "allow" }, { tool: "browser_upload", match: "secrets/*", effect: "deny" }];
+  expect(effect(denySecrets, "browser_upload", { ref: "e1", paths: ["secrets/api.txt"] })).toBe("deny");
+  expect(effect(denySecrets, "browser_upload", { ref: "e1", paths: ["secrets/api.txt", "a.txt"] })).toBe("deny");
+  const allowPublic: PermissionRule[] = [{ tool: "browser_upload", match: "public/*", effect: "allow" }];
+  expect(effect(allowPublic, "browser_upload", { ref: "e1", paths: ["public/a.txt"] })).toBe("allow");
+  expect(effect(allowPublic, "browser_upload", { ref: "e1", paths: ["public/a.txt", "secrets/api.txt"] })).toBe("ask");
+});
+
+test("an upload asks about each path, and an empty list still asks", () => {
+  const verdict = check([], [], "browser_upload", { ref: "e1", paths: ["b.txt", "a.txt"] }, ws);
+  expect(verdict).toMatchObject({ effect: "ask", summary: "a.txt\nb.txt", asks: ["a.txt", "b.txt"] });
+  expect(effect([], "browser_upload", { ref: "e1", paths: [] })).toBe("ask");
+});

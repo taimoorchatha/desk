@@ -40,10 +40,10 @@ export function pageOf(raw: unknown, workspace: string): string {
   }
 }
 
-// Sorted, so "Always" on a card allows these files in any order.
-export function uploadsOf(paths: unknown, workspace: string): string {
+// Sorted, so the card lists them the same way in any order.
+export function uploadPathsOf(paths: unknown, workspace: string): string[] {
   const given = Array.isArray(paths) ? paths.filter((path): path is string => typeof path === "string") : [];
-  return given.map((path) => workspacePath(path, workspace)).sort().join("\n");
+  return given.map((path) => workspacePath(path, workspace)).sort();
 }
 
 // A browser opens a web page only through browser_navigate, and the page
