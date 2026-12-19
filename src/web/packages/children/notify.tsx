@@ -53,12 +53,16 @@ export function NotifySwitch() {
 function show(state: ClientState, event: StoredEvent) {
   const triaged = event.data as Triaged;
   const title = threadLabel(state, triaged.child) ?? triaged.child;
-  new Notification(triaged.reason ? `${title} finished — ${triaged.reason}` : `${title} finished`);
+  // Tagged with the event, so desk open in several tabs shows one notification.
+  new Notification(triaged.reason ? `${title} finished — ${triaged.reason}` : `${title} finished`, { tag: event.id });
 }
 
 // Draws nothing. It watches each chat's events for a "notify" that arrives
 // live, never one replayed when the page loads, and compares event lists by
 // identity, so a change costs one look per chat rather than a scan of the log.
+// The store tells its listeners once per animation frame, and a hidden tab
+// runs no frames, so a timer looks too: the owner is elsewhere exactly when
+// the notification is wanted. A hidden tab still runs timers, if slower.
 export function FinishNotifier({ store }: StatusItemProps) {
   useEffect(() => {
     const lists = new Map<string, StoredEvent[]>();
@@ -77,7 +81,11 @@ export function FinishNotifier({ store }: StatusItemProps) {
     }
     check();
     const unsubscribe = store.subscribe("threads", check);
-    return () => void unsubscribe();
+    const timer = setInterval(check, 1000);
+    return () => {
+      unsubscribe();
+      clearInterval(timer);
+    };
   }, [store]);
   return null;
 }

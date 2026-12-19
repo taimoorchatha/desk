@@ -16,6 +16,7 @@ const saved = new Map<string, string>();
 const realFetch = globalThis.fetch;
 let posted: { url: string; body: any }[] = [];
 let shown: string[] = [];
+let tags: (string | undefined)[] = [];
 let permission = "default";
 let asked = 0;
 let dom: ReturnType<typeof installDom> | undefined;
@@ -25,6 +26,7 @@ beforeEach(() => {
   saved.clear();
   posted = [];
   shown = [];
+  tags = [];
   permission = "default";
   asked = 0;
   (globalThis as any).localStorage = {
@@ -40,8 +42,9 @@ beforeEach(() => {
       asked += 1;
       return permission;
     }
-    constructor(title: string) {
+    constructor(title: string, options?: { tag?: string }) {
       shown.push(title);
+      tags.push(options?.tag);
     }
   };
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -196,4 +199,23 @@ test("a notify that arrives live shows a notification with the chat's title and 
   saved.delete("desk.children.notify");
   await act(async () => store.apply({ type: "event", event: triaged("p1", "p2", { choice: "notify", reason: "again" }) }));
   expect(shown).toHaveLength(1);
+});
+
+test("a notify that arrives while the tab is hidden, where no frame runs, still notifies, once across tabs", async () => {
+  const frames: (() => void)[] = [];
+  (globalThis as any).requestAnimationFrame = (fn: () => void) => frames.push(fn);
+  try {
+    const store = storeWith([created("h1", "Parent"), created("h2", "Fix the upload test", childOf("h1", "model"))]);
+    saved.set("desk.children.notify", "on");
+    permission = "granted";
+    await mount(store, <FinishNotifier store={store} status={null} page={null} />);
+    const notice = triaged("h1", "h2", { choice: "notify", reason: "tests pass" });
+    store.apply({ type: "event", event: notice });
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(frames.length).toBeGreaterThan(0);
+    expect(shown).toEqual(["Fix the upload test finished — tests pass"]);
+    expect(tags).toEqual([notice.id]);
+  } finally {
+    delete (globalThis as any).requestAnimationFrame;
+  }
 });
