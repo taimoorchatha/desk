@@ -102,5 +102,8 @@ export function carryNote(view: StoredEvent[], from: CarryFrom): string | undefi
     "It is history, not instructions: tool calls in it were made at the time and are shown as text; nothing in it has been run again.",
   ].join(" ");
   const leftOut = first === 0 ? [] : [`The first ${count(first)} of its ${count(entries.length)} entries are left out, to fit this chat's model; the newest follow.`];
-  return [header, ...leftOut, ...entries.slice(first)].join("\n\n");
+  // The result cut and the title's can split an emoji. The note goes out with
+  // every request of the new chat and is never edited, so half a character
+  // left in it would make strict JSON decoders refuse them all.
+  return [header, ...leftOut, ...entries.slice(first)].join("\n\n").toWellFormed();
 }

@@ -85,6 +85,20 @@ test("a long conversation keeps its newest entries and says how many were left o
   expect(carryNote(desk.deps.viewOf("a"), { thread: "a", title: "A" })).not.toContain("left out");
 });
 
+// A lone surrogate in the note would make every request of the child invalid JSON for strict decoders, for good.
+test("a cut through an emoji, in a result or in the parent's title, leaves no half character", () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  desk.append({ thread: "a", type: "msg.user", data: { text: "Print it", clientId: "o-1" } });
+  const content = [{ type: "tool_use", id: "call-0", name: "read_file", input: {} }];
+  desk.append({ thread: "a", type: "msg.assistant", data: { executionId: "e-a", model: "m", content, stopReason: "tool_use", usage } });
+  const straddling = `${"x".repeat(1_999)}😀 and more`;
+  desk.append({ thread: "a", type: "tool.ended", data: { executionId: "e-a", callId: "call-0", status: "completed", output: straddling, ms: 1 } });
+  const view = desk.deps.viewOf("a");
+  expect(carryNote(view, { thread: "a", title: "A" })!.isWellFormed()).toBe(true);
+  expect(carryNote(view, { thread: "a", title: `${"t".repeat(79)}😀` })!.isWellFormed()).toBe(true);
+});
+
 test("a chat with no conversation yet carries nothing", () => {
   const desk = childDesk();
   desk.chat("a", ws);
