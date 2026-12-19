@@ -189,7 +189,16 @@ function limitRails(file: string): GuardRail[] {
     { label: "steps in a side question", now: limits.btw.maxSteps, standard: standard.btw.maxSteps },
   ];
   const stepCaps = [{ label: "steps", now: limits.replySteps, standard: standard.replySteps }];
-  const rails = [capsRail(peers, peerCaps, source), capsRail(steps, stepCaps, source), capsRail(branches, branchCaps, source)];
+  const children = { id: "child-limits", title: "Limits on chats under chats", howToChange: "limits.children in permissions.json: maxDepth, maxPerChat, maxLive, budgetTokens, autoContinuesPerHour and triageTokens." };
+  const childCaps = [
+    { label: "levels of chats under a top-level chat", now: limits.children.maxDepth, standard: standard.children.maxDepth },
+    { label: "chats one chat's model starts that aren't archived", now: limits.children.maxPerChat, standard: standard.children.maxPerChat },
+    { label: "chats models started running at once in one family", now: limits.children.maxLive, standard: standard.children.maxLive },
+    { label: "tokens for each chat a model starts", now: limits.children.budgetTokens, standard: standard.children.budgetTokens },
+    { label: "automatic continues per chat per hour", now: limits.children.autoContinuesPerHour, standard: standard.children.autoContinuesPerHour },
+    { label: "tokens one triage call reads and writes", now: limits.children.triageTokens, standard: standard.children.triageTokens },
+  ];
+  const rails = [capsRail(peers, peerCaps, source), capsRail(steps, stepCaps, source), capsRail(branches, branchCaps, source), capsRail(children, childCaps, source)];
   if (!problem) return rails;
   // The defaults are in force; each row says why the owner's numbers aren't.
   return rails.map((rail) => ({ ...rail, detail: `${rail.detail} Your limits aren't in use: ${problem}` }));

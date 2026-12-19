@@ -11,7 +11,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
+import { expandHome, isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
 import { nameOf, programsOf } from "./programs.ts";
 import { type Flag, readCommand, riskOf } from "./risk.ts";
@@ -36,6 +36,12 @@ export const BUILTIN_RULES: PermissionRule[] = [
   // The tool asks the owner itself, every time, never "Always". Without this
   // row the `*` row would put a generic card, with "Always", in front of it.
   { tool: "change_workspace", effect: "allow" },
+  // Chats under chats (docs/spec/child-chats.md, decision 4). The owner chose
+  // no card for a child in this chat's folder or inside it: the limits are
+  // the brake. A folder outside asks in start_chat itself, once, never
+  // "Always", whatever the rules say. read_chat reads only this chat's own.
+  { tool: "start_chat", effect: "allow" },
+  { tool: "read_chat", effect: "allow" },
 ];
 
 // `resource` is what a rule's `match` is compared with (see resourceOf).
@@ -127,12 +133,15 @@ export function decide(rules: PermissionRule[], call: PermissionCall): Permissio
 
 // The command line for run_command; otherwise the workspace-relative real
 // path the call names, so a symlink or another letter case can't reach a
-// file under a name no rule matches. The input is the model's, not yet
-// parsed, so every field is checked before it is used.
+// file under a name no rule matches. For start_chat that is the new chat's
+// folder, read as start_chat reads it: "." for this chat's, "../other"
+// outside it. The input is the model's, not yet parsed, so every field is
+// checked before it is used.
 export function resourceOf(tool: string, input: unknown, workspace: string): string {
   const fields = fieldsOf(input);
   if (tool === "run_command") return typeof fields.command === "string" ? fields.command : "";
-  const path = typeof fields.path === "string" ? fields.path : ".";
+  let path = typeof fields.path === "string" ? fields.path : ".";
+  if (tool === "start_chat") path = typeof fields.folder === "string" ? expandHome(fields.folder) : ".";
   const given = resolve(workspace, path);
   try {
     return relative(realish(workspace), realish(given)) || ".";

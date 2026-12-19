@@ -25,6 +25,7 @@ test("with no file, every v0.1 limit has the value desk ships with", () => {
       replySteps: 100,
       branches: { maxDepth: 16 },
       btw: { maxAtOnce: 2, maxSteps: 3 },
+      children: { maxDepth: 3, maxPerChat: 20, maxLive: 4, budgetTokens: 500_000, autoContinuesPerHour: 3, triageTokens: 4000 },
     },
   });
 });
@@ -43,6 +44,7 @@ test("the owner's numbers replace only the limits they name", () => {
     replySteps: 250,
     branches: { maxDepth: 16 },
     btw: { maxAtOnce: 2, maxSteps: 1 },
+    children: DEFAULT_LIMITS.children,
   });
   expect(DEFAULT_LIMITS.peers.maxHops).toBe(3);
 });
@@ -102,11 +104,13 @@ test("changing the limits a call returned changes nothing for the next call", ()
     limits.peers.maxHops = 99;
     limits.branches.maxDepth = 99;
     limits.btw.maxSteps = 99;
+    limits.children.budgetTokens = 99_000_000;
     expect(loadLimits(file).limits).toEqual({
       peers: { maxWaiting: 10, maxHops: 3, maxPerOrigin: 20 },
       replySteps: 100,
       branches: { maxDepth: 16 },
       btw: { maxAtOnce: 2, maxSteps: 3 },
+      children: { maxDepth: 3, maxPerChat: 20, maxLive: 4, budgetTokens: 500_000, autoContinuesPerHour: 3, triageTokens: 4000 },
     });
   }
 });
@@ -116,6 +120,26 @@ test("the built-in limits can't be changed by code that imports them", () => {
   expect(() => { DEFAULT_LIMITS.peers.maxHops = 99; }).toThrow(TypeError);
   expect(() => { DEFAULT_LIMITS.branches.maxDepth = 99; }).toThrow(TypeError);
   expect(() => { DEFAULT_LIMITS.btw.maxSteps = 99; }).toThrow(TypeError);
+  expect(() => { DEFAULT_LIMITS.children.maxLive = 99; }).toThrow(TypeError);
+});
+
+test("the owner's children limits replace only the ones they name", () => {
+  write({ rules: [], limits: { children: { maxDepth: 5, triageTokens: 2000 } } });
+  const { limits, problem } = loadLimits(file);
+  expect(problem).toBeUndefined();
+  expect(limits.children).toEqual({ maxDepth: 5, maxPerChat: 20, maxLive: 4, budgetTokens: 500_000, autoContinuesPerHour: 3, triageTokens: 2000 });
+});
+
+test("a broken children section gives the defaults and says what is wrong", () => {
+  const broken: unknown[] = [{ maxDepth: 0 }, { maxLive: 1.5 }, { budgetTokens: "lots" }, { maxDepht: 9 }, []];
+  for (const children of broken) {
+    write({ rules: [], limits: { children } });
+    const loaded = loadLimits(file);
+    expect(loaded.limits).toEqual(DEFAULT_LIMITS);
+    expect(loaded.problem).toContain(file);
+  }
+  write({ rules: [], limits: { children: { maxDepht: 9 } } });
+  expect(loadLimits(file).problem).toContain("maxDepht");
 });
 
 // RB, TA and TC call loadLimits() with no argument, so they need no new dep.

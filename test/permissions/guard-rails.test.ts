@@ -117,7 +117,7 @@ test("a file desk can't read gets one row that says tool calls fail, and the she
 });
 
 test("every guard rail in the plan has a row, and with nothing changed none reads as loosened", () => {
-  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work", "peer-limits", "reply-steps", "branch-limits"];
+  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work", "peer-limits", "reply-steps", "branch-limits", "child-limits"];
   const yoloRows = ["yolo", "yolo-risk-check", "yolo-caps", "yolo-always-ask", "yolo-dev-checkout"];
   const fixed = ["identity", "protected-files", "workspace-folders", "ssh", "headers", "linked-folder", "yolo-sandbox", "dev-environment"];
   const all = rails();
@@ -141,9 +141,27 @@ test("a raised limit reads as loosened with both numbers, a lowered one as tight
   expect(rail("branch-limits").state).toBe("loosened");
 });
 
+test("a raised limit on chats under chats reads as loosened, a lowered one as tightened", () => {
+  write({ rules: [], limits: { children: { maxLive: 8 } } });
+  const children = rail("child-limits");
+  expect(children).toMatchObject({ state: "loosened", source: `${file}, limits` });
+  expect(children.detail).toContain("chats models started running at once in one family: 8 (desk's default is 4)");
+  expect(children.detail).toContain("tokens for each chat a model starts: 500000;");
+
+  write({ rules: [], limits: { children: { budgetTokens: 100_000, autoContinuesPerHour: 1 } } });
+  expect(rail("child-limits").state).toBe("tightened");
+  write({ rules: [], limits: { children: { triageTokens: 8000 } } });
+  expect(rail("child-limits").state).toBe("loosened");
+});
+
+test("an owner's allow rule for start_chat or read_chat loosens nothing: desk already runs them", () => {
+  write({ rules: [{ tool: "start_chat", effect: "allow" }, { tool: "read_chat", effect: "allow" }] });
+  expect(rail("ask-first").state).toBe("default");
+});
+
 test("broken limits read as the defaults, and each limit row says the owner's numbers aren't in use", () => {
   write({ rules: [], limits: { replySteps: 500, peers: { maxHop: 9 } } });
-  for (const id of ["peer-limits", "reply-steps", "branch-limits"]) {
+  for (const id of ["peer-limits", "reply-steps", "branch-limits", "child-limits"]) {
     expect(rail(id).state).toBe("default");
     expect(rail(id).detail).toContain("Your limits aren't in use");
   }

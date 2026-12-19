@@ -18,6 +18,12 @@ export type Limits = {
   branches: { maxDepth: number };
   // Side questions: how many answer at once per chat, and steps in each.
   btw: { maxAtOnce: number; maxSteps: number };
+  // Chats under chats (docs/spec/child-chats.md, decision 7): levels under a
+  // top-level chat, chats one chat's model started that aren't archived,
+  // model-started chats running at once in one family, tokens for each one a
+  // model starts, the triage worker's automatic continues per parent per
+  // hour, and the most one triage call reads and writes.
+  children: { maxDepth: number; maxPerChat: number; maxLive: number; budgetTokens: number; autoContinuesPerHour: number; triageTokens: number };
 };
 
 // The values desk ships with. They are the tight ones: a missing or broken
@@ -28,6 +34,7 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   replySteps: 100,
   branches: Object.freeze({ maxDepth: 16 }),
   btw: Object.freeze({ maxAtOnce: 2, maxSteps: 3 }),
+  children: Object.freeze({ maxDepth: 3, maxPerChat: 20, maxLive: 4, budgetTokens: 500_000, autoContinuesPerHour: 3, triageTokens: 4000 }),
 });
 
 const count = z.number().int().min(1).optional();
@@ -38,6 +45,9 @@ const limitsSection = z.strictObject({
   replySteps: count,
   branches: z.strictObject({ maxDepth: count }).optional(),
   btw: z.strictObject({ maxAtOnce: count, maxSteps: count }).optional(),
+  children: z
+    .strictObject({ maxDepth: count, maxPerChat: count, maxLive: count, budgetTokens: count, autoContinuesPerHour: count, triageTokens: count })
+    .optional(),
 });
 
 // The rest of the file belongs to rules.ts, so only `limits` is checked here.
@@ -58,6 +68,14 @@ function withOwn(own: z.infer<typeof limitsSection>): Limits {
     btw: {
       maxAtOnce: own.btw?.maxAtOnce ?? standard.btw.maxAtOnce,
       maxSteps: own.btw?.maxSteps ?? standard.btw.maxSteps,
+    },
+    children: {
+      maxDepth: own.children?.maxDepth ?? standard.children.maxDepth,
+      maxPerChat: own.children?.maxPerChat ?? standard.children.maxPerChat,
+      maxLive: own.children?.maxLive ?? standard.children.maxLive,
+      budgetTokens: own.children?.budgetTokens ?? standard.children.budgetTokens,
+      autoContinuesPerHour: own.children?.autoContinuesPerHour ?? standard.children.autoContinuesPerHour,
+      triageTokens: own.children?.triageTokens ?? standard.children.triageTokens,
     },
   };
 }

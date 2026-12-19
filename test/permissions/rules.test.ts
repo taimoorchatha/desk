@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { alwaysRule, BUILTIN_RULES, check, decide, decideWithThread, loadRules, resourceOf, threadRules } from "../../src/permissions/rules.ts";
 import type { PermissionRule, StoredEvent } from "../../src/types.ts";
@@ -53,6 +53,29 @@ test("a call's resource: the workspace-relative path or the command line", () =>
   expect(resourceOf("run_command", { command: "curl x", network: true }, ws)).toBe("curl x");
   expect(resourceOf("run_command", "not an object", ws)).toBe("");
   expect(resourceOf("read_file", null, ws)).toBe(".");
+});
+
+test("start_chat's resource is the new chat's folder, relative to this chat's", () => {
+  expect(resourceOf("start_chat", { task: "x" }, ws)).toBe(".");
+  expect(resourceOf("start_chat", { task: "x", folder: "sub/dir" }, ws)).toBe("sub/dir");
+  expect(resourceOf("start_chat", { task: "x", folder: "/work/space/sub" }, ws)).toBe("sub");
+  expect(resourceOf("start_chat", { task: "x", folder: "../other" }, ws)).toBe("../other");
+  expect(resourceOf("start_chat", { task: "x", folder: 7 }, ws)).toBe(".");
+  const home = homedir();
+  expect(resourceOf("start_chat", { folder: "~/work/api" }, join(home, "work"))).toBe("api");
+  // A path field doesn't stand in for the folder.
+  expect(resourceOf("start_chat", { path: "../other" }, ws)).toBe(".");
+});
+
+test("start_chat and read_chat run with no card, and the owner's rules can bring one back", () => {
+  expect(builtin("start_chat", { task: "x" })).toBe("allow");
+  expect(builtin("start_chat", { task: "x", folder: "sub" })).toBe("allow");
+  expect(builtin("read_chat", { chat: "0193" })).toBe("allow");
+  const inSub: PermissionRule[] = [{ tool: "start_chat", match: "sub/*", effect: "ask" }];
+  expect(check(inSub, [], "start_chat", { task: "x", folder: "sub/a" }, ws).effect).toBe("ask");
+  expect(check(inSub, [], "start_chat", { task: "x" }, ws).effect).toBe("allow");
+  expect(check([{ tool: "start_chat", effect: "ask" }], [], "start_chat", { task: "x" }, ws)).toEqual({ effect: "ask", summary: ".", asks: ["."] });
+  expect(check([{ tool: "start_chat", effect: "deny" }], [], "start_chat", { task: "x" }, ws).effect).toBe("deny");
 });
 
 test("allow always on a network ask adds {run_command, network, allow}", () => {

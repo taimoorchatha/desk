@@ -47,6 +47,8 @@ export type EventData = {
     workspace?: string;
     tools?: Anthropic.Tool[];
     branch?: BranchPoint;
+    // parent: present on a chat started under another (docs/spec/child-chats.md).
+    parent?: ChildOf;
     kind?: "chat" | "btw";
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.
@@ -64,7 +66,9 @@ export type EventData = {
   // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
   // fixed line for a message released from another chat: never the owner's.
   // `quote`: on a /btw's first question only; see BtwQuote.
-  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string }; quote?: BtwQuote };
+  // `parent` marks the task a parent chat gave this child chat; its `peer?:
+  // undefined` keeps `from?.peer` readable on either shape.
+  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string } | { parent: { thread: string; call: string }; peer?: undefined }; quote?: BtwQuote };
   // Chats talking to chats (docs/spec/chats.md). A message waits in its target
   // as peer.pending, which the conversation order ignores, until reply.ts
   // releases it; its text reaches the model only through read_message.
@@ -201,6 +205,18 @@ export type BranchPoint = {
 // the question, not thread.created, so redacting the question removes it too.
 export type BtwQuote = { event: string; text: string; offset?: number };
 
+// Present on a chat that was started under another (docs/spec/child-chats.md).
+// The parent is any thread that can reply: a chat, a branch or another child.
+// Never changed later. "workflow" is Ultracode's agents, hidden in the list.
+export type ChildOf = {
+  thread: string;
+  by: "owner" | "model" | "workflow";
+  call?: string; // the parent's start_chat or run_workflow call
+  execution?: string; // that call's execution
+  depth: number; // 1 under a top-level chat
+  budget?: number; // tokens; set when a model started it
+};
+
 // ---------- Chats talking to chats ----------
 
 export type PeerKind = "send" | "ask" | "answer";
@@ -246,6 +262,26 @@ export type ThreadsSeam = {
   pairsToApprove(target: string): PeerPair[];
   deliverPeer(send: PeerSend): string | { message: string; chat: ChatInfo };
   readMessage(message: string): PeerPending | undefined;
+  // Chats under this one (docs/spec/child-chats.md). Absent where the children
+  // package isn't wired in. Each returns the tool's output, refusals included.
+  startChat?(start: StartChatInput, ctx: ToolCtx): Promise<ToolResult>;
+  waitForChat?(chat: string, signal: AbortSignal): Promise<void>;
+  readChat?(read: { chat: string; wait?: boolean }, ctx: ToolCtx): Promise<ToolResult>;
+};
+
+// start_chat's input. Without `chat`, a new chat; with it, a follow-up task
+// for an idle chat this chat started.
+export type StartChatInput = {
+  task: string;
+  title?: string;
+  folder?: string;
+  model?: string;
+  provider?: string;
+  effort?: Effort;
+  wait?: boolean;
+  carry?: boolean;
+  budgetTokens?: number;
+  chat?: string;
 };
 
 // File claims among chats sharing a workspace (src/peers/claims.ts), bound to
@@ -266,6 +302,10 @@ export type ThreadSummary = {
   chat?: string;
   branchFrom?: string;
   branchAfter?: string | null;
+  // On a child chat only: its parent thread, who started it and how deep it is.
+  parent?: string;
+  childBy?: ChildOf["by"];
+  depth?: number;
   kind?: "chat" | "btw"; // absent means "chat"
 };
 
@@ -322,6 +362,9 @@ export type ToolDef<Input = any> = {
   checkpoint?: false;
   title(input: Input): string; // one line for the timeline, e.g. "read src/main.ts"
   run(input: Input, ctx: ToolCtx): Promise<ToolResult>;
+  // The output for a call a desk restart cut, in place of the generic line.
+  // Pure: ids it names are derived from the call (docs/spec/child-chats.md).
+  onRestart?(started: EventData["tool.started"], thread: string): string;
 };
 
 // ---------- Permissions and sandbox (M3) ----------
