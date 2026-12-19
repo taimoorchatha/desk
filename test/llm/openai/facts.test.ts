@@ -14,12 +14,15 @@ import { DEFAULT_LIMITS } from "../../../src/permissions/limits.ts";
 import { migrate, openDb } from "../../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../../src/store/events.ts";
 import type { LlmRequest } from "../../../src/types.ts";
+import type { Endpoint } from "../../../src/llm/endpoints.ts";
 
 const done = { type: "response.completed", response: { model: "gpt-oss", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] } };
 const endpoints = [
   { id: "ollama", name: "Ollama", kind: "ollama" as const, baseUrl: "http://127.0.0.1:11434/v1" },
   { id: "openai", name: "OpenAI", kind: "openai" as const, baseUrl: "https://api.openai.com/v1" },
 ];
+// None of these servers takes a key or a sign-in.
+const noSignIn = { hasCredential: () => false, credentialFor: async () => undefined, signInAddress: "https://api.openai.com/v1" };
 const request: LlmRequest = { provider: "ollama", model: "gpt-oss", effort: "high", system: "s", messages: [{ role: "user", content: "hi" }], tools: [], maxTokens: 64000 };
 
 // The server's list says what state.thinking says, and every body sent to /responses is kept.
@@ -36,8 +39,8 @@ function server() {
     sent.push(JSON.parse(String(init.body)));
     return new Response(`event: response.completed\ndata: ${JSON.stringify(done)}\n\n`, { headers: { "content-type": "text/event-stream" } });
   };
-  const keyFor = (address: string) => (address.includes("openai.com") ? { apiKey: "sk-test" } : undefined);
-  const start = () => createOpenAiProvider({ endpoints: () => endpoints, keyFor, fetch: fetchIt });
+  const keyFor = (endpoint: Endpoint) => (endpoint.baseUrl.includes("openai.com") ? "sk-test" : undefined);
+  const start = () => createOpenAiProvider({ ...noSignIn, endpoints: () => endpoints, hasCredential: (e) => keyFor(e) !== undefined, credentialFor: async (e) => keyFor(e), fetch: fetchIt });
   return { start, sent, state };
 }
 
@@ -97,7 +100,7 @@ test("a server whose list gives ids only has no facts to read, so its list is ne
   const asked: string[] = [];
   const fetchIt = async (url: string) => (asked.push(url), new Response("busy", { status: 503 }));
   const vllm = { id: "vllm", name: "vLLM", kind: "vllm" as const, baseUrl: "http://127.0.0.1:8000/v1" };
-  const provider = createOpenAiProvider({ endpoints: () => [vllm], keyFor: () => undefined, fetch: fetchIt });
+  const provider = createOpenAiProvider({ ...noSignIn, endpoints: () => [vllm], fetch: fetchIt });
 
   expect(await provider.modelFacts("vllm", "qwen3")).toEqual({ efforts: [] });
   expect(asked).toEqual([]);
@@ -117,7 +120,7 @@ test("a model Ollama couldn't describe pins nothing, and the next try asks again
 test("a model missing from a list that was read pins nothing, and the next try reads the list again", async () => {
   const models: unknown[] = [];
   const lmstudio = { id: "lmstudio", name: "LM Studio", kind: "lmstudio" as const, baseUrl: "http://127.0.0.1:1234/v1" };
-  const provider = createOpenAiProvider({ endpoints: () => [lmstudio], keyFor: () => undefined, fetch: async () => Response.json({ models }) });
+  const provider = createOpenAiProvider({ ...noSignIn, endpoints: () => [lmstudio], fetch: async () => Response.json({ models }) });
 
   await expect(provider.modelFacts("lmstudio", "qwen3")).rejects.toThrow("desk couldn't read what LM Studio says about qwen3");
   models.push({ key: "qwen3", capabilities: { reasoning: { allowed_options: ["low", "high"] } } });

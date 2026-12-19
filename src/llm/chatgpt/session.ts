@@ -189,12 +189,13 @@ export function createChatGptSession(opts: SessionOpts) {
 
   // The timer runs only while desk runs, so only the running desk refreshes:
   // a second refresher would spend the refresh token and sign desk out.
-  function start(wait?: number): void {
+  // soonest: how long to wait at least, even when renewal is due.
+  function start(soonest = 0): void {
     stop();
     const tokens = ourEntry()?.tokens;
     if (!tokens) return;
-    const untilRenewal = Math.max(0, renewAt(tokens) - now());
-    timer = setTimeout(renewOnTime, wait ?? Math.min(untilRenewal, MAX_TIMER_MS));
+    const untilRenewal = Math.max(soonest, renewAt(tokens) - now());
+    timer = setTimeout(renewOnTime, Math.min(untilRenewal, MAX_TIMER_MS));
     timer.unref();
   }
 
@@ -206,7 +207,9 @@ export function createChatGptSession(opts: SessionOpts) {
     if (renewAt(tokens) > now()) return start();
     try {
       await refresh();
-      start();
+      // A token that lasts less than the lead time (the dev fake's) is due
+      // again at once, so the timer waits a minute rather than refresh in a loop.
+      start(RETRY_MS);
     } catch (err) {
       const hasEnded = err instanceof SignInError && err.outcome === "ended";
       if (!hasEnded) start(RETRY_MS);
@@ -231,6 +234,11 @@ export function createChatGptSession(opts: SessionOpts) {
     return { confirmed };
   }
 
+  // How the last sign-in ended, when it didn't simply work, for Settings to show.
+  function noteProblem(text: string): void {
+    problem = text;
+  }
+
   function status(): ChatGptStatus {
     const entry = ourEntry();
     const tokens = entry?.tokens;
@@ -238,5 +246,5 @@ export function createChatGptSession(opts: SessionOpts) {
     return { signedIn: tokens !== undefined, email, planUse: tokens?.scopes.includes(PLAN_SCOPE) ?? false, error: problem };
   }
 
-  return { hostId, registration, saveClientId, saveSignIn, accessToken, refresh, start, stop, signOut, status };
+  return { hostId, registration, saveClientId, saveSignIn, accessToken, refresh, start, stop, signOut, noteProblem, status };
 }

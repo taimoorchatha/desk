@@ -11,9 +11,11 @@ import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
 import { readSettings } from "../settings/file.ts";
 import { LlmError } from "./error.ts";
+import { type Fetch, ISSUER, SignInError } from "./chatgpt/oauth.ts";
+import { type ChatGptStatus, createChatGptSession } from "./chatgpt/session.ts";
 import { createOpenAiProvider } from "./openai/provider.ts";
 import { PROFILES, SIGN_IN_FIRST, usesSignIn } from "./openai/profiles.ts";
-import { type Endpoint, type EndpointKind, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
+import { CHATGPT_ADDRESS, type Endpoint, type EndpointKind, isLoopbackHost, KEY_REFUSAL, keyMayTravel, normalizeAddress, probeEndpoint, type Reachability, unencryptedWarning } from "./endpoints.ts";
 
 export type KeySource = "env" | "file" | "ant-profile";
 type AnthropicStatus = { llm: LlmMode; provider: "anthropic" | null; keySource: KeySource | null };
@@ -21,12 +23,12 @@ type AnthropicStatus = { llm: LlmMode; provider: "anthropic" | null; keySource: 
 // reachable and error are null until the endpoint has been checked.
 export type EndpointStatus = Endpoint & {
   hasKey: boolean;
-  keySource: "env" | "file" | null;
+  keySource: "env" | "file" | "signin" | null;
   reachable: boolean | null;
   error: string | null;
   warning: string | null;
 };
-export type ConnectionStatus = AnthropicStatus & { endpoints: EndpointStatus[] };
+export type ConnectionStatus = AnthropicStatus & { endpoints: EndpointStatus[]; chatgpt: ChatGptStatus };
 export type Connection = ReturnType<typeof createConnection>;
 
 type ConnectionOpts = {
@@ -44,6 +46,18 @@ const keyEntry = z.object({ apiKey: z.string().min(1) });
 
 // The one address OPENAI_API_KEY is for; an endpoint moved elsewhere never gets it.
 export const OPENAI_ADDRESS = "https://api.openai.com/v1";
+
+// Where ChatGPT's sign-in and API are. DESK_CHATGPT_FAKE points both at a fake
+// on this machine for the golden paths, honoured only in dev mode (`bun run dev`
+// sets DESK_DEV=1). The session keeps sign-ins apart by issuer, so a real token
+// never goes to the fake, nor a fake one to OpenAI.
+function chatGptServer(env: Record<string, string | undefined>): { issuer: string; address: string } {
+  const fake = env.DESK_DEV === "1" ? env.DESK_CHATGPT_FAKE : undefined;
+  const url = fake ? URL.parse(fake) : null;
+  const isLocalOrigin = url !== null && url.protocol === "http:" && isLoopbackHost(url.hostname) && url.origin === fake;
+  if (!isLocalOrigin) return { issuer: ISSUER, address: CHATGPT_ADDRESS };
+  return { issuer: fake!, address: `${fake}/v1` };
+}
 
 function credentialsPath(home: string): string {
   return join(home, "credentials.json");
@@ -266,14 +280,34 @@ export function createConnection(opts: ConnectionOpts) {
     return readSettings(opts.settingsFile ?? join(opts.home, "settings.json")).settings.endpoints ?? [];
   }
   const endpointNamed = (id: string) => endpointList().find((endpoint) => endpoint.id === id);
-  const openai = createOpenAiProvider({ endpoints: endpointList, keyFor, fetch: (opts.fetch ?? fetchModelServer) as (url: string, init: RequestInit) => Promise<Response>, timeoutMs: opts.timeoutMs });
+  const chatgptServer = chatGptServer(opts.env);
+  const signInFetch = (opts.fetch ?? fetchModelServer) as Fetch;
+  const chatgpt = createChatGptSession({ home: opts.home, issuer: chatgptServer.issuer, fetch: signInFetch });
+
+  // The one place a request's credential is chosen (docs/spec/chatgpt.md,
+  // decision 5). Both share OpenAI's address, so the ChatGPT endpoint gets only
+  // the sign-in's token, never a key or OPENAI_API_KEY, and every other kind
+  // only its key. refresh: after a 401, a new token first.
+  async function credentialFor(endpoint: Endpoint, refresh = false): Promise<string | undefined> {
+    if (!usesSignIn(endpoint)) return keyFor(endpoint.baseUrl)?.apiKey;
+    try {
+      return await (refresh ? chatgpt.refresh() : chatgpt.accessToken());
+    } catch (err) {
+      if (!(err instanceof SignInError)) throw err;
+      throw new LlmError(err.message, { retryable: err.outcome === "retry" });
+    }
+  }
+  const hasCredential = (endpoint: Endpoint) => (usesSignIn(endpoint) ? chatgpt.status().signedIn : keyFor(endpoint.baseUrl) !== undefined);
+  const openai = createOpenAiProvider({ endpoints: endpointList, hasCredential, credentialFor, signInAddress: chatgptServer.address, fetch: signInFetch, timeoutMs: opts.timeoutMs });
 
   function endpointStatuses(): EndpointStatus[] {
     return endpointList().map((endpoint) => {
-      const key = usesSignIn(endpoint) ? undefined : keyFor(endpoint.baseUrl);
       const checked = lastChecks.get(checkKey(endpoint));
       const warning = unencryptedWarning(endpoint.baseUrl);
-      return { ...endpoint, hasKey: key !== undefined, keySource: key?.source ?? null, reachable: checked?.reachable ?? null, error: checked?.error ?? null, warning };
+      const shown = { ...endpoint, reachable: checked?.reachable ?? null, error: checked?.error ?? null, warning };
+      if (usesSignIn(endpoint)) return { ...shown, hasKey: chatgpt.status().signedIn, keySource: "signin" };
+      const key = keyFor(endpoint.baseUrl);
+      return { ...shown, hasKey: key !== undefined, keySource: key?.source ?? null };
     });
   }
 
@@ -317,12 +351,21 @@ export function createConnection(opts: ConnectionOpts) {
   return {
     llm,
     findLocalServers,
-    status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses() }),
+    status: (): ConnectionStatus => ({ ...status, endpoints: endpointStatuses(), chatgpt: chatgpt.status() }),
     endpoint: endpointNamed,
     refreshModels: () => openai.refresh(),
     checkEndpoint: (id: string) => oneAtATime(() => checkEndpointNow(id)),
     useEndpointKey: (id: string, apiKey: string) => oneAtATime(() => useEndpointKeyNow(id, apiKey)),
-    connect: () => oneAtATime(connectNow),
+    // Called at start-up: only the running desk renews the ChatGPT sign-in, and
+    // never under DESK_LLM=fake, where no endpoint is asked.
+    connect: () => {
+      if (!opts.forceFake) chatgpt.start();
+      return oneAtATime(connectNow);
+    },
+    stop: () => chatgpt.stop(),
+    // For the sign-in routes: the session, and where its OAuth calls go.
+    chatgpt: { session: chatgpt, issuer: chatgptServer.issuer, fetch: signInFetch },
+    credentialFor,
     useKey: (apiKey: string) => oneAtATime(() => useKeyNow(apiKey)),
     forgetKey: () => oneAtATime(forgetKeyNow),
     keyFor,

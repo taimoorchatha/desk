@@ -4,7 +4,9 @@
 // a refresh token shows as its number in the order it was issued.
 // `bun test/llm/chatgpt/fake-oauth.ts [port] [access seconds]` serves it for
 // the golden paths (G364 to G372), with DESK_CHATGPT_FAKE pointing at it.
-import { type Fetch, ISSUER, PLAN_SCOPE, pkceChallenge, RESOURCE, SCOPES } from "../../../src/llm/chatgpt/oauth.ts";
+import { verifyIdToken } from "../../../src/llm/chatgpt/id-token.ts";
+import { authorizeUrl, discover, exchangeCode, type Fetch, ISSUER, newSecrets, PLAN_SCOPE, pkceChallenge, RESOURCE, redirectUriFor, SCOPES } from "../../../src/llm/chatgpt/oauth.ts";
+import type { createChatGptSession } from "../../../src/llm/chatgpt/session.ts";
 
 export const FAKE_CLIENT_ID = "oaiapp_fake123";
 export const FAKE_ACCOUNT = { sub: "user-fake-1", email: "t@example.com" };
@@ -132,6 +134,21 @@ export function createFakeOAuth(issuer = ISSUER) {
     return handle(new Request(url, init));
   };
   return { fetch, handle, approve, idToken, log, issued, control };
+}
+
+// A whole sign-in as the callback route makes it, for tests that need one saved.
+export async function signInThrough(session: ReturnType<typeof createChatGptSession>, fake: ReturnType<typeof createFakeOAuth>, issuer = ISSUER) {
+  const discovery = await discover(issuer, fake.fetch);
+  const { hostId, clientId } = session.registration();
+  const secrets = newSecrets();
+  const redirectUri = redirectUriFor(4142);
+  const callback = new URL(fake.approve(await authorizeUrl(discovery, { redirectUri, hostId, secrets, clientId }), "allow")).searchParams;
+  const issued = clientId ?? callback.get("client_id")!;
+  session.saveClientId(issued);
+  const tokens = await exchangeCode(discovery, fake.fetch, { code: callback.get("code")!, redirectUri, clientId: issued, verifier: secrets.verifier }, Date.now());
+  session.saveSignIn(await verifyIdToken(tokens.id!, discovery, fake.fetch, { clientId: issued, nonce: secrets.nonce, now: Date.now() }), tokens);
+  session.stop();
+  return tokens;
 }
 
 if (import.meta.main) {

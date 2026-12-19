@@ -91,3 +91,20 @@ test("a model list larger than 8 MB is refused without reading the rest", async 
   await expect(listModels(endpoint("other", "http://127.0.0.1:9/v1"), opts)).rejects.toThrow("larger than 8 MB");
   expect(sentMb).toBeLessThan(20);
 });
+
+test("ChatGPT's {models: [...]} keeps the listed ones in its order, by display name, with OpenAI's facts", async () => {
+  const models = [
+    { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol (plan)", visibility: "list" },
+    { slug: "gpt-6-hidden", display_name: "Hidden", visibility: "hide" },
+    { slug: "codex-next", display_name: "Codex Next", visibility: "list" },
+  ];
+  const opts = options({ "https://api.openai.com/v1/models": JSON.stringify({ models }) }, "fake-access");
+  const listed = await listModels(endpoint("chatgpt", "https://api.openai.com/v1"), opts);
+
+  expect(listed.map((model) => [model.id, model.name, model.provider, model.tools])).toEqual([
+    ["gpt-6.2-sol", "GPT-6.2 Sol (plan)", "chatgpt", "native"],
+    ["codex-next", "Codex Next", "chatgpt", "unknown"],
+  ]);
+  expect(listed[0]).toMatchObject({ contextWindow: 1_050_000, efforts: ["low", "medium", "high", "xhigh", "max"] });
+  expect(listed[1]!.note).toBe("Not yet known to desk.");
+});

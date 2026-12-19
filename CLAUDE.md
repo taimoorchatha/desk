@@ -29,6 +29,8 @@ When you build a feature, write it as if it were already a package: its own file
 
    `/setup` and the three sign-in routes (`/api/signin`, `/api/signin/state`, `/api/signin/cancel`) pass the Host, Origin and JSON checks but need no session, because they are how a session is made. Their handlers call `guard.checkSignedOut`, never the path. `/setup` takes a one-time link code; `/api/signin` is rate-limited per asking program, and only the owner's answer in desk's window signs anyone in; `state` and `cancel` act only on a request named by its unguessable 64-hex id.
 
+   `GET /auth/callback`, where OpenAI sends the browser back after Sign in with ChatGPT, is the fourth route that needs no session (the owner approved it on 2026-12-18). Its handler calls `guard.checkSignedOut` for the Host check, then needs the one-time state of a ChatGPT sign-in that the owner's session started within 10 minutes and that is still live; the state works once, and PKCE binds the code to a verifier that never leaves desk. It never makes a desk session or sets a cookie.
+
 ## Commands
 - `bun install`, then `git config core.hooksPath .githooks` once per clone, so the pre-commit hook checks the 150-line rule
 - `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)

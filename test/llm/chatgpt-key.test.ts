@@ -32,7 +32,7 @@ test("the API key never goes to the chatgpt endpoint, and nothing is sent withou
   const connection = connect();
   const request = { provider: "chatgpt", model: "m", effort: "high" as const, system: "s", messages: [{ role: "user" as const, content: "hi" }], tools: [], maxTokens: 100 };
 
-  expect(connection.status().endpoints[0]).toMatchObject({ hasKey: false, keySource: null });
+  expect(connection.status().endpoints[0]).toMatchObject({ hasKey: false, keySource: "signin" });
   const listed = await connection.llm.listModels();
   expect(listed.filter((model) => model.provider === "chatgpt")).toEqual([]);
   await expect(connection.llm.stream(request, () => {}, new AbortController().signal)).rejects.toThrow("Sign in to ChatGPT");

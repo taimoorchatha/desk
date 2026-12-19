@@ -130,6 +130,19 @@ function fromLmStudio(json: unknown): ModelInfo[] {
     });
 }
 
+// ChatGPT's plan route answers {models: [...]}, not {data: [...]}: only the
+// ones marked to list, in its order, by display name. What each can do comes
+// from OpenAI's table, as on OpenAI (docs/spec/chatgpt.md, decision 1).
+const chatGptList = z.looseObject({ models: z.array(z.looseObject({ slug: z.string(), display_name: z.string().optional(), visibility: z.string().optional() })) });
+
+function fromChatGpt(json: unknown): ModelInfo[] {
+  const listed = chatGptList.parse(json).models.filter((model) => model.visibility === "list");
+  return listed.map((model) => {
+    const known = openAiModelInfo(model.slug) ?? { ...unknownModel(model.slug), note: "Not yet known to desk." };
+    return { ...known, name: model.display_name ?? known.name };
+  });
+}
+
 // Every model listed under this endpoint, ready for the pickers.
 export async function listModels(endpoint: Endpoint, opts: ListOptions): Promise<ModelInfo[]> {
   const source = PROFILES[endpoint.kind].models;
@@ -137,6 +150,7 @@ export async function listModels(endpoint: Endpoint, opts: ListOptions): Promise
   if (source === "lmstudio") return withProvider(fromLmStudio(await getJson(`${nativeRoot(endpoint)}/api/v1/models`, endpoint, opts)));
   const json = await getJson(`${endpoint.baseUrl}/models`, endpoint, opts);
   if (source === "openrouter") return withProvider(fromOpenRouter(json));
+  if (source === "chatgpt") return withProvider(fromChatGpt(json));
   const ids = idList.parse(json).data.map((model) => model.id);
   if (source === "openai") return withProvider(ids.flatMap((id) => openAiModelInfo(id) ?? []));
   // One model Ollama can't describe stays in the pickers, as unknown.

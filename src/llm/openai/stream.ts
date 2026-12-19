@@ -13,7 +13,9 @@ import { readSse, readTextUpTo } from "./sse.ts";
 export type ResponsesOptions = {
   endpoint: Endpoint;
   profile: RequestProfile;
-  apiKey: () => string | undefined; // asked before every request, so a changed key applies at once
+  // Asked before every request, so a changed key applies at once. ChatGPT's
+  // sign-in may refresh its token first, so the answer can be awaited.
+  apiKey: () => string | undefined | Promise<string | undefined>;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
 };
 
@@ -99,7 +101,7 @@ export function createResponsesStream(opts: ResponsesOptions): Llm["stream"] {
     // version must not send a key where it may not go.
     const checked = normalizeAddress(endpoint.baseUrl);
     if ("error" in checked) throw new LlmError(`The address of ${endpoint.name} isn't valid: ${checked.error}`, { retryable: false });
-    const key = keyMayTravel(checked.address) ? opts.apiKey() : undefined;
+    const key = keyMayTravel(checked.address) ? await opts.apiKey() : undefined;
     const ctx: ErrorContext = { endpoint, model: req.model, apiKey: key };
     // The facts the chat's log pinned; none pinned, none sent.
     const { body, callIds } = toResponsesBody(req, opts.profile, req.facts ?? { efforts: [] });

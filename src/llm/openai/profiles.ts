@@ -15,9 +15,9 @@ export type Profile = RequestProfile & {
 
 const sendsStoreOnly = { sendsStore: true, sendsInclude: false };
 
-// Until the sign-in lands (docs/spec/chatgpt.md), nothing may send such an
-// endpoint a request: its address is OpenAI's own, where an API key is also
-// held, and that key must never be billed for a chat labelled ChatGPT.
+// A ChatGPT endpoint takes no pasted key and no key check (docs/spec/chatgpt.md):
+// its address is OpenAI's own, where an API key is also held, and that key
+// must never be billed for a chat labelled ChatGPT.
 export const SIGN_IN_FIRST = "Sign in to ChatGPT in Settings, Model providers.";
 
 export const PROFILES: Record<EndpointKind, Profile> = {
