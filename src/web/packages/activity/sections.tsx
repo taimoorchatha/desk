@@ -54,11 +54,22 @@ function costNote(activity: Activity | null): string {
 
 // A chat's row adds in everything under it (docs/spec/child-chats.md, decision
 // 11), with one folded sub-row per chat it started, that chat's own family
-// added in. A running chat under a listed one shows only in its sub-row.
+// added in. A running chat under a listed one shows only in its sub-row, so
+// the sub-row says what its family is doing, and the fold says how many wait
+// for the owner: a folded row must never hide that.
 // A triage sub-row joins these once the usage tells triage calls apart.
 type Spend = { promptToday: number; outputToday: number; costToday: number | null; costMonth: number | null; cores: number; memoryBytes: number };
-type SubRow = Spend & { thread: string; label: string; model: string; running: boolean };
-type Family = { row: ChatRow; total: Spend; kids: SubRow[] };
+type SubRow = Spend & { thread: string; label: string; model: string; state: string };
+type Family = { row: ChatRow; total: Spend; kids: SubRow[]; waiting: number };
+
+const WAITING = "waiting for you";
+// A family's state is its most pressing member's: the owner's attention first.
+const PRESSING = [WAITING, "running a command", "running a tool", "thinking"];
+
+function familyState(ids: string[], stateOf: Map<string, string>): string {
+  const states = ids.map((id) => stateOf.get(id));
+  return PRESSING.find((state) => states.includes(state)) ?? "idle";
+}
 
 // A model with no price adds nothing to the cost; a sum with none priced has none to show.
 const addCost = (total: number | null, more: number | null) => (total === null && more === null ? null : (total ?? 0) + (more ?? 0));
@@ -80,8 +91,9 @@ function spendOf(ids: string[], activity: Activity | null): Spend {
 }
 
 function familiesOf(rows: ChatRow[], store: Store | null, activity: Activity | null): Family[] {
-  if (!store) return rows.map((row) => ({ row, total: row, kids: [] }));
+  if (!store) return rows.map((row) => ({ row, total: row, kids: [], waiting: 0 }));
   const state = store.get();
+  const stateOf = new Map(rows.map((row) => [row.thread, row.state]));
   const threads = [...state.threads.values()];
   const below = new Map(rows.map((row) => [row.thread, descendantsOf(threads, row.thread)]));
   const covered = new Set([...below.values()].flat().map((each) => each.id));
@@ -89,18 +101,19 @@ function familiesOf(rows: ChatRow[], store: Store | null, activity: Activity | n
     .filter((row) => !covered.has(row.thread))
     .map((row) => {
       const kids = threads.filter((each) => each.parent === row.thread).map((kid): SubRow => {
-        const family = [kid, ...threads.filter((each) => each.chat === kid.id && each.id !== kid.id), ...descendantsOf(threads, kid.id)];
+        const family = [kid, ...threads.filter((each) => each.chat === kid.id && each.id !== kid.id), ...descendantsOf(threads, kid.id)].map((each) => each.id);
         const label = threadLabel(state, kid.id) ?? kid.title;
-        return { thread: kid.id, label, model: kid.model, running: family.some((each) => each.running), ...spendOf(family.map((each) => each.id), activity) };
+        return { thread: kid.id, label, model: kid.model, state: familyState(family, stateOf), ...spendOf(family, activity) };
       });
       const ids = [row.thread, ...below.get(row.thread)!.map((each) => each.id)];
-      return { row, total: { ...spendOf(ids, activity), cores: row.cores, memoryBytes: row.memoryBytes }, kids };
+      const waiting = kids.filter((kid) => kid.state === WAITING).length;
+      return { row, total: spendOf(ids, activity), kids, waiting };
     });
 }
 
 function ChatFamily({ family }: { family: Family }) {
   const [isOpen, setOpen] = useState(false);
-  const { row, total, kids } = family;
+  const { row, total, kids, waiting } = family;
   return (
     <>
       <tr>
@@ -108,7 +121,7 @@ function ChatFamily({ family }: { family: Family }) {
           <a href={`#t-${row.thread}`}>{KIND_WORDS[row.kind]}{row.label}</a>
           {kids.length > 0 && (
             <button className="activity-fold" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-              {isOpen ? "▾" : "▸"} {chatsWord(kids.length)}
+              {isOpen ? "▾" : "▸"} {chatsWord(kids.length)}{waiting > 0 ? ` · ${waiting} ${WAITING}` : ""}
             </button>
           )}
         </td>
@@ -119,7 +132,7 @@ function ChatFamily({ family }: { family: Family }) {
       {isOpen && kids.map((kid) => (
         <tr key={kid.thread} className="activity-sub">
           <td>↳ <a href={`#t-${kid.thread}`}>{kid.label}</a></td>
-          <td data-label="State">{kid.running ? "running" : "idle"}</td>
+          <td data-label="State">{kid.state}</td>
           <SpendCells spend={kid} />
           <td data-label="Model">{kid.model}</td>
         </tr>
