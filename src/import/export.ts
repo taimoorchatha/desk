@@ -11,6 +11,7 @@ import { openDb } from "../store/db.ts";
 import { threadEvents } from "../store/events.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import type { Io } from "./cli.ts";
+import { existingRecords, keyOf } from "./existing.ts";
 
 type ThreadRow = { id: string; title: string; updatedAt: string; workspace: string | null; branchFrom: string | null };
 type Line = Record<string, unknown>;
@@ -66,10 +67,11 @@ function deskLines(chat: string, event: StoredEvent): Line[] {
 // record, or one no import.complete closed, is not listed.
 type ChatLines = { lines: Line[]; empty: boolean; listed: boolean };
 
-// A record keeps its own source and id, so a second desk dedupes it with the first.
-function recordLines(row: ThreadRow, events: StoredEvent[]): ChatLines {
+// A record keeps its own source and id, so a second desk dedupes it with the
+// first. id: the one to write, which differs only for an older copy.
+function recordLines(row: ThreadRow, events: StoredEvent[], id: string): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
-  const { source, id, createdAt, updatedAt, cwd } = created.imported!;
+  const { source, createdAt, updatedAt, cwd } = created.imported!;
   const chat = { type: "chat", source, id, title: row.title, created_at: createdAt, updated_at: updatedAt, model: created.model, cwd };
   const body: Line[] = [];
   let hidden = false;
@@ -133,13 +135,30 @@ export function runExport(args: ExportArgs, home: string, io: Io = consoleIo): n
     try {
       write({ desk_import: 1, source: "desk", exporter: `desk ${packageJson.version}`, exported_at: new Date().toISOString() });
       let exported = 0;
+      const current = existingRecords(db);
+      const keysWritten = new Set<string>();
       for (const row of rows) {
         const events = threadEvents(db, row.id);
-        const isRecord = (events[0]!.data as EventData["thread.created"]).imported !== undefined;
-        const { lines, empty, listed } = isRecord ? recordLines(row, events) : deskChatLines(row, events);
+        const imported = (events[0]!.data as EventData["thread.created"]).imported;
+        if (imported === undefined) {
+          const { lines, empty } = deskChatLines(row, events);
+          if (args.all === true && empty) continue;
+          for (const line of lines) write(line);
+          exported++;
+          continue;
+        }
+        // A changed chat leaves its older record beside the new one, under
+        // one key, and a second desk keeps only the first chat of a key. So
+        // only the record desk treats as current keeps the id, and so still
+        // dedupes with its source; any other copy gets an id of its own.
+        const key = keyOf(imported.source, imported.id);
+        const ownsKey = (current.get(key)?.thread ?? row.id) === row.id && !keysWritten.has(key);
+        const id = ownsKey ? imported.id : `${imported.id.slice(0, 160)}~${row.id}`;
+        const { lines, empty, listed } = recordLines(row, events, id);
         // --all leaves out what desk doesn't show, and chats with nothing in them.
         const leftOut = args.all === true && (empty || !listed);
         if (leftOut) continue;
+        if (ownsKey) keysWritten.add(key);
         for (const line of lines) write(line);
         exported++;
       }

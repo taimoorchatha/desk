@@ -228,3 +228,23 @@ test("a chat past the character limit stops taking text, attachment data include
   expect(chats[0]!.skipped).toEqual({ "over the chat limit": 2 });
   expect(problems.map((p) => p.line)).toEqual([7]);
 }, 30_000);
+
+// A desk exports records of several sources in one file (decision 10).
+test("a chat line's own source overrides the header's, and a repeated chat is one with the same source and id", async () => {
+  const path = writeLines("sources.jsonl", [
+    HEADER,
+    '{"type":"chat","source":"harness-one","id":"1"}',
+    '{"type":"message","chat":"1","role":"user","text":"alpha"}',
+    '{"type":"chat","source":"harness-two","id":"1"}',
+    '{"type":"message","chat":"1","role":"user","text":"beta"}',
+    '{"type":"chat","id":"1"}',
+    '{"type":"chat","source":"harness-two","id":"1"}',
+  ]);
+  const { chats, problems } = await readAll(path);
+  expect(chats.map(({ source, id, items }) => [source, id, items.length])).toEqual([
+    ["harness-one", "1", 1],
+    ["harness-two", "1", 1],
+    ["s", "1", 0],
+  ]);
+  expect(problems).toEqual([{ problem: "chat id 1 of harness-two appears twice; the second one and its lines are left out", file: path, line: 7 }]);
+});

@@ -69,6 +69,8 @@ export const headerLine = z.object({
 const lineSchemas = {
   chat: z.object({
     type: z.literal("chat"),
+    // A file of several sources' chats, as `desk export` writes, names each one's.
+    source: z.string().min(1).max(100).optional(),
     id: key,
     title: z.string().max(500).optional(),
     created_at: isoTime.optional(),

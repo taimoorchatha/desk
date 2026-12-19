@@ -176,3 +176,79 @@ test("export never overwrites a file, and says so when desk has no data", () => 
   expect(runExport({ chats: [], all: true }, nowhere, empty.io)).toBe(1);
   expect(empty.err).toEqual([`desk: desk has no chats in ${nowhere}`]);
 });
+
+// A desk-import file of one chat per id, each a question and its answer.
+function sourceFile(name: string, source: string, chats: { id: string; text: string }[]): string {
+  const lines: object[] = [{ desk_import: 1, source }];
+  for (const { id, text } of chats) {
+    lines.push({ type: "chat", id, title: `${source} ${id}` });
+    lines.push({ type: "message", chat: id, role: "user", text });
+    lines.push({ type: "message", chat: id, role: "assistant", text: `answer to ${text}` });
+  }
+  const path = join(scratch, name);
+  writeFileSync(path, lines.map((line) => JSON.stringify(line)).join("\n"));
+  return path;
+}
+
+function recordKeys(home: string): string[] {
+  const db = openDb(join(home, "desk.db"));
+  try {
+    return eventsOfTypes(db, ["thread.created"]).map((event) => {
+      const { imported } = event.data as { imported: { source: string; id: string } };
+      return `${imported.source}/${imported.id}`;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+test("a record keeps its own source in a second desk, which dedupes it with that desk's own import", async () => {
+  const first = deskHome();
+  await runImportCommand({ verb: "run", source: "desk-import", path: fixture }, first, true, capture().io);
+  const out = join(scratch, "own-source.jsonl");
+  expect(runExport({ chats: [], all: true, out }, first, capture().io)).toBe(0);
+
+  const second = deskHome();
+  await runImportCommand({ verb: "run", source: "desk-import", path: fixture }, second, true, capture().io);
+  const shown = capture();
+  await runImportCommand({ verb: "run", source: "desk-import", path: out }, second, false, shown.io);
+  expect(shown.out[0]).toStartWith("0 new · 2 already here");
+  expect(recordKeys(second)).toEqual(["work-harness/ws-0412", "work-harness/ws-0413"]);
+});
+
+test("records of two sources that share an id both reach a second desk", async () => {
+  const first = deskHome();
+  await runImportCommand({ verb: "run", source: "desk-import", path: sourceFile("one.jsonl", "harness-one", [{ id: "1", text: "alpha" }]) }, first, true, capture().io);
+  await runImportCommand({ verb: "run", source: "desk-import", path: sourceFile("two.jsonl", "harness-two", [{ id: "1", text: "beta" }]) }, first, true, capture().io);
+  const out = join(scratch, "two-sources.jsonl");
+  expect(runExport({ chats: [], all: true, out }, first, capture().io)).toBe(0);
+
+  const second = deskHome();
+  const shown = capture();
+  await runImportCommand({ verb: "run", source: "desk-import", path: out }, second, false, shown.io);
+  expect(shown.out.join("\n")).not.toContain("appears twice");
+  expect(recordKeys(second)).toEqual(["harness-one/1", "harness-two/1"]);
+});
+
+test("a changed chat's newer record keeps the key in a second desk, and the older one comes too", async () => {
+  const first = deskHome();
+  await runImportCommand({ verb: "run", source: "desk-import", path: sourceFile("v1.jsonl", "h", [{ id: "c0", text: "first version" }]) }, first, true, capture().io);
+  await runImportCommand({ verb: "run", source: "desk-import", path: sourceFile("v2.jsonl", "h", [{ id: "c0", text: "rewritten version" }]) }, first, true, capture().io);
+  const out = join(scratch, "changed.jsonl");
+  expect(runExport({ chats: [], all: true, out }, first, capture().io)).toBe(0);
+
+  const second = deskHome();
+  const shown = capture();
+  await runImportCommand({ verb: "run", source: "desk-import", path: out }, second, false, shown.io);
+  expect(shown.out.join("\n")).not.toContain("appears twice");
+  const db = openDb(join(second, "desk.db"));
+  const texts = eventsOfTypes(db, ["import.message"]).map((event) => (event.data as { text: string }).text);
+  db.close();
+  expect(texts).toContain("first version");
+  expect(texts).toContain("rewritten version");
+
+  // The source's own current version is already here.
+  const again = capture();
+  await runImportCommand({ verb: "run", source: "desk-import", path: sourceFile("v2-again.jsonl", "h", [{ id: "c0", text: "rewritten version" }]) }, second, false, again.io);
+  expect(again.out[0]).toStartWith("0 new · 1 already here");
+});

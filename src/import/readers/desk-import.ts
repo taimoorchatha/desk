@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import { checkLine, describeIssue, headerLine, MAX_CHAT_CHARS, MAX_CHAT_ITEMS, tidyFields, type ChatReader, type DeskImportLine } from "../form.ts";
 import type { ImportedChat, ImportedItem, ReadOptions, ReadProblem } from "../form.ts";
 import { addAttachment } from "../attachment.ts";
+import { keyOf } from "../existing.ts";
 import { readLines } from "../lines.ts";
 import { isNestedTooDeep, MAX_INPUT_DEPTH } from "./shared.ts";
 
@@ -165,13 +166,15 @@ async function* readDeskImport(path: string, options: ReadOptions): AsyncGenerat
       if (line.type === "chat") {
         if (open) yield open.chat;
         open = undefined;
-        skippingChat = seenChats.has(line.id);
+        const chatSource = line.source ?? source;
+        const key = keyOf(chatSource, line.id);
+        skippingChat = seenChats.has(key);
         if (skippingChat) {
-          yield problem(`chat id ${line.id} appears twice; the second one and its lines are left out`, n);
+          yield problem(`chat id ${line.id} of ${chatSource} appears twice; the second one and its lines are left out`, n);
           continue;
         }
-        seenChats.add(line.id);
-        open = newChat(source, line);
+        seenChats.add(key);
+        open = newChat(chatSource, line);
         continue;
       }
 
