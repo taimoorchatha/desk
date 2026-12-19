@@ -55,9 +55,10 @@ test("the block's exact text for fixed facts and a fixed note list", () => {
   expect(awarenessBlock(facts, [], true)).not.toContain("What desk can do");
 });
 
-// Raised from 1,400 for project instructions' line (docs/spec/memory.md, 11).
-test("every shipped note fits in about 360 tokens, each line led by its topic", () => {
-  expect(chatSystem(facts, {}, "", true).length).toBeLessThanOrEqual(1450);
+// Raised from 1,400 for project instructions' line (docs/spec/memory.md, 11),
+// then from 1,450 for child chats' (docs/spec/child-chats.md, 12).
+test("every shipped note fits in about 380 tokens, each line led by its topic", () => {
+  expect(chatSystem(facts, {}, "", true).length).toBeLessThanOrEqual(1550);
   for (const note of builtinNotes) expect(note.line.toLowerCase()).toStartWith(`${note.topic}: `);
 });
 

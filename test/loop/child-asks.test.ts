@@ -11,7 +11,8 @@ const ran: string[] = [];
 const base = builtinTools.find((def) => def.name === "read_file")!;
 const fake = (name: string): ToolDef => ({ ...base, name, parse: (input) => input, run: async () => (ran.push(name), { output: `${name} ran` }) });
 const command: ToolDef = { ...builtinTools.find((def) => def.name === "run_command")!, run: async (input) => (ran.push(input.command), { output: "ran" }) };
-const tools = [...builtinTools.map((def) => (def.name === "run_command" ? command : def)), fake("start_chat"), fake("read_chat")];
+const stand = new Map([["run_command", command], ["start_chat", fake("start_chat")], ["read_chat", fake("read_chat")]]);
+const tools = builtinTools.map((def) => stand.get(def.name) ?? def);
 const curl = { text: "", toolCalls: [{ name: "run_command", input: { command: "curl -sI https://example.com", network: true } }] };
 const curlAlways: PermissionRule = { tool: "run_command", match: "network", effect: "allow" };
 

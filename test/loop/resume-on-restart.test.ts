@@ -13,7 +13,8 @@ const startChat = hangs("start_chat", { onRestart: () => "the tool's own words" 
 const plain = hangs("plain");
 
 function cutDesk(owner: PermissionRule[]) {
-  const desk = peerDesk({ ownerRules: () => owner }, [...builtinTools, waiter, startChat, plain]);
+  const others = builtinTools.filter((def) => def.name !== "start_chat");
+  const desk = peerDesk({ ownerRules: () => owner }, [...others, waiter, startChat, plain]);
   desk.chat("a", workspaceDir());
   return desk;
 }

@@ -3,16 +3,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
-import { builtinTools } from "../../src/tools/registry.ts";
-import type { ToolDef } from "../../src/types.ts";
 import { tempFolders } from "../children/kit.ts";
 import { peerDesk } from "./desk.ts";
 
 const { ws } = tempFolders();
-const base = builtinTools.find((def) => def.name === "read_file")!;
-// Stand-ins for the tools, which only call the seam.
-const startChat: ToolDef = { ...base, name: "start_chat", parse: (input) => input, parallel: false, run: (input, ctx) => ctx.threads!.startChat!(input, ctx) };
-const readChat: ToolDef = { ...base, name: "read_chat", parse: (input) => input, run: (input, ctx) => ctx.threads!.readChat!(input, ctx) };
 
 test("a model starts a chat under its own, waits for its report, and list_chats marks it", async () => {
   const parent: FakeTurn[] = [
@@ -27,7 +21,7 @@ test("a model starts a chat under its own, waits for its report, and list_chats 
     const isChild = JSON.stringify(req.messages[0]).includes("started this chat and gave it the task below");
     return (isChild ? child : parent).shift() ?? { text: "ok" };
   });
-  const desk = peerDesk({ llm }, [...builtinTools, startChat, readChat]);
+  const desk = peerDesk({ llm });
   desk.chat("a", ws, "Parent");
   desk.say("a", "start one");
   await desk.until(() => desk.events("a", "tool.ended").length === 2);

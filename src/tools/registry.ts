@@ -3,6 +3,7 @@
 // read, and every string it returns is capped so one call can't flood history.
 import type Anthropic from "@anthropic-ai/sdk";
 import { deskHelpTool } from "../awareness/tool.ts";
+import { childTools } from "../children/tools.ts";
 import { peerTools } from "../peers/tools.ts";
 import type { ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
@@ -28,6 +29,7 @@ export const builtinTools: ToolDef[] = [
   ...peerTools,
   changeWorkspaceTool,
   deskHelpTool,
+  ...childTools,
 ];
 
 // Sorted by name with a plain code-unit compare (not locale-aware), and with a
