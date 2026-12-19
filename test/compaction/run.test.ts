@@ -1,6 +1,6 @@
 // Writing a compaction: the summary flavour and the runner (docs/spec/compaction.md, decisions 5 and 18).
 import { expect, test } from "bun:test";
-import { wholeCut } from "../../src/compaction/cut.ts";
+import { NOT_COMPACTED, wholeCut } from "../../src/compaction/cut.ts";
 import { builtinFlavours, type Flavour, findFlavour, type FlavourRun, summaryFlavour } from "../../src/compaction/flavours.ts";
 import { SUMMARY_PROMPT } from "../../src/compaction/prompt.ts";
 import { type RunDeps, runCompaction } from "../../src/compaction/run.ts";
@@ -198,6 +198,16 @@ test("a refused cut writes nothing and shows nothing", async () => {
   const { deps, frames } = runner(chat, createFakeLlm([]));
 
   expect(await runCompaction(deps, { thread: "t1", by: "owner", signal: signal() })).toEqual({ refused: "Nothing to compact yet." });
+  expect(contextEvents(chat)).toEqual([]);
+  expect(frames).toEqual([]);
+});
+
+test("an agent chat is never compacted: the agent keeps its own history", async () => {
+  const chat = createChat({ provider: "codex" });
+  chat.exchange("one");
+  const { deps, frames } = runner(chat, createFakeLlm([]));
+
+  expect(await runCompaction(deps, { thread: "t1", by: "owner", signal: signal() })).toEqual({ refused: NOT_COMPACTED });
   expect(contextEvents(chat)).toEqual([]);
   expect(frames).toEqual([]);
 });

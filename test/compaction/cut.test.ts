@@ -105,8 +105,8 @@ test("a reply since the compaction gives a new cut", () => {
   expect(wholeCut(chat.view())).toMatchObject({ through: two.parent! });
 });
 
-test("side questions, imported records and agent chats are never compacted", () => {
-  for (const created of [{ kind: "btw" }, { kind: "imported" }, { provider: "codex" }]) {
+test("side questions and imported records are never compacted", () => {
+  for (const created of [{ kind: "btw" }, { kind: "imported" }]) {
     const chat = createChat(created);
     chat.exchange("one");
 

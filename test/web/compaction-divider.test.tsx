@@ -10,7 +10,7 @@ import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
 import { refreshModels } from "../../src/web/models.ts";
 import { Slot } from "../../src/web/slots.tsx";
 import { StoreContext } from "../../src/web/store.ts";
-import { answerWith, ask, button, click, event, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
+import { answer, answerWith, ask, button, click, event, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
 import { emptyModelLists } from "./models-kit.ts";
 
 beforeEach(fakeFetch);
@@ -124,6 +124,17 @@ test("a reply over the window gets a row in plain words, with Compact now when t
   expect(requests.at(-1)).toMatchObject({ url: "/api/threads/t1/compact", method: "POST" });
   expect(Object.keys(requests.at(-1)!.body)).toEqual(["clientId"]);
   await done();
+});
+
+test("after an Undo, the row gives desk's size, not one from replies sized under the undone summary", async () => {
+  await windowOf(60_000);
+  const chat = threeExchanges();
+  const compaction = compacted({}, "cA");
+  const underIt = [ask("four", "q4"), answer("a4", "q4", 8_000), ask("five", "q5"), answer("a5", "q5", 9_000)];
+  const undone = event("context.compaction_undone", { compaction: "cA" });
+  const html = rows([...chat, compaction, ...underIt, undone, ask("more", "q6"), failedOver("prompt is too long")]);
+  expect(html).toContain("This chat is over Sonnet 5.5&#x27;s context window (≈65k of 60k tokens).");
+  expect(html).toContain("Compact now");
 });
 
 test("a message too large on its own is named, and Compact now isn't offered", async () => {

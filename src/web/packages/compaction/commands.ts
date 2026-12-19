@@ -1,10 +1,10 @@
 // /compact [N%] [focus] (docs/spec/compaction.md, decision 15), typed in the
-// composer, run from the palette, or from the meter's menu. The page works out
-// what a cut would condense from events it already holds, for the hint line
-// and the live row; the server's src/compaction/cut.ts makes the real cut, and
-// can't be imported here because it reads the agent list from desk's files.
+// composer, run from the palette, or from the meter's menu. The hint line and
+// the live row plan the cut with desk's own src/compaction/cut.ts, from
+// events the page already holds, so they say what desk will do.
+import { percentCut, wholeCut } from "../../../compaction/cut.ts";
 import { activeCompaction } from "../../../loop/compacted.ts";
-import { isBefore, threadOrder } from "../../../loop/order.ts";
+import { threadOrder } from "../../../loop/order.ts";
 import { conversationOrder, threadProvider, threadSettings } from "../../../loop/request.ts";
 import { costOf, isLongPrompt, priceOf } from "../../../llm/prices.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
@@ -13,11 +13,7 @@ import type { Command } from "../../slots.tsx";
 import type { Store } from "../../store.ts";
 import { formatTokens } from "../yolo/info.ts";
 
-// As cut.ts counts text no reply has sized yet.
-const CHARS_PER_TOKEN = 3.5;
 const RANGE = "Pick a share from 10% to 90%, or /compact alone to condense everything but the last reply.";
-const NOTHING_YET = "Nothing to compact yet.";
-const NOTHING_NEW = "Nothing new since the last compaction.";
 
 // Thrown so the composer keeps what was typed, and shows these words alone.
 class Problem extends Error {
@@ -52,73 +48,24 @@ export function parseCompact(args: string): CompactArgs | { problem: string } {
   return { percent, focus: text.slice(share[0].length).trim() };
 }
 
-function requestTokens(reply: StoredEvent): number {
-  const { usage } = reply.data as EventData["msg.assistant"];
-  return usage.input + usage.cacheRead + usage.cacheWrite;
-}
-
-function charsOf(event: StoredEvent): number {
-  if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text.length;
-  if (event.type === "msg.system") return (event.data as EventData["msg.system"]).text.length;
-  if (event.type === "tool.ended") return (event.data as EventData["tool.ended"]).output.length;
-  return 0;
-}
-
-// The system prompt and tools, which every request holds and no cut condenses.
-export function pinnedTokens(events: StoredEvent[]): number {
-  const created = events.find((event) => event.type === "thread.created");
-  if (!created) return 0;
-  const { system, tools } = created.data as EventData["thread.created"];
-  return Math.ceil((system.length + JSON.stringify(tools ?? []).length) / CHARS_PER_TOKEN);
-}
-
-// The chat's size now: the newest reply's request and output, then what was
-// stored since, by its characters. events: in thread order.
-export function estimateTokens(events: StoredEvent[]): number {
-  let chars = 0;
-  for (let i = events.length - 1; i >= 0; i--) {
-    const event = events[i]!;
-    if (event.type === "msg.assistant") return requestTokens(event) + (event.data as EventData["msg.assistant"]).usage.output + Math.ceil(chars / CHARS_PER_TOKEN);
-    chars += charsOf(event);
-  }
-  return pinnedTokens(events) + Math.ceil(chars / CHARS_PER_TOKEN);
-}
-
 // condenses: the conversation tokens the summary replaces, of condensable,
-// the chat less its pinned part. turns: the messages condensed. share: the
-// percent it condenses, set only when even the oldest cut is over N.
+// the chat less its pinned part. turns: the owner's messages condensed.
+// share: the percent it condenses, set only when even the oldest cut is
+// over N. inputTokens: the request the summary rebuilds.
 export type Plan = { through: string; condenses: number; condensable: number; turns: number; share?: number; inputTokens: number };
 
-// Where the cut falls, as cut.ts chooses it: the end of a request sent since
-// the active compaction, never inside a turn; the newest one for the whole
-// cut, the newest that condenses at most N% for /compact N%.
-export function planCompact(view: StoredEvent[], percent?: number): Plan | undefined {
+// desk's cut, in the words the hint and the live row need, or why there is none.
+export function planCompact(view: StoredEvent[], percent?: number): Plan | { refused: string } {
+  const cut = percent === undefined ? wholeCut(view) : percentCut(view, percent);
+  if ("refused" in cut) return cut;
   const events = threadOrder(view);
   const order = conversationOrder(events);
-  const position = new Map(order.map((item, index) => [item.id, index]));
-  const active = activeCompaction(events, order);
-  const activeThrough = (active?.data as EventData["context.compacted"] | undefined)?.through ?? "";
-  const lastSummarised = position.get(activeThrough) ?? -1;
-  const ends = order.filter((item) => {
-    if (item.type !== "msg.assistant") return false;
-    const parent = position.get(item.parent ?? "");
-    if (parent === undefined) return false;
-    const splitsATurn = order[parent]!.type === "msg.assistant";
-    const isSince = parent > lastSummarised && (!active || isBefore(active, item));
-    return isSince && !splitsATurn && requestTokens(item) > 0;
-  });
-  if (ends.length === 0) return undefined;
-
-  const pinned = pinnedTokens(events);
-  const condensable = Math.max(1, estimateTokens(events) - pinned);
-  const condenses = (reply: StoredEvent) => Math.max(0, requestTokens(reply) - pinned);
-  const fitting = percent === undefined ? ends.at(-1) : ends.findLast((reply) => condenses(reply) * 100 <= percent * condensable);
-  const picked = fitting ?? ends[0]!;
-  const through = picked.parent!;
-  const cutAt = position.get(through)!;
-  const turns = order.filter((item, index) => item.type === "msg.user" && index > lastSummarised && index <= cutAt).length;
-  const plan: Plan = { through, condenses: condenses(picked), condensable, turns, inputTokens: requestTokens(picked) };
-  if (!fitting) plan.share = Math.round((condenses(picked) * 100) / condensable);
+  const activeThrough = (activeCompaction(events, order)?.data as EventData["context.compacted"] | undefined)?.through;
+  const from = order.findIndex((item) => item.id === activeThrough);
+  const to = order.findIndex((item) => item.id === cut.through);
+  const turns = order.filter((item, index) => item.type === "msg.user" && index > from && index <= to).length;
+  const plan: Plan = { through: cut.through, condenses: Math.max(0, cut.summarised - cut.pinned), condensable: Math.max(1, cut.before - cut.pinned), turns, inputTokens: cut.summarised };
+  if (cut.share !== undefined) plan.share = cut.share;
   return plan;
 }
 
@@ -137,7 +84,7 @@ export function compactHint(view: StoredEvent[], args: string): string {
   const parsed = parseCompact(args);
   if ("problem" in parsed) return parsed.problem;
   const plan = planCompact(view, parsed.percent);
-  if (!plan) return view.some((event) => event.type === "context.compacted") ? NOTHING_NEW : NOTHING_YET;
+  if ("refused" in plan) return plan.refused;
   const condenses = `Condenses ≈${formatTokens(plan.condenses)} of ${formatTokens(plan.condensable)} tokens`;
   const keeps = formatTokens(Math.max(0, plan.condensable - plan.condenses));
   const cost = costText(view, plan.inputTokens);
@@ -182,7 +129,8 @@ function forgetClientId(thread: string) {
 // free, and a message sent meanwhile waits on desk's hold (decision 5). The
 // live row, the divider or the failed row say the rest.
 export async function startCompact(store: Store, thread: string, args: CompactArgs): Promise<string | undefined> {
-  const share = args.percent === undefined ? undefined : planCompact(store.viewOf(thread), args.percent)?.share;
+  const plan = args.percent === undefined ? undefined : planCompact(store.viewOf(thread), args.percent);
+  const share = plan && !("refused" in plan) ? plan.share : undefined;
   const focus = args.focus.trim();
   const asked = { ...(focus ? { instructions: focus } : {}), ...(args.percent === undefined ? {} : { percent: args.percent }) };
   const body = { ...asked, clientId: clientIdFor(thread, JSON.stringify(asked)) };

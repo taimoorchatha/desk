@@ -3,8 +3,8 @@
 // the messages of a request the chat already sent, and keep that request's
 // reply and everything after it word for word. That request fit the window
 // once, so it fits again, and its prefix may still be in the prompt cache.
-// Pure: it reads only the chat's events.
-import { agentProfiles } from "../agents/index.ts";
+// Pure: it reads only the chat's events, so the page plans its hint and
+// live row with this same code, and never drifts from desk's cut.
 import { activeCompaction } from "../loop/compacted.ts";
 import { isBefore, threadOrder } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
@@ -26,16 +26,15 @@ export const NOT_COMPACTED = "Side questions, imported records and agent chats a
 export type Cut = { through: string; before: number; summarised: number; pinned: number; percent?: number; share?: number };
 export type CutResult = Cut | { refused: string };
 
-// Side questions stay small, a record is never sent to a model, and an agent
-// keeps and compacts its own history.
+// Side questions stay small, and a record is never sent to a model. Agent
+// chats are refused by run.ts, since the agent list is read from desk's files.
 function refusal(events: StoredEvent[]): string | undefined {
   const created = events.find((event) => event.type === "thread.created");
   const data = created?.data as EventData["thread.created"] | undefined;
   if (!data) return NOTHING_YET;
   const isSideQuestion = data.kind === "btw";
   const isRecord = data.kind === "imported" || data.imported !== undefined;
-  const isAgentChat = agentProfiles.some((profile) => profile.id === data.provider);
-  if (isSideQuestion || isRecord || isAgentChat) return NOT_COMPACTED;
+  if (isSideQuestion || isRecord) return NOT_COMPACTED;
   return undefined;
 }
 
@@ -63,7 +62,7 @@ function pinnedChars(events: StoredEvent[]): number {
 // redacted: their usage sized a request under its summary, but the builder
 // now rebuilds the whole history there, so they size no cut or estimate.
 // The same rule as request.ts's for their thinking. events: in thread order.
-function repliesUnderWithdrawnCompactions(events: StoredEvent[]): Set<string> {
+export function repliesUnderWithdrawnCompactions(events: StoredEvent[]): Set<string> {
   const withdrawals = new Map<string, StoredEvent>();
   for (const event of events) {
     let target: string | undefined;

@@ -6,8 +6,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "../../src/web/packages/index.ts";
 import { Composer } from "../../src/web/packages/chat-view/composer.tsx";
 import { StoreContext, type Store } from "../../src/web/store.ts";
-import { compactCommand, compactHint, parseCompact, planCompact } from "../../src/web/packages/compaction/commands.ts";
-import { answerWith, event, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
+import { type Cut, percentCut, wholeCut } from "../../src/compaction/cut.ts";
+import type { StoredEvent } from "../../src/types.ts";
+import { compactCommand, compactHint, parseCompact, type Plan, planCompact } from "../../src/web/packages/compaction/commands.ts";
+import { answer, answerWith, ask, event, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
 
 beforeEach(fakeFetch);
 afterEach(realFetchBack);
@@ -48,7 +50,7 @@ test("N% cuts at the newest request end that condenses at most N% of the convers
   const events = threeExchanges();
   expect(planCompact(events, 40)).toMatchObject({ through: "q1", condenses: 9_999, condensable: 64_999, turns: 1 });
   expect(planCompact(events, 50)).toMatchObject({ through: "q2", condenses: 29_999, turns: 2 });
-  expect(planCompact(events, 40)?.share).toBeUndefined();
+  expect(planCompact(events, 40)).not.toHaveProperty("share");
 });
 
 test("when even the first turn is over N%, the cut takes it and says its share", () => {
@@ -62,7 +64,7 @@ test("with no share, the cut is the newest request: only the last reply is kept"
 test("a cut never splits a turn: a reply whose parent is a reply is no request end", () => {
   const events = threeExchanges();
   const second = { ...event("msg.assistant", { executionId: "x-a3", model: "m", content: [], stopReason: "end_turn", usage: { input: 62_000, output: 10, cacheRead: 0, cacheWrite: 0 } }, "a3b"), parent: "a3" };
-  expect(planCompact([...events, second])?.through).toBe("q3");
+  expect(planCompact([...events, second])).toMatchObject({ through: "q3" });
 });
 
 test("the hint says what the cut condenses, keeps and costs at the full input price", () => {
@@ -72,6 +74,24 @@ test("the hint says what the cut condenses, keeps and costs at the full input pr
   expect(compactHint(events, "10%")).toBe("Condenses ≈10k of 65k tokens (15%: the first turn alone is that long) and keeps ≈55k word for word · ≈ $0.02");
   expect(compactHint(events, "")).toBe("Condenses ≈60k of 65k tokens and keeps the last reply word for word · ≈ $0.12");
   expect(compactHint(events, "95%")).toContain("Pick a share from 10% to 90%");
+});
+
+// 65k of chat compacted whole, two replies sized under its summary, then Undo.
+function undoneChat(): StoredEvent[] {
+  const usage = { input: 60_000, output: 2_000, cacheRead: 0, cacheWrite: 0 };
+  const chat = threeExchanges();
+  const compaction = event("context.compacted", { how: "desk", by: "owner", through: "q3", model: "claude-sonnet-5-5", content: [], stopReason: "end_turn", usage, tokens: { before: 65_000, after: 7_000 } }, "cA");
+  const underIt = [ask("four", "q4"), answer("a4", "q4", 8_000), ask("five", "q5"), answer("a5", "q5", 9_000)];
+  return [...chat, compaction, ...underIt, event("context.compaction_undone", { compaction: "cA" })];
+}
+
+test("after an Undo, the page plans the cut desk makes, not one sized under the undone summary", () => {
+  const view = undoneChat();
+  for (const [plan, cut] of [[planCompact(view), wholeCut(view)], [planCompact(view, 40), percentCut(view, 40)]] as [Plan, Cut][]) {
+    expect(plan).toMatchObject({ through: cut.through, condenses: cut.summarised - cut.pinned, condensable: cut.before - cut.pinned });
+  }
+  expect(compactHint(view, "")).toBe("Condenses ≈60k of 65k tokens and keeps the last reply word for word · ≈ $0.12");
+  expect(compactHint(view, "40%")).toBe("Condenses ≈10k of 65k tokens (the first turn) and keeps ≈55k word for word · ≈ $0.02");
 });
 
 test("the hint says when there is nothing to compact", () => {

@@ -3,11 +3,12 @@
 // stands in for it, and store the outcome as one append. Holding the thread
 // for /compact, or running between two steps of a reply, is the caller's,
 // so reply.ts stays the one owner of reply state.
+import { agentProfiles } from "../agents/index.ts";
 import type { Bus } from "../bus.ts";
 import { buildRequest } from "../loop/request.ts";
 import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "../loop/retry.ts";
 import type { AppendInput, EventData, Llm, LlmRequest, StoredEvent } from "../types.ts";
-import { type Cut, percentCut, tokensAfter, wholeCut } from "./cut.ts";
+import { type Cut, NOT_COMPACTED, percentCut, tokensAfter, wholeCut } from "./cut.ts";
 import { type Failed, type Flavour, type FlavourRun, findFlavour, summaryFlavour, type Written } from "./flavours.ts";
 
 // Room for the summary; the request itself already fit the window once.
@@ -99,9 +100,18 @@ function compactedEvent(run: CompactionRun, cut: Cut, flavour: Flavour, written:
   return { thread: run.thread, type: "context.compacted", data };
 }
 
+// An agent keeps and compacts its own history. Checked here, not in cut.ts,
+// which the page imports too and so reads nothing but the chat's events.
+function isAgentChat(view: StoredEvent[]): boolean {
+  const created = view.find((event) => event.type === "thread.created");
+  const provider = (created?.data as EventData["thread.created"] | undefined)?.provider;
+  return agentProfiles.some((profile) => profile.id === provider);
+}
+
 // Appends context.compacted or context.compaction_failed. Throws only on Stop.
 export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<RunResult> {
   const view = deps.eventsOf(run.thread);
+  if (isAgentChat(view)) return { refused: NOT_COMPACTED };
   const cut = run.percent === undefined ? wholeCut(view) : percentCut(view, run.percent);
   if ("refused" in cut) return cut;
 

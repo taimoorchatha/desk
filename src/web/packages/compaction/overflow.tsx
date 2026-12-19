@@ -2,6 +2,7 @@
 // (docs/spec/compaction.md, decision 9): one more row under the error, in
 // plain words, with Compact now when the kept part and a summary would fit.
 import { useContext, useState } from "react";
+import { estimateTokens, repliesUnderWithdrawnCompactions } from "../../../compaction/cut.ts";
 import { threadOrder } from "../../../loop/order.ts";
 import { threadProvider, threadSettings } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
@@ -9,7 +10,7 @@ import { modelValue, useModels } from "../../models.ts";
 import type { MessageRendererProps } from "../../slots.tsx";
 import { TabThreadContext } from "../../store.ts";
 import { formatTokens } from "../yolo/info.ts";
-import { estimateTokens, planCompact, startCompact } from "./commands.ts";
+import { planCompact, startCompact } from "./commands.ts";
 
 // Anthropic's "prompt is too long" and model_context_window_exceeded, and a
 // Responses server's context_length_exceeded.
@@ -57,10 +58,11 @@ function OverflowNotice({ event, events, store }: MessageRendererProps) {
       setError(String(err));
     }
   }
-  const size = estimateTokens(ordered);
+  // As desk sizes it: replies written under an undone summary size nothing.
+  const size = estimateTokens(ordered, repliesUnderWithdrawnCompactions(ordered));
   const plan = planCompact(ordered);
   // What stays after the whole cut; the summary's own size isn't known until it is written.
-  const fits = plan !== undefined && size - plan.condenses < window;
+  const fits = !("refused" in plan) && size - plan.condenses < window;
   return (
     <div className="msg notice compaction-overflow">
       This chat is over {model.name}'s context window (≈{formatTokens(size)} of {formatTokens(window)} tokens).
