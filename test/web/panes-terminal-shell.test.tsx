@@ -123,3 +123,36 @@ test("a terminal tab shows that the terminal is off when no package draws it", (
   register(fakeTerminal);
   expect(html).toContain("The terminal is off.");
 });
+
+test("a terminal in focus keeps the chat's URL, and Back to a bare URL puts the focused chat's back", async () => {
+  const replaced: string[] = [];
+  (globalThis as any).history = { replaceState: (_: unknown, __: string, url: string) => replaced.push(url) };
+  saved.set("desk.panes", JSON.stringify(chatAboveTerminal()));
+
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={storeWithChat("t1")} />));
+    expect(replaced).toEqual([]);
+
+    // Focus is on the terminal, so the URL is left alone.
+    (globalThis as any).location.hash = "";
+    await act(async () => void globalThis.dispatchEvent(new Event("hashchange")));
+    expect(replaced).toEqual([]);
+
+    // With the chat focused, a bare URL gets the chat's name back.
+    saved.set("desk.panes", JSON.stringify({ ...chatAboveTerminal(), focused: "c" }));
+    await act(async () => root.unmount());
+    const second = createRoot(dom.container);
+    (globalThis as any).location.hash = "#t-t1";
+    await act(async () => second.render(<App store={storeWithChat("t1")} />));
+    (globalThis as any).location.hash = "";
+    await act(async () => void globalThis.dispatchEvent(new Event("hashchange")));
+    expect(replaced).toEqual(["/#t-t1"]);
+    await act(async () => second.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});

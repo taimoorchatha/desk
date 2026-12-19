@@ -22,6 +22,7 @@ import { useTabLabel } from "../../branch-labels.ts";
 import { OPEN_THREAD, useRunning, useSynced, type OpenThread, type Store } from "../../store.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
+  activeItem,
   activeThread,
   arrange,
   closeThread,
@@ -122,17 +123,21 @@ function PaneShell({ store, status, banner }: ShellProps) {
   }, [store, openKey]);
 
   // The URL follows the chat you're in, and a changed URL opens its chat.
+  const nothingOpen = !activeItem(layout);
   useEffect(() => {
-    if (!current) {
-      history.replaceState(null, "", location.pathname + location.search);
-      return;
-    }
+    // A terminal in focus leaves the URL on the chat before it: clearing it
+    // would overwrite that chat's history entry and break Back and reload.
+    if (!current && nothingOpen) history.replaceState(null, "", location.pathname + location.search);
+    if (!current) return;
     if (threadFromHash() !== current) location.hash = `#t-${current}`;
-  }, [current]);
+  }, [current, nothingOpen]);
   useEffect(() => {
     const onHashChange = () => {
       const thread = threadFromHash();
-      if (thread) setLayout((now) => openThread(now, thread));
+      if (thread) return setLayout((now) => openThread(now, thread));
+      // Back can land on a bare URL while a chat is in focus; the keys read the chat from the URL.
+      const focusedChat = activeThread(latest.current);
+      if (location.hash === "" && focusedChat) history.replaceState(null, "", `${location.pathname}${location.search}#t-${focusedChat}`);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
