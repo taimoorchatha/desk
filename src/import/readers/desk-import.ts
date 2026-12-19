@@ -8,6 +8,7 @@ import { checkLine, describeIssue, headerLine, MAX_CHAT_CHARS, MAX_CHAT_ITEMS, t
 import type { ImportedChat, ImportedItem, ReadOptions, ReadProblem } from "../form.ts";
 import { addAttachment } from "../attachment.ts";
 import { readLines } from "../lines.ts";
+import { isNestedTooDeep, MAX_INPUT_DEPTH } from "./shared.ts";
 
 type OpenChat = {
   chat: ImportedChat;
@@ -46,22 +47,6 @@ function newChat(source: string, line: Extract<DeskImportLine, { type: "chat" }>
     skipped: {},
   };
   return { chat, messages: new Map(), chars: 0, full: false };
-}
-
-const MAX_INPUT_DEPTH = 1000;
-
-// JSON.parse copes with any depth, but JSON.stringify of one nested past about
-// 27,000 levels stalls for tens of seconds and then throws, with no way to
-// abort. So depth is counted first, with a stack of our own so this can't blow.
-function isNestedTooDeep(input: unknown): boolean {
-  const pending = [{ value: input, depth: 1 }];
-  while (pending.length > 0) {
-    const { value, depth } = pending.pop()!;
-    if (typeof value !== "object" || value === null) continue;
-    if (depth > MAX_INPUT_DEPTH) return true;
-    for (const child of Object.values(value)) pending.push({ value: child, depth: depth + 1 });
-  }
-  return false;
 }
 
 type BodyLine = Exclude<DeskImportLine, { type: "chat" }>;

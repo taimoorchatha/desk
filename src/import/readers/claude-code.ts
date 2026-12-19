@@ -11,7 +11,7 @@ import { stat } from "node:fs/promises";
 import type { ChatReader, Env, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { assistantItems, mergeReplies, userItems, type Rec } from "./claude-code-items.ts";
-import { asString, count, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
 
 const isSetAside = (file: string) => file.includes(".orphaned-") || file.includes(".superseded-");
 const isSession = (file: string) => file.endsWith(".jsonl") && !isSetAside(file);
@@ -133,7 +133,7 @@ export const claudeCodeReader: ChatReader = {
   async *read(path: string, options: ReadOptions) {
     for (const file of await sessionFiles(path)) {
       if (options.signal?.aborted) return;
-      yield* readSession(file, options.signal);
+      yield* failAlone(file, readSession(file, options.signal));
     }
   },
 };

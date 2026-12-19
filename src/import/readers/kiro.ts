@@ -84,6 +84,15 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   return chat;
 }
 
+// One row that throws must not end the rows after it.
+function readRowAlone(key: string, value: unknown): ImportedChat | string {
+  try {
+    return readRow(key, value);
+  } catch (err) {
+    return `it could not be read (${err instanceof Error ? err.message : String(err)})`;
+  }
+}
+
 export const kiroReader: ChatReader = {
   id: "kiro",
   name: "Kiro CLI",
@@ -102,7 +111,7 @@ export const kiroReader: ChatReader = {
     try {
       for (const row of foreignRows(path, LISTING)) {
         if (options.signal?.aborted) return;
-        const chat = readRow(String(row.key), row.value);
+        const chat = readRowAlone(String(row.key), row.value);
         if (typeof chat === "string") yield { problem: `conversation ${String(row.key)}: ${chat}`, file: path };
         else if (chat.items.length > 0) yield chat;
       }

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import type { ChatReader, Env, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { entryItems, type Entry } from "./pi-items.ts";
-import { asString, count, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, limitItems, listFiles, listFolders, titleFrom, tooBig } from "./shared.ts";
 
 type Flavor = { id: string; name: string; sessions: (home: string, env: Env) => string; hasBlobs: boolean };
 
@@ -108,7 +108,7 @@ function makeReader(flavor: Flavor): ChatReader {
       const blobs = flavor.hasBlobs ? join(agentDir, "blobs") : undefined;
       for (const file of await sessionFiles(path)) {
         if (options.signal?.aborted) return;
-        yield* readSession(file, flavor, blobs, options.signal);
+        yield* failAlone(file, readSession(file, flavor, blobs, options.signal));
       }
     },
   };

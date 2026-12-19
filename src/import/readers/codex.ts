@@ -11,7 +11,7 @@ import { foreignRows } from "../../store/foreign.ts";
 import type { ChatReader, Found, ImportedChat, ReadOptions, ReadProblem } from "../form.ts";
 import { readLines } from "../lines.ts";
 import { addResponseItem, flushThinking } from "./codex-items.ts";
-import { asString, count, isObject, limitItems, titleFrom, tooBig } from "./shared.ts";
+import { asString, count, failAlone, isObject, limitItems, titleFrom, tooBig } from "./shared.ts";
 
 const isRollout = (name: string) => /^rollout-.*\.jsonl(\.zst)?$/.test(name);
 
@@ -119,7 +119,7 @@ export const codexReader: ChatReader = {
     const seen = new Set<string>();
     for (const file of files) {
       if (options.signal?.aborted) return;
-      for await (const found of readRollout(file, titles, options.signal)) {
+      for await (const found of failAlone(file, readRollout(file, titles, options.signal))) {
         // A session can sit in sessions/ and archived_sessions/ at once.
         if (!("problem" in found) && seen.has(found.id)) continue;
         if (!("problem" in found)) seen.add(found.id);

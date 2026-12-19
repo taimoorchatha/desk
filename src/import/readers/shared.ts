@@ -33,8 +33,35 @@ export function secondsToIso(seconds: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+export const MAX_INPUT_DEPTH = 1000;
+
+// JSON.parse copes with any depth, but JSON.stringify of one nested past about
+// 27,000 levels stalls for tens of seconds and then throws, with no way to
+// abort. So depth is counted first, with a stack of our own so this can't blow.
+export function isNestedTooDeep(input: unknown): boolean {
+  const pending = [{ value: input, depth: 1 }];
+  while (pending.length > 0) {
+    const { value, depth } = pending.pop()!;
+    if (typeof value !== "object" || value === null) continue;
+    if (depth > MAX_INPUT_DEPTH) return true;
+    for (const child of Object.values(value)) pending.push({ value: child, depth: depth + 1 });
+  }
+  return false;
+}
+
+// A too-deep value is replaced by a note, so the call or result keeps its place in the chat.
 export function toJson(value: unknown): string {
+  if (isNestedTooDeep(value)) return `{"omitted":"nested over ${MAX_INPUT_DEPTH} levels deep"}`;
   return JSON.stringify(value ?? {});
+}
+
+// One bad file (or row) fails alone and says which, instead of ending the whole read.
+export async function* failAlone<T>(file: string, reading: AsyncGenerator<T | ReadProblem>): AsyncGenerator<T | ReadProblem> {
+  try {
+    yield* reading;
+  } catch (err) {
+    yield { problem: `cannot read the file: ${err instanceof Error ? err.message : String(err)}`, file };
+  }
 }
 
 // The source's own folder listing, never following a symlink out of it.
