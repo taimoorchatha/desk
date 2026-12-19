@@ -267,6 +267,40 @@ for (const withBody of [true, false]) {
   });
 }
 
+test("only the request a 2025 server answered 404 is sent again, never a write that broke meanwhile on that session", async () => {
+  const expiring = expiringServer(true);
+  let writes = 0;
+  const progress = `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress" })}\n\n`;
+  const { db, manager } = setup({
+    server: { id: "wiki" },
+    script: { supported: ["2025-11-25"], refuseWith: "not-modern" },
+    handle: async (fake, req) => {
+      const peek = req.method === "POST" ? ((await req.clone().json()) as { method?: string; params?: { name?: string } }) : {};
+      const isWrite = peek.method === "tools/call" && peek.params?.name === "notion-delete-pages";
+      if (!isWrite) return expiring.handle(fake, req);
+      writes++;
+      // It may have run, and its stream breaks after the search's 404.
+      const body = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new TextEncoder().encode(progress));
+          await Bun.sleep(300);
+          controller.close();
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  await manager.refresh("wiki");
+  const { thread, created } = newChat(db, manager);
+  const defs = manager.forPinned(created);
+  const write = run(defs, "wiki__notion-delete-pages", thread);
+  await Bun.sleep(50);
+  expiring.state.expire = true;
+  expect((await run(defs, "wiki__notion-search", thread, { query: "q" })).output).toEndWith('notion-search ran with {"query":"q"}');
+  expect(await write).toEqual({ output: "Notion: The server ended its answer without a response.", isError: true });
+  expect(writes).toBe(1);
+});
+
 test("a stream that breaks mid-answer fails the call and is never sent again", async () => {
   let posts = 0;
   const { db, manager } = setup({

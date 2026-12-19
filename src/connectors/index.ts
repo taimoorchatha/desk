@@ -47,6 +47,8 @@ export function notionFake(dev: boolean): string | undefined {
 type Listing = { tools: BoundTool[]; leftOut: LeftOut[]; texts: Map<string, ToolText>; ttlMs: number; listedAt: number };
 type Live = { key: string; client: Pick<McpClient, "listTools" | "callTool">; expired: boolean; close(): void };
 
+class SessionEnded extends Error {}
+
 export type ConnectorStatus = {
   id: string;
   name: string;
@@ -134,13 +136,16 @@ export function createConnectors(opts: ConnectorsOpts) {
     const net = netFor(server);
     const send = net.fetch ?? fetch;
     // A 2025 server answers 404 to a request carrying a session it has ended
-    // ([M4], 2025-11-25). Noted here because the transport reports a 404 like
-    // any other refusal; withClient then starts a new session.
+    // ([M4], 2025-11-25). Caught here because the transport reports a 404
+    // like any other refusal. Only this request fails with SessionEnded, so
+    // withClient sends only it again; another on the old session may have run.
     const noting = async (url: string, init: BunFetchRequestInit) => {
       const res = await send(url, init);
       const hadSession = new Headers(init.headers).has("mcp-session-id");
-      if (res.status === 404 && hadSession) live.expired = true;
-      return res;
+      if (res.status !== 404 || !hadSession) return res;
+      live.expired = true;
+      void res.body?.cancel();
+      throw new SessionEnded("The server ended desk's session.");
     };
     const token = (url: string, refused?: string) => store.accessToken(server.id, url, refused);
     const client = createMcpClient(createHttpTransport({ url: server.url!, net: { ...net, fetch: noting }, token }), opts.limits);
@@ -175,15 +180,16 @@ export function createConnectors(opts: ConnectorsOpts) {
     live.close();
   }
 
-  // Only an ended session is tried again: the server refused the request
-  // before running it, so nothing repeats. A stream that broke mid-answer may
-  // have run its call, so it is never sent again on its own.
+  // Only a request refused for an ended session is tried again: the server
+  // refused it before running it, so nothing repeats. A stream that broke
+  // mid-answer may have run its call, so it is never sent again, even when
+  // another request on its session found the session ended.
   async function withClient<T>(server: ConnectorServer, work: (client: Live["client"]) => Promise<T>): Promise<T> {
     const live = liveFor(server);
     try {
       return await work(live.client);
     } catch (error) {
-      if (!live.expired) throw error;
+      if (!(error instanceof SessionEnded)) throw error;
       dropLive(server.id, live);
       return work(liveFor(server).client);
     }
