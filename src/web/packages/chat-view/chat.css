@@ -6,3 +6,7 @@
 .chat-announcer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Where a branch's own messages begin, below the ones it inherited. */
 .branch-divider { margin: 16px 0; padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; text-align: center; }
+/* An agent keeps its own history, so a fork would share its one session (docs/spec/acp.md, decision 7).
+   These are the titles branches/actions.tsx gives its three buttons; chat.test.tsx keeps them in step. */
+.agent-chat .safety-action button[title$="This chat stays as it is."] { display: none; }
+.agent-line { margin: 0; padding: 2px 16px; font-size: 13px; }

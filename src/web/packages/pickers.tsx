@@ -3,6 +3,7 @@
 // model for new chats while Settings' switch is on. Also the timeline's note
 // when a thread moves to another model.
 import { useState } from "react";
+import { agentName } from "../../agents/names.ts";
 import { threadProvider, threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";
 import { deskFetch } from "../api.ts";
@@ -21,7 +22,8 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   // A model the list doesn't know, such as one that went away, still shows,
   // with every level: the API says if it refuses one.
   const listed = models.find((model) => modelValue(model) === nowValue);
-  const unlisted = { id: now.model, name: now.model, contextWindow: 0, efforts: EFFORTS, provider: pinned };
+  // An agent that was switched off takes no effort either.
+  const unlisted = { id: now.model, name: now.model, contextWindow: 0, efforts: agentName(pinned) ? [] : EFFORTS, provider: pinned };
   const modelOptions = listed ? models : [unlisted, ...models];
   const levelsOf = (value: string) => models.find((model) => modelValue(model) === value)?.efforts ?? EFFORTS;
   const levels = levelsOf(nowValue);

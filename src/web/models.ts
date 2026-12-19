@@ -2,6 +2,7 @@
 // connected. Kept in the core UI so the connect screen, the thread list and
 // the pickers share them without reaching into each other.
 import { useEffect, useSyncExternalStore } from "react";
+import { agentName } from "../agents/names.ts";
 import type { EndpointStatus } from "../llm/connection.ts";
 import type { Effort, ModelInfo } from "../types.ts";
 import { deskFetch } from "./api.ts";
@@ -73,6 +74,9 @@ export function modelValue(model: { id: string; provider?: string }): string {
 // An endpoint that was removed still has a name: its kind's, since its id is the kind and a number.
 export function providerName(id: string, providers: Providers | null): string {
   if (id === "anthropic") return "Anthropic";
+  // An agent is its own model, so the picker's button says "Kiro Agent", not "Kiro Kiro".
+  if (id === AGENTS_GROUP) return "Agents";
+  if (agentName(id)) return "Agent";
   const added = providers?.endpoints.find((endpoint) => endpoint.id === id);
   const ofKind = providers?.presets.find((preset) => preset.kind === id.replace(/-\d+$/, ""));
   return added?.name ?? ofKind?.name ?? id;
@@ -81,6 +85,7 @@ export function providerName(id: string, providers: Providers | null): string {
 // OpenAI asks that ChatGPT's models say they run on the plan, and the picker's
 // group name is the only place for it (docs/spec/chatgpt.md, decision 7).
 export function groupLabel(provider: string, name: string): string {
+  if (provider === AGENTS_GROUP || agentName(provider)) return "Agents";
   return provider === "chatgpt" ? `${name} · Using ChatGPT plan` : name;
 }
 
@@ -88,10 +93,20 @@ export function groupLabel(provider: string, name: string): string {
 // another provider means a provider does.
 export const hasProviderModel = (list: ModelInfo[]) => list.some((model) => !isClaude(model));
 
+// Every agent sits in one group, "Agents" (docs/spec/acp.md, decision 9). A chat
+// pinned to an agent names the group by it, so the picker doesn't grey the
+// group out; its other agents are greyed row by row.
+const AGENTS_GROUP = "agents";
+
 // Models grouped by provider in the order the list gives them, the pinned one first.
 export function groupByProvider(list: ModelInfo[], pinned?: string): { provider: string; models: ModelInfo[] }[] {
   const groups = new Map<string, ModelInfo[]>();
-  for (const model of list) groups.set(model.provider ?? "anthropic", [...(groups.get(model.provider ?? "anthropic") ?? []), model]);
+  const agentsKey = pinned !== undefined && agentName(pinned) ? pinned : AGENTS_GROUP;
+  for (const model of list) {
+    const provider = model.provider ?? "anthropic";
+    const key = agentName(provider) ? agentsKey : provider;
+    groups.set(key, [...(groups.get(key) ?? []), model]);
+  }
   const all = [...groups].map(([provider, models]) => ({ provider, models }));
   return [...all.filter((group) => group.provider === pinned), ...all.filter((group) => group.provider !== pinned)];
 }

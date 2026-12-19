@@ -1,12 +1,13 @@
 // One thread's chat: its messages in the order the model saw them, the reply
 // being written, and the composer.
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { agentName } from "../../../agents/names.ts";
 import { branchOf } from "../../../branches/view.ts";
 import { replyText } from "../../../llm/content.ts";
 import { conversationOrder } from "../../../loop/request.ts";
 import { providerOf } from "../../../llm/providers.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
-import { providerName, useProviders } from "../../models.ts";
+import { providerName, useModels, useProviders } from "../../models.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
 import { TabThreadContext, useLive, useRunning, useView, useWorkspace, type Store } from "../../store.ts";
@@ -102,14 +103,17 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
   // The first event stored in this thread; for a branch, what comes before it was inherited.
   const ownStart = shown.find((event) => event.thread === thread)?.id;
   const branch = branchOf(events);
+  const agent = agentName(providerOfChat(events));
   return (
     <TabThreadContext.Provider value={thread}>
       <Slot name="chat.header" props={{ thread }} />
+      {agent && <p className="notice agent-line">Runs on {agent}, with its own tools and history.</p>}
       {/* Keyed, so a reply that repeats the last one's words is still a new node and still announced. */}
       <div className="chat-announcer" aria-live="polite">
         <span key={announcedId}>{announced}</span>
       </div>
-      <div className="messages" ref={list} onScroll={onScroll}>
+      {/* agent-chat lets chat.css hide the branch buttons: an agent keeps its own history, so desk can't fork it. */}
+      <div className={agent ? "messages agent-chat" : "messages"} ref={list} onScroll={onScroll}>
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start).map((event) => (
@@ -129,14 +133,34 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
 
 type ComposerProps = Parameters<typeof Composer>[0];
 
+function providerOfChat(events: StoredEvent[]): string {
+  const created = events.find((event) => event.type === "thread.created");
+  return created ? providerOf(created.data as EventData["thread.created"]) : "anthropic";
+}
+
 // A Claude chat, and a chat before its first event arrives, never ask for the
 // provider list; a chat on another provider takes no message while that
 // provider isn't set up, though everything it said stays readable.
 function ComposerOrNotice(props: ComposerProps) {
-  const created = props.events.find((event) => event.type === "thread.created");
-  const provider = created ? providerOf(created.data as EventData["thread.created"]) : "anthropic";
+  const provider = providerOfChat(props.events);
   if (provider === "anthropic") return <Composer {...props} />;
+  if (agentName(provider)) return <ComposerOnAgent {...props} provider={provider} />;
   return <ComposerOnProvider {...props} provider={provider} />;
+}
+
+// The model list holds an agent only while it is switched on and found
+// (docs/spec/acp.md, decision 8). An empty list is not loaded yet.
+function ComposerOnAgent({ provider, ...props }: ComposerProps & { provider: string }) {
+  const models = useModels();
+  const isGone = models.length > 0 && !models.some((model) => model.provider === provider);
+  if (!isGone) return <Composer {...props} />;
+  return (
+    <div className="composer">
+      <p className="notice">
+        This chat's agent, {agentName(provider)}, isn't available. Turn it on in Settings, <a href="#settings">Agents</a>.
+      </p>
+    </div>
+  );
 }
 
 function ComposerOnProvider({ provider, ...props }: ComposerProps & { provider: string }) {
