@@ -8,7 +8,6 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { FakeTurn } from "../src/llm/fake.ts";
-import { createClock } from "../src/node/clock.ts";
 import { buildDesk, stepsThisTurn, tempFolder } from "./isolation/desk.ts";
 
 const repo = join(import.meta.dir, "..");
@@ -43,7 +42,10 @@ export async function benchTurn(opts: { events: number; turns?: number; src?: st
     };
     const thread = (await post("/api/threads", { workspace })).id;
     // History as a long chat leaves it: owner message, execution, answer.
-    const clock = createClock();
+    // Stamped by the desk's own clock: a second clock in the same millisecond
+    // could stamp the history after the owner's next message, which then
+    // sorts before it and the turn ends unanswered.
+    const clock = desk.clock;
     const history = desk.db.transaction(() => {
       for (let n = 0; n < opts.events / 4; n++) {
         const executionId = `old-${n}`;

@@ -172,7 +172,7 @@ export async function buildDesk(opts: DeskOptions = {}) {
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
-  return { port, host, headers, db, bus, replies, guard, probe, stop };
+  return { port, host, headers, db, bus, clock, replies, guard, probe, stop };
 }
 
 if (import.meta.main) {

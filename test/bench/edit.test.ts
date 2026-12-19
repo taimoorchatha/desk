@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -336,6 +336,23 @@ test("the typical turn makes its 10 calls in a long thread, here and on another 
     process.env.HOME = savedHome;
   }
 }, 30_000);
+
+// A fast machine can write the history and the owner's message in one
+// millisecond. Frozen, the wall clock always does, and the turn must still
+// come after the history it follows, or it ends with no calls.
+test("the typical turn follows its history even when both share one millisecond", async () => {
+  const savedHome = process.env.HOME;
+  process.env.HOME = tempRoot();
+  const frozen = spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    const run = (await benchTurn({ events: 40, turns: 1 })).runs[0]!;
+    expect({ outcome: run.end.outcome, error: run.end.error ?? "" }).toEqual({ outcome: "done", error: "" });
+    expect(run.statuses).toEqual(Array(10).fill("completed"));
+  } finally {
+    frozen.mockRestore();
+    process.env.HOME = savedHome;
+  }
+}, 20_000);
 
 test("stale refusals count as stale, the shown change and a third repeat included", () => {
   const repeat = " This is the third identical refused edit in a row: stop and re-read the file.";
