@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { AppendInput, ChildOf, DeskEvent, EventData, PeerStart, PermMode, PermState, StoredEvent, ThreadSummary, Usage } from "../types.ts";
 import type { Migration } from "./db.ts";
 import { projectLineage } from "./lineage.ts";
+import { billedCall } from "./billed.ts";
 import { projectUsage, usageMigration } from "./usage.ts";
 
 export const coreMigrations: Migration[] = [
@@ -160,8 +161,10 @@ function projectMode(db: Database, event: DeskEvent): void {
     if (startsSession) db.query("UPDATE perm_modes SET cap = ?, spent = 0 WHERE thread = ?").run(data.capTokens ?? 0, event.thread);
     return;
   }
-  if (event.type === "msg.assistant") {
-    const tokens = countedTokens((event.data as EventData["msg.assistant"]).usage);
+  // A summary desk writes beside the chat spends from the cap as a reply does.
+  const call = billedCall(event);
+  if (call) {
+    const tokens = countedTokens(call.usage);
     db.query("UPDATE perm_modes SET spent = spent + ? WHERE thread = ? AND mode != 'default'").run(tokens, event.thread);
   }
 }

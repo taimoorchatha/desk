@@ -4,10 +4,11 @@
 // folds again. A day is the owner's local date, taken from the event's own
 // clock stamp, so a rebuild puts every reply on the day it was made.
 import type { Database } from "bun:sqlite";
-import type { DeskEvent, EventData, Usage } from "../types.ts";
+import type { DeskEvent, Usage } from "../types.ts";
 import { ANTHROPIC_PRICES } from "../llm/anthropic-prices.ts";
 import { OPENAI_PRICES } from "../llm/openai/prices.ts";
 import { isLongPrompt, priceOf } from "../llm/prices.ts";
+import { billedCall } from "./billed.ts";
 import type { Migration } from "./db.ts";
 
 // Each priced model's long-context line, as a CASE over the provider and model columns
@@ -78,18 +79,15 @@ export function localDay(ms: number): string {
 }
 
 export function projectUsage(db: Database, event: DeskEvent): void {
-  if (event.type !== "msg.assistant") return;
-  const data = event.data as EventData["msg.assistant"];
-  const provider = data.provider ?? "anthropic";
-  // A projection runs inside appendEvent's transaction, so one that throws would refuse the reply:
-  // a usage that lacks a number counts as zero rather than failing the append.
-  const usage: Usage = { input: data.usage.input ?? 0, output: data.usage.output ?? 0, cacheRead: data.usage.cacheRead ?? 0, cacheWrite: data.usage.cacheWrite ?? 0 };
-  const isLong = isLongPrompt(priceOf(provider, data.model), usage);
+  const call = billedCall(event);
+  if (!call) return;
+  const { provider, model, usage } = call;
+  const isLong = isLongPrompt(priceOf(provider, model), usage);
   db.query(
     `INSERT INTO usage_daily (thread, day, provider, model, long, input, output, cache_read, cache_write) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (thread, day, provider, model, long) DO UPDATE SET input = input + excluded.input, output = output + excluded.output,
        cache_read = cache_read + excluded.cache_read, cache_write = cache_write + excluded.cache_write`,
-  ).run(event.thread, localDay(Number(event.at.slice(0, 13))), provider, data.model, isLong ? 1 : 0, usage.input, usage.output, usage.cacheRead, usage.cacheWrite);
+  ).run(event.thread, localDay(Number(event.at.slice(0, 13))), provider, model, isLong ? 1 : 0, usage.input, usage.output, usage.cacheRead, usage.cacheWrite);
 }
 
 // isLong: these are replies whose prompt was over the model's long-context line, priced apart

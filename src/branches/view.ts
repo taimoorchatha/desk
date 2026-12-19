@@ -20,6 +20,9 @@ export const INHERITED = [
   "perm.asked", "perm.answered", "perm.rule",
   "checkpoint.created", "checkpoint.restored", "event.redacted",
   "tools.changed", // M5a's, once it is built
+  // Long chats: a branch stays compacted, and keeps the chat's compaction settings. A
+  // context.prepared is left out on purpose, so a branch never applies its parent's.
+  "context.compacted", "context.compaction_failed", "context.compaction_undone", "compaction.chat_set",
 ];
 
 // The fields forkPrefix reads, across the types it looks into.

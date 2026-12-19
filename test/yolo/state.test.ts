@@ -90,3 +90,20 @@ test("another chat's mode and usage leave this one alone", () => {
   expect(both().spent).toBe(0);
   expect(threadMode(db, "t2").spent).toBe(3);
 });
+
+test("summaries desk writes count toward the cap, once, and only while on", () => {
+  const usage = { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 };
+  const summary = { model: "m", usage };
+  append("context.compacted", { ...summary, how: "desk", by: "owner", through: "x", content: [], stopReason: "end_turn", tokens: { before: 9, after: 3 } });
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+
+  append("context.compacted", { ...summary, how: "desk", by: "auto", through: "x", content: [], stopReason: "end_turn", tokens: { before: 9, after: 3 } });
+  expect(both().spent).toBe(110);
+  append("context.prepared", { ...summary, through: "x", how: "desk", content: [], stopReason: "end_turn", tokens: { before: 9, after: 3 } });
+  expect(both().spent).toBe(220);
+  append("context.summarised", { ...summary, through: "x", content: [], stopReason: "end_turn", continuedIn: "t2" });
+  expect(both().spent).toBe(330);
+  // Applying the prepared summary copies its usage, which was counted when it was written.
+  append("context.compacted", { ...summary, how: "desk", by: "auto", through: "x", content: [], stopReason: "end_turn", prepared: "p1", tokens: { before: 9, after: 3 } });
+  expect(both().spent).toBe(330);
+});

@@ -162,3 +162,19 @@ test("if the event.redacted append fails, nothing is rewritten", () => {
   expect(() => redact(db, "node-a", clock, message, "leak")).toThrow("disk full");
   expect(dataOf(message).text).toBe(SECRET);
 });
+
+test("a summary is redacted from the log: its text, the owner's focus line, and a signed block", () => {
+  const summary = [{ type: "text", text: `<summary>the key is ${SECRET}</summary>`, citations: null }];
+  const block = [{ type: "compaction", content: `the key is ${SECRET}`, encrypted_content: null }];
+  const base = { by: "owner", through: "x", model: "m", stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } };
+  const written = append("context.compacted", { ...base, how: "desk", content: summary, instructions: `keep ${SECRET}` });
+  const signed = append("context.compacted", { ...base, how: "anthropic", content: block });
+  const prepared = append("context.prepared", { through: "x", how: "desk", model: "m", content: summary, stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } });
+
+  for (const event of [written, signed, prepared]) redact(db, "node-a", clock, event, "leaked key");
+
+  expect(dataOf(written)).toMatchObject({ how: "desk", through: "x", usage, instructions: "[redacted]", content: [{ type: "text", text: "[redacted]" }] });
+  expect(dataOf(signed).content).toEqual([]);
+  expect(dataOf(prepared).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
+  expect(secretInLog()).toBe(false);
+});

@@ -4,7 +4,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { isBefore, threadOrder } from "../../src/loop/order.ts";
 import { buildRequest, conversationOrder } from "../../src/loop/request.ts";
-import { appendEvent } from "../../src/store/events.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { redact } from "../../src/store/redact.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { buildCorpus, type Corpus, fork, MAX_TOKENS, viewOf } from "./corpus.ts";
@@ -81,4 +81,23 @@ test("a later redaction reaches a branch that kept its target, at its own place"
   expect(view.find((event) => event.id === next.id)!.data).toMatchObject({ text: "[redacted]" });
   expect(threadOrder(view)).toBe(view);
   expect(view.every((event, i) => i === 0 || isBefore(view[i - 1]!, event))).toBe(true);
+});
+
+test("a branch after a compaction stays compacted, but never inherits a prepared summary", async () => {
+  const c = await buildCorpus();
+  const add = (type: string, data: unknown) => appendEvent(c.db, "node-a", c.clock, { thread: "t1", type, data });
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const summary = [{ type: "text", text: "a summary", citations: null }];
+  const first = c.log.find((event) => event.type === "msg.user")!;
+  const prepared = add("context.prepared", { through: first.id, how: "desk", model: "m", content: summary, stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } });
+  const compacted = add("context.compacted", { how: "desk", by: "owner", through: first.id, model: "m", content: summary, stopReason: "end_turn", usage, tokens: { before: 9, after: 3 } });
+  const failed = add("context.compaction_failed", { by: "auto", model: "m", reason: "cut off" });
+  const undone = add("context.compaction_undone", { compaction: compacted.id });
+  const chatSet = add("compaction.chat_set", { auto: false });
+
+  const parent = threadEvents(c.db, "t1");
+  const branch = fork(c, { after: conversationOrder(c.log).at(-1)!.id, through: chatSet.id });
+  const ids = viewOf(c, branch, parent).map((event) => event.id);
+  expect(ids).toEqual(expect.arrayContaining([compacted.id, failed.id, undone.id, chatSet.id]));
+  expect(ids).not.toContain(prepared.id);
 });

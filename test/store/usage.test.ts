@@ -118,3 +118,34 @@ test("the backfill marks a long prompt only where the live fold does: a priced m
   migrate(db, coreMigrations);
   expect(read()).toBe(live);
 });
+
+function summaryCall(type: string, extra: object = {}) {
+  const usage = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 };
+  const data = { model: "claude-opus-5-5", usage, ...extra };
+  appendEvent(db, "node-a", clockNow(), { thread: "t1", type, data });
+}
+
+test("compaction, prepared and summary calls add to the chat's row like replies, and a rebuild agrees", () => {
+  reply("t1", "claude-opus-5-5", 100, 20, undefined, 0);
+  summaryCall("context.compacted");
+  summaryCall("context.prepared");
+  summaryCall("context.summarised");
+  const read = () => usageThisMonth(db, localDay(today)).map((row) => [row.model, row.month.input, row.month.output]);
+  expect(read()).toEqual([["claude-opus-5-5", 3100, 620]]);
+
+  const before = db.query("SELECT * FROM usage_daily").all();
+  db.run("DELETE FROM usage_daily");
+  rebuildProjections(db);
+  expect(db.query("SELECT * FROM usage_daily").all()).toEqual(before);
+});
+
+test("a compaction that applied a prepared summary isn't counted again", () => {
+  summaryCall("context.prepared");
+  summaryCall("context.compacted", { prepared: "the prepared event's id" });
+  expect(usageThisMonth(db, localDay(today))[0]!.month.input).toBe(1000);
+});
+
+test("a summary call on another provider is kept under that provider", () => {
+  summaryCall("context.compacted", { provider: "openai", model: "gpt-6.2-sol" });
+  expect(usageThisMonth(db, localDay(today)).map((row) => [row.provider, row.model])).toEqual([["openai", "gpt-6.2-sol"]]);
+});

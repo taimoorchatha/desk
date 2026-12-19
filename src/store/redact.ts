@@ -10,7 +10,12 @@ import { appendEvent, quotesOf, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
 // The text fields of packages' events, by type; a dotted name reaches inside.
-export const redactFields: Record<string, string[]> = { ...peerRedactFields, "import.message": ["text", "thinking"] };
+export const redactFields: Record<string, string[]> = {
+  ...peerRedactFields,
+  "import.message": ["text", "thinking"],
+  "context.compacted": ["content", "instructions"],
+  "context.prepared": ["content"],
+};
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 
 type Reply = EventData["msg.assistant"];
@@ -70,6 +75,9 @@ function withoutDisplay(data: Ended): Ended {
   return rest;
 }
 
+// A field holding a reply's content (a summary) is rewritten as a redacted reply
+// is: its text replaced, and a signed compaction block dropped, because the API
+// rejects a block whose text was changed and the text is what leaked.
 function blanked(data: unknown, fields: string[]): unknown {
   const copy = structuredClone(data) as Record<string, any>;
   for (const field of fields) {
@@ -77,6 +85,7 @@ function blanked(data: unknown, fields: string[]): unknown {
     const last = path.pop()!;
     const holder = path.reduce((object, key) => object?.[key], copy);
     if (typeof holder?.[last] === "string") holder[last] = REDACTED;
+    if (Array.isArray(holder?.[last])) holder[last] = redactedContent(holder[last], REDACTED);
   }
   return copy;
 }

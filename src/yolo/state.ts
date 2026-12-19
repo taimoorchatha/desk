@@ -1,6 +1,7 @@
 // YOLO's state for the browser, folded from a thread's events the same way
 // the perm_modes projection folds them (docs/spec/yolo.md). The server never
 // folds: it reads the row. No Bun APIs, so the page can use it.
+import { billedCall } from "../store/billed.ts";
 import { countedTokens } from "../store/events.ts";
 import type { EventData, PermState, StoredEvent } from "../types.ts";
 
@@ -22,8 +23,8 @@ export function yoloState(events: StoredEvent[]): YoloState {
       state.mode = data.mode;
       state.pinned = data.pinned === true;
     }
-    const isCounted = event.type === "msg.assistant" && state.mode !== "default";
-    if (isCounted) state.spent += countedTokens((event.data as EventData["msg.assistant"]).usage);
+    const call = billedCall(event);
+    if (call && state.mode !== "default") state.spent += countedTokens(call.usage);
   }
   return state;
 }
