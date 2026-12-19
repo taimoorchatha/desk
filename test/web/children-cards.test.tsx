@@ -1,0 +1,119 @@
+// The parent's start_chat and read_chat cards, and the ask of a chat it waits on.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { EventData, StoredEvent } from "../../src/types.ts";
+import { ReadChatCard, StartChatCard, WaitingAsk } from "../../src/web/packages/children/cards.tsx";
+import { createStore, StoreContext } from "../../src/web/store.ts";
+import { answered, created, event, find, findAll, reactProps } from "./children-kit.tsx";
+import { installDom } from "./dom.ts";
+
+function storeWith(events: StoredEvent[]) {
+  const store = createStore();
+  for (const each of events) store.apply({ type: "event", event: each });
+  store.apply({ type: "synced", cursor: store.get().cursor });
+  return store;
+}
+type Store = ReturnType<typeof storeWith>;
+
+const started = (name: string, input: object, callId = "c1"): EventData["tool.started"] => ({ executionId: "x1", callId, name, input, title: `start chat "Count lines"`, kind: "other" });
+const ended = (output: string, status: EventData["tool.ended"]["status"] = "completed"): EventData["tool.ended"] => ({ executionId: "x1", callId: "c1", status, output, ms: 1 });
+const modelChild = (id: string, title: string, call = "c1") =>
+  created(id, title, { model: "glm-5.4", parent: { thread: "a", by: "model", call, execution: "x1", depth: 1, budget: 500000 } });
+const askIn = (thread: string, askId: string, tool = "run_command", once?: true) =>
+  event(thread, "perm.asked", { executionId: "y", callId: "k", askId, tool, reason: "It needs the network.", summary: "curl -sI https://example.com", asks: [], once });
+
+const draw = (store: Store, node: React.ReactNode) => renderToStaticMarkup(<StoreContext.Provider value={store}>{node}</StoreContext.Provider>);
+
+test("start_chat's card names the chat it started, its model and that it runs, with a link to open it", () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), event("b", "execution.started", { executionId: "y" })]);
+  const html = draw(store, <StartChatCard started={started("start_chat", { task: "count" })} ended={ended("Started chat")} />);
+  expect(html).toContain('↳ Started &quot;Count lines&quot; · glm-5.4 · running · <a href="#t-b">Open</a>');
+});
+
+test("a chat from another call isn't this card's, and a refused call says why", () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines", "other-call")]);
+  const html = draw(store, <StartChatCard started={started("start_chat", { task: "count" })} ended={ended("Chats nest at most 3 deep.", "error")} />);
+  expect(html).toContain("Chats nest at most 3 deep.");
+  expect(html).toContain("failed");
+  expect(html).not.toContain("#t-b");
+});
+
+test("a follow-up names the chat it gave the task to, and one that asks says it needs you", () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines", "c0"), askIn("b", "k1")]);
+  const html = draw(store, <StartChatCard started={started("start_chat", { task: "again", chat: "b" })} />);
+  expect(html).toContain("Gave &quot;Count lines&quot; its next task · glm-5.4 · needs you");
+});
+
+test("read_chat's card folds the report under how the chat ended", () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines")]);
+  const report = 'Reply from chat "Count lines" (b): done, 2 steps, 3k tokens\n\n42 lines';
+  const html = draw(store, <ReadChatCard started={started("read_chat", { chat: "b" })} ended={ended(report)} />);
+  expect(html).toContain("<summary>↳ Read &quot;Count lines&quot; · done, 2 steps, 3k tokens</summary>");
+  expect(html).toContain("42 lines</pre>");
+  expect(draw(store, <ReadChatCard started={started("read_chat", { chat: "b", wait: true })} />)).toContain("↳ Waiting for &quot;Count lines&quot;…");
+});
+
+let dom: ReturnType<typeof installDom>;
+let root: any;
+const realFetch = globalThis.fetch;
+let posted: { url: string; body: any }[] = [];
+beforeEach(() => {
+  posted = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    posted.push({ url, body: JSON.parse(String(init?.body)) });
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+});
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  dom?.uninstall();
+  globalThis.fetch = realFetch;
+});
+
+async function mountAsk(store: Store, call: StoredEvent, events: StoredEvent[]) {
+  dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  root = createRoot(dom.container);
+  await act(async () => root.render(<StoreContext.Provider value={store}><WaitingAsk event={call} events={events} store={store} /></StoreContext.Provider>));
+}
+
+test("while the parent waits, the chat's ask shows under it, and Allow answers through that chat's route", async () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), askIn("b", "k1")]);
+  const call = event("a", "tool.started", started("start_chat", { task: "count", wait: true }));
+  await mountAsk(store, call, [call]);
+  expect(dom.container.textContent).toContain('"Count lines" asks: run_command. It needs the network.');
+  expect(dom.container.textContent).toContain("curl -sI https://example.com");
+  const allow = find(dom.container, (node) => node.tagName === "button" && node.textContent === "Allow for this command");
+  await act(async () => reactProps(allow).onClick());
+  expect(posted).toEqual([{ url: "/api/threads/b/permissions/k1", body: { decision: "allow_once" } }]);
+
+  await act(async () => store.apply({ type: "event", event: answered("b", "k1") }));
+  expect(dom.container.textContent).toBe("");
+});
+
+test("an ask that allows only once has no Always, and an ended call shows no ask", async () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), askIn("b", "k1", "start_chat", true)]);
+  const call = event("a", "tool.started", started("start_chat", { task: "count", wait: true }));
+  await mountAsk(store, call, [call]);
+  const labels = findAll(dom.container, (node) => node.tagName === "button").map((node) => node.textContent);
+  expect(labels).toEqual(["Allow once", "Deny"]);
+  await act(async () => root.unmount());
+
+  const end = event("a", "tool.ended", ended("Started chat"));
+  await mountAsk(store, call, [call, end]);
+  expect(dom.container.textContent).toBe("");
+});
+
+test("another tool's call never shows an ask", async () => {
+  const store = storeWith([created("a", "Parent"), modelChild("b", "Count lines"), askIn("b", "k1")]);
+  const call = event("a", "tool.started", started("run_command", { chat: "b" }));
+  await mountAsk(store, call, [call]);
+  expect(dom.container.textContent).toBe("");
+});
+
+test("the children package fills both tools' cards", async () => {
+  const { children } = await import("../../src/web/packages/children/index.ts");
+  const tools = [children.slots!["tool.renderer"]].flat().map((each: any) => each.name);
+  expect(tools).toEqual(["start_chat", "read_chat"]);
+});

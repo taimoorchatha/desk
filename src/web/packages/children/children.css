@@ -12,3 +12,8 @@
 .child-list { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
 .child-list li { display: flex; gap: 8px; }
 .msg.child-task .child-from { color: var(--muted); font-size: 12px; }
+/* The parent's start_chat and read_chat cards, and the ask of a chat it waits on. */
+.step.child-card { font-family: var(--mono); color: var(--muted); }
+.step.child-card.failed { color: var(--danger); }
+.step.child-card a { color: var(--text); }
+.msg.child-ask { margin-left: 16px; }
