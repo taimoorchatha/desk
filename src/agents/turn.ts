@@ -1,0 +1,253 @@
+// One reply of a chat on an agent program (docs/spec/acp.md, decisions 2, 3
+// and 7). The owner's new messages go to the agent as one prompt, and what it
+// streams back becomes desk's events: a msg.assistant for each run of text
+// between tool calls, and the agent's tool calls as tool events. reply.ts
+// started the execution and records how it ends; everything here writes
+// through its writer and asks through its asks, and nothing here tracks
+// whether a thread is running.
+import type { Database } from "bun:sqlite";
+import type { Bus } from "../bus.ts";
+import type { createAsks } from "../loop/asks.ts";
+import { isBefore } from "../loop/order.ts";
+import { conversationOrder } from "../loop/request.ts";
+import { flush, type LiveReply, liveText } from "../loop/stream.ts";
+import { threadWorkspace } from "../store/events.ts";
+import { swappedFolder } from "../tools/paths.ts";
+import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDisplay, ToolKind } from "../types.ts";
+import { AcpError } from "./acp/client.ts";
+import { type AgentEvent, foldKind, outputOf, readUpdate } from "./acp/updates.ts";
+import { type AgentCall, answerPermission, readPermissionRequest } from "./permission.ts";
+import type { AgentProfile, Found } from "./profile.ts";
+import { type ChatOnAgent, createAgentSessions } from "./sessions.ts";
+
+const MAX_ERROR = 500;
+const MAX_TITLE = 500;
+const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+// An agent desk can run a chat on: its profile, and whether the owner has it
+// switched on and where its program is, read as each turn starts.
+export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found } };
+export type AgentBackends = AgentBackend[];
+
+type Ended = EventData["execution.ended"];
+type Ledger = { executionId: string; endedCalls: Set<string> };
+type TurnReply = LiveReply & Ledger & { stopped: boolean; controller: AbortController; peer?: PeerStart };
+
+export type AgentTurnDeps = {
+  agents: AgentBackends;
+  db: Database;
+  bus: Bus;
+  eventsOf: (thread: string) => StoredEvent[];
+  append: (...inputs: AppendInput[]) => void;
+  endCalls: (thread: string, reply: Ledger, results: EventData["tool.ended"][]) => void;
+  asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
+  isDraining: () => boolean;
+  checkpoint?: (workspace: string) => Promise<string>;
+  limits?: { maxLive?: number; idleMinutes?: number };
+};
+
+// What desk knows of one of the agent's calls. Updates merge into it, and
+// the permission card reads it when the request leaves fields out.
+type CallState = AgentCall & { kind: ToolKind; started: boolean; content?: string; display?: ToolDisplay; rawOutput?: string };
+
+export function createAgentTurns(deps: AgentTurnDeps) {
+  const byId = new Map(deps.agents.map((agent) => [agent.profile.id, agent]));
+  const sessions = createAgentSessions(deps.limits);
+
+  function handles(data: EventData["thread.created"]): boolean {
+    return data.provider !== undefined && byId.has(data.provider);
+  }
+
+  async function run(thread: string, reply: TurnReply, data: EventData["thread.created"]): Promise<Ended> {
+    const { executionId } = reply;
+    const { profile, state } = byId.get(data.provider!)!;
+    const failed = (error: string): Ended => ({ executionId, outcome: "failed", error });
+    // A fork would share the agent's one session with its parent.
+    const isFork = data.branch !== undefined || data.kind === "btw";
+    if (isFork) return failed(`This chat runs on ${profile.name}, which keeps its own history, so it can't be forked.`);
+    const { on, found } = state();
+    if (!on || !found) return failed(`This chat's agent, ${profile.name}, isn't available. Turn it on in Settings, Agents.`);
+    const workspace = threadWorkspace(deps.db, thread) ?? "";
+    const swapped = swappedFolder(workspace);
+    if (swapped) return failed(`${swapped} Move the chat to a folder to go on.`);
+
+    const view = deps.eventsOf(thread);
+    const order = conversationOrder(view);
+    const prompt = promptOf(view, order);
+    const saved = view.findLast((event) => event.type === "agent.session" && (event.data as EventData["agent.session"]).agent === profile.id);
+    const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant") };
+    if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
+    await checkpoint(thread, executionId, workspace);
+
+    const turn = startTurn(thread, reply, profile, workspace, order.at(-1)?.id);
+    let stopReason: string | null = null;
+    const onWaiting = (text: string) => deps.bus.publish({ type: "live.status", thread, executionId, text });
+    try {
+      const answer = await sessions.run(chat, async (session) => {
+        if (session.isNew) recordSession(thread, profile, session.sessionId, workspace, session.note);
+        return session.prompt(prompt, turn.handlers, reply.controller.signal);
+      }, { signal: reply.controller.signal, onWaiting });
+      stopReason = answer.stopReason;
+    } catch (err) {
+      // Anything else (a crash, a sign-out, Stop while starting) reply.ts records.
+      if (!(err instanceof AcpError)) throw err;
+      return failed(`${profile.name}: ${err.message}`.slice(0, MAX_ERROR));
+    } finally {
+      turn.writeText(stopReason);
+    }
+    const ended = endOf(executionId, profile.name, stopReason, reply.stopped);
+    if (ended.outcome === "done") turn.endUnreported();
+    return ended;
+  }
+
+  // A new session, and when the chat had earlier turns, the note that the agent doesn't remember them.
+  function recordSession(thread: string, profile: AgentProfile, sessionId: string, cwd: string, note?: string) {
+    const writes: AppendInput[] = [{ thread, type: "agent.session", data: { agent: profile.id, sessionId, cwd } }];
+    if (note) writes.push({ thread, type: "msg.system", data: { text: note, shown: true } });
+    deps.append(...writes);
+  }
+
+  // One snapshot of the folder before each turn, so "Rewind files to here" undoes what the agent changed.
+  async function checkpoint(thread: string, executionId: string, workspace: string) {
+    if (!deps.checkpoint) return;
+    try {
+      const commit = await deps.checkpoint(workspace);
+      deps.append({ thread, type: "checkpoint.created", data: { executionId, step: 1, commit, workspace } });
+    } catch (err) {
+      const reason = (err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR);
+      deps.append({ thread, type: "checkpoint.failed", data: { executionId, step: 1, workspace, reason } });
+    }
+  }
+
+  // The state of one turn: the text in flight and the agent's calls.
+  function startTurn(thread: string, reply: TurnReply, profile: AgentProfile, workspace: string, firstParent?: string) {
+    const { executionId } = reply;
+    const calls = new Map<string, CallState>();
+    let text = "";
+    let parent = firstParent;
+
+    // Each run of text answers what came before it: the first the owner's
+    // message, each later one the run before, as a model's steps do.
+    function writeText(stopReason: string | null) {
+      if (text === "") return;
+      flush(deps.bus, thread, reply);
+      const data = { executionId, provider: profile.id, model: profile.id, content: [{ type: "text", text }], stopReason, usage: NO_USAGE };
+      deps.append({ thread, type: "msg.assistant", parent, data });
+      parent = deps.eventsOf(thread).findLast((event) => event.type === "msg.assistant")?.id;
+      text = "";
+      reply.text = "";
+    }
+
+    // desk's id is the agent's within this execution, so an agent that
+    // numbers its calls per session can't reuse an id an earlier turn ended.
+    function callOf(toolCallId: string): CallState {
+      const known = calls.get(toolCallId);
+      if (known) return known;
+      const call: CallState = { callId: `${executionId}:${toolCallId}`, name: "", title: "", rawKind: "", kind: "other", input: undefined, locations: [], started: false };
+      setKind(call, "other");
+      calls.set(toolCallId, call);
+      return call;
+    }
+
+    function setKind(call: CallState, rawKind: string) {
+      call.rawKind = rawKind;
+      call.kind = foldKind(rawKind);
+      call.name = `${profile.id}:${call.kind}`;
+      if (!call.title) call.title = rawKind;
+    }
+
+    // Text in flight is written first, so the timeline keeps the order.
+    function start(call: CallState) {
+      if (call.started) return;
+      writeText(null);
+      call.started = true;
+      const data = { executionId, callId: call.callId, name: call.name, title: call.title.slice(0, MAX_TITLE), kind: call.kind, input: call.input };
+      deps.append({ thread, type: "tool.started", data });
+    }
+
+    // content replaces the old content and its display together; an absent field leaves the old one.
+    function report(call: CallState, event: Exclude<AgentEvent, { type: "text" }>) {
+      if (event.content !== undefined) {
+        call.content = event.content;
+        call.display = event.display;
+      }
+      if (event.rawOutput !== undefined) call.rawOutput = event.rawOutput;
+    }
+
+    function onEvent(event: AgentEvent) {
+      if (event.type === "text") {
+        text += event.text;
+        liveText(deps.bus, thread, reply, event.text);
+        return;
+      }
+      const call = callOf(event.callId);
+      report(call, event);
+      if (event.type === "ended") return end(call, event.status);
+      if (event.title) call.title = event.title;
+      if (event.input !== undefined) call.input = event.input;
+      if (event.locations) call.locations = event.locations;
+      if (event.type === "updated") return;
+      setKind(call, event.rawKind);
+      start(call);
+    }
+
+    // A call desk already ended (a deny) keeps its first result.
+    function end(call: CallState, status: "completed" | "error") {
+      start(call);
+      const result: EventData["tool.ended"] = { executionId, callId: call.callId, status, output: outputOf(call), ms: 0 };
+      if (call.display) result.display = call.display;
+      deps.endCalls(thread, reply, [result]);
+    }
+
+    async function onPermission(params: unknown): Promise<unknown> {
+      const { call: requested, options } = readPermissionRequest(params);
+      const call = callOf(requested.toolCallId);
+      if (requested.title) call.title = requested.title;
+      if (requested.kind) setKind(call, requested.kind);
+      if (requested.rawInput !== undefined) call.input = requested.rawInput;
+      if (requested.locations) call.locations = requested.locations;
+      start(call);
+      const permissionDeps = { asks: deps.asks, endCalls: deps.endCalls, isDraining: deps.isDraining };
+      return answerPermission(permissionDeps, { thread, workspace, profile }, reply, call, options);
+    }
+
+    // A clean end with a call the agent never finished leaves no call open.
+    function endUnreported() {
+      const open = [...calls.values()].filter((call) => call.started && !reply.endedCalls.has(call.callId));
+      const output = `${profile.name} didn't say how this ended.`;
+      deps.endCalls(thread, reply, open.map((call) => ({ executionId, callId: call.callId, status: "error" as const, output, ms: 0 })));
+    }
+
+    const handlers = { onUpdate: (update: unknown) => readUpdate(update).forEach(onEvent), onPermission };
+    return { handlers, writeText, endUnreported };
+  }
+
+  return { handles, run, stopAll: sessions.stopAll };
+}
+
+// What the agent is sent: the owner's messages it hasn't answered, and
+// desk's shown notes since its last reply (such as a rewind's), in the order
+// they were written. Text only: every agent takes text blocks.
+function promptOf(view: StoredEvent[], order: StoredEvent[]): { type: "text"; text: string }[] {
+  const lastReply = order.findLast((item) => item.type === "msg.assistant");
+  const since = lastReply ? order.slice(order.indexOf(lastReply) + 1) : order;
+  const unanswered = new Set(since.filter((item) => item.type === "msg.user").map((item) => item.id));
+  const texts: string[] = [];
+  for (const event of view) {
+    const note = event.type === "msg.system" ? (event.data as EventData["msg.system"]) : undefined;
+    const isNewNote = note?.shown === true && (!lastReply || isBefore(lastReply, event));
+    if (unanswered.has(event.id)) texts.push((event.data as EventData["msg.user"]).text);
+    else if (isNewNote) texts.push(note!.text);
+  }
+  return texts.map((text) => ({ type: "text", text }));
+}
+
+// How the prompt's answer ends the execution (docs/spec/acp.md, decision 3).
+function endOf(executionId: string, name: string, stopReason: string | null, wasStopped: boolean): Ended {
+  const limits: Record<string, string> = { max_tokens: "it hit its token limit", max_turn_requests: "it hit its turn limit", refusal: "it refused" };
+  if (stopReason === "end_turn") return { executionId, outcome: "done" };
+  if (stopReason === "cancelled" && wasStopped) return { executionId, outcome: "stopped" };
+  if (stopReason === "cancelled") return { executionId, outcome: "failed", error: `${name} cancelled the turn` };
+  const why = Object.hasOwn(limits, stopReason!) ? limits[stopReason!] : `it ended with ${String(stopReason).slice(0, 100)}`;
+  return { executionId, outcome: "done", error: `${name} stopped: ${why}` };
+}

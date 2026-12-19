@@ -25,13 +25,20 @@ const FLUSH_MS = 16;
 export type LiveReply = { executionId: string; text: string; pending: string; flushTimer?: Timer };
 
 // Sends the text gathered since the last frame as one live.text.
-function flush(bus: Bus, thread: string, reply: LiveReply) {
+export function flush(bus: Bus, thread: string, reply: LiveReply) {
   clearTimeout(reply.flushTimer);
   reply.flushTimer = undefined;
   if (reply.pending === "") return;
   bus.publish({ type: "live.text", thread, executionId: reply.executionId, delta: reply.pending });
   reply.text += reply.pending;
   reply.pending = "";
+}
+
+// A delta of the reply's text: it goes out with the next frame. An agent
+// chat's text streams through here too (src/agents/turn.ts).
+export function liveText(bus: Bus, thread: string, reply: LiveReply, delta: string) {
+  reply.pending += delta;
+  reply.flushTimer ??= setTimeout(() => flush(bus, thread, reply), FLUSH_MS);
 }
 
 // Thrown when a drain catches a reply waiting to retry, to leave it open as DRAINED.
@@ -54,8 +61,7 @@ export async function streamWithRetries(
       deps.bus.publish({ type: "live.status", thread, executionId, text: llmEvent.text });
       return;
     }
-    reply.pending += llmEvent.delta;
-    reply.flushTimer ??= setTimeout(() => flush(deps.bus, thread, reply), FLUSH_MS);
+    liveText(deps.bus, thread, reply, llmEvent.delta);
   }
 
   const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;

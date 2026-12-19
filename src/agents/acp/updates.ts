@@ -24,6 +24,11 @@ const FOLDED: Record<string, ToolKind> = {
   delete: "edit", move: "edit", fetch: "other", think: "other", switch_mode: "other",
 };
 
+// rawKind is the agent's, so `constructor` must not find a member.
+export function foldKind(rawKind: string): ToolKind {
+  return Object.hasOwn(FOLDED, rawKind) ? FOLDED[rawKind]! : "other";
+}
+
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 const textOf = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
@@ -51,7 +56,7 @@ function readToolCall(update: Json): AgentEvent[] {
     type: "started",
     callId,
     title: textOf(update.title) ?? rawKind,
-    kind: Object.hasOwn(FOLDED, rawKind) ? FOLDED[rawKind]! : "other", // rawKind is the agent's, so `constructor` must not find a member
+    kind: foldKind(rawKind),
     rawKind,
     input: update.rawInput,
     locations: pathsOf(update.locations),

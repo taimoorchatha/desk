@@ -206,6 +206,9 @@ export type EventData = ContextEventData & {
   // before the chat's first request to that model and kept, so a later change
   // to the list never changes the chat's requests (invariant 3).
   "thread.model_facts": { model: string } & ModelFacts;
+  // A chat on an agent program (docs/spec/acp.md): the session the agent keeps its history in. Written
+  // when the agent makes one; the newest is the one desk reloads. cwd is the folder it was made in.
+  "agent.session": { agent: string; sessionId: string; cwd: string };
   "msg.assistant": {
     executionId: string;
     // The endpoint that produced it (absent = "anthropic"). A chat is pinned to one
