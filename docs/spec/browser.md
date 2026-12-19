@@ -182,7 +182,7 @@ The tool descriptions tell the model four things:
   - `0.0.0.0`.
 
   The one exception is a loopback address on one of the owner's `browser.localPorts`.
-- A `file:` URL must name a path inside the workspace that `insideWorkspace` accepts. So a `.env` file is refused unless the owner's switch allows it.
+- A `file:` URL must name a path whose real path is inside the workspace. A `.env` file is refused unless the owner's switch allows it. Hidden paths are left to the sandbox, and `workspaceProblem` keeps every workspace clear of them. The host doesn't call `insideWorkspace`: inside the sandbox on macOS the home folder can't be listed, so its hidden-path check fails for every file (review of BR4a).
 - The same rules (`src/browser/urls.ts`) run in the host on everything Playwright's routes see:
   - every request, through `context.route`: navigations, redirects, frames, images, scripts and fetches;
   - every WebSocket the page and its frames open, through `context.routeWebSocket`, which closes a refused one with code 1008. It doesn't see a worker's WebSockets (checked above).

@@ -2,10 +2,12 @@
 // inside the sandbox that drives one chat's Chromium through Playwright, taking
 // one JSON request per line on stdin and answering one per line on stdout.
 // Chromium runs without its own sandbox, so desk's URL checks run here too.
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import type { Browser, LaunchOptions, Response } from "playwright-core";
 import { z } from "zod";
-import { insideWorkspace } from "../tools/paths.ts";
+import { isSecretEnvName } from "../sandbox/index.ts";
+import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import type { FieldInfo } from "./fields.ts";
 import { renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addressAllowed, checkUrl, type UrlRules } from "./urls.ts";
@@ -42,16 +44,27 @@ function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
 
 type Session = Awaited<ReturnType<typeof start>>;
 
-async function start(io: HostIo, args: z.infer<typeof startArgs>) {
-  const fileRefusal = (path: string) => {
+// Not insideWorkspace: inside the sandbox the home folder can't be listed, so
+// its hidden-path check fails for every file. The sandbox denies hidden paths
+// itself, and workspaceProblem keeps every workspace clear of them.
+export function fileRefusal(workspace: string, readEnvFiles: boolean) {
+  return (path: string): string | undefined => {
+    let real: string;
     try {
-      insideWorkspace(args.workspace, path, "read", args.readEnvFiles);
-      return undefined;
+      real = realish(path);
     } catch (err) {
       return (err as Error).message;
     }
+    if (!isInside(workspace, real)) return `${path} is outside the workspace (${workspace})`;
+    // Both names, so a link to a .env and a .env linking elsewhere are refused alike.
+    const isSecretEnv = [path, real].some((name) => isSecretEnvName(basename(name)));
+    if (isSecretEnv && !readEnvFiles) return `${path} is a .env file: ${ENV_REFUSAL}`;
+    return undefined;
   };
-  const rules: UrlRules = { localPorts: args.localPorts, fileRefusal };
+}
+
+async function start(io: HostIo, args: z.infer<typeof startArgs>) {
+  const rules: UrlRules = { localPorts: args.localPorts, fileRefusal: fileRefusal(args.workspace, args.readEnvFiles) };
   // An empty profile in TMPDIR, the chat's own temp folder: never a persistent
   // context, the owner's Chrome, or a browser desk didn't start.
   const browser = await io.launch({ executablePath: args.chromium, headless: true, chromiumSandbox: false, args: [WEBRTC_FLAG] });
