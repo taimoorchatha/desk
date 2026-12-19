@@ -145,8 +145,11 @@ export function createConnectors(opts: ConnectorsOpts) {
     const token = (url: string, refused?: string) => store.accessToken(server.id, url, refused);
     const client = createMcpClient(createHttpTransport({ url: server.url!, net: { ...net, fetch: noting }, token }), opts.limits);
     live.client = client;
-    // An ended session has nothing to DELETE.
-    live.close = () => void (live.expired ? undefined : client.close().catch(() => {}));
+    live.close = () => {
+      // An ended session has nothing to DELETE.
+      if (live.expired) return;
+      client.close().catch(() => {});
+    };
     return live;
   }
 
@@ -349,7 +352,6 @@ export function createConnectors(opts: ConnectorsOpts) {
   function forget(id: string): void {
     const existing = lives.get(id);
     if (existing) dropLive(id, existing);
-    local.stop(id);
     cache.delete(id);
     errors.delete(id);
   }
