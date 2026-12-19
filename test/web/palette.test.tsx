@@ -7,7 +7,7 @@ import { onKeyDown } from "../../src/web/keys.ts";
 import "../../src/web/packages/index.ts";
 import { palette } from "../../src/web/packages/palette/index.tsx";
 import { isPaletteOpen, setPaletteOpen } from "../../src/web/packages/palette/state.ts";
-import { register, unregister, type CommandContext } from "../../src/web/slots.tsx";
+import { register, registeredIds, unregister, type CommandContext } from "../../src/web/slots.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -267,4 +267,29 @@ test("Esc stops nothing while no reply runs, while the palette is open, or once 
   await Promise.resolve();
   expect(idle.defaultPrevented).toBe(false);
   expect(posted).toEqual([]);
+});
+
+// Hide and Show use the same switch as Settings: the file is saved, and the
+// package leaves or returns on the page the palette is on.
+test("Hide and Show entries switch a package on this page and save the list", async () => {
+  const sent: { method: string; body?: any }[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    sent.push({ method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return Response.json({ file: { disabledPackages: [] } });
+  }) as typeof fetch;
+  const view = await mount(createStore());
+  await act(async () => setPaletteOpen(true));
+  expect(view.options()).toContain("Hide machines");
+  // Never offered: Settings, threads and the guard-rail packages.
+  for (const id of ["settings", "threads", "guard-rails", "env-files", "yolo"]) expect(view.options()).not.toContain(`Hide ${id}`);
+  await view.click("Hide machines");
+  expect(sent.at(-1)).toEqual({ method: "PUT", body: { settings: { disabledPackages: ["machines"] } } });
+  expect(registeredIds()).not.toContain("machines");
+
+  await act(async () => setPaletteOpen(true));
+  expect(view.options()).toContain("Show machines");
+  expect(view.options()).not.toContain("Hide machines");
+  await view.click("Show machines");
+  expect(registeredIds()).toContain("machines");
+  await view.unmount();
 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
-import { unregisterDisabledPackages } from "../../src/web/disabled-packages.ts";
+import { switchPackage, unregisterDisabledPackages } from "../../src/web/disabled-packages.ts";
 import { refreshModels } from "../../src/web/models.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
@@ -115,7 +115,7 @@ test("an effort per model offers only that model's levels, and a model without l
   expect(server.requests[1]?.body).toEqual({ settings: { defaults: { efforts: { opus: "max" } } } });
 });
 
-test("tool and package switches save what is off, and never offer Settings, threads or guard rails", async () => {
+test("tool switches save with Save, and Settings, threads and guard rails are never offered", async () => {
   register(definePackage({ id: "test-on" }));
   const file = { disabledTools: ["run_command"], disabledPackages: ["test-off"] };
   const server = fakeServer({ effective: { defaults: EFFECTIVE }, file, problem: null, versions: [] });
@@ -132,13 +132,76 @@ test("tool and package switches save what is off, and never offer Settings, thre
   expect(ui.text()).toContain("Settings is always at /#settings.");
   await act(async () => ui.props(named("read_file")).onChange({ target: { checked: false } }));
   await act(async () => ui.props(named("run_command")).onChange({ target: { checked: true } }));
-  await act(async () => ui.props(named("test-on")).onChange({ target: { checked: false } }));
-  await act(async () => ui.props(named("test-off")).onChange({ target: { checked: true } }));
   const save = ui.find("button").find((button) => ui.props(button).children === "Save");
   await act(async () => ui.props(save).onClick());
   await ui.done();
   unregister("test-on");
-  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledTools: ["read_file"], disabledPackages: ["test-on"] } });
+  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledTools: ["read_file"] } });
+});
+
+// The switch saves the list and takes effect on this page with no reload,
+// both ways, and the page's checkbox follows the registry.
+test("a package switch saves at once, applies with no reload, and Save doesn't send it again", async () => {
+  register(definePackage({ id: "test-on" }));
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: { disabledPackages: ["other-tab"] }, problem: null, versions: [] });
+  const ui = await renderSection();
+  const box = () => ui.find("input").find((input) => input.parentNode.textContent.trim() === "test-on");
+  await act(async () => ui.props(box()).onChange({ target: { checked: false } }));
+  expect(registeredIds()).not.toContain("test-on");
+  expect(ui.props(box()).checked).toBe(false);
+  // The file as another tab left it is read just before the write, and kept.
+  expect(server.requests.at(-1)?.body).toEqual({ settings: { disabledPackages: ["other-tab", "test-on"] } });
+  server.answerWith({ effective: { defaults: EFFECTIVE }, file: { disabledPackages: ["other-tab", "test-on"] }, problem: null, versions: [] });
+  await act(async () => ui.props(box()).onChange({ target: { checked: true } }));
+  expect(registeredIds()).toContain("test-on");
+  expect(ui.props(box()).checked).toBe(true);
+  expect(server.requests.at(-1)?.body).toEqual({ settings: { disabledPackages: ["other-tab"] } });
+  await ui.done();
+  unregister("test-on");
+});
+
+test("a package switch the file refuses changes nothing on the page and says why", async () => {
+  register(definePackage({ id: "test-on" }));
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => (init?.method === "PUT" ? new Response("settings.json is read-only", { status: 500 }) : Response.json({ file: {} }))) as unknown as typeof fetch;
+  try {
+    await expect(switchPackage("test-on", false)).rejects.toThrow("settings.json is read-only");
+    expect(registeredIds()).toContain("test-on");
+  } finally {
+    unregister("test-on");
+  }
+});
+
+test("two package switches that overlap both reach the file, and a failed one doesn't block the next", async () => {
+  register(definePackage({ id: "test-a" }));
+  register(definePackage({ id: "test-b" }));
+  const dom = installDom();
+  let file: string[] = [];
+  let failNext = false;
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (init?.method !== "PUT") return Response.json({ file: { disabledPackages: file } });
+    if (failNext) return new Response("read-only", { status: 500 });
+    file = JSON.parse(String(init.body)).settings.disabledPackages;
+    return Response.json({});
+  }) as unknown as typeof fetch;
+  try {
+    await Promise.all([switchPackage("test-a", false), switchPackage("test-b", false)]);
+    expect(file.sort()).toEqual(["test-a", "test-b"]);
+    failNext = true;
+    await expect(switchPackage("test-a", true)).rejects.toThrow("read-only");
+    failNext = false;
+    await switchPackage("test-a", true);
+    expect(file).toEqual(["test-b"]);
+  } finally {
+    dom.uninstall();
+    unregister("test-a");
+    unregister("test-b");
+  }
+});
+
+test("the guard-rail packages, Settings and threads can't be switched", async () => {
+  for (const id of ["guard-rails", "env-files", "yolo", "settings", "threads"]) await expect(switchPackage(id, false)).rejects.toThrow("can't be turned off");
+  expect(registeredIds()).toContain("guard-rails");
 });
 
 // Another tab saved, or the owner edited the file, after this page loaded: the
@@ -147,12 +210,12 @@ test("a page loaded before the file changed sends only the list the owner switch
   const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: { disabledTools: [], disabledPackages: [] }, problem: null, versions: [] });
   const ui = await renderSection();
   const switches = ui.find("input").filter((input) => ui.props(input).type === "checkbox");
-  const machines = switches.find((input) => input.parentNode.textContent.trim() === "machines");
-  await act(async () => ui.props(machines).onChange({ target: { checked: false } }));
+  const readFile = switches.find((input) => input.parentNode.textContent.trim() === "read_file");
+  await act(async () => ui.props(readFile).onChange({ target: { checked: false } }));
   const save = ui.find("button").find((button) => ui.props(button).children === "Save");
   await act(async () => ui.props(save).onClick());
   await ui.done();
-  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledPackages: ["machines"] } });
+  expect(server.requests[1]?.body).toEqual({ settings: { defaults: {}, disabledTools: ["read_file"] } });
 });
 
 test("a package the file turns off is unregistered, and a desk that can't answer leaves every one on", async () => {

@@ -3,9 +3,10 @@
 // the owner sees what failed without opening the console.
 // It reads the registry, never the package list: the list imports this
 // package, so importing it back would break loading settings on its own.
-import { failedPackages, registeredIds } from "../../slots.tsx";
+import { failedPackages, registeredIds, useRegistry } from "../../slots.tsx";
 
 export function PackagesSection() {
+  useRegistry();
   const onIds = registeredIds();
   const failedById = new Map(failedPackages.map((each) => [each.id, each.error]));
   const offIds = [...failedById.keys()].filter((id) => !onIds.includes(id));

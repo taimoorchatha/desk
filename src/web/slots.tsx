@@ -1,7 +1,7 @@
 // The slot registry: named places in the UI that packages fill. The core only
 // knows how to render a slot and contain a contribution that throws; what any
 // slot shows comes from packages. See docs/spec/ui-packages.md.
-import { Component, type ComponentType, type MouseEvent, type ReactNode } from "react";
+import { Component, type ComponentType, type MouseEvent, type ReactNode, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../types.ts";
 import type { Status } from "./app.tsx";
 import type { Store } from "./store.ts";
@@ -96,6 +96,35 @@ const slotDefs = new Map<string, SlotDef>([
 ]);
 const contributions = new Map<string, { packageId: string; contribution: Contribution }[]>();
 const registered = new Set<string>();
+// Every package that ever registered, so one turned off can be turned on again.
+const definitions = new Map<string, DeskPackage>();
+// Where each package registered. A package turned off and on again with
+// putBack gets its contributions back in that place, not at the end of every list.
+const rank = new Map<string, number>();
+let nextRank = 0;
+// Bumped on every register and unregister. A component that reads the registry
+// (a Slot, the palette) subscribes, so a package turned on or off shows at once.
+let registryVersion = 0;
+const registryListeners = new Set<() => void>();
+
+function registryChanged(): void {
+  registryVersion++;
+  for (const listener of registryListeners) listener();
+}
+
+function subscribeToRegistry(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => registryListeners.delete(listener);
+}
+
+export function useRegistry(): number {
+  const version = () => registryVersion;
+  return useSyncExternalStore(subscribeToRegistry, version, version);
+}
+
+export function packageDefinition(id: string): DeskPackage | undefined {
+  return definitions.get(id);
+}
 // The package that defined each package-defined slot; core slots aren't here.
 const definedBy = new Map<string, string>();
 
@@ -103,7 +132,7 @@ export function definePackage(pkg: DeskPackage): DeskPackage {
   return pkg;
 }
 
-export function register(pkg: DeskPackage): void {
+export function register(pkg: DeskPackage, keepPlace = false): void {
   if (registered.has(pkg.id)) throw new Error(`package ${pkg.id} is already registered`);
   // Each slot keeps one owner: a package names its slots after itself and
   // can't redefine one that exists, a core slot or another package's.
@@ -112,6 +141,8 @@ export function register(pkg: DeskPackage): void {
     if (slotDefs.has(name)) throw new Error(`${pkg.id} may not redefine the slot ${name}`);
   }
   registered.add(pkg.id);
+  definitions.set(pkg.id, pkg);
+  if (!keepPlace || !rank.has(pkg.id)) rank.set(pkg.id, nextRank++);
   for (const [name, def] of Object.entries(pkg.defines ?? {})) {
     slotDefs.set(name, def);
     definedBy.set(name, pkg.id);
@@ -119,8 +150,10 @@ export function register(pkg: DeskPackage): void {
   for (const [name, given] of Object.entries(pkg.slots ?? {})) {
     const list = contributions.get(name) ?? [];
     for (const contribution of [given].flat()) list.push({ packageId: pkg.id, contribution });
+    list.sort((a, b) => rank.get(a.packageId)! - rank.get(b.packageId)!);
     contributions.set(name, list);
   }
+  registryChanged();
 }
 
 // What the packages that are on contribute to a slot, for code that uses
@@ -138,6 +171,11 @@ export function registeredIds(): string[] {
 // A package whose register throws is left out and listed here with why, so
 // the rest of desk still loads and Settings can say what failed.
 export const failedPackages: { id: string; error: string }[] = [];
+
+// Turns a package back on where it was: see rank.
+export function putBack(pkg: DeskPackage): void {
+  register(pkg, true);
+}
 
 export function registerPackages(packages: DeskPackage[]): void {
   for (const pkg of packages) {
@@ -160,6 +198,7 @@ export function unregister(id: string): void {
     slotDefs.delete(name);
     definedBy.delete(name);
   }
+  registryChanged();
 }
 
 type SlotProps = {
@@ -170,6 +209,7 @@ type SlotProps = {
 };
 
 export function Slot({ name, props = {}, keyedBy, fallback }: SlotProps) {
+  useRegistry();
   const def = slotDefs.get(name);
   if (!def) throw new Error(`no slot named ${name}`);
   let matching = (contributions.get(name) ?? []).filter(({ contribution }) => contribution.render !== undefined);

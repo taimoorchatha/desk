@@ -5,32 +5,28 @@
 import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
-import { SHOWS_GUARD_RAILS } from "../../guard-rail-packages.ts";
+import { NOT_OFFERED, switchPackage } from "../../disabled-packages.ts";
 import { ModelOptions } from "../../model-options.tsx";
 import { EFFORTS, modelValue, useModels } from "../../models.ts";
-import { registeredIds } from "../../slots.tsx";
+import { registeredIds, useRegistry } from "../../slots.tsx";
 import "./defaults.css";
 
 type Defaults = { model?: string; provider?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string };
 type SettingsFile = { defaults?: Defaults; disabledTools?: string[]; disabledPackages?: string[] } & Record<string, unknown>;
 type Answer = { effective: { defaults: Required<Defaults> }; file: SettingsFile | null; problem: string | null; versions: string[]; tools: string[] };
 
-// Turning `settings` off would take away the switch that turns it back on, and
-// `threads` holds the only standing link here, so the page never offers them;
-// settings.json still can. The guard-rail packages can't be turned off at all.
-const NOT_OFFERED = ["settings", "threads", ...SHOWS_GUARD_RAILS];
-
 function switched(off: string[], name: string, on: boolean): string[] {
   return on ? off.filter((each) => each !== name) : [...off, name];
 }
 
 export function NewThreadDefaults() {
+  // A package turned on or off from the palette changes the boxes below.
+  useRegistry();
   const models = useModels();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [draft, setDraft] = useState<Defaults>({});
   // undefined until the owner flips a switch in that list on this page.
   const [offTools, setOffTools] = useState<string[] | undefined>();
-  const [offPackages, setOffPackages] = useState<string[] | undefined>();
   const [error, setError] = useState<string | null>(null);
   // What the last Save or Restore did, cleared by the next change.
   const [done, setDone] = useState<string | null>(null);
@@ -48,7 +44,6 @@ export function NewThreadDefaults() {
       setAnswer(next);
       setDraft(next.file?.defaults ?? {});
       setOffTools(undefined);
-      setOffPackages(undefined);
       setError(null);
       setDone(doneText ?? null);
     } catch (err) {
@@ -98,23 +93,29 @@ export function NewThreadDefaults() {
   // What an empty field falls back to, known only while the saved file leaves it unset.
   const fallback = (field: "workspace" | "title" | "system") => (saved[field] === undefined ? answer.effective.defaults[field] : "");
   const toolsOff = offTools ?? answer.file?.disabledTools ?? [];
-  const packagesOff = offPackages ?? answer.file?.disabledPackages ?? [];
   // The server keeps every key the body leaves out. A list goes only when the
   // owner switched something in it here, so a page loaded before another tab's
-  // save or a hand edit doesn't quietly turn those tools back on.
-  const settings: SettingsFile = { defaults: draft, disabledTools: offTools, disabledPackages: offPackages };
+  // save or a hand edit doesn't quietly turn those tools back on. Packages
+  // aren't here: a package switch saves and applies at once.
+  const settings: SettingsFile = { defaults: draft, disabledTools: offTools };
 
   function switchTool(name: string, on: boolean) {
     setOffTools(switched(toolsOff, name, on));
     setDone(null);
   }
 
-  function switchPackage(id: string, on: boolean) {
-    setOffPackages(switched(packagesOff, id, on));
+  async function turnPackage(id: string, on: boolean) {
     setDone(null);
+    try {
+      const off = await switchPackage(id, on);
+      setAnswer({ ...answer!, file: { ...answer!.file, disabledPackages: off } });
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
-  // A package the file turns off isn't registered, so the file names it.
+  // A package that is off isn't registered, so the file names it.
   const packageIds = [...new Set([...registeredIds(), ...(answer.file?.disabledPackages ?? [])])].filter((id) => !NOT_OFFERED.includes(id));
   const draftValue = draft.model ? modelValue({ id: draft.model, provider: draft.provider }) : "";
   const modelListed = models.some((model) => modelValue(model) === draftValue);
@@ -173,10 +174,10 @@ export function NewThreadDefaults() {
         </label>
       ))}
       <h3>Turn packages off</h3>
-      <p className="notice">A change applies when desk's page next loads. Settings, threads and the guard-rail packages aren't offered: without them you couldn't get back here or see a loosened guard rail. Settings is always at /#settings.</p>
+      <p className="notice">A package goes away as soon as you untick it, and comes back as soon as you tick it, with no reload. Settings, threads and the guard-rail packages aren't offered: without them you couldn't get back here or see a loosened guard rail. Settings is always at /#settings.</p>
       {packageIds.map((id) => (
         <label key={id} className="switch">
-          <input type="checkbox" checked={!packagesOff.includes(id)} onChange={(e) => switchPackage(id, e.target.checked)} /> {id}
+          <input type="checkbox" checked={registeredIds().includes(id)} onChange={(e) => void turnPackage(id, e.target.checked)} /> {id}
         </label>
       ))}
       <button onClick={() => save(settings)}>Save</button>

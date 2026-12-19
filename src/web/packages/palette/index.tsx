@@ -3,9 +3,9 @@
 // status slot, which every shell and page shows, and floats above them.
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { threadInUrl } from "../../keys.ts";
-import { contributionsOf, definePackage, type Command, type StatusItemProps } from "../../slots.tsx";
+import { contributionsOf, definePackage, useRegistry, type Command, type StatusItemProps } from "../../slots.tsx";
 import type { Store } from "../../store.ts";
-import { OPEN_PALETTE, paletteCommands, paletteKeys } from "./commands.ts";
+import { OPEN_PALETTE, packageCommands, paletteCommands, paletteKeys } from "./commands.ts";
 import "./palette.css";
 import { isPaletteOpen, setPaletteOpen, subscribeToPalette } from "./state.ts";
 
@@ -21,6 +21,8 @@ const optionId = (command: Command) => `palette-option-${command.id}`;
 // reach, and aria-activedescendant tells a screen reader which command the
 // arrows have reached, so Enter always runs what was announced.
 function PaletteDialog({ store }: { store: Store }) {
+  // Hiding or showing a package changes the commands listed.
+  useRegistry();
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState(0);
   // A command that asks for text, such as a new title, waits here for it.
@@ -42,7 +44,8 @@ function PaletteDialog({ store }: { store: Store }) {
   }, []);
 
   const words = query.trim().toLowerCase();
-  const listed = (contributionsOf("command") as Command[]).filter((each) => each.id !== OPEN_PALETTE);
+  const contributed = (contributionsOf("command") as Command[]).filter((each) => each.id !== OPEN_PALETTE);
+  const listed = [...contributed, ...packageCommands()];
   const shown = asking ? [] : listed.filter((each) => each.title.toLowerCase().includes(words));
   const highlighted = Math.min(chosen, shown.length - 1);
   const highlightedCommand = shown[highlighted];

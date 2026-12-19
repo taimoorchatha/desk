@@ -1,6 +1,7 @@
 // The palette's own commands: what the sidebar, Settings and the Stop button
 // do, run by name. Each one posts to the same route its button does.
 import { postJson } from "../../api.ts";
+import { switchablePackages, switchPackage } from "../../disabled-packages.ts";
 import { isTextField } from "../../keys.ts";
 import type { Command, CommandContext, Keybinding } from "../../slots.tsx";
 import { isPaletteOpen, setPaletteOpen } from "./state.ts";
@@ -53,6 +54,16 @@ const stop: Command = {
     await postJson(`/api/threads/${thread}/stop`, {});
   },
 };
+
+// One "Hide x" or "Show x" for each package the owner may switch. They change
+// with what is on, so the palette asks for them each time it lists commands.
+export function packageCommands(): Command[] {
+  return switchablePackages().map(({ id, isOn }) => ({
+    id: `palette.package.${id}`,
+    title: `${isOn ? "Hide" : "Show"} ${id}`,
+    run: async () => void (await switchPackage(id, !isOn)),
+  }));
+}
 
 export const paletteCommands = [openPalette, newThread, openSettings, rename, archive, stop];
 

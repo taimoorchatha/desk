@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { definePackage, register, Slot, unregister } from "../../src/web/slots.tsx";
+import { definePackage, putBack, register, Slot, unregister } from "../../src/web/slots.tsx";
 import { installDom } from "./dom.ts";
 
 // The registry is shared by the whole page, so each test uses its own
@@ -115,4 +115,28 @@ test("turning off a package keeps the core slots that start with its name", () =
   register(definePackage({ id: "tool", slots: { "tool.renderer": { name: "test-tool", render: () => <p>tool</p> } } }));
   unregister("tool");
   expect(isDefined("tool.renderer")).toBe(true);
+});
+
+// A page that is already showing a slot must change when a package leaves or
+// returns, with no reload, and the returning package keeps its place.
+test("a rendered slot follows a package turned off and on, in the package's own place", async () => {
+  const mark = (id: string) => definePackage({ id, slots: { "test-order.mark": { render: () => <b>{id}</b> } } });
+  const [a, b, c] = [mark("test-order-a"), mark("test-order-b"), mark("test-order-c")];
+  const owner = definePackage({ id: "test-order", defines: { "test-order.mark": { kind: "many" } } });
+  for (const pkg of [owner, a, b, c]) register(pkg);
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  try {
+    await act(async () => root.render(<Slot name="test-order.mark" />));
+    expect(dom.container.textContent).toBe("test-order-atest-order-btest-order-c");
+    await act(async () => unregister("test-order-a"));
+    expect(dom.container.textContent).toBe("test-order-btest-order-c");
+    await act(async () => putBack(a));
+    expect(dom.container.textContent).toBe("test-order-atest-order-btest-order-c");
+  } finally {
+    await act(async () => root.unmount());
+    for (const pkg of [owner, a, b, c]) unregister(pkg.id);
+    dom.uninstall();
+  }
 });
