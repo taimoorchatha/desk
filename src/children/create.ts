@@ -61,9 +61,26 @@ function composedSystem(provider: string, model: string, folder: string, listed:
   return chatSystem(facts, settings, effectiveDefaults(settings, config.defaults).system, isYoloOn);
 }
 
+type Family = { depth: number; root: string };
+
+function refusedByLimits(deps: ChildrenDeps, thread: string, row: Family): string | undefined {
+  const limits = deps.limits().children;
+  if (row.depth + 1 > limits.maxDepth) return `Chats nest at most ${limits.maxDepth} deep, and this chat is ${row.depth} deep, so it can't start one under it.`;
+  const startedSql = "SELECT COUNT(*) AS count FROM threads WHERE parent = ? AND parent_by = 'model' AND archived = 0";
+  const started = deps.db.query<{ count: number }, [string]>(startedSql).get(thread)!.count;
+  if (started >= limits.maxPerChat) return `This chat has already started as many chats as it may that aren't archived: ${limits.maxPerChat} (limits.children.maxPerChat).`;
+  const children = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE root = ? AND parent_by = 'model'").all(row.root);
+  const live = children.filter((child) => deps.replies.isRunning(child.id)).length;
+  if (live >= limits.maxLive) return `The chats models started in this family already run at the limit, ${limits.maxLive} at once (limits.children.maxLive). Wait for one to finish.`;
+  return undefined;
+}
+
 export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx: ToolCtx): Promise<Started> {
   if (ctx.peer) return { refused: "Only the owner's own messages can start chats under this one." };
   if (!ctx.ask || !ctx.call) return { refused: "This chat can't start chats from here." };
+  const family = deps.db.query<Family, [string]>("SELECT depth, root FROM threads WHERE id = ?").get(ctx.thread)!;
+  const limited = refusedByLimits(deps, ctx.thread, family);
+  if (limited) return { refused: limited };
   const checked = checkFolder(input.folder ?? ".", ctx.workspace, { forModel: true });
   if ("problem" in checked) return { refused: `${checked.problem.replace(/\.$/, "")}. No chat was started.` };
   const folder = checked.folder;
@@ -102,7 +119,6 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   if (exists) return { chat, title, line };
 
   const effort = effortFor({ effort: input.effort ?? current.effort, efforts: {} }, model, info?.efforts);
-  const family = deps.db.query<{ depth: number }, [string]>("SELECT depth FROM threads WHERE id = ?").get(ctx.thread)!;
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
   const system = keepsSystem ? current.created.system : composedSystem(provider, model, folder, listed);
   const created: Created = { title, model, effort, system, workspace: folder, tools: current.created.tools, parent };

@@ -80,3 +80,23 @@ test("each refusal says why in one line and writes nothing", async () => {
   }
   expect(desk.started).toEqual([]);
 });
+
+test("the limits: depth, chats per chat and chats running at once in a family", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  desk.limits.children = { ...desk.limits.children, maxDepth: 1, maxPerChat: 2, maxLive: 1 };
+  const first = (await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws))) as { chat: string };
+  const live = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-2" }));
+  expect(live).toEqual({ refused: "The chats models started in this family already run at the limit, 1 at once (limits.children.maxLive). Wait for one to finish." });
+  desk.running.delete(first.chat);
+  await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-3" }));
+  desk.running.clear();
+  const perChat = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-4" }));
+  expect(perChat).toEqual({ refused: "This chat has already started as many chats as it may that aren't archived: 2 (limits.children.maxPerChat)." });
+  // An archived chat no longer counts.
+  desk.append({ thread: first.chat, type: "thread.archived", data: { archived: true } });
+  expect(await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-5" }))).toHaveProperty("chat");
+  desk.append({ thread: first.chat, type: "execution.started", data: { executionId: "e-c" } });
+  const deep = await createChild(desk.deps, { task: TASK }, desk.ctx(first.chat, ws));
+  expect(deep).toEqual({ refused: "Chats nest at most 1 deep, and this chat is 1 deep, so it can't start one under it." });
+});
