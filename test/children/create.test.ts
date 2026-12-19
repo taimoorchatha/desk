@@ -137,3 +137,35 @@ test("from a branch, a chat started before the fork belongs to the other branch;
   expect(await createChild(desk.deps, { task: "more", chat: before.chat }, desk.ctx("ab", ws))).toEqual({ refused: "That chat belongs to another branch of this chat; start a new one." });
   expect(await createChild(desk.deps, { task: "more", chat: after.chat }, desk.ctx("ab", ws))).toEqual({ refused: `This chat didn't start chat ${after.chat}.` });
 });
+
+test("a follow-up is refused at maxLive, once its budget is spent, and on ChatGPT with the background switch off", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  desk.limits.children = { ...desk.limits.children, maxLive: 1 };
+  let backgroundOn = true;
+  desk.deps.llm.backgroundRefusal = (provider: string) => (provider === "chatgpt" && !backgroundOn ? "off" : null);
+  const first = (await createChild(desk.deps, { task: TASK, budgetTokens: 1000 }, desk.ctx("a", ws))) as { chat: string };
+  desk.running.clear();
+  const second = (await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-2" }))) as { chat: string };
+  const more = (call: string, chat: string) => createChild(desk.deps, { task: "more", chat }, desk.ctx("a", ws, { call }));
+  expect(await more("call-3", first.chat)).toEqual({ refused: "The chats models started in this family already run at the limit, 1 at once (limits.children.maxLive). Wait for one to finish." });
+  desk.running.clear();
+  const usage = { input: 5000, output: 0, cacheRead: 0, cacheWrite: 0 };
+  desk.append({ thread: first.chat, type: "msg.assistant", data: { executionId: "e-c", model: "m", content: [], stopReason: "end_turn", usage } });
+  expect(await more("call-4", first.chat)).toEqual({ refused: `Chat ${first.chat} used its 1k-token budget; start a new chat for the next task.` });
+  const gpt = (await createChild(desk.deps, { task: TASK, provider: "chatgpt", model: "gpt" }, desk.ctx("a", ws, { call: "call-5" }))) as { chat: string };
+  desk.running.clear();
+  backgroundOn = false;
+  expect(await more("call-6", gpt.chat)).toEqual({ refused: 'A model can\'t start a chat on chatgpt while "Let ChatGPT chats run in the background" is off in Settings.' });
+  expect(desk.started).toEqual([first.chat, second.chat, gpt.chat]);
+});
+
+test("a budgeted chat with nothing left starts no chat", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws);
+  const { chat } = (await createChild(desk.deps, { task: TASK, budgetTokens: 1000 }, desk.ctx("a", ws))) as { chat: string };
+  desk.append({ thread: chat, type: "execution.started", data: { executionId: "e-c" } });
+  const usage = { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 };
+  desk.append({ thread: chat, type: "msg.assistant", data: { executionId: "e-c", model: "m", content: [], stopReason: "end_turn", usage } });
+  expect(await createChild(desk.deps, { task: TASK }, desk.ctx(chat, ws))).toEqual({ refused: "This chat has used its token budget, so it has none to give a new chat." });
+});

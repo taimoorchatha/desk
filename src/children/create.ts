@@ -70,10 +70,23 @@ function refusedByLimits(deps: ChildrenDeps, thread: string, row: Family): strin
   const startedSql = "SELECT COUNT(*) AS count FROM threads WHERE parent = ? AND parent_by = 'model' AND archived = 0";
   const started = deps.db.query<{ count: number }, [string]>(startedSql).get(thread)!.count;
   if (started >= limits.maxPerChat) return `This chat has already started as many chats as it may that aren't archived: ${limits.maxPerChat} (limits.children.maxPerChat).`;
-  const children = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE root = ? AND parent_by = 'model'").all(row.root);
+  return refusedByLive(deps, row.root);
+}
+
+// A follow-up starts a chat too, so it counts against maxLive as a new one does.
+function refusedByLive(deps: ChildrenDeps, root: string): string | undefined {
+  const { maxLive } = deps.limits().children;
+  const children = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE root = ? AND parent_by = 'model'").all(root);
   const live = children.filter((child) => deps.replies.isRunning(child.id)).length;
-  if (live >= limits.maxLive) return `The chats models started in this family already run at the limit, ${limits.maxLive} at once (limits.children.maxLive). Wait for one to finish.`;
+  if (live >= maxLive) return `The chats models started in this family already run at the limit, ${maxLive} at once (limits.children.maxLive). Wait for one to finish.`;
   return undefined;
+}
+
+// Background use of a ChatGPT plan needs the owner's switch; a chat a model
+// starts runs without the owner's message. The cause only words the refusal.
+function refusedInBackground(deps: ChildrenDeps, provider: string): string | undefined {
+  if (!deps.llm.backgroundRefusal?.(provider, "peer")) return undefined;
+  return `A model can't start a chat on ${provider} while "Let ChatGPT chats run in the background" is off in Settings.`;
 }
 
 // How `thread` stands to a chat a model started: "own" when it started it;
@@ -101,6 +114,15 @@ function followUp(deps: ChildrenDeps, ctx: ToolCtx, next: { chat: string; task: 
   if (!from) return { refused: `This chat didn't start chat ${chat}.` };
   if (isTakenOver(deps.db, chat)) return { refused: `The owner took over chat ${chat}; message it with send_to_chat.` };
   if (deps.replies.isRunning(chat)) return { refused: `Chat ${chat} is still working. Read its reply with read_chat {wait: true}, then give it the next task.` };
+  // The watcher stops a chat only after a step, so a spent chat restarted
+  // would buy one more step past its budget with each follow-up.
+  const created = eventsOfTypes(deps.db, ["thread.created"], chat)[0]!.data as Created;
+  if (budgetLeft(deps.db, chat) === 0) return { refused: `Chat ${chat} used its ${thousands(created.parent!.budget!)}-token budget; start a new chat for the next task.` };
+  const inBackground = refusedInBackground(deps, providerOf(created));
+  if (inBackground) return { refused: inBackground };
+  const root = deps.db.query<Family, [string]>("SELECT depth, root FROM threads WHERE id = ?").get(ctx.thread)!.root;
+  const live = refusedByLive(deps, root);
+  if (live) return { refused: live };
   const task: EventData["msg.user"] = { text: taskText(ctx.thread, next.task), clientId: `task-${call}`, from: { parent: { thread: ctx.thread, call } } };
   deps.append({ thread: chat, type: "msg.user", data: task });
   deps.replies.start(chat);
@@ -114,6 +136,8 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const family = deps.db.query<Family, [string]>("SELECT depth, root FROM threads WHERE id = ?").get(ctx.thread)!;
   const limited = refusedByLimits(deps, ctx.thread, family);
   if (limited) return { refused: limited };
+  // A child given 0 tokens would still run one step before the watcher stops it.
+  if (budgetLeft(deps.db, ctx.thread) === 0) return { refused: "This chat has used its token budget, so it has none to give a new chat." };
   const checked = checkFolder(input.folder ?? ".", ctx.workspace, { forModel: true });
   if ("problem" in checked) return { refused: `${checked.problem.replace(/\.$/, "")}. No chat was started.` };
   const folder = checked.folder;
@@ -129,11 +153,8 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const info = listed?.find((each) => each.id === model && providerOf(each) === provider);
   if (!isParentsModel && !listed) return { refused: "The model list didn't answer; try again." };
   if (!isParentsModel && !info) return { refused: `${provider} doesn't list ${model}.` };
-  // Background use of a ChatGPT plan needs the owner's switch; a chat a model
-  // starts runs without the owner's message. The cause only words the refusal.
-  if (deps.llm.backgroundRefusal?.(provider, "peer")) {
-    return { refused: `A model can't start a chat on ${provider} while "Let ChatGPT chats run in the background" is off in Settings.` };
-  }
+  const inBackground = refusedInBackground(deps, provider);
+  if (inBackground) return { refused: inBackground };
 
   const title = cleanTitle(input.title ?? input.task.trim().split("\n")[0]!) || "Chat under another";
   if (!isInside(ctx.workspace, folder)) {
