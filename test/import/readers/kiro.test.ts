@@ -28,13 +28,13 @@ const response = (content: string) => ({ Response: { message_id: "m1", content }
 const billing = {
   conversation_id: "conv-1",
   history: [
-    { user: prompt("Why do retries double-charge?", "2026-03-02T09:14:00+00:00"), assistant: { ToolUse: { message_id: "m0", content: "Let me look.", tool_uses: [{ id: "tu1", name: "fs_read", orig_name: "fs_read", args: { path: "retry.ts" }, orig_args: {} }] } } },
-    { user: toolResults("tu1", "Success", [{ Text: "function retry() {}" }, { Json: { lines: 1 } }]), assistant: { ToolUse: { message_id: "m1", content: "", tool_uses: [{ id: "tu2", name: "execute_bash", args: { command: "false" } }] } } },
-    { user: toolResults("tu2", "Error", [{ Text: "exit 1" }]), assistant: response("It fails without a key.") },
+    [prompt("Why do retries double-charge?", "2026-03-02T09:14:00+00:00"), { ToolUse: { message_id: "m0", content: "Let me look.", tool_uses: [{ id: "tu1", name: "fs_read", orig_name: "fs_read", args: { path: "retry.ts" }, orig_args: {} }] } }],
+    [toolResults("tu1", "Success", [{ Text: "function retry() {}" }, { Json: { lines: 1 } }]), { ToolUse: { message_id: "m1", content: "", tool_uses: [{ id: "tu2", name: "execute_bash", args: { command: "false" } }] } }],
+    [toolResults("tu2", "Error", [{ Text: "exit 1" }]), response("It fails without a key.")],
     { weird: true },
   ],
   transcript: ["> Why do retries double-charge?"],
-  latest_summary: ["Earlier the owner asked about retries.", {}],
+  latest_summary: "Earlier the owner asked about retries.",
   model_info: { model_name: "model-k", model_id: "model-k-id" },
 };
 
@@ -47,13 +47,14 @@ beforeAll(() => {
   db.run("INSERT INTO conversations VALUES (?, ?)", ["/work/billing", JSON.stringify(billing)]);
   db.run("INSERT INTO conversations VALUES (?, ?)", ["/work/other", JSON.stringify({ history: [{ user: prompt("Hi"), assistant: response("Hello") }] })]);
   db.run("INSERT INTO conversations VALUES (?, ?)", ["/work/broken", "{not json"]);
+  db.run("INSERT INTO conversations VALUES (?, ?)", ["/work/unreadable", JSON.stringify({ history: [{ weird: true }] })]);
   db.run("INSERT INTO conversations VALUES (?, ?)", ["/work/empty", JSON.stringify({ history: [] })]);
   db.close();
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("find counts the conversation rows, and finds nothing where there is no database", () => {
-  expect(kiroReader.find(home, {})).toEqual({ path: dbPath, count: 4 });
+  expect(kiroReader.find(home, {})).toEqual({ path: dbPath, count: 5 });
   expect(kiroReader.find(join(scratch, "nowhere"), {})).toBeUndefined();
 });
 
@@ -68,11 +69,14 @@ test("a folder's row is one chat with tool uses paired to their results", async 
   expect(chat.skipped).toEqual({ "unknown history entry": 1, "transcript copy": 1 });
 });
 
-test("a row that is not JSON is a problem, an empty one is no chat, and auth_kv is never queried", async () => {
+test("a row that is not JSON or has no readable entry is a problem, an empty one is no chat, and auth_kv is never queried", async () => {
   queries.length = 0;
   const { chats, problems } = await readAll(kiroReader, dbPath);
   expect(chats.map((chat) => chat.cwd).sort()).toEqual(["/work/billing", "/work/other"]);
-  expect(problems).toEqual([{ problem: "conversation /work/broken: the value is not valid JSON", file: dbPath }]);
+  expect(problems).toEqual([
+    { problem: "conversation /work/broken: the value is not valid JSON", file: dbPath },
+    { problem: "conversation /work/unreadable: none of its history entries could be read", file: dbPath },
+  ]);
   expect(queries).toEqual(["SELECT key, value FROM conversations"]);
   expect(JSON.stringify(chats)).not.toContain("SECRET-TOKEN");
 });

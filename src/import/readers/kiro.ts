@@ -58,17 +58,21 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   if (!isObject(conversation) || !Array.isArray(conversation.history)) return "the value has no history";
 
   const chat: ImportedChat = { source: "kiro", id: asString(conversation.conversation_id) ?? key, cwd: key, items: [], skipped: {} };
-  const summary = Array.isArray(conversation.latest_summary) ? asString(conversation.latest_summary[0]) : undefined;
+  // Real databases hold a string or null; the Amazon Q source has a list whose first item is the text.
+  const summaryField = conversation.latest_summary;
+  const summary = Array.isArray(summaryField) ? asString(summaryField[0]) : asString(summaryField);
   if (summary) chat.items.push({ kind: "message", role: "system", text: `Summary Kiro kept of the earlier part of this chat:\n${summary}` });
   for (const entry of conversation.history) {
-    if (!isObject(entry) || !isObject(entry.user) || !isObject(entry.assistant)) {
+    // Real databases store an entry as a [user, assistant] pair; the Amazon Q source as {user, assistant}.
+    const [user, assistant] = Array.isArray(entry) ? entry : isObject(entry) ? [entry.user, entry.assistant] : [];
+    if (!isObject(user) || !isObject(assistant)) {
       count(chat.skipped, "unknown history entry");
       continue;
     }
-    const at = asString(entry.user.timestamp);
+    const at = asString(user.timestamp);
     chat.createdAt ??= at;
     chat.updatedAt = at ?? chat.updatedAt;
-    chat.items.push(...userItems(entry.user, at), ...assistantItems(entry.assistant));
+    chat.items.push(...userItems(user, at), ...assistantItems(assistant));
   }
   if (conversation.transcript !== undefined) count(chat.skipped, "transcript copy");
   const info = isObject(conversation.model_info) ? conversation.model_info : {};
@@ -76,6 +80,7 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   const firstUser = chat.items.find((item) => item.kind === "message" && item.role === "user");
   chat.title = titleFrom(firstUser?.kind === "message" ? firstUser.text : undefined);
   limitItems(chat);
+  if (chat.items.length === 0 && conversation.history.length > 0) return "none of its history entries could be read";
   return chat;
 }
 
