@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { insideWorkspace } from "../tools/paths.ts";
 import type { ToolCtx, ToolResult } from "../types.ts";
-import { cleanTitle, cleanUrl, framePage, newMarker, safeContent } from "./page-text.ts";
+import { cleanTitle, cleanUrl, framePage, newMarker } from "./page-text.ts";
 import type { BrowserChat, CallResult, Sessions } from "./sessions.ts";
 import { checkUrl } from "./urls.ts";
 
@@ -43,18 +43,23 @@ export const withTab = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shap
 
 const UNREADABLE = "The browser sent a result desk couldn't read.";
 
-// The host's message can quote the page (a URL, a script's error), so it is
-// cleaned like page text and kept to one line, where it can't pose as a frame.
-export function failed(note: string | undefined, error: string): ToolResult {
-  const message = safeContent(error).replace(/\n+/g, " ");
-  return { output: [note, message].filter(Boolean).join("\n\n"), isError: true };
+// own is desk's own sentence, never anything the host sent.
+export function failed(note: string | undefined, own: string): ToolResult {
+  return { output: [note, own].filter(Boolean).join("\n\n"), isError: true };
+}
+
+// A failed call's message can be the page's own words: Playwright passes on
+// what a page's script throws, and a page can make anything the host runs in
+// it throw. So every one is framed, desk's own refusals too.
+function browserError(note: string | undefined, error: string): ToolResult {
+  return failed(note, `The browser couldn't do that; what it reported follows.\n\n${framed(null, [error])}`);
 }
 
 // Returns the parsed result, or the ToolResult that reports why there is none.
 // note says why this chat's browser is a new, empty one, when it is.
 export type Parsed<T> = { ok: true; value: T; note?: string } | { ok: false; result: ToolResult };
 export function resultOf<T>(schema: z.ZodType<T>, call: CallResult): Parsed<T> {
-  if (!call.ok) return { ok: false, result: failed(call.note, call.error) };
+  if (!call.ok) return { ok: false, result: browserError(call.note, call.error) };
   const parsed = schema.safeParse(call.result);
   if (!parsed.success) return { ok: false, result: failed(call.note, UNREADABLE) };
   return { ok: true, value: parsed.data, note: call.note };
