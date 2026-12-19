@@ -1,0 +1,5 @@
+/* The hint and the paste question float over the screen's top right corner:
+   the anchor takes no height, so the box xterm.js measures never changes.
+   xterm.js's own layers go up to z-index 11. */
+.terminal-keybar-anchor { position: relative; flex: none; height: 0; }
+.terminal-keybar { position: absolute; top: 6px; right: 12px; z-index: 20; max-width: calc(100% - 24px); margin: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--sunken); color: var(--text); font-size: 12px; }

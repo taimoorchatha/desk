@@ -37,8 +37,9 @@ export type Command = {
 // where the key was pressed, for a key that means one thing in one place only.
 // On a Mac, Option+key types a character, so a text field keeps it unless
 // `winsOnMac`: the key is matched by its place, and the press is taken so the
-// character isn't typed.
-export type Keybinding = { keys: string; command: string; inInputs?: boolean; winsOnMac?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
+// character isn't typed. Inside a terminal every key is the program's, except
+// Cmd on a Mac and a binding marked `inTerminals`.
+export type Keybinding = { keys: string; command: string; inInputs?: boolean; winsOnMac?: boolean; inTerminals?: boolean; when?: (ctx: CommandContext, target: EventTarget | null) => boolean };
 
 // A `theme` contribution: the CSS variables (each named with its "--") the
 // page takes while the theme is chosen, one set for a light system and one for

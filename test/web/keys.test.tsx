@@ -23,12 +23,14 @@ beforeEach(() => {
   register({
     id: "test-keys",
     slots: {
-      command: [testCommand("test.plain"), testCommand("test.typing"), testCommand("test.when")],
+      command: [testCommand("test.plain"), testCommand("test.typing"), testCommand("test.when"), testCommand("test.terminal")],
       keybinding: [
         { keys: "Mod+J", command: "test.plain" },
         { keys: "Ctrl+J", command: "test.typing", inInputs: true },
         { keys: "Alt+K", command: "test.typing", inInputs: true },
         { keys: "Mod+Shift+J", command: "test.when", when: () => allowed },
+        { keys: "Mod+Shift+U", command: "test.typing", inInputs: true },
+        { keys: "Mod+Shift+Y", command: "test.terminal", inInputs: true, inTerminals: true },
       ],
     },
   });
@@ -115,6 +117,40 @@ test("keys match by where they are, so Alt+W on a Mac is still W", () => {
   expect(matchesKeys("Alt+[", keyEvent("BracketLeft", { altKey: true }), true)).toBe(true);
   expect(matchesKeys("Alt+3", keyEvent("Digit3", { altKey: true }), true)).toBe(true);
   expect(matchesKeys("Mod+\\", keyEvent("Backslash", { metaKey: true }), true)).toBe(true);
+});
+
+// xterm.js types through a textarea inside the box marked data-desk-terminal.
+const terminalTextarea = { nodeName: "TEXTAREA", closest: (selector: string) => (selector === "[data-desk-terminal]" ? {} : null) };
+
+test("inside a terminal Ctrl and Alt keys are the program's, unless a binding says inTerminals", async () => {
+  const offMac = (e: any) => onKeyDown(e, createStore(), false);
+  const ctrlJ = keyEvent("KeyJ", { ctrlKey: true }, terminalTextarea);
+  offMac(ctrlJ);
+  offMac(keyEvent("KeyK", { altKey: true }, terminalTextarea));
+  press(keyEvent("KeyK", { altKey: true, metaKey: false }, terminalTextarea));
+  await Promise.resolve();
+  expect(ran).toEqual([]);
+  expect(ctrlJ.defaultPrevented).toBe(false);
+
+  const leave = keyEvent("KeyY", { ctrlKey: true, shiftKey: true }, terminalTextarea);
+  offMac(leave);
+  await Promise.resolve();
+  expect(ran.map((each) => each.id)).toEqual(["test.terminal"]);
+  expect(leave.defaultPrevented).toBe(true);
+});
+
+test("on a Mac, Cmd keys inside a terminal stay desk's, since terminals never send Cmd", async () => {
+  press(keyEvent("KeyU", { metaKey: true, shiftKey: true }, terminalTextarea));
+  press(keyEvent("KeyY", { metaKey: true, shiftKey: true }, terminalTextarea));
+  // Off a Mac, Ctrl+Shift+U is Mod's key, but inside a terminal it is the program's.
+  onKeyDown(keyEvent("KeyU", { ctrlKey: true, shiftKey: true }, terminalTextarea), createStore(), false);
+  await Promise.resolve();
+  expect(ran.map((each) => each.id)).toEqual(["test.typing", "test.terminal"]);
+});
+
+test("Backquote is a key name, for Ctrl+Shift+`", () => {
+  expect(matchesKeys("Ctrl+Shift+`", keyEvent("Backquote", { ctrlKey: true, shiftKey: true }), true)).toBe(true);
+  expect(matchesKeys("Ctrl+Shift+`", keyEvent("Backquote", { ctrlKey: true }), true)).toBe(false);
 });
 
 test("the app listens for keys once it is on the page", async () => {

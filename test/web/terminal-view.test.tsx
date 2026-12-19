@@ -18,19 +18,31 @@ class FakeTerm {
   focused = false;
   disposed = false;
   writes: number[] = [];
+  modes = { bracketedPasteMode: false };
+  keyHandler: ((event: unknown) => boolean) | null = null;
+  // The screen box's listeners, which the fake DOM doesn't keep.
+  boxListeners = new Map<string, (event: unknown) => void>();
   onDataHandler: (data: string) => void = () => {};
   constructor(options: Record<string, unknown>) {
     this.options = options;
     FakeTerm.all.push(this);
   }
   loadAddon() {}
-  open(element: unknown) {
+  open(element: any) {
     this.element = element;
+    element.addEventListener = (type: string, run: (event: unknown) => void) => this.boxListeners.set(type, run);
+  }
+  // As xterm.js does, a paste reaches the program through onData.
+  paste(data: string) {
+    this.onDataHandler(data);
   }
   onData(handler: (data: string) => void) {
     this.onDataHandler = handler;
   }
   onBinary() {}
+  attachCustomKeyEventHandler(handler: (event: unknown) => boolean) {
+    this.keyHandler = handler;
+  }
   focus() {
     this.focused = true;
   }
@@ -180,6 +192,29 @@ test("xterm.js loads only when a terminal is shown, opens in its box fitted, and
   }
 });
 
+test("the view wires the terminal's keys: Option as Meta, desk's keys, and a multi-line paste that asks first", async () => {
+  const { dom, root } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    const socket = FakeSocket.all[0]!;
+    socket.readyState = 1;
+    await act(async () => socket.text({ type: "ready", cols: 100, rows: 30, title: "", state: "running" }));
+    expect(term.options.macOptionIsMeta).toBe(true);
+    expect(term.keyHandler).not.toBeNull();
+
+    const paste = { clipboardData: { getData: () => "a\nb" }, preventDefault() {}, stopPropagation() {} };
+    await act(async () => term.boxListeners.get("paste")!(paste));
+    expect(dom.container.textContent).toContain("Paste 2 lines? Each runs as it arrives. Paste · Cancel");
+    expect(socket.sent).toEqual([]);
+    await act(async () => propsOf(button(dom.container, "Paste")).onClick());
+    expect(new TextDecoder().decode(socket.sent[0] as Uint8Array)).toBe("a\nb");
+    expect(dom.container.textContent).not.toContain("Paste 2 lines");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("a new box size resizes the grid and tells desk; a hidden box detaches and a shown one reattaches", async () => {
   const { dom, root, box } = await mount();
   try {
@@ -229,7 +264,8 @@ test("an exited terminal dims, and Restart starts a new shell in the same folder
     expect(find(dom.container, (node) => node.attributes?.class === "terminal dimmed")).not.toBeNull();
 
     await act(async () => propsOf(button(dom.container, "Restart")).onClick());
-    expect(requests).toEqual([
+    // keys.tsx also reads Option as Meta from /api/settings.
+    expect(requests.filter((request) => request.path.startsWith("/api/terminals"))).toEqual([
       { path: "/api/terminals", method: "POST", body: { folder: "/work", cols: 100, rows: 30 } },
       { path: "/api/terminals/t1", method: "DELETE", body: undefined },
     ]);

@@ -4,6 +4,7 @@
 // nobody looks at costs the page nothing.
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
+import { TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
 import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
 import "./view.css";
 
@@ -33,6 +34,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const [id, setId] = useState(() => restartedAs(tab));
   const [status, setStatus] = useState<TerminalStatus>({ kind: "connecting" });
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [keyBar, setKeyBar] = useState<KeyBar | null>(null);
   // Bumped by "Take it back", to attach again.
   const [attempt, setAttempt] = useState(0);
   // A second click while desk starts the first shell would start a shell no tab shows.
@@ -40,6 +42,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const isRestarting = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
+  useLeaveGuard(status.kind === "running");
 
   useEffect(() => {
     let isGone = false;
@@ -47,6 +50,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     let timer: ReturnType<typeof setTimeout> | undefined;
     let term: InstanceType<Xterm["Terminal"]> | undefined;
     let fit: InstanceType<Xterm["FitAddon"]> | undefined;
+    let unwireKeys: (() => void) | undefined;
     const handlers = { status: setStatus, notice: setNotice };
 
     // Hidden (a minimized pane, a narrow screen's other panes): detach. Shown:
@@ -87,6 +91,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
         term.loadAddon(new xterm.Unicode11Addon());
         term.unicode.activeVersion = "11";
         term.open(box.current);
+        unwireKeys = wireTerminalKeys(term, box.current, setKeyBar);
         term.onData((data) => {
           setNotice(null);
           attached?.input(data);
@@ -105,6 +110,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       clearTimeout(timer);
       observer.disconnect();
       attached?.detach();
+      unwireKeys?.();
       term?.dispose();
     };
   }, [id, attempt]);
@@ -134,6 +140,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   return (
     <div className={isDimmed ? "terminal dimmed" : "terminal"}>
       <TerminalBar status={status} notice={notice} restarting={restarting} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
+      <TerminalKeyBar bar={keyBar} />
       <div ref={box} className="terminal-screen" data-desk-terminal="" />
     </div>
   );

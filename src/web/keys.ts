@@ -5,13 +5,13 @@ import { useEffect } from "react";
 import { contributionsOf, type Command, type CommandContext, type Keybinding } from "./slots.tsx";
 import type { Store } from "./store.ts";
 
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export type Press = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 // KeyboardEvent.code names the key, not what it types, so Alt+W on a Mac still
 // reads as W rather than the ∑ it types.
-const CODES: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", "/": "Slash", ",": "Comma", ".": "Period" };
+const CODES: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", "/": "Slash", ",": "Comma", ".": "Period", "`": "Backquote" };
 
 function codeOf(key: string): string {
   if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
@@ -38,6 +38,14 @@ export function isTextField(target: EventTarget | null): boolean {
   return ["INPUT", "TEXTAREA", "SELECT"].includes(element.nodeName) || element.isContentEditable === true;
 }
 
+// A terminal's screen box carries data-desk-terminal; xterm.js types through a
+// textarea inside it.
+export function isInTerminal(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (typeof element?.closest !== "function") return false;
+  return element.closest("[data-desk-terminal]") !== null;
+}
+
 export function threadInUrl(): string {
   const match = location.hash.match(/^#t-(.+)$/);
   return match ? match[1]! : "";
@@ -56,8 +64,13 @@ export function onKeyDown(e: KeyboardEvent, store: Store, isMac = IS_MAC): void 
   // On a Mac, Option without Cmd or Ctrl types a character (£, “, and [ on a
   // German Mac), so in a text field it is text unless the binding says it wins.
   const typesCharacter = isMac && e.altKey && !e.metaKey && !e.ctrlKey;
+  // Inside a terminal, Ctrl, Alt and Option keys are the program's (Ctrl+\ is
+  // SIGQUIT, Alt+[ starts an escape sequence). Cmd on a Mac stays desk's:
+  // terminals never send Cmd to a program.
+  const isProgramsKey = isInTerminal(e.target) && !(isMac && e.metaKey);
   for (const binding of contributionsOf("keybinding") as Keybinding[]) {
     if (!matchesKeys(binding.keys, e, isMac)) continue;
+    if (isProgramsKey && !binding.inTerminals) continue;
     const isTypedText = typing && (!binding.inInputs || (typesCharacter && !binding.winsOnMac));
     if (isTypedText) continue;
     if (binding.when && !binding.when(ctx, e.target)) continue;
