@@ -8,8 +8,8 @@
 import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { userHome } from "../config.ts";
-import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
-import { realish } from "../tools/paths.ts";
+import { defaultPolicy, sandboxedSpawn, sharedFolders, threadTempDir } from "../sandbox/index.ts";
+import { isInside, realish } from "../tools/paths.ts";
 import { allowedEnv } from "../tools/run-command.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { createMcpClient, type McpClient } from "./mcp/client.ts";
@@ -46,10 +46,16 @@ export function localPolicy(id: string, program: string, loosened: Loosened): Sa
   const policy = defaultPolicy(folder, folder, loosened.network === true);
   const home = userHome();
   const programFolder = dirname(realpathSync(program));
-  // A program that sits in home itself would otherwise open all of home.
-  const isHome = realish(programFolder) === realish(home);
   const owners = (loosened.readable ?? []).map((path) => (path.startsWith("~/") ? join(home, path.slice(2)) : path));
-  const added = [...(isHome ? [] : [programFolder]), ...owners].flatMap((path) => [path, realish(path)]);
+  // The readable allow comes after the home and shared-folder denies, so a
+  // folder that is or holds one of them would reopen all of home or every
+  // chat's temp folder. Only the owner can open such a folder.
+  const opensTooMuch = [home, ...sharedFolders()].some((path) => isInside(programFolder, realish(path)));
+  const ownerOpenedIt = owners.some((path) => isInside(realish(path), programFolder));
+  if (opensTooMuch && !ownerOpenedIt) {
+    throw new Error(`${program} sits in ${programFolder}, which is or holds your home or a shared temp folder, so desk won't let the server read that folder. Move it into a folder of its own, or add its folder to this server's readable list.`);
+  }
+  const added = [...(opensTooMuch ? [] : [programFolder]), ...owners].flatMap((path) => [path, realish(path)]);
   return { ...policy, readable: [...new Set([...policy.readable, ...added])] };
 }
 

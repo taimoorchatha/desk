@@ -81,12 +81,25 @@ describe("a local server's policy", () => {
     expect(policy.readable).toContain(join(home, "notes"));
   });
 
-  test("a program that sits in home doesn't open all of home", () => {
+  // Its folder would be readable whole, reopening home or every chat's temp folder.
+  test("a program in home, in a folder holding home, or in the shared temp folder is refused", () => {
+    const programs = [join(home, "notes-mcp"), join(base, "notes-mcp"), join(realpathSync(tmpdir()), `desk-notes-mcp-${process.pid}`)];
+    try {
+      for (const program of programs) {
+        writeFileSync(program, "#!/bin/sh\n");
+        chmodSync(program, 0o755);
+        expect(() => localPolicy(`t${process.pid}-policy`, program, {})).toThrow("Move it into a folder of its own, or add its folder to this server's readable list.");
+      }
+    } finally {
+      rmSync(programs[2]!, { force: true });
+    }
+  });
+
+  test("the owner can still let it read the folder its program sits in", () => {
     const program = join(home, "notes-mcp");
     writeFileSync(program, "#!/bin/sh\n");
-    chmodSync(program, 0o755);
-    const policy = localPolicy(`t${process.pid}-policy`, program, {});
-    expect(policy.readable).not.toContain(home);
+    const policy = localPolicy(`t${process.pid}-policy`, program, { readable: [home] });
+    expect(policy.readable).toContain(home);
   });
 });
 
