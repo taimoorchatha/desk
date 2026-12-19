@@ -257,8 +257,7 @@ export type Verdict = { effect: PermissionEffect; summary: string; asks: string[
 // chat's command "network", so one switch, one deny and one "Always" cover both.
 export function check(owner: PermissionRule[], thread: PermissionRule[], tool: string, input: unknown, workspace: string, yolo: Yolo = NO_YOLO): Verdict {
   const resource = resourceOf(tool, input, workspace);
-  // A connector's server reads all the arguments, so its card shows them all.
-  const summary = tool.includes("__") ? JSON.stringify(input ?? {}, null, 2) : resource;
+  const summary = tool.includes("__") ? argumentsText(input ?? {}) : resource;
   const isNetworkCommand = tool === "run_command" && fieldsOf(input).network === true;
   const ignoreCase = tool !== "run_command" && ignoresCase(workspace);
   // Each uploaded file is its own call: a `*` in a rule matches the newline
@@ -281,9 +280,20 @@ export function check(owner: PermissionRule[], thread: PermissionRule[], tool: s
   return { effect: "allow", summary, asks };
 }
 
-// A rule whose tool glob names browser_navigate gains a browser_tabs copy
-// beside it, so `browser_nav*` binds a tab too. The rule keeps its own place
-// for the network call checked with the tab's.
+// A connector's server reads all the arguments, so its card shows them all, indented
+// only while shallow: each level indents every line inside it, so deep input grows squared.
+function argumentsText(input: unknown): string {
+  const pending = [{ value: input, depth: 0 }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (typeof next.value !== "object" || next.value === null) continue;
+    if (next.depth > 20) return JSON.stringify(input);
+    for (const inner of Object.values(next.value)) pending.push({ value: inner, depth: next.depth + 1 });
+  }
+  return JSON.stringify(input, null, 2);
+}
+
+// A rule whose tool glob names browser_navigate gains a browser_tabs copy beside
+// it, so `browser_nav*` binds a tab too; it keeps its place for the network call.
 function asTabRules(rules: PermissionRule[]): PermissionRule[] {
   return rules.flatMap((rule) => (globMatches(rule.tool, "browser_navigate", false) ? [rule, { ...rule, tool: "browser_tabs" }] : [rule]));
 }

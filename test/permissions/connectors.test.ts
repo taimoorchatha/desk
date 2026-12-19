@@ -78,6 +78,16 @@ test("a connector call asks by default, under YOLO too, and its card shows every
   expect(check([{ tool: "run_command", match: "network", effect: "allow" }], [], "notion__notion-search", input, ws, yolo).effect).toBe("ask");
 });
 
+// Indenting grows with the square of the nesting: a 24 KB input made a 288 MB
+// ask, stored in the log and sent to every tab.
+test("a deeply nested input's card is its compact JSON, still every argument", () => {
+  const depth = 3000;
+  const input = JSON.parse(`{"query":${"[".repeat(depth)}"x"${"]".repeat(depth)}}`);
+  expect(check([], [], "notion__notion-search", input, ws).summary).toBe(JSON.stringify(input));
+  const shallow = JSON.parse(`{"query":${"[".repeat(19)}"x"${"]".repeat(19)}}`);
+  expect(check([], [], "notion__notion-search", shallow, ws).summary).toBe(JSON.stringify(shallow, null, 2));
+});
+
 test("Always for this thread allows the whole tool in this chat, and no other tool", () => {
   const always = alwaysRule({ tool: "notion__notion-search", resource: "" });
   expect(always).toEqual({ tool: "notion__notion-search", match: "", effect: "allow" });
