@@ -60,3 +60,25 @@ test("kiro: a deep tool input does not stop the rows after it", async () => {
   expect(chats.map((chat) => chat.id)).toEqual(["deep", "good"]);
   expect(problems).toEqual([]);
 });
+
+const HUGE = "A".repeat(17 * 1024 * 1024);
+
+test("codex: a line over 16 MB is a problem with its line number", async () => {
+  const dir = folder("sessions");
+  const message = (text: string) => `{"timestamp":"2026-01-01T00:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"${text}"}]}}`;
+  writeFileSync(join(dir, "rollout-x.jsonl"), [message("first"), message(HUGE), message("third")].join("\n") + "\n");
+  const { chats, problems } = await readAll(codexReader, join(dir, ".."));
+  expect(chats[0]!.items).toHaveLength(2);
+  expect(problems).toEqual([{ problem: "line is over 16 MB", file: join(dir, "rollout-x.jsonl"), line: 2 }]);
+});
+
+test("pi: a line over 16 MB is a problem with its line number", async () => {
+  const dir = folder("sessions", "--w--");
+  writeFileSync(join(dir, "s.jsonl"), [
+    `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`,
+    `{"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":"first"}}`,
+    `{"type":"message","id":"e2","parentId":"e1","message":{"role":"assistant","content":"${HUGE}"}}`,
+  ].join("\n") + "\n");
+  const { problems } = await readAll(piReader, join(dir, ".."));
+  expect(problems).toEqual([{ problem: "line is over 16 MB", file: join(dir, "s.jsonl"), line: 3 }]);
+});

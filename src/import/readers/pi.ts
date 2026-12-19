@@ -54,7 +54,11 @@ async function* readSession(file: string, flavor: Flavor, blobs: string | undefi
   let header: Entry | undefined;
   const entries: Entry[] = [];
   for await (const { n, text } of readLines(file, signal)) {
-    if (text === undefined || text.trim() === "") continue;
+    if (text === undefined) {
+      yield { problem: "line is over 16 MB", file, line: n };
+      continue;
+    }
+    if (text.trim() === "") continue;
     let json: unknown;
     try {
       json = JSON.parse(text);

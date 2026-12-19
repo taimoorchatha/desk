@@ -66,7 +66,11 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
   let lastAt: string | undefined;
   let sawMeta = false;
   for await (const { n, text } of readLines(file, signal)) {
-    if (text === undefined || text.trim() === "") continue;
+    if (text === undefined) {
+      yield { problem: "line is over 16 MB", file, line: n };
+      continue;
+    }
+    if (text.trim() === "") continue;
     let line: unknown;
     try {
       line = JSON.parse(text);
