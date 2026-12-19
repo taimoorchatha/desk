@@ -252,6 +252,25 @@ All of this lives in a new web package, `workspace` (`src/web/packages/workspace
 - **Rewind confirm** (`safety/rewind.tsx`): names the folder when it isn't the current one.
 - **Peers views** (`peers/claims.tsx`, `cards.tsx`, `settings.tsx`, `marks.tsx`): read the current folder, and the paired list drops pairs made before a move.
 
+## The folder picker (2026-12-19)
+
+The owner, 2026-12-19: "the workspace selector should show the folder picker, not just text." Until now every place that names a folder (the New thread panel, Settings → New threads, and the chat header's "Change") took a typed path plus a list of recent folders. A browser can't hand desk an absolute path (`showDirectoryPicker` hides it), so desk browses folders itself.
+
+- **`GET /api/folders?path=<abs>`** in `src/http/workspace.ts`, behind the same `guarded()` as `/api/workspaces`. It lists the subfolders of one folder: `{path, parent, home, entries: [{name, git, hidden, link?, own?}], more}`. Never files, and never what is inside a subfolder beyond whether it holds `.git`.
+  - With no `path`, or a blank one, it lists the owner's home. Any other `path` is used as given, never trimmed, so a folder whose name ends in a space opens as itself. `~` is expanded. A relative path, or one with control or invisible characters, is refused.
+  - `path` in the answer is the real path, so a link to a folder shows where it really leads. Links are listed (`link: true`) and followed only when opened. Whatever folder is finally used goes through `checkFolder`, as a typed path does.
+  - **desk's own data stays out.** A folder inside `hiddenPaths()` (the data folder, `~/.desk*`, `DESK_HIDE`) or `protectedPaths()` is never listed; asking for one answers "<path> is desk's own data". Inside a listing, such a subfolder is shown greyed (`own: true`) and can't be opened.
+  - **At most 500 entries,** sorted by name, visible ones before hidden ones; `more: true` says the rest were left out.
+  - **Errors in plain words:** "<path> doesn't exist", "<path> is not a folder", "desk can't open <path>: no access". Each is a 400.
+- **One picker,** `src/web/folder-picker.tsx` and its `.css`, used in all three places. The text field stays, for pasting a path. A "Browse" link opens a panel in the page's flow (the sidebar would clip a floating one):
+  - shortcuts at the top: Home, the default folder and the recent folders;
+  - a breadcrumb of the current path, each part clickable;
+  - a filter field that takes the focus: typing filters, ↑ and ↓ move, Enter opens the folder, Backspace on an empty filter goes up, Escape closes;
+  - the subfolders, with a small "git" mark; hidden ones behind a "Hidden" toggle;
+  - a double-click opens only the folder clicked: the list and the crumbs redraw under the pointer, so the second click is skipped;
+  - "Use this folder", which puts the path in the text field.
+- **What it replaces.** New thread's inline recent list moves into the picker's shortcuts. The header's recent list stays, since it says how many chats use each folder and which can't be used.
+
 ## Routes
 
 | Route | Body | Returns |
@@ -259,6 +278,7 @@ All of this lives in a new web package, `workspace` (`src/web/packages/workspace
 | `POST /api/threads/:id/workspace` | `{path, from, keepRules?}` | `{workspace, previous, changed}`; 404, 400 or 409 as above |
 | `GET /api/workspaces` | | `[{path, threads, problem?}]`: at most 10, most recently used first, the default included. One grouped query on `threads`. |
 | `GET /api/threads/:id/checkpoints/:eventId/changes` | | adds `workspace` and `current: boolean` |
+| `GET /api/folders?path=<abs>` | | `{path, parent, home, entries, more}`, see "The folder picker"; 400 with the reason |
 
 Both new routes go in new `src/http/workspace.ts`, spread into `createRoutes` with one line, as EL's `threads.ts` is. Both pass `guarded()`. `serve.ts` doesn't change.
 

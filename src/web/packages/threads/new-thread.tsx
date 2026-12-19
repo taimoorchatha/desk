@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Effort, ModelInfo } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
+import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import "./new-thread.css";
@@ -130,7 +131,8 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
 
   function startChosen() {
     if (!panel) return;
-    const folder = panel.folder.trim();
+    // Sent as given, since a folder picked in Browse can end in a space.
+    const folder = panel.folder.trim() === "" ? "" : panel.folder;
     const chosen = models.find((each) => modelValue(each) === panel.model);
     // Claude is what a new chat is without a provider, so only another one is named.
     const provider = chosen?.provider === "anthropic" ? undefined : chosen?.provider;
@@ -170,22 +172,14 @@ export function NewThread({ defaultWorkspace }: { defaultWorkspace: string }) {
       </div>
       {panel && (
         <div className="nt-panel" role="dialog" aria-label="New thread options" style={{ top: panel.top }} onKeyDown={onKeyDown}>
-          <label>
-            Folder
-            <input value={panel.folder} placeholder={defaultWorkspace || "Default folder"} spellCheck={false} autoFocus onChange={(e) => setPanel({ ...panel, folder: e.target.value })} />
-          </label>
-          {panel.folders.length > 0 && (
-            <ul className="nt-folders" aria-label="Folders">
-              {panel.folders.map((folder) => (
-                <li key={folder}>
-                  <button type="button" title={folder} aria-pressed={folder === panel.folder} onClick={() => setPanel({ ...panel, folder })}>
-                    <span className="nt-path"><bdi>{folder}</bdi></span>
-                    {folder === panel.defaults?.workspace && <span className="nt-tag">default</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <FolderPicker
+            label="Folder"
+            value={panel.folder}
+            placeholder={defaultWorkspace || "Default folder"}
+            shortcuts={panel.folders.map((path) => ({ path, tag: path === panel.defaults?.workspace ? "default" : undefined }))}
+            autoFocus
+            onChange={(folder) => setPanel((now) => now && { ...now, folder })}
+          />
           <label>
             Model
             <ModelPicker label="Model" models={models} value={panel.model} empty={panel.serverPicks ? "Default" : undefined} block onChange={(value) => setPanel({ ...panel, model: value, effort: effortFor(value, panel.defaults, models) })} />

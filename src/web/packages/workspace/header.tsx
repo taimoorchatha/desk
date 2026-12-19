@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { sinceWorkspaceChange } from "../../../workspace/current.ts";
 import { deskFetch, postJson } from "../../api.ts";
+import { FolderPicker } from "../../folder-picker.tsx";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useRunning, useStore, useThread, useWorkspace } from "../../store.ts";
 import "./workspace.css";
@@ -78,9 +79,7 @@ function MovePanel({ thread, workspace, running, recent, close }: PanelProps) {
           </li>
         ))}
       </ul>
-      <label>
-        Other folder… <input aria-label="Folder" value={path} placeholder="/absolute, ~/home or relative/path" onChange={(e) => setPath(e.target.value)} />
-      </label>
+      <FolderPicker label="Other folder…" value={path} placeholder="/absolute, ~/home or relative/path" browseFrom={workspace} onChange={setPath} />
       {rules > 0 && (
         <label>
           <input type="checkbox" checked={keepRules} onChange={(e) => setKeepRules(e.target.checked)} /> Keep this chat's "Always" answers ({rules})

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { appendEvent, threadWorkspace } from "../store/events.ts";
 import type { AppendInput } from "../types.ts";
+import { listFolders } from "../workspace/browse.ts";
 import { moveWrites } from "../workspace/change.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
@@ -100,6 +101,14 @@ export function createWorkspaceRoutes(deps: HttpDeps) {
     return Response.json(listed);
   }
 
+  // The folder picker's listing; with no path, the owner's home.
+  function getFolders(req: Request): Response {
+    const path = new URL(req.url).searchParams.get("path") ?? undefined;
+    const listed = listFolders(path);
+    if ("problem" in listed) return badRequest(listed.problem);
+    return Response.json(listed);
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -107,5 +116,6 @@ export function createWorkspaceRoutes(deps: HttpDeps) {
   return {
     "/api/threads/:id/workspace": { POST: guarded(postWorkspace) },
     "/api/workspaces": { GET: guarded(getWorkspaces) },
+    "/api/folders": { GET: guarded(getFolders) },
   };
 }

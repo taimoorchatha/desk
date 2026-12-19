@@ -17,17 +17,6 @@
 .nt-panel input { font-family: var(--mono); font-size: 12px; }
 .nt-panel input:focus-visible, .nt-panel select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
-/* .sidebar gives its own ul and li a list look, and a row on narrow screens. */
-/* minmax(0, 1fr): an auto column would widen to the longest path and spill out of the panel. */
-.sidebar .nt-folders { list-style: none; padding: 0; margin: -4px 0 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; overflow: visible; }
-.sidebar .nt-folders li { display: block; max-width: none; padding: 0; }
-.sidebar .nt-folders button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--muted); font: 12px var(--mono); text-align: left; }
-.sidebar .nt-folders button:hover, .sidebar .nt-folders button:focus-visible { background: var(--sunken); color: var(--text); outline: none; }
-.sidebar .nt-folders button[aria-pressed="true"] { color: var(--text); }
-/* Paths are cut at the start, so the folder's own name stays in view. */
-.nt-path { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.nt-tag { flex: none; color: var(--muted); font: 11px var(--font); }
-
 .sidebar .nt-start { width: 100%; padding: 6px; border-color: var(--accent); background: var(--accent); color: var(--surface); font-weight: 600; }
 .sidebar .nt-start:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

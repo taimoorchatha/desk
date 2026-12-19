@@ -8,7 +8,7 @@ The owner's words: "new thread by default should open the default directory, and
 
 - **New thread** starts a thread at once, in the default folder, with the default model and effort. No form.
 - **The caret beside it** (a split button) opens a small panel:
-  - **Folder:** the default first, then up to 8 recent folders, and a field to type any path.
+  - **Folder:** a field holding the default folder, to type or paste any path, and "Browse", desk's folder picker (workspace-change.md, "The folder picker"). Its shortcuts are Home, then the default tagged "default" and the recent folders, at most 8 after Home. "Use this folder" puts the chosen folder in the field.
   - **Model:** every listed model; the default is selected.
   - **Effort:** only the levels that model takes; hidden if it takes none. Picking a model sets effort to that model's default.
   - **Start**, and Esc or a click outside to close. Enter in the panel starts.

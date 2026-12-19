@@ -35,12 +35,19 @@ const realFetch = globalThis.fetch;
 let posted: { url: string; body: any }[] = [];
 let answer: () => Response = () => Response.json({ changed: true });
 let recent: () => Response | Promise<Response>;
+let browsed: string[] = [];
 beforeEach(() => {
   posted = [];
+  browsed = [];
   answer = () => Response.json({ changed: true });
   recent = () => Response.json([{ path: "/home/me/ws-b", threads: 2 }, { path: "/gone", threads: 1, problem: "/gone is not an existing folder" }]);
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url === "/api/workspaces") return recent();
+    if (url.startsWith("/api/folders")) {
+      browsed.push(url);
+      const path = new URL(url, "http://desk").searchParams.get("path");
+      return Response.json({ path, parent: "/home/me", home: "/home/me", entries: [{ name: "lib", git: false, hidden: false }], more: false });
+    }
     posted.push({ url, body: JSON.parse(String(init?.body)) });
     return answer();
   }) as typeof fetch;
@@ -68,8 +75,8 @@ async function mount(store: Store, element: ReactNode) {
   return {
     button,
     text: () => dom.container.textContent as string,
-    click: (label: string) => act(async () => button(label).onClick()),
-    type: (value: string) => act(async () => propsOf(find(dom.container, (node) => node.tagName === "input" && propsOf(node)["aria-label"] === "Folder")).onChange({ target: { value } })),
+    click: (label: string) => act(async () => button(label).onClick({ detail: 1 })),
+    type: (value: string) => act(async () => propsOf(find(dom.container, (node) => node.tagName === "label" && node.textContent.startsWith("Other folder…")).childNodes[1]).onChange({ target: { value } })),
     async unmount() {
       await act(async () => root.unmount());
       dom.uninstall();
@@ -210,5 +217,18 @@ test("the panel's recent folders leave out the chat's own folder", async () => {
   await ui.click("Change");
   expect(ui.text()).toContain("/home/me/ws-b 2 chats");
   expect(ui.text()).not.toContain("/home/me/ws-a 3 chats");
+  await ui.unmount();
+});
+
+// The owner asked for a folder picker, not only a text field (2026-12-19).
+test("Browse in the move panel starts at the chat's own folder, and its choice is posted", async () => {
+  const ui = await mount(thread(), <FolderHeader thread="t1" />);
+  await ui.click("Change");
+  await ui.click("Browse");
+  expect(browsed).toEqual([`/api/folders?path=${encodeURIComponent("/home/me/ws-a")}`]);
+  await ui.click("lib");
+  await ui.click("Use this folder");
+  await ui.click("Move");
+  expect(posted.at(-1)!.body).toEqual({ path: "/home/me/ws-a/lib", from: "/home/me/ws-a", keepRules: false });
   await ui.unmount();
 });

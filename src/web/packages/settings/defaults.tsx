@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import type { Effort } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { NOT_OFFERED, switchPackage } from "../../disabled-packages.ts";
+import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds, useRegistry } from "../../slots.tsx";
@@ -162,9 +163,7 @@ export function NewThreadDefaults() {
           </label>
         );
       })}
-      <label>
-        Folder <input value={draft.workspace ?? ""} placeholder={fallback("workspace")} onChange={(e) => change("workspace", e.target.value)} />
-      </label>
+      <FolderPicker label="Folder" value={draft.workspace ?? ""} placeholder={fallback("workspace")} browseFrom={answer.effective.defaults.workspace} onChange={(path) => change("workspace", path)} />
       <label>
         Title <input value={draft.title ?? ""} placeholder={fallback("title")} onChange={(e) => change("title", e.target.value)} />
       </label>

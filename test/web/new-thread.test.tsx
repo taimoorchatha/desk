@@ -32,6 +32,9 @@ beforeEach(async () => {
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     if (init?.body) posted.push({ path, body: JSON.parse(String(init.body)) });
     if (path === "/api/models") return Response.json(models);
+    if (path === "/api/workspaces") return Response.json([]);
+    // The folder picker's listing: an empty folder at whatever path was asked.
+    if (path.startsWith("/api/folders")) return Response.json({ path: new URL(path, "http://desk").searchParams.get("path"), parent: "/", home: "/home/me", entries: [], more: false });
     if (path === "/api/settings") {
       if (settingsFail) throw new Error("offline");
       return Response.json(settings);
@@ -79,6 +82,9 @@ const panel = () => find((node) => node.attributes?.role === "dialog");
 const field = (label: string) => find((node) => node.tagName === "label" && node.textContent.startsWith(label))?.childNodes[1];
 const click = (node: any) => act(async () => reactProps(node).onClick({ detail: 1 }));
 const enter = (target: any, isComposing = false) => ({ key: "Enter", target, nativeEvent: { isComposing }, preventDefault() {} });
+// The folder picker's shortcuts after Home, by the path each goes to.
+const shortcuts = () => find((node) => node.attributes?.class === "fp-shortcuts").childNodes.slice(1).map((each: any) => each.attributes.title);
+const choose = (node: any, value: string) => act(async () => reactProps(node).onChange({ target: { value } }));
 
 test("one click on New thread posts no folder, model or effort, and opens the thread", async () => {
   await click(button("New thread"));
@@ -124,6 +130,17 @@ test("the panel starts from Settings' defaults, with the model's own effort, and
   expect(panel()).toBeUndefined();
 });
 
+test("a folder is posted as given, since a name can end in a space; a blank one is left to the server", async () => {
+  await click(caret());
+  await choose(field("Folder"), "/home/me/proj ");
+  await click(button("Start"));
+  expect(posted[0]!.body.workspace).toBe("/home/me/proj ");
+  await click(caret());
+  await choose(field("Folder"), "  ");
+  await click(button("Start"));
+  expect(posted[1]!.body.workspace).toBeUndefined();
+});
+
 test("Effort hides for a model that takes no levels, and none is posted", async () => {
   await click(caret());
   await pickModel(dom.container, "Plain");
@@ -156,8 +173,7 @@ test("Esc closes the panel and puts focus back on the caret", async () => {
 
 test("Enter on a select starts; Enter on a button is left to the button", async () => {
   await click(caret());
-  const folderButton = find((node) => node.tagName === "button" && node.attributes.title === "/home/me/work");
-  await act(async () => reactProps(panel()).onKeyDown(enter(folderButton)));
+  await act(async () => reactProps(panel()).onKeyDown(enter(button("Browse"))));
   expect(posted).toEqual([]);
   await act(async () => reactProps(panel()).onKeyDown(enter(field("Effort"))));
   expect(posted).toEqual([{ path: "/api/threads", body: { workspace: "/home/me/work", model: "claude-sonnet-4-6", effort: "high" } }]);
@@ -182,24 +198,27 @@ test("recent folders follow the default, newest first, at most 8, and a start ad
   const older = Array.from({ length: 9 }, (_, i) => `/r${i}`);
   saved.set("desk.recentFolders", JSON.stringify(["/home/me/work", ...older]));
   await click(caret());
-  const listed = find((node) => node.tagName === "ul").childNodes.map((li: any) => li.childNodes[0].attributes.title);
-  expect(listed).toEqual(["/home/me/work", "/r0", "/r1", "/r2", "/r3", "/r4", "/r5", "/r6"]);
+  await click(button("Browse"));
+  expect(shortcuts()).toEqual(["/home/me/work", "/r0", "/r1", "/r2", "/r3", "/r4", "/r5", "/r6"]);
+  expect(find((node) => node.attributes?.title === "/home/me/work").textContent).toBe("workdefault");
 
   await click(find((node) => node.attributes?.title === "/r3"));
+  await click(button("Use this folder"));
   expect(reactProps(field("Folder")).value).toBe("/r3");
   await click(button("Start"));
   expect(JSON.parse(saved.get("desk.recentFolders")!)).toEqual(["/r3", "/home/me/work", "/r0", "/r1", "/r2", "/r4", "/r5", "/r6"]);
 });
 
 test("recent folders edited by hand keep only their paths, and a broken file is ignored", async () => {
-  const listed = () => find((node) => node.tagName === "ul").childNodes.map((li: any) => li.childNodes[0].attributes.title);
   saved.set("desk.recentFolders", JSON.stringify(["/ok", 7, null]));
   await click(caret());
-  expect(listed()).toEqual(["/home/me/work", "/ok"]);
+  await click(button("Browse"));
+  expect(shortcuts()).toEqual(["/home/me/work", "/ok"]);
   await click(caret());
   saved.set("desk.recentFolders", "not json");
   await click(caret());
-  expect(listed()).toEqual(["/home/me/work"]);
+  await click(button("Browse"));
+  expect(shortcuts()).toEqual(["/home/me/work"]);
 });
 
 test("pointing at New thread names the model it starts with, read fresh each time", async () => {

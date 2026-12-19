@@ -1,0 +1,49 @@
+/* The folder field and its browser (folder-picker.tsx). The browser opens in
+   the page's flow under the field, so a scrolling sidebar never clips it, and
+   fits the narrow sidebar as well as Settings. Colours come from the theme. */
+.fp { position: relative; }
+.fp > label { display: block; }
+.fp > label > input { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); }
+/* Browse sits on the label's line, at its right end. */
+.fp .fp-browse { position: absolute; top: 0; right: 0; padding: 0; border: 0; background: none; color: var(--accent); font: 12px var(--font); cursor: pointer; }
+.fp .fp-browse:hover { text-decoration: underline; }
+.fp .fp-browse:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+/* contain: its long paths never widen the page; a Settings column is a flex
+   item that would otherwise grow to fit the breadcrumb's full width. */
+.fp-pop { contain: inline-size; margin: 4px 0 8px; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 12px var(--font); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* .fp in front of each button rule, to outweigh .sidebar button's look. */
+.fp .fp-pop button { width: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 5px; }
+.fp .fp-pop button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fp .fp-pop button:disabled { cursor: default; }
+
+.fp-shortcuts { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.fp .fp-shortcuts button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; background: var(--sunken); color: var(--muted); }
+.fp .fp-shortcuts button:hover { color: var(--text); }
+.fp-shortcuts bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Long paths scroll sideways rather than push the panel wider. */
+.fp-crumbs { display: flex; overflow-x: auto; white-space: nowrap; scrollbar-width: none; font-family: var(--mono); }
+.fp .fp-crumbs button { flex: none; padding: 1px 3px; color: var(--muted); }
+.fp .fp-crumbs button + button::before { content: "/"; margin-right: 3px; color: var(--border); }
+.fp .fp-crumbs button:first-child + button::before { content: none; }
+.fp .fp-crumbs button:hover, .fp .fp-crumbs button[aria-current] { color: var(--text); }
+
+.fp-pop .fp-filter { display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font: 12px var(--font); }
+.fp-pop .fp-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* .sidebar gives every ul and li a list look of its own, so this undoes it. */
+.fp-pop .fp-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; display: block; }
+.fp-pop .fp-list li { display: block; max-width: none; padding: 0; }
+.fp .fp-list button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 6px; text-align: left; font-family: var(--mono); }
+.fp .fp-list button:hover:not(:disabled), .fp .fp-list button.fp-active { background: var(--sunken); }
+.fp .fp-list button:disabled { color: var(--muted); opacity: 0.6; }
+.fp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-tag { flex: none; color: var(--muted); font: 10px var(--font); }
+.fp-empty, .fp-note { padding: 3px 6px; color: var(--muted); margin: 0; }
+
+.fp-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.fp-pop .fp-hidden { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--muted); font-size: 12px; }
+.fp-pop .fp-hidden input { display: inline; width: auto; margin: 0; }
+.fp .fp-pop .fp-use { padding: 3px 10px; background: var(--accent); color: var(--surface); font-weight: 600; }
+.fp .fp-pop .fp-use:disabled { opacity: 0.5; }

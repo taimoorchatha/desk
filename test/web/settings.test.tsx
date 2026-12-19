@@ -92,7 +92,10 @@ test("Save sends the defaults, drops an emptied field, and leaves unswitched lis
   expect(ui.text()).not.toContain("Saved.");
   await ui.done();
   const sent = { settings: { defaults: { model: "opus", effort: "low", workspace: "/code" } } };
-  expect(server.requests).toEqual([
+  // The model picker asks for the providers once per page, so whether this
+  // test sees that ask depends on the tests run before it in the process.
+  const settingsRequests = server.requests.filter((request) => request.url === "/api/settings");
+  expect(settingsRequests).toEqual([
     { method: "GET", url: "/api/settings", body: undefined },
     { method: "PUT", url: "/api/settings", body: sent },
   ]);
@@ -418,4 +421,25 @@ test("the guard rail for what is turned off names headings Settings draws", asyn
   for (const heading of named) expect(ui.text()).toContain(heading);
   expect(named).toContain("Turn packages off");
   await ui.done();
+});
+
+// The owner asked for a folder picker, not only a text field (2026-12-19).
+test("Browse in New threads starts at the folder that applies now, and its choice is saved", async () => {
+  const server = fakeServer({ effective: { defaults: EFFECTIVE }, file: {}, problem: null, versions: [] });
+  const settingsFetch = globalThis.fetch;
+  const browsed: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url === "/api/workspaces") return Response.json([]);
+    if (!url.startsWith("/api/folders")) return settingsFetch(url, init);
+    browsed.push(url);
+    return Response.json({ path: "/home/me", parent: "/home", home: "/home/me", entries: [], more: false });
+  }) as typeof fetch;
+  const ui = await renderSection();
+  const button = (text: string) => ui.find("button").find((each) => ui.props(each).children === text);
+  await act(async () => ui.props(button("Browse")).onClick());
+  expect(browsed).toEqual([`/api/folders?path=${encodeURIComponent("/home/me")}`]);
+  await act(async () => ui.props(button("Use this folder")).onClick());
+  await act(async () => ui.props(button("Save")).onClick());
+  await ui.done();
+  expect(server.requests.at(-1)!.body).toEqual({ settings: { defaults: { workspace: "/home/me" } } });
 });

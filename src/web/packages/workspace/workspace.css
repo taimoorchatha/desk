@@ -1,3 +1,2 @@
 .workspace-panel { display: flex; flex-direction: column; gap: 4px; flex-basis: 100%; padding: 4px 0; }
 .workspace-panel ul { margin: 0; padding-left: 16px; }
-.workspace-panel input[aria-label="Folder"] { width: 100%; }
