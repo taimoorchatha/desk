@@ -27,14 +27,14 @@ afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function start(script: object, logPath = join(ws, `log-${++runs}.jsonl`)) {
+function start(script: object, logPath = join(ws, `log-${++runs}.jsonl`), agentFile = join(import.meta.dir, "fake-agent.ts")) {
   const scriptPath = join(ws, `script-${runs}.json`);
   writeFileSync(scriptPath, JSON.stringify(script));
   const profile: AgentProfile = {
     id: "fake",
     name: "Fake agent",
     program: ["bun"],
-    argv: (program) => [program.program, join(import.meta.dir, "fake-agent.ts")],
+    argv: (program) => [program.program, agentFile],
     env: () => ({ FAKE_ACP_SCRIPT: scriptPath, FAKE_ACP_LOG: logPath }),
     readable: [],
     writable: [],
@@ -75,6 +75,26 @@ describe.skipIf(noSandbox)("an agent process", () => {
     const prompt = agent.client.request("session/prompt", { sessionId: "s", prompt: [] });
     await expect(prompt).rejects.toThrow("the agent exited");
     expect(await agent.exited).toBe("Fake agent exited (code 1): panic: the model service is down");
+  });
+
+  test("a crash ends what was open even while a child the agent detached holds its pipes", async () => {
+    const pidPath = join(ws, `holder-${runs + 1}.pid`);
+    const wrapper = join(ws, `holder-${runs + 1}.ts`);
+    writeFileSync(wrapper, `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+holder.on("error", () => {});
+holder.unref();
+writeFileSync(${JSON.stringify(pidPath)}, String(holder.pid));
+await import(${JSON.stringify(join(import.meta.dir, "fake-agent.ts"))});`);
+    const { agent } = start(crash("panic: down"), undefined, wrapper);
+    try {
+      const prompt = agent.client.request("session/prompt", { sessionId: "s", prompt: [] });
+      await expect(prompt).rejects.toThrow("the agent exited");
+      expect(await agent.exited).toBe("Fake agent exited (code 1): panic: down");
+    } finally {
+      if (existsSync(pidPath)) process.kill(Number(readFileSync(pidPath, "utf8")));
+    }
   });
 
   test("keeps only the last 4 KB of stderr", async () => {

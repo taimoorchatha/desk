@@ -8,6 +8,7 @@ import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.
 
 const STDERR_KEPT = 4096;
 const LAST_LINE_CHARS = 500;
+const PIPE_WAIT_MS = 200;
 
 export type AgentProcess = {
   client: AcpClient;
@@ -40,9 +41,17 @@ export function startAgentProcess(
   // Writing to a program that has exited fails with EPIPE; `exited` reports the exit.
   child.stdin!.on("error", () => {});
 
+  // A child the agent detached can hold its pipes open after it exits, so the
+  // exit ends it: the pipes get a moment to drain, then desk closes its ends,
+  // which ends the client's stream and fails what was open.
   const exited = new Promise<string>((resolve) => {
     child.once("error", (err) => resolve(`${profile.name} couldn't start: ${err.message}`));
-    child.once("close", (code, signal) => resolve(exitWords(profile.name, code, signal, stderr)));
+    child.once("exit", async (code, signal) => {
+      await Promise.race([new Promise((closed) => child.once("close", closed)), Bun.sleep(PIPE_WAIT_MS)]);
+      child.stdout!.destroy();
+      child.stderr!.destroy();
+      resolve(exitWords(profile.name, code, signal, stderr));
+    });
   });
   // The same stream at runtime; node's web stream types just aren't the DOM's.
   const input = Readable.toWeb(child.stdout!) as unknown as ReadableStream<Uint8Array>;
