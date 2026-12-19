@@ -13,9 +13,8 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { expandHome, isInside, OutsideWorkspaceError, realish } from "../tools/paths.ts";
 import type { EventData, PermissionEffect, PermissionRule, PermMode, StoredEvent } from "../types.ts";
-import { plainCommands } from "./command-parts.ts";
-import { nameOf, programsOf } from "./programs.ts";
-import { type Flag, readCommand, riskOf } from "./risk.ts";
+import { partsOf } from "./command-parts.ts";
+import { type Flag, riskOf } from "./risk.ts";
 
 export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "*", effect: "ask" },
@@ -256,48 +255,6 @@ function yoloRows(yolo: Yolo): PermissionRule[] {
   rows.push({ tool: "run_command", match: "network", effect: network });
   for (const row of yolo.alwaysAsk) rows.push({ ...row, effect: "ask" });
   return rows;
-}
-
-// What a run_command rule is tried on (docs/security/audit.md, B-7): the
-// line, each command in it, and each program in it as plainly named, in its
-// own letter case and in lower case, so a deny on `curl*` also catches
-// `make && curl …`, `/usr/bin/curl …`, `CURL …` (curl on macOS's filesystem),
-// `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
-// split plainly (plainCommands), since a shell runs the lines before one it
-// can't parse. More parts can only add asks and denies.
-//
-// Each program in a command gets a copy of the words after it, so a line of
-// 20,000 `sudo`s would build 20,000 near-full copies (B-11). Past
-// MAX_PROGRAMS programs in one command only the first are expanded and
-// `tooMuch` is set, so decideWithThread asks.
-const MAX_PROGRAMS = 32;
-type Parts = { parts: string[]; tooMuch: boolean };
-
-function partsOf(command: string): Parts {
-  const reading = readCommand(command);
-  const parts = new Set([command]);
-  let tooMuch = false;
-  const addPlainly = (words: string[]) => {
-    parts.add(words.join(" "));
-    const programs = programsOf(words);
-    if (programs.length > MAX_PROGRAMS) tooMuch = true;
-    for (const at of programs.slice(0, MAX_PROGRAMS)) {
-      const word = words[at]!;
-      const rest = words.slice(at + 1);
-      parts.add([word.slice(word.lastIndexOf("/") + 1), ...rest].join(" "));
-      parts.add([nameOf(word), ...rest].join(" "));
-    }
-  };
-  for (const segment of reading.segments) addPlainly(segment.words);
-  for (const flag of reading.flags) {
-    // A backslash before a newline joins two lines, unless it is quoted or in
-    // a comment, which desk can't tell here, so both readings are tried.
-    const joined = flag.segment.replace(/\\\n/g, "");
-    for (const text of new Set([flag.segment, joined])) {
-      for (const words of plainCommands(text)) addPlainly(words);
-    }
-  }
-  return { parts: [...parts], tooMuch };
 }
 
 // The thread's rules come from the owner's "always" answers, so they can turn
