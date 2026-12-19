@@ -1,0 +1,52 @@
+// A new chat's system prompt is a list of sections, composed once when the
+// chat is created and written into thread.created (docs/spec/memory.md,
+// decision 2). A package adds a section by adding it to builtinSections.
+import { activeNotes, builtinNotes } from "../awareness/notes.ts";
+import { awarenessBlock, type ChatFacts } from "../awareness/prompt.ts";
+import type { Settings } from "../settings/file.ts";
+import type { EventData } from "../types.ts";
+
+// The new-chat panel's per-chat switches, and Find memories' askAlways.
+export type NewChatOptions = { instructions?: false; memory?: false; askAlways?: true };
+// ownerSystem: the settings' defaults.system, or the built-in line.
+export type SectionInput = {
+  facts: ChatFacts;
+  settings: Settings;
+  workspace: string;
+  options: NewChatOptions;
+  ownerSystem: string;
+  isYoloOn: boolean;
+};
+// pinned: the fields a section adds to thread.created.
+export type Section = {
+  id: string;
+  compose(input: SectionInput): { text: string; pinned?: Partial<EventData["thread.created"]> };
+};
+
+const awareness: Section = {
+  id: "awareness",
+  compose({ facts, settings, isYoloOn }) {
+    if (settings.awareness === false) return { text: "" };
+    const hasHelp = !(settings.disabledTools ?? []).includes("desk_help");
+    return { text: awarenessBlock(facts, activeNotes(settings, builtinNotes, isYoloOn), hasHelp) };
+  },
+};
+
+const ownerPrompt: Section = {
+  id: "owner",
+  compose: ({ ownerSystem }) => ({ text: ownerSystem }),
+};
+
+export const builtinSections: Section[] = [awareness, ownerPrompt];
+
+// Sections join with one blank line; an empty one adds nothing.
+export function composeSystem(sections: Section[], input: SectionInput) {
+  const texts: string[] = [];
+  const pinned: Partial<EventData["thread.created"]> = {};
+  for (const section of sections) {
+    const part = section.compose(input);
+    if (part.text !== "") texts.push(part.text);
+    Object.assign(pinned, part.pinned);
+  }
+  return { system: texts.join("\n\n"), pinned };
+}

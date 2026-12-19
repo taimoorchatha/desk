@@ -31,6 +31,18 @@ export type AppendInput = {
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
+// One instruction file a new chat found (docs/spec/memory.md, decision 4).
+// path: real path; hash: sha256 of what was read; bytes: as loaded, after a
+// cut; reason: why it was skipped.
+export type InstructionRef = {
+  path: string;
+  source: "owner" | "folder";
+  hash: string;
+  bytes: number;
+  state: "loaded" | "cut" | "not approved" | "skipped";
+  reason?: string;
+};
+
 // Data shapes of the M1 event types, keyed by type.
 export type EventData = {
   // workspace and tools are new in M2; threads created in M1 have neither (no tools).
@@ -60,6 +72,11 @@ export type EventData = {
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.
     provider?: string;
+    // What the chat's system prompt pinned from the project instructions and
+    // saved memories (docs/spec/memory.md, decisions 4 and 6). Absent on older
+    // chats. instructions: [] or memory.off: the owner started it without them.
+    instructions?: InstructionRef[];
+    memory?: { ids: string[]; unreviewed: number; askAlways?: true } | { off: true };
   };
   // auto: desk took the title from the owner's first message, so redacting that message blanks it.
   "thread.renamed": { title: string; auto?: true };

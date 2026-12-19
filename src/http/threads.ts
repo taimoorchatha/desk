@@ -2,9 +2,10 @@
 // the owner renaming one.
 import { z } from "zod";
 import { isYoloOffered } from "../awareness/notes.ts";
-import { chatSystem, modelFacts } from "../awareness/prompt.ts";
+import { modelFacts } from "../awareness/prompt.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
+import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
 import { appendEvent, listThreads } from "../store/events.ts";
@@ -28,6 +29,10 @@ const newThreadBody = z.object({
   provider: z.string().min(1).max(50).optional(),
   effort: effortLevel.optional(),
   workspace: z.string().min(1).optional(),
+  // The new-chat panel's switches: start this chat without project
+  // instructions, or without saved memories (docs/spec/memory.md, decision 1).
+  instructions: z.literal(false).optional(),
+  memory: z.literal(false).optional(),
 });
 
 const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
@@ -91,14 +96,18 @@ export function createThreadRoutes(deps: HttpDeps) {
     const facts = { ...modelFacts(start.provider ?? ANTHROPIC, model, listed, settings), workspace };
     // serve.ts passes the owner's yolo section; tests without one get the defaults, as the reply loop does.
     const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
+    const options = { instructions: body.instructions, memory: body.memory };
+    const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn };
+    const composed = composeSystem(builtinSections, sectionInput);
     const data: EventData["thread.created"] = {
       title: body.title ?? defaults.title,
       model,
       effort: body.effort ?? effortFor(defaults, model, levels),
-      system: chatSystem(facts, settings, defaults.system, isYoloOn),
+      system: composed.system,
       workspace,
       // Pinned for the thread's life: changing tools mid-thread would change its history.
       tools: toApiTools(newThreadTools(deps)),
+      ...composed.pinned,
     };
     if (start.provider) data.provider = start.provider;
     const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data });

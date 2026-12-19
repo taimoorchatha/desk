@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { chatSystem } from "../../src/awareness/prompt.ts";
+import { builtinSections, composeSystem, type Section, type SectionInput } from "../../src/prompt/sections.ts";
+import type { Settings } from "../../src/settings/file.ts";
+
+const workspace = "/Users/someone/desk-workspace/project";
+const facts = { label: "fake", provider: "Anthropic", price: "price unknown", workspace };
+
+function input(settings: Settings, ownerSystem: string, isYoloOn = false): SectionInput {
+  return { facts, settings, workspace, options: {}, ownerSystem, isYoloOn };
+}
+
+// AWARE's chatSystem is what every existing chat was made with: the sections
+// must give the same bytes, so new chats read exactly as before.
+test("the built-in sections give exactly the prompt AWARE's chatSystem gave", () => {
+  const cases: [Settings, string, boolean][] = [
+    [{}, "Be brief.", false],
+    [{}, "", false],
+    [{}, "Be brief.", true],
+    [{ awareness: false }, "Only this.", false],
+    [{ awareness: false }, "", false],
+    [{ disabledTools: ["desk_help"], disabledPackages: ["tangents"] }, "Be kind.", false],
+  ];
+  for (const [settings, ownerSystem, isYoloOn] of cases) {
+    const composed = composeSystem(builtinSections, input(settings, ownerSystem, isYoloOn));
+    expect(composed.system).toBe(chatSystem(facts, settings, ownerSystem, isYoloOn));
+    expect(composed.pinned).toEqual({});
+  }
+});
+
+test("awareness comes first, then the owner's prompt", () => {
+  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner"]);
+  const { system } = composeSystem(builtinSections, input({}, "Be brief."));
+  expect(system).toStartWith("You are a chat in desk");
+  expect(system).toEndWith("\n\nBe brief.");
+});
+
+test("sections join with one blank line, an empty one adds nothing, and each pins its fields", () => {
+  const sections: Section[] = [
+    { id: "a", compose: () => ({ text: "First." }) },
+    { id: "empty", compose: () => ({ text: "", pinned: { instructions: [] } }) },
+    { id: "b", compose: ({ options }) => ({ text: "Second.", pinned: options.memory === false ? { memory: { off: true } } : {} }) },
+  ];
+  const on = composeSystem(sections, input({}, ""));
+  expect(on).toEqual({ system: "First.\n\nSecond.", pinned: { instructions: [] } });
+  const off = composeSystem(sections, { ...input({}, ""), options: { memory: false } });
+  expect(off).toEqual({ system: "First.\n\nSecond.", pinned: { instructions: [], memory: { off: true } } });
+});
+
+test("no sections make an empty prompt", () => {
+  expect(composeSystem([], input({}, "Be brief."))).toEqual({ system: "", pinned: {} });
+});

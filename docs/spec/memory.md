@@ -103,7 +103,7 @@ export type Section = {
 - **Walk** from the stop point down to the chat's folder.
 - **One file per folder:** `AGENTS.md`; if there is none, `CLAUDE.md`; if neither, `.claude/CLAUDE.md`. AGENTS.md wins because it is the open format every tool reads [AG1]; CLAUDE.md is read for the many repositories that only have that.
 - **The same file once:** a `CLAUDE.md` that is a symlink to `AGENTS.md` (the migration agents.md suggests [AG1]) loads once.
-- **Skipped,** with the reason in the header's list: a file whose real path leaves the stop point's real path (a symlink out); a file over 256 KB; an empty file; a file that isn't UTF-8 text.
+- **Skipped,** with the reason in the header's list: a file whose real path leaves the folder that holds it (a symlink out; whoever can write a link in a folder can already read what's under it, but the sandbox keeps the rest of home from a chat); a file hidden from chats (desk's data folder, `.env` files); a file over 256 KB; an empty file; a file that isn't UTF-8 text; a file desk can't open.
 - **Not read:** `CLAUDE.local.md`, `AGENTS.override.md`, `.claude/rules/`, subfolders below the chat's folder, and `@path` imports (left as plain text; the model can read the file). See open questions 4 and 5.
 - **Order in the prompt:** the owner's file first, then the folder files from the stop point down, so the closest file comes last and wins where they disagree, as Codex and Claude Code order them [CX1, CC1].
 
@@ -113,7 +113,7 @@ export type Section = {
 
 A file in a cloned repository is text a stranger can write, and so is any file a chat can write (the model's `write_file` works anywhere in the chat's folder). So a folder's file reaches a system prompt only once the owner has approved **that file's exact content**.
 
-- **Approval is m5a's trust file,** built once here or by m5a's BA, whichever comes first: `$DESK_HOME/trust.json`, an owner-only file (principle 3). MI's entry for a folder is `{folder: <real path>, files: {<path from the folder>: <sha256>}}`. No tool can write it: it is in desk's hidden data folder, and MIA adds it to `protectedPaths()` as m5a asked.
+- **Approval is m5a's trust file,** built once here or by m5a's BA, whichever comes first: `$DESK_HOME/trust.json`, an owner-only file (principle 3). MI's entry for a folder is `{folder: <real path>, files: {<path from the folder>: <sha256>}}`. No tool or command can read or write it: it is in desk's hidden data folder. MIA leaves it out of `protectedPaths()`, which m5a asked for: on Linux bwrap binds every protected file back read-only over the hidden folder, so listing it would let commands read it (audit L-7). It can join once bwrap skips protected paths inside hidden ones, a guard-rail change that needs the owner.
 - **Asked once, before the chat exists.** The new-chat button first asks `GET /api/instructions?workspace=` what a chat there would load. If every file is approved, the chat starts at once. If a file is new or has changed, the new-chat panel opens on one line instead:
   - new: "This folder has AGENTS.md (2.1 KB). Use it in chats here? **Use** · Review · Not now";
   - changed: "AGENTS.md changed since you approved it (+12 −3 lines). **Use the new one** · Review · Not now".
@@ -332,7 +332,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 
 | Key | Needs | Commits | Owns |
 |---|---|---|---|
-| MIA: the trust file (**guard rail**) | **the owner's signed approval**; shared with m5a's BA, built once by whichever comes first | 1: `src/trust/file.ts`: read and write `trust.json` with a strict schema, an approved file's hash per folder, approve, forget (~80); `trust.json` joins `protectedPaths()` and `src/trust` joins `GUARD_RAILS` (~4) | new `src/trust/file.ts`, `src/sandbox/index.ts`; new `test/trust/file.test.ts` |
+| MIA: the trust file (**guard rail**) | **the owner's signed approval**; shared with m5a's BA, built once by whichever comes first | 1: `src/trust/file.ts`: read and write `trust.json` with a strict schema, an approved file's hash per folder, approve, forget (~80); `src/trust` joins `GUARD_RAILS` (~4); `trust.json` stays out of `protectedPaths()` (see 4) | new `src/trust/file.ts`, `src/sandbox/index.ts`; new `test/trust/file.test.ts` |
 | MIB: finding instruction files | none (parallel with MIA) | 1: `src/instructions/find.ts`: the stop point, the walk, one file per folder, the same real path once, the skips and their reasons, hashes, the 16 KB and 32 KB caps cutting farthest first (~130) | new `src/instructions/find.ts`; new `test/instructions/find.test.ts` |
 | MIC: prompt sections (**core**) | **the owner's approval** | 1: `src/prompt/sections.ts` with `builtinSections` (awareness, then the owner's prompt); `threads.ts` uses it; `POST /api/threads` takes `instructions?` and `memory?`; `InstructionRef` and the two `thread.created` fields in `types.ts` (~70). AWARE's tests pass unchanged | new `src/prompt/sections.ts`, `src/http/threads.ts`, `src/types.ts`; `test/http/routes.test.ts`, new `test/prompt/sections.test.ts` |
 | MID: the instructions section and routes | MIA, MIB, MIC | 1: `src/instructions/section.ts`: the header lines, the owner's file, approved files, the pointer line, the refs; registered in `builtinSections` (~90). 2: `src/http/instructions.ts`: the routes above, Reload's note (~130) | new `src/instructions/section.ts`, `src/http/instructions.ts`, `src/http/routes.ts`; new `test/instructions/section.test.ts`, `test/http/instructions.test.ts` |
@@ -370,7 +370,7 @@ Then: G500 to G514 into `docs/uat/golden-path.md`; `SECURITY.md` and `docs/secur
 ## Needs the owner
 
 **Guard-rail changes (signed approval):**
-1. **The trust file** (MIA): `$DESK_HOME/trust.json` is created (m5a's design, built once), joins `protectedPaths()`, and `src/trust` joins `GUARD_RAILS`. Only the owner's routes write it.
+1. **The trust file** (MIA): `$DESK_HOME/trust.json` is created (m5a's design, built once) and `src/trust` joins `GUARD_RAILS`. It does not join `protectedPaths()`: on Linux that would let commands read it (see 4 and audit L-7). Only the owner's routes write it.
 2. **Three built-in permission rows** (MMB, `src/permissions/rules.ts`): `recall → allow`; `remember → allow` and `forget → allow`, each of which then asks the owner itself, as `change_workspace` does, so the owner sees one card with the exact text.
 3. **`src/loop/asks.ts`** (MMB): `recall` joins `READS` (runs unasked while working for another chat); `remember` and `forget` join `OWNER_ONLY` (refused there), and `OWNER_ONLY_OUTPUT` becomes one message per tool.
 4. **`permissions.json` gains a strict `memory` section** (MMB, `src/permissions/file.ts`): `saveWithoutAsking`, a list of folder real paths, set only from Settings; Guard rails shows each as loosened. `src/memory/consent.ts` joins `GUARD_RAILS`.

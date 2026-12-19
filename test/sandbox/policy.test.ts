@@ -62,7 +62,7 @@ test("desk's guard rails, node_modules and .env files are protected; its other s
 });
 
 test("release files, and files that spawn or decide sandbox paths, are protected, built or not (B-10, A1-18)", () => {
-  const guarded = ["src/pool/procs.ts", "src/pool/watch.ts", "src/pool/probe/macos.ts", "src/pool/probe/new.ts", "src/checkpoints/git.ts", "src/cli/remote.ts", "src/cli/doctor.ts", "src/tools/paths.ts", "test/sandbox/audit.test.ts", ".github/workflows/ci.yml", "scripts/build.ts", "install.sh", ".npmrc", ".gitattributes", ".gitignore", "dist/desk", "dist/SHASUMS256.txt"];
+  const guarded = ["src/pool/procs.ts", "src/pool/watch.ts", "src/pool/probe/macos.ts", "src/pool/probe/new.ts", "src/checkpoints/git.ts", "src/cli/remote.ts", "src/cli/doctor.ts", "src/tools/paths.ts", "src/trust/file.ts", "test/sandbox/audit.test.ts", ".github/workflows/ci.yml", "scripts/build.ts", "install.sh", ".npmrc", ".gitattributes", ".gitignore", "dist/desk", "dist/SHASUMS256.txt"];
   for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
   expect(isProtected(join(checkout, "test/tools/paths.test.ts"))).toBe(false);
 });
