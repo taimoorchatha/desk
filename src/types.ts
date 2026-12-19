@@ -145,7 +145,10 @@ export type EventData = ContextEventData & {
   // M3: an operator note appended to the conversation (sent as user text after
   // the next user message), e.g. "files were rewound to before step 4".
   // shown: the owner sees it in the chat too; the request never reads it.
-  "msg.system": { text: string; shown?: true };
+  // carried: the note is chat `thread`'s conversation through event `through`,
+  // copied into a chat started under it (src/children/carry.ts), so redacting
+  // an event of that chat blanks the note too.
+  "msg.system": { text: string; shown?: true; carried?: { thread: string; through: string } };
   // M3: a tool call is waiting for the owner. Answered by exactly one perm.answered.
   // summary is the command line or path; an "always" answer allows each of `asks`.
   // peer names the other chat whose message caused the call; once forbids "always".

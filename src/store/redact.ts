@@ -3,15 +3,19 @@
 // later request. Each redacted event keeps the fields the API pairing needs, so
 // the conversation stays valid; only the fields that carry text are blanked.
 import type { Database } from "bun:sqlite";
+import { branchView } from "../branches/view.ts";
 import { redactedContent, replyCalls, withoutCallInput } from "../llm/content.ts";
+import { isBefore } from "../loop/order.ts";
 import { peerRedactFields } from "../peers/seam.ts";
 import type { EventData, StoredEvent } from "../types.ts";
-import { appendEvent, quotesOf, threadEvents } from "./events.ts";
+import { appendEvent, eventsOfTypes, quotesOf, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
 // The text fields of packages' events, by type; a dotted name reaches inside.
 export const redactFields: Record<string, string[]> = {
   ...peerRedactFields,
+  // desk's notes; a carried one copies another chat's conversation.
+  "msg.system": ["text"],
   "import.message": ["text", "thinking"],
   "context.compacted": ["content", "instructions"],
   "context.prepared": ["content"],
@@ -284,10 +288,31 @@ function quotingQuestions(db: Database, target: StoredEvent): StoredEvent[] {
   return isQuotable ? quotesOf(db, target.id) : [];
 }
 
+// A chat started under another with carry holds a copy of that chat's
+// conversation as it was then (src/children/carry.ts), so its note goes with
+// any event that copy may hold: one its parent's view held when the note was
+// written. Blanked in its own thread, by its own event.redacted. Read only
+// when redacting, never on the request path.
+function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
+  // A view holds only events of its own chat, so only children of that chat's threads can have copied it.
+  const sql = "SELECT id FROM threads WHERE parent IN (SELECT id FROM threads WHERE chat = (SELECT chat FROM threads WHERE id = ?))";
+  const children = db.query<{ id: string }, [string]>(sql).all(target.thread);
+  const notes: StoredEvent[] = [];
+  for (const child of children) {
+    const note = eventsOfTypes(db, ["msg.system"], child.id).find((event) => (event.data as EventData["msg.system"]).carried);
+    if (!note || !isBefore(target, note)) continue;
+    const { text, carried } = note.data as EventData["msg.system"];
+    if (text === REDACTED) continue;
+    const isCopied = branchView((id) => threadEvents(db, id), carried!.thread).some((event) => event.id === target.id);
+    if (isCopied) notes.push(note);
+  }
+  return notes;
+}
+
 // Rewrites the target's stored data (and its tool call's partner) in the same
 // transaction as the event.redacted appends, which it returns: the target's
-// first, then one per side question that quoted it. Then no copy of the old
-// text stays on disk.
+// first, then one per side question that quoted it and one per carried note
+// that copied it. Then no copy of the old text stays on disk.
 export function redact(
   db: Database,
   node: string,
@@ -295,7 +320,7 @@ export function redact(
   target: StoredEvent,
   reason: string,
 ): StoredEvent[] {
-  const targets = [target, ...quotingQuestions(db, target)];
+  const targets = [target, ...quotingQuestions(db, target), ...carryingNotes(db, target)];
   // Only here, not in rewriteRows: the pre-migration backup predates thread_images.
   const lowerCount = "UPDATE thread_images SET count = count - ? WHERE chat = (SELECT chat FROM threads WHERE id = ?)";
   const write = db.transaction(() =>

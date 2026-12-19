@@ -85,7 +85,7 @@ function carriedItems(view: StoredEvent[], call: string | undefined): StoredEven
 
 // The note to store before the new chat's first message, or undefined when
 // the parent has no conversation yet. The same view gives the same bytes.
-export function carryNote(view: StoredEvent[], from: CarryFrom): string | undefined {
+export function carryNote(view: StoredEvent[], from: CarryFrom): EventData["msg.system"] | undefined {
   const items = carriedItems(view, from.call);
   if (items.length === 0) return undefined;
   const titles = new Map<string, string>();
@@ -122,5 +122,6 @@ export function carryNote(view: StoredEvent[], from: CarryFrom): string | undefi
   // The result cut and the title's can split an emoji. The note goes out with
   // every request of the new chat and is never edited, so half a character
   // left in it would make strict JSON decoders refuse them all.
-  return [header, ...leftOut, ...entries.slice(first)].join("\n\n").toWellFormed();
+  const text = [header, ...leftOut, ...entries.slice(first)].join("\n\n").toWellFormed();
+  return { text, carried: { thread: from.thread, through } };
 }

@@ -205,7 +205,7 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const task: EventData["msg.user"] = { text: taskText(ctx.thread, input.task), clientId: `task-${ctx.call}`, from: { parent: { thread: ctx.thread, call: ctx.call } } };
   const parentTitle = deps.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(ctx.thread)!.title;
   const carried = input.carry ? carryNote(view, { thread: ctx.thread, title: parentTitle, call: ctx.call, contextWindow: info?.contextWindow }) : undefined;
-  const note: AppendInput[] = carried ? [{ thread: chat, type: "msg.system", data: { text: carried } }] : [];
+  const note: AppendInput[] = carried ? [{ thread: chat, type: "msg.system", data: carried }] : [];
   deps.append({ thread: chat, type: "thread.created", data: created }, ...note, { thread: chat, type: "msg.user", data: task });
   deps.replies.start(chat);
   return { chat, title, line };

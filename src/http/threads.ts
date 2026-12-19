@@ -100,7 +100,7 @@ export function createThreadRoutes(deps: HttpDeps) {
   }
 
   // The parent's conversation as text, for a chat started under it with carry.
-  function carriedFrom(parent: string, contextWindow: number | undefined): string | undefined {
+  function carriedFrom(parent: string, contextWindow: number | undefined): EventData["msg.system"] | undefined {
     const view = branchView((id) => threadEvents(deps.db, id), parent);
     return carryNote(view, { thread: parent, title: findThread.get(parent)!.title, contextWindow });
   }
@@ -158,7 +158,7 @@ export function createThreadRoutes(deps: HttpDeps) {
     const carried = body.carry ? carriedFrom(parent!.thread, info?.contextWindow) : undefined;
     const store = () => [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data }),
-      ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: carried } })] : []),
+      ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: carried })] : []),
     ];
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     // A model named in the body is the owner's pick in the New thread panel;
