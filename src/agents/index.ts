@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { readSettings } from "../settings/file.ts";
+import { devFakeAgent } from "./fake.ts";
 import { type AgentProfile, findProgram } from "./profile.ts";
 import { claudeAgent } from "./profiles/claude.ts";
 import { codex } from "./profiles/codex.ts";
@@ -27,7 +28,8 @@ type AgentsSetting = { maxLive?: number; idleMinutes?: number } & Record<string,
 
 // file: the settings file, by default desk's own. fakeModel: tests and a
 // dev desk with no key run on the fake model, where no real agent runs.
-export type AgentSettingsSource = { file?: string; fakeModel?: boolean };
+// env: where DESK_AGENT_FAKE is read, by default desk's own environment.
+export type AgentSettingsSource = { file?: string; fakeModel?: boolean; env?: Record<string, string | undefined> };
 
 // A broken `agents` section switches every agent off, as a missing one does.
 function agentsSetting(source: AgentSettingsSource): AgentsSetting {
@@ -38,9 +40,11 @@ function agentsSetting(source: AgentSettingsSource): AgentsSetting {
 }
 
 // Every agent stays off until the owner switches it on (owner, 2026-12-18).
+// A dev desk given DESK_AGENT_FAKE lists the fake agent too, on the fake model as well.
 export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] {
   const fakeModel = source.fakeModel ?? config.forceFakeLlm;
-  return agentProfiles.map((profile) => ({
+  const fake = devFakeAgent(source.env ?? process.env);
+  const real: AgentBackend[] = agentProfiles.map((profile) => ({
     profile,
     state() {
       const setting = agentsSetting(source)[profile.id] as AgentSwitch | undefined;
@@ -49,6 +53,7 @@ export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] 
       return { on: true, found: findProgram(profile, setting?.path) };
     },
   }));
+  return fake ? [...real, fake] : real;
 }
 
 // Read once, when desk starts its agent sessions.
