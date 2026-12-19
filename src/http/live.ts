@@ -1,12 +1,13 @@
 // WebSocket /api/live: replays the durable log after the client's cursor, says
 // "synced", sends the replies in flight, then forwards bus frames as they come.
+// Cold events (COLD_TYPES) go in neither: a browser loads them from a route.
 import type { Database } from "bun:sqlite";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { z } from "zod";
 import type { Bus } from "../bus.ts";
 import type { Typing } from "../peers/typing.ts";
 import type { YoloSetting } from "../permissions/rules.ts";
-import { eventsAfter } from "../store/events.ts";
+import { COLD_TYPES, eventsAfter, newestCursor } from "../store/events.ts";
 import type { ServerFrame, StoredEvent } from "../types.ts";
 import { createOpenChats } from "../yolo/open.ts";
 import type { Guard } from "./guard.ts";
@@ -120,11 +121,12 @@ export function createLive(deps: LiveDeps) {
     while (ws.readyState === OPEN) {
       if (ws.getBufferedAmount() > highWaterMark) return;
       if (replay.next === replay.batch.length) {
-        replay.batch = eventsAfter(deps.db, replay.cursor, REPLAY_BATCH);
+        replay.batch = eventsAfter(deps.db, replay.cursor, REPLAY_BATCH, COLD_TYPES);
         replay.next = 0;
       }
       const event = replay.batch[replay.next];
-      if (!event) return goLive(ws, replay.cursor);
+      // Any events after the last one sent are cold, so the cursor moves past them.
+      if (!event) return goLive(ws, Math.max(replay.cursor, newestCursor(deps.db)));
       replay.next += 1;
       replay.cursor = event.cursor;
       send(ws, { type: "event", event });
@@ -157,6 +159,8 @@ export function createLive(deps: LiveDeps) {
   // lapse wakes a held message). Inside the loop, that newer event would reach
   // the remaining tabs first, so dropped sockets leave at once and close after.
   function broadcast(frame: ServerFrame): void {
+    const isCold = frame.type === "event" && COLD_TYPES.includes(frame.event.type);
+    if (isCold) return;
     const text = JSON.stringify(frame);
     const isDelta = frame.type === "live.text";
     const dropped: ServerWebSocket<LiveSocket>[] = [];

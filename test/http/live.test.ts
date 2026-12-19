@@ -407,3 +407,33 @@ test("the open frame is kept per connection, and an oversized one is ignored", (
   timers[0]!();
   expect(threadMode(desk.db, "t1").mode).toBe("default");
 });
+
+// Imported messages are cold (docs/spec/import.md, decision 6): a browser
+// loads a record's messages from a route, never through the socket.
+test("a replay leaves out imported messages and still ends its cursor at the newest event", () => {
+  const desk = bareLive();
+  const cold = (n: number) => {
+    for (let i = 0; i < n; i++) appendEvent(desk.db, "node-test", desk.clock, { thread: "r1", type: "import.message", data: { i } });
+  };
+  desk.add(2);
+  cold(1200);
+  desk.add(1);
+  cold(3);
+  const s = desk.socket();
+  s.hello();
+  while (s.sent.at(-1)?.type !== "synced") s.drain();
+  const types = s.sent.flatMap((f) => (f.type === "event" ? [f.event.type] : []));
+  expect(types).toEqual(["note", "note", "note"]);
+  expect(s.sent.at(-1)).toEqual({ type: "synced", cursor: 1206 });
+});
+
+test("a live socket gets no imported message published on the bus, and the frames after it", () => {
+  const desk = bareLive();
+  const s = desk.socket();
+  s.hello();
+  const imported = appendEvent(desk.db, "node-test", desk.clock, { thread: "r1", type: "import.message", data: { i: 0 } });
+  desk.bus.publish({ type: "event", event: imported });
+  const [note] = desk.add(1);
+  desk.bus.publish({ type: "event", event: note! });
+  expect(cursorsOf(s.sent)).toEqual([note!.cursor]);
+});
