@@ -23,11 +23,32 @@ class FakeTerm {
   // The screen box's listeners, which the fake DOM doesn't keep.
   boxListeners = new Map<string, (event: unknown) => void>();
   onDataHandler: (data: string) => void = () => {};
+  // What the output rules (osc.ts) subscribe to.
+  titleHandler: (title: string) => void = () => {};
+  bellHandler: () => void = () => {};
+  oscHandlers = new Map<number, (data: string) => boolean>();
+  addons: unknown[] = [];
+  parser = {
+    registerOscHandler: (ident: number, handler: (data: string) => boolean) => {
+      this.oscHandlers.set(ident, handler);
+      return { dispose: () => this.oscHandlers.delete(ident) };
+    },
+  };
   constructor(options: Record<string, unknown>) {
     this.options = options;
     FakeTerm.all.push(this);
   }
-  loadAddon() {}
+  loadAddon(addon: unknown) {
+    this.addons.push(addon);
+  }
+  onTitleChange(handler: (title: string) => void) {
+    this.titleHandler = handler;
+    return { dispose() {} };
+  }
+  onBell(handler: () => void) {
+    this.bellHandler = handler;
+    return { dispose() {} };
+  }
   open(element: any) {
     this.element = element;
     element.addEventListener = (type: string, run: (event: unknown) => void) => this.boxListeners.set(type, run);
@@ -63,6 +84,11 @@ let proposed: { cols: number; rows: number } | undefined = { cols: 100, rows: 30
 mock.module("@xterm/xterm", () => ({ Terminal: FakeTerm }));
 mock.module("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions = () => proposed } }));
 mock.module("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+mock.module("@xterm/addon-web-links", () => ({
+  WebLinksAddon: class {
+    constructor(public open: unknown, public hooks: unknown) {}
+  },
+}));
 
 const { TerminalBar, TerminalView } = await import("../../src/web/packages/terminal/view.tsx");
 const { terminal } = await import("../../src/web/packages/terminal/index.ts");
@@ -122,6 +148,10 @@ beforeEach(() => {
     location: { protocol: "http:", host: "127.0.0.1:4141" },
     localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) },
     getComputedStyle: () => ({ getPropertyValue: () => "Menlo, monospace" }),
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
     ResizeObserver: class {
       constructor(fire: () => void) {
         observers.push(fire);
@@ -134,7 +164,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.WebSocket = realWebSocket;
   globalThis.fetch = realFetch;
-  for (const name of ["location", "localStorage", "getComputedStyle", "ResizeObserver"]) delete (globalThis as any)[name];
+  for (const name of ["location", "localStorage", "getComputedStyle", "ResizeObserver", "MutationObserver"]) delete (globalThis as any)[name];
 });
 
 const propsOf = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
@@ -152,6 +182,7 @@ const button = (root: any, text: string) => find(root, (node) => node.tagName ==
 
 async function mount(props = { id: "t1", folder: "/work", autoFocus: true }) {
   const dom = installDom();
+  (document.documentElement as any).getAttribute = () => null;
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(dom.container);
   await act(async () => root.render(<TerminalView {...props} />));
@@ -330,4 +361,94 @@ test("the bar says nothing while running, and desk's own words otherwise", () =>
   expect(bar({ kind: "unloaded", text: "The terminal couldn't load: boom" })).toBe('<p class="terminal-bar">The terminal couldn&#x27;t load: boom</p>');
   expect(bar({ kind: "running" }, { kind: "skipped", bytes: 1.5 * (1 << 20) })).toContain("Skipped 1.5 MB of output while this tab fell behind.");
   expect(bar({ kind: "running" }, { kind: "dropped", bytes: 10 })).toContain("Input dropped: the program isn&#x27;t reading it.");
+});
+
+test("the terminal is made with desk's looks and output rules, and plain https text becomes links", async () => {
+  const { dom, root } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    expect(term.options).toMatchObject({ minimumContrastRatio: 4.5, cursorStyle: "block", windowOptions: {}, linkHandler: { allowNonHttpProtocols: false } });
+    expect((term.options.theme as any).background).toBeDefined();
+    const links = term.addons.find((addon: any) => addon.hooks);
+    expect(links).toBeDefined();
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("a clipboard write from the program waits for the owner's Copy, and says only how long it is", async () => {
+  const written: string[] = [];
+  Object.assign(globalThis as any, { navigator: { platform: "MacIntel", clipboard: { writeText: async (text: string) => void written.push(text) } } });
+  const { dom, root } = await mount();
+  try {
+    const term = FakeTerm.all[0]!;
+    await act(async () => term.oscHandlers.get(52)!(`c;${btoa("secret-text")}`));
+    expect(dom.container.textContent).toContain("The program wants to copy 11 characters. Copy Ignore");
+    expect(dom.container.textContent).not.toContain("secret-text");
+    expect(written).toEqual([]);
+
+    await act(async () => propsOf(button(dom.container, "Copy")).onClick());
+    expect(written).toEqual(["secret-text"]);
+    expect(dom.container.textContent).not.toContain("wants to copy");
+
+    await act(async () => term.oscHandlers.get(52)!(`c;${btoa("x")}`));
+    await act(async () => propsOf(button(dom.container, "Ignore")).onClick());
+    expect(written).toEqual(["secret-text"]);
+    expect(dom.container.textContent).not.toContain("wants to copy");
+    await act(async () => root.unmount());
+  } finally {
+    delete (globalThis as any).navigator;
+    dom.uninstall();
+  }
+});
+
+test("the bell flashes the terminal for a moment and makes no sound", async () => {
+  const { dom, root } = await mount();
+  try {
+    const flashing = () => find(dom.container, (node) => node.attributes?.class === "terminal belling") !== null;
+    expect(flashing()).toBe(false);
+    await act(async () => FakeTerm.all[0]!.bellHandler());
+    expect(flashing()).toBe(true);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(flashing()).toBe(false);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("a title and a directory are kept for the tab as plain text, hidden characters shown", async () => {
+  const { useTerminalMarks } = await import("../../src/web/packages/terminal/osc.ts");
+  const { createRoot } = await import("react-dom/client");
+  const { dom, root } = await mount();
+  try {
+    const Probe = () => <p>{JSON.stringify(useTerminalMarks("t1"))}</p>;
+    const probeBox = document.createElement("div");
+    const probe = createRoot(probeBox);
+    await act(async () => probe.render(<Probe />));
+    await act(async () => FakeTerm.all[0]!.titleHandler("vim \u202Eevil"));
+    await act(async () => FakeTerm.all[0]!.oscHandlers.get(7)!("file://host/Users/me/my%20app"));
+    expect(JSON.parse((probeBox as any).textContent)).toEqual({ title: "vim [U+202E]evil", cwd: "/Users/me/my app" });
+    await act(async () => probe.unmount());
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("the address under a link shows as its real address, and goes when the pointer leaves", async () => {
+  const { dom, root } = await mount();
+  try {
+    const handler = FakeTerm.all[0]!.options.linkHandler as any;
+    await act(async () => handler.hover({}, "https://exаmple.com/a b"));
+    expect(dom.container.textContent).toContain("https://xn--exmple-4nf.com/a%20b");
+    await act(async () => handler.leave({}, "https://exаmple.com/a b"));
+    expect(dom.container.textContent).not.toContain("xn--");
+    await act(async () => handler.hover({}, "javascript:alert(1)"));
+    expect(dom.container.textContent).not.toContain("javascript");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
 });

@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
 import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
+import { outputOptions, setMarks, watchOutput, webLinksArgs, type OutputHooks } from "./osc.ts";
+import { followTheme, terminalOptions } from "./theme.ts";
 import "./view.css";
+import "./terminal.css";
 
 type TerminalPanelProps = { id: string; folder: string; autoFocus?: boolean };
 
@@ -15,20 +18,24 @@ type Xterm = {
   Terminal: typeof import("@xterm/xterm").Terminal;
   FitAddon: typeof import("@xterm/addon-fit").FitAddon;
   Unicode11Addon: typeof import("@xterm/addon-unicode11").Unicode11Addon;
+  WebLinksAddon: typeof import("@xterm/addon-web-links").WebLinksAddon;
 };
 let loading: Promise<Xterm> | null = null;
 
 function loadXterm(): Promise<Xterm> {
-  loading ??= Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-unicode11")]).then(([core, fit, unicode]) => ({
+  const modules = [import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-unicode11"), import("@xterm/addon-web-links")] as const;
+  loading ??= Promise.all(modules).then(([core, fit, unicode, links]) => ({
     Terminal: core.Terminal,
     FitAddon: fit.FitAddon,
     Unicode11Addon: unicode.Unicode11Addon,
+    WebLinksAddon: links.WebLinksAddon,
   }));
   return loading;
 }
 
 // A resize is applied once the box has held still this long, as xterm.js advises.
 const RESIZE_DEBOUNCE_MS = 50;
+const BELL_FLASH_MS = 250;
 
 export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps) {
   const [id, setId] = useState(() => restartedAs(tab));
@@ -40,6 +47,11 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   // A second click while desk starts the first shell would start a shell no tab shows.
   const [restarting, setRestarting] = useState(false);
   const isRestarting = useRef(false);
+  // What the program's output is waiting on: a clipboard write the owner hasn't answered, the link under the pointer, the bell.
+  const [copyAsk, setCopyAsk] = useState<string | null>(null);
+  const [linkAddress, setLinkAddress] = useState<string | null>(null);
+  const [isBelling, setBelling] = useState(false);
+  const bellTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
   useLeaveGuard(status.kind === "running");
@@ -52,6 +64,18 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     let fit: InstanceType<Xterm["FitAddon"]> | undefined;
     let unwireKeys: (() => void) | undefined;
     const handlers = { status: setStatus, notice: setNotice };
+    const output: OutputHooks = {
+      title: (title) => setMarks(tab, { title }),
+      cwd: (cwd) => setMarks(tab, { cwd }),
+      bell: () => {
+        setBelling(true);
+        clearTimeout(bellTimer.current);
+        bellTimer.current = setTimeout(() => setBelling(false), BELL_FLASH_MS);
+      },
+      copyRequest: setCopyAsk,
+      linkHover: setLinkAddress,
+    };
+    let stopWatching: (() => void)[] = [];
 
     // Hidden (a minimized pane, a narrow screen's other panes): detach. Shown:
     // fit the grid to the box, then attach. A box too small for a grid
@@ -84,9 +108,11 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     loadXterm().then(
       (xterm) => {
         if (isGone || !box.current) return;
-        term = new xterm.Terminal({ allowProposedApi: true, scrollback: 5000, fontSize: 13, lineHeight: 1, fontFamily: monoFont(), cursorBlink: true });
+        term = new xterm.Terminal({ allowProposedApi: true, ...terminalOptions(), ...outputOptions(output) });
         fit = new xterm.FitAddon();
         term.loadAddon(fit);
+        term.loadAddon(new xterm.WebLinksAddon(...webLinksArgs(output)));
+        stopWatching = [watchOutput(term, output), followTheme(term)];
         // Unicode 11 widths, so a wide emoji takes the cells a TUI expects.
         term.loadAddon(new xterm.Unicode11Addon());
         term.unicode.activeVersion = "11";
@@ -111,6 +137,8 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       observer.disconnect();
       attached?.detach();
       unwireKeys?.();
+      stopWatching.forEach((stop) => stop());
+      clearTimeout(bellTimer.current);
       term?.dispose();
     };
   }, [id, attempt]);
@@ -137,19 +165,37 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   }
 
   const isDimmed = status.kind !== "running" && status.kind !== "connecting";
+  const className = ["terminal", isDimmed && "dimmed", isBelling && "belling"].filter(Boolean).join(" ");
   return (
-    <div className={isDimmed ? "terminal dimmed" : "terminal"}>
+    <div className={className}>
       <TerminalBar status={status} notice={notice} restarting={restarting} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
+      {copyAsk !== null && <CopyBar text={copyAsk} onDone={() => setCopyAsk(null)} />}
       <TerminalKeyBar bar={keyBar} />
       <div ref={box} className="terminal-screen" data-desk-terminal="" />
+      {linkAddress !== null && <p className="terminal-link">{linkAddress}</p>}
     </div>
   );
 }
 
-// xterm.js needs a font list, not a CSS variable, so desk's --mono is read once the page has styles.
-function monoFont(): string {
-  const mono = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim();
-  return mono || "ui-monospace, Menlo, monospace";
+// A program asked to write the clipboard. Only the length is said: nothing the
+// program wrote is shown here, and the click is the gesture the browser needs.
+export function CopyBar({ text, onDone }: { text: string; onDone: () => void }) {
+  const length = Array.from(text).length;
+  const copy = () => {
+    void navigator.clipboard.writeText(text).catch(() => null);
+    onDone();
+  };
+  return (
+    <p className="terminal-bar terminal-copy">
+      The program wants to copy {length} {length === 1 ? "character" : "characters"}.{" "}
+      <button className="terminal-action" onClick={copy}>
+        Copy
+      </button>{" "}
+      <button className="terminal-action" onClick={onDone}>
+        Ignore
+      </button>
+    </p>
+  );
 }
 
 type BarProps = { status: TerminalStatus; notice: Notice | null; restarting?: boolean; onRestart: () => void; onTakeBack: () => void };
