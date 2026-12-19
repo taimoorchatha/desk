@@ -12,7 +12,7 @@ When you build a feature, write it as if it were already a package: its own file
 - Plain, linear code. Early returns. Name complex conditions with variables.
 - Comments only for *why* or a bird's-eye view, never *what*.
 - No new dependency without the owner's approval. No abstractions used once.
-- No file over 500 lines. Each commit: at most 150 lines of code and 150 of tests.
+- No file over 500 lines. No cap on commit size (the owner dropped the 150-line rule on 2026-12-19; this overrides any global diff-size cap): one feature step per commit, with green tests.
 - Bun-specific APIs stay in `src/store/`, `src/http/` and process-spawning code.
 - Validate at the boundaries (HTTP bodies, model output, files); trust internal calls.
 
@@ -32,7 +32,7 @@ When you build a feature, write it as if it were already a package: its own file
    `GET /auth/callback`, where OpenAI sends the browser back after Sign in with ChatGPT, is the fourth route that needs no session (the owner approved it on 2026-12-18). Its handler calls `guard.checkSignedOut` for the Host check, then needs the one-time state of a ChatGPT sign-in that the owner's session started within 10 minutes and that is still live; the state works once, and PKCE binds the code to a verifier that never leaves desk. It never makes a desk session or sets a cookie.
 
 ## Commands
-- `bun install`, then `git config core.hooksPath .githooks` once per clone, so the pre-commit hook checks the 150-line rule
+- `bun install`
 - `bun run dev`: run desk with data in `~/.desk-dev/`, outside the repo (uses `DESK_LLM=fake` if no Anthropic credentials)
 - `bun run dev link`: print a fresh sign-in link for the running dev desk
 - `bun test`: all tests, offline, on the fake model

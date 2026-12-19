@@ -10,14 +10,12 @@ Thank you for helping. **Start with an issue** that says what you want to change
 
 ## Set up
 
-You need Bun 1.4.5, git, and Python 3 for the commit hook. ripgrep is optional.
+You need Bun 1.4.5 and git. ripgrep is optional.
 
 ```sh
 bun install
-git config core.hooksPath .githooks
 ```
 
-The second line turns on the pre-commit hook, which refuses a commit over the size limit below.
 
 ## Work
 
@@ -30,7 +28,7 @@ The second line turns on the pre-commit hook, which refuses a commit over the si
 
 ## Commits
 
-- **At most 150 lines of code and 150 lines of tests per commit.** Larger work becomes a series of commits, each with green tests. The hook checks this; don't bypass it with `--no-verify`.
+- **One change per commit,** with green tests.
 - **Tests and typecheck pass** before each commit.
 - **Conventional messages,** such as `feat(store): …` or `fix(cli): …`, with the why in the body.
 - **No new dependency** without the owner's agreement in the issue.

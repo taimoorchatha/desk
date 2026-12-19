@@ -16,4 +16,4 @@
 | Roadmap, M2 to M11 | [milestones](https://github.com/taimoorchatha/desk/milestones) |
 | Known issues and follow-ups | [issues](https://github.com/taimoorchatha/desk/issues) |
 
-Each milestone starts with a spec in `docs/spec/`, ships in commits of at most 150 lines of code and 150 of tests, and ends with a golden-path UAT run logged in `docs/uat/runs.md`.
+Each milestone starts with a spec in `docs/spec/`, ships in focused commits, and ends with a golden-path UAT run logged in `docs/uat/runs.md`.

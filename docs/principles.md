@@ -46,7 +46,7 @@ desk ships default implementations of each, registered through the same API as e
 
 ### 5. Code a human can read
 - **Plain, linear code** that the owner can explain line by line.
-- **Small commits:** at most 150 lines of code and 150 of tests.
+- **Focused commits:** one change each, easy to review and undo.
 - **Few dependencies.** No file over 500 lines.
 - **Self-editing depends on this.** desk can only safely change what desk and its owner both understand.
 

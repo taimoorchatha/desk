@@ -12,7 +12,7 @@ Sources: six gap audits of main at 2cd1289 (principles, plan and Done-means, web
 - **`docs/spec/editing.md` is untracked in the main checkout,** and `scripts/docs-page.ts` has uncommitted edits there. Builders in worktrees won't see either. Commit editing.md before anyone builds CF, CK or CL. Leave docs-page.ts alone.
 
 **Rules for every package:**
-- **Size:** at most 150 lines of code and 150 of tests per commit. Moving code between files counts both the removed and the added lines.
+- **Size:** one feature step per commit, with green tests. (The 150-line cap was dropped on 2026-12-19.)
 - **Each commit:** tests and typecheck green. Use conventional commits, with the why in the body. Put `Fixes #N` in the commit that fixes an issue.
 - **Test load:** 29 worktrees share this Mac, and the suite already times out under load (the ps scans, which CF removes). While working, run the affected test files. Before each commit, run the full suite with `bun test --timeout 20000`.
 - **Never edit a guard-rail file:** `src/sandbox/`, `src/permissions/`, `src/http/guard.ts`, `src/http/link.ts`, `src/dev.ts`, `src/main.ts`, `src/serve.ts`, `src/config.ts`, `package.json`, `bun.lock`, `bunfig.toml`, `.githooks/`. Importing from them is fine. Anything that needs an edit there is in "Needs the owner".
