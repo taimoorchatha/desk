@@ -105,6 +105,62 @@ describe("createFakeLlm", () => {
     expect(events).toHaveLength(0);
   });
 
+  test("a turn's usage is the reply's usage, so tests can set a chat's size", async () => {
+    const usage = { input: 180_000, output: 900, cacheRead: 170_000, cacheWrite: 50 };
+    const llm = createFakeLlm([{ text: "Big", usage }]);
+
+    const result = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(result.usage).toEqual(usage);
+  });
+
+  test("compact returns one signed block in the API's shape, without taking a scripted turn", async () => {
+    const llm = createFakeLlm([{ text: "after" }]);
+    const messages: LlmRequest["messages"] = [...request.messages, { role: "assistant", content: "Hello" }, { role: "user", content: "More" }];
+
+    const summary = await llm.compact!({ ...request, messages }, "Keep names.", new AbortController().signal);
+    const reply = await llm.stream(request, () => {}, new AbortController().signal);
+
+    expect(summary.content).toEqual([{ type: "compaction", content: "Summary (fake) of 3 messages.", signature: "fake-signature" }]);
+    expect(summary.stopReason).toBe("compaction");
+    expect(summary.usage.input).toBeGreaterThan(0);
+    expect(reply.content).toEqual([{ type: "text", text: "after", citations: null }]);
+  });
+
+  test("compact may end on an effort message after the user turn", async () => {
+    const effort = { role: "system" as const, content: [] as [], output_config: { effort: "low" as const } };
+
+    const summary = await createFakeLlm([]).compact!({ ...request, messages: [...request.messages, effort] }, "", new AbortController().signal);
+
+    expect(summary.stopReason).toBe("compaction");
+  });
+
+  test("compact refuses a request that ends on an assistant turn, as the API does", async () => {
+    const messages: LlmRequest["messages"] = [...request.messages, { role: "assistant", content: "Hello" }];
+
+    const pending = createFakeLlm([]).compact!({ ...request, messages }, "", new AbortController().signal);
+
+    await expect(pending).rejects.toThrow("must end on a user-role turn");
+  });
+
+  test("compact refuses a request that carries two compaction blocks", async () => {
+    const block = { type: "compaction", content: "old", signature: "s" };
+    const messages = [{ role: "assistant", content: [block, block] }, { role: "user", content: "Go on." }] as LlmRequest["messages"];
+
+    const pending = createFakeLlm([]).compact!({ ...request, messages }, "", new AbortController().signal);
+
+    await expect(pending).rejects.toThrow("one compaction block at most");
+  });
+
+  test("compact with an aborted signal rejects", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const error = await createFakeLlm([]).compact!(request, "", controller.signal).catch((e) => e);
+
+    expect(error.name).toBe("AbortError");
+  });
+
   test("lists one fake model, marked canned, with every effort level", async () => {
     const models = await createFakeLlm([]).listModels();
 

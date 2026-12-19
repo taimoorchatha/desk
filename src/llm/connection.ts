@@ -169,6 +169,13 @@ export function createConnection(opts: ConnectionOpts) {
       if (opts.forceFake) throw new LlmError(`This chat's provider, ${req.provider}, isn't set up.`, { retryable: false });
       return openai.stream(req, onEvent, signal);
     },
+    // On-demand compaction is Anthropic's alone; a chat anywhere else gets
+    // desk's own summary from the runner (docs/spec/compaction.md, decision 14).
+    async compact(req, instructions, signal) {
+      const isAnthropic = req.provider === undefined || req.provider === "anthropic";
+      if (!isAnthropic || !current.compact) throw new LlmError("This chat's provider can't compact on demand.", { retryable: false });
+      return current.compact(req, instructions, signal);
+    },
     async modelFacts(provider, model) {
       if (opts.forceFake) throw new LlmError(`This chat's provider, ${provider}, isn't set up.`, { retryable: false });
       return openai.modelFacts(provider, model);

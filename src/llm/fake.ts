@@ -2,7 +2,7 @@
 // It streams canned text the same way the real adapter streams deltas, and
 // can ask for tool calls the way the real model does.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { Llm, LlmEvent, LlmRequest, LlmResult } from "../types.ts";
+import type { CompactResult, Llm, LlmEvent, LlmRequest, LlmResult, Usage } from "../types.ts";
 
 export type FakeTurn = {
   text: string;
@@ -11,6 +11,7 @@ export type FakeTurn = {
   toolCalls?: { name: string; input: unknown }[];
   stopReason?: string; // defaults to "tool_use" with calls, "end_turn" without
   thinking?: string; // starts the reply with a thinking block, as the real model does
+  usage?: Usage; // what the reply says it cost, so tests can set a chat's size
 };
 
 const DEFAULT_CHUNKS = 4;
@@ -56,10 +57,34 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
         model: req.model,
         content,
         stopReason: turn.stopReason ?? defaultStop,
-        usage: { input: 10, output: pieces.length, cacheRead: 0, cacheWrite: 0 },
+        usage: turn.usage ?? { input: 10, output: pieces.length, cacheRead: 0, cacheWrite: 0 },
       };
     },
+
+    // A summary block in the API's shape, without taking a turn from the
+    // script. It refuses what the API refuses, so tests catch a bad cut.
+    async compact(req: LlmRequest, _instructions: string, signal: AbortSignal): Promise<CompactResult> {
+      checkSystemMessages(req.messages);
+      checkCompactionRequest(req.messages);
+      await wait(0, signal);
+      const block = { type: "compaction", content: `Summary (fake) of ${req.messages.length} messages.`, signature: "fake-signature" };
+      return { content: [block], stopReason: "compaction", usage: { input: 10 * req.messages.length, output: 20, cacheRead: 0, cacheWrite: 0 } };
+    },
   };
+}
+
+// A compaction request must end on a user-role turn, so no tool call is left
+// open, and may send back at most one earlier block. Effort messages, which
+// carry no content, may follow that turn.
+function checkCompactionRequest(messages: LlmRequest["messages"]) {
+  const turns = messages.filter((message) => message.role !== "system");
+  if (turns.at(-1)?.role !== "user") throw new Error("fake model: a compaction request must end on a user-role turn");
+  let blocks = 0;
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
+    blocks += message.content.filter((block) => block.type === "compaction").length;
+  }
+  if (blocks > 1) throw new Error("fake model: a compaction request may carry one compaction block at most");
 }
 
 // The API rejects a system message that doesn't follow a user turn (so never
