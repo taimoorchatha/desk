@@ -62,6 +62,18 @@ test("/compact N% names its share and turns, and marks where the kept part begin
   }
 });
 
+test("turns count from the compaction in force when it was stored, never an undone one", () => {
+  const chat = threeExchanges();
+  const whole = compacted({}, "cA");
+  const undone = event("context.compaction_undone", { compaction: "cA" });
+  const html = rows([...chat, whole, undone, compacted({ through: "q1", percent: 40 }, "cB")]);
+  expect(html).toContain("Compacted the oldest 40% · 1 turn · ");
+
+  const next = threeExchanges();
+  const first = compacted({ through: "q1", percent: 20 }, "cA");
+  expect(rows([...next, first, compacted({ through: "q3", percent: 70 }, "cB")])).toContain("Compacted the oldest 70% · 2 turns · ");
+});
+
 test("undone, it says so and offers no Undo", () => {
   const undone = event("context.compaction_undone", { compaction: "c1" });
   const html = rows([...threeExchanges(), compacted({ through: "q2", percent: 40 }), undone]);

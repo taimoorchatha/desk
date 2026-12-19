@@ -36,15 +36,40 @@ function isRedacted(events: StoredEvent[], id: string): boolean {
   return events.some((each) => each.type === "event.redacted" && (each.data as EventData["event.redacted"]).target === id);
 }
 
-// The owner's messages a /compact N% condensed: those up to its cut and
-// after the cut of the compaction stored before it, if any.
-function turnsCondensed(events: StoredEvent[], compaction: StoredEvent): number {
+// The owner's messages each compaction condensed: those after the cut of the
+// compaction in force when it was stored (one undone or redacted by then
+// isn't) up to its own cut. Worked out once per list of events, as
+// percentCuts is, rather than once per divider on every render.
+const turnsOf = new WeakMap<StoredEvent[], Map<string, number>>();
+
+function turnsCondensed(events: StoredEvent[]): Map<string, number> {
+  let turns = turnsOf.get(events);
+  if (turns) return turns;
+  turns = new Map();
   const order = conversationOrder(events);
-  const at = (id: string | undefined) => order.findIndex((item) => item.id === id);
-  const earlier = events.slice(0, events.indexOf(compaction)).findLast((each) => each.type === "context.compacted");
-  const from = at((earlier?.data as Compacted | undefined)?.through);
-  const to = at((compaction.data as Compacted).through);
-  return order.filter((item, index) => item.type === "msg.user" && index > from && index <= to).length;
+  const position = new Map(order.map((item, index) => [item.id, index]));
+  // messagesUpTo[i]: the owner's messages among the first i + 1 items.
+  const messagesUpTo: number[] = [];
+  let messages = 0;
+  for (const item of order) {
+    if (item.type === "msg.user") messages++;
+    messagesUpTo.push(messages);
+  }
+  const cutOf = (compaction: StoredEvent) => position.get((compaction.data as Compacted).through);
+  const withdrawn = new Set<string>();
+  const earlier: StoredEvent[] = [];
+  for (const each of events) {
+    if (each.type === "context.compaction_undone") withdrawn.add((each.data as EventData["context.compaction_undone"]).compaction);
+    if (each.type === "event.redacted") withdrawn.add((each.data as EventData["event.redacted"]).target);
+    if (each.type !== "context.compacted") continue;
+    const inForce = earlier.findLast((compaction) => !withdrawn.has(compaction.id) && cutOf(compaction) !== undefined);
+    const from = inForce ? messagesUpTo[cutOf(inForce)!]! : 0;
+    const to = cutOf(each);
+    turns.set(each.id, to === undefined ? 0 : Math.max(0, messagesUpTo[to]! - from));
+    earlier.push(each);
+  }
+  turnsOf.set(events, turns);
+  return turns;
 }
 
 // Branch from before is Branch from here on the reply that answered the
@@ -67,7 +92,10 @@ function CompactionDivider({ event, events }: MessageRendererProps) {
   let what = data.percent === undefined ? "Compacted" : `Compacted the oldest ${data.percent}%`;
   if (undone) what += ", then undone";
   const parts = [what];
-  if (data.percent !== undefined) parts.push(`${turnsCondensed(events, event)} turns`);
+  if (data.percent !== undefined) {
+    const turns = turnsCondensed(events).get(event.id) ?? 0;
+    parts.push(turns === 1 ? "1 turn" : `${turns} turns`);
+  }
   parts.push(`${formatTokens(data.tokens.before)} → ≈${formatTokens(data.tokens.after)} tokens`);
   if (data.by === "auto") parts.push("auto");
   parts.push(modelName);
