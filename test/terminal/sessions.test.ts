@@ -35,12 +35,15 @@ function fakeSocket() {
   const socket = {
     texts: [] as any[],
     binary: [] as Uint8Array[],
+    // Each frame in the order sent: a text frame's type, or "output".
+    order: [] as string[],
     closed: undefined as number | undefined,
     queued: 0,
     sendResult: 1,
     send(frame: string | Uint8Array) {
       if (typeof frame === "string") socket.texts.push(JSON.parse(frame));
       else socket.binary.push(frame.slice());
+      socket.order.push(typeof frame === "string" ? JSON.parse(frame).type : "output");
       return socket.sendResult;
     },
     close(code?: number) {
@@ -158,6 +161,23 @@ test("output stops at 256 KB unacknowledged and goes on as the page acknowledges
   // An ack past what was sent opens the whole window and no more.
   terminals.ack(id, socket, 10_000 * KB);
   expect(socket.bytesSent()).toBe(612 * KB);
+});
+
+test("`exited` waits until the page has all the output the shell wrote, even past a full window", () => {
+  const { ptys, start } = standIn();
+  const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 2048 }), argv: () => FAKE, start });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const resyncBytes = socket.bytesSent();
+  ptys[0]!.events.data(zs(600 * KB));
+  ptys[0]!.events.exit(3, null);
+  expect(socket.order).not.toContain("exited");
+
+  for (const _ of [1, 2, 3]) terminals.ack(id, socket, 10_000 * KB);
+  expect(socket.bytesSent()).toBe(resyncBytes + 600 * KB);
+  expect(socket.order.filter((type) => type === "exited")).toEqual(["exited"]);
+  expect(socket.order.at(-1)).toBe("exited");
 });
 
 test("a socket whose queue is full gets nothing more until Bun's drain", () => {

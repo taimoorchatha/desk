@@ -23,7 +23,7 @@ const SOCKET_QUEUE_BYTES = 1 << 20;
 const INPUT_CAP_BYTES = 8 << 20;
 const FELL_BEHIND = 1013;
 
-type Attached = { socket: TerminalSocket; sentTo: number; unacked: number };
+type Attached = { socket: TerminalSocket; sentTo: number; unacked: number; toldExit: boolean };
 type Terminal = {
   id: string;
   folder: string;
@@ -70,6 +70,7 @@ export function createTerminals(options: TerminalsOptions) {
 
   // Sends from the ring while the page's window and the socket's queue have room.
   // A page that fell further behind than the ring is told so and resynced.
+  // `exited` goes last, once the page has every byte the shell wrote.
   function pump(terminal: Terminal): void {
     const attached = terminal.attached;
     if (!attached) return;
@@ -87,6 +88,9 @@ export function createTerminals(options: TerminalsOptions) {
       attached.sentTo += bytes.length;
       attached.unacked += bytes.length;
     }
+    if (!terminal.exit || attached.toldExit) return;
+    attached.toldExit = true;
+    send(terminal, JSON.stringify({ type: "exited", ...terminal.exit }));
   }
 
   function output(id: string, bytes: Uint8Array): void {
@@ -101,7 +105,6 @@ export function createTerminals(options: TerminalsOptions) {
     if (!terminal) return;
     terminal.exit = { code, signal };
     pump(terminal);
-    send(terminal, JSON.stringify({ type: "exited", code, signal }));
   }
 
   function create(folder: string, cols: number, rows: number): { id: string; folder: string; shell: string } | { refused: string } {
@@ -148,7 +151,7 @@ export function createTerminals(options: TerminalsOptions) {
     const terminal = terminals.get(id);
     if (!terminal) return false;
     const previous = terminal.attached;
-    const attached = { socket, sentTo: 0, unacked: 0 };
+    const attached = { socket, sentTo: 0, unacked: 0, toldExit: false };
     terminal.attached = attached;
     if (previous) {
       previous.socket.send(JSON.stringify({ type: "taken" }));
@@ -158,7 +161,6 @@ export function createTerminals(options: TerminalsOptions) {
     send(terminal, JSON.stringify({ type: "ready", cols: terminal.cols, rows: terminal.rows, title: terminal.screen.title, state }));
     resync(terminal, attached);
     pump(terminal);
-    if (terminal.exit) send(terminal, JSON.stringify({ type: "exited", ...terminal.exit }));
     return true;
   }
 
