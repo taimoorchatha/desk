@@ -117,7 +117,7 @@ test("a check counts what would come in and writes nothing; an import writes it"
   const check = startJob(deps, { reader: "desk-import", path, write: false });
   await check.done;
   expect(check.progress).toMatchObject({ status: "done", chats: { new: 3, same: 0 }, messages: 6, written: 0 });
-  expect(check.progress.problems).toHaveLength(1);
+  expect(check.progress.problems).toMatchObject({ count: 1, first: [{ line: 11 }] });
   expect(check.progress.bytes).toBeGreaterThan(0);
   expect(eventsAfter(deps.db, 0)).toEqual([]);
 
@@ -193,12 +193,32 @@ test("the dry run lists only the secrets it will write, and never shows one in a
   const same = startJob(deps, { reader: "desk-import", path, write: false });
   await same.done;
   expect(same.progress.chats.same).toBe(1);
-  expect(same.progress.secrets).toEqual([]);
+  expect(same.progress.secrets).toEqual({ count: 0, byKind: {}, byChat: [], first: [] });
 
   const longer = [...chat, { type: "message", chat: "s1", role: "assistant", text: `again ${KEY}` }];
   const grown = startJob(deps, { reader: "desk-import", path: importFile("secret-grown.jsonl", 0, longer), write: false, flagSecrets: true });
   await grown.done;
   expect(grown.progress.chats.grown).toBe(1);
-  expect(grown.progress.secrets.map((each) => [each.chat, each.message])).toEqual([["About [redacted: openai key]", 1]]);
+  expect(grown.progress.secrets.first.map((each) => [each.chat, each.message])).toEqual([["About [redacted: openai key]", 1]]);
+  expect(grown.progress.secrets.byChat).toEqual([{ chat: "About [redacted: openai key]", count: 1 }]);
   expect(JSON.stringify(grown.progress)).not.toContain(KEY);
 });
+
+test("progress keeps totals and only the first 100 problems and secrets", async () => {
+  const deps = deskDeps();
+  const lines = 200_000;
+  const bad = join(scratch, "bad.jsonl");
+  writeFileSync(bad, JSON.stringify({ desk_import: 1, source: "x" }) + "\n" + "x\n".repeat(lines));
+  const check = startJob(deps, { reader: "desk-import", path: bad, write: false });
+  await check.done;
+  expect(check.progress.problems.count).toBe(lines);
+  expect(check.progress.problems.first).toHaveLength(100);
+
+  const leaky = [{ type: "chat", id: "s1" }];
+  for (let n = 0; n < 150; n++) leaky.push({ type: "message", chat: "s1", role: "user", text: `${KEY} and ${KEY}` } as never);
+  const secrets = startJob(deps, { reader: "desk-import", path: importFile("leaky.jsonl", 0, leaky), write: false });
+  await secrets.done;
+  expect(secrets.progress.secrets).toMatchObject({ count: 300, byKind: { "openai key": 300 }, byChat: [{ chat: "s1", count: 300 }] });
+  expect(secrets.progress.secrets.first).toHaveLength(100);
+  expect(JSON.stringify([check.progress, secrets.progress]).length).toBeLessThan(30_000);
+}, 30_000);

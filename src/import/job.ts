@@ -19,14 +19,17 @@ export type JobProgress = {
   messages: number; // items to write
   written: number;
   bytes: number; // about how much the log grows
-  secrets: { chat: string; message?: number; kind: string; mask: string; replaced: boolean }[];
-  problems: ReadProblem[];
+  // Totals, and only the first LISTED entries, so a small file can't fill memory.
+  secrets: { count: number; byKind: Record<string, number>; byChat: { chat: string; count: number }[]; first: SecretFound[] };
+  problems: { count: number; first: ReadProblem[] };
   error?: string;
 };
+export type SecretFound = { chat: string; message?: number; kind: string; mask: string; replaced: boolean };
 
 export type Job = { batch: string; progress: JobProgress; cancel(): void; done: Promise<void> };
 
 const SPARE_BYTES = 1024 ** 3;
+const LISTED = 100;
 
 function freeBytesOn(folder: string): number {
   const disk = statfsSync(folder);
@@ -37,9 +40,10 @@ function megabytes(bytes: number): string {
   return `${Math.ceil(bytes / 1e6).toLocaleString("en-US")} MB`;
 }
 
-// Hands each chat the Worker reads to `take`, one at a time; returns at the
-// end of the source or on cancel, and throws if the reader failed.
-async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<void> {
+// Hands each chat the Worker reads to `take`, one at a time. Returns how many
+// problems the reader found at the end of the source, or undefined on cancel;
+// throws if the reader failed.
+async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: PreparedChat) => unknown, onProblem: (problem: ReadProblem) => void): Promise<number | undefined> {
   const worker = new Worker(new URL("./worker.ts", import.meta.url).href);
   const waiting: FromWorker[] = [];
   let wake = () => {};
@@ -57,7 +61,7 @@ async function readAll(start: WorkerStart, signal: AbortSignal, take: (chat: Pre
     while (!signal.aborted) {
       const message = waiting.shift();
       if (message === undefined) await new Promise<void>((resolve) => (wake = resolve));
-      else if ("done" in message) return;
+      else if ("done" in message) return message.problems;
       else if ("failed" in message) throw new Error(message.failed);
       else if ("problem" in message) onProblem(message.problem);
       else {
@@ -79,8 +83,8 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     messages: 0,
     written: 0,
     bytes: 0,
-    secrets: [],
-    problems: [],
+    secrets: { count: 0, byKind: {}, byChat: [], first: [] },
+    problems: { count: 0, first: [] },
   };
   const records = existingRecords(deps.db);
   const known: Record<string, number> = {};
@@ -95,10 +99,17 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     // Only what this import writes: a grown or unfinished chat's title and
     // first items are already in the log.
     const writesTitle = plan.kind === "new" || plan.kind === "changed";
+    const { secrets } = progress;
+    let inChat = 0;
     for (const { kind, mask, replaced, message } of prepared.findings) {
       const isWritten = message === undefined ? writesTitle : message >= from;
-      if (isWritten) progress.secrets.push({ chat: prepared.label, message, kind, mask, replaced });
+      if (!isWritten) continue;
+      inChat++;
+      secrets.byKind[kind] = (secrets.byKind[kind] ?? 0) + 1;
+      if (secrets.first.length < LISTED) secrets.first.push({ chat: prepared.label, message, kind, mask, replaced });
     }
+    secrets.count += inChat;
+    if (inChat > 0 && secrets.byChat.length < LISTED) secrets.byChat.push({ chat: prepared.label, count: inChat });
     progress.messages += chat.items.length - from;
     progress.bytes += Math.round((prepared.bytes * (chat.items.length - from)) / Math.max(chat.items.length, 1));
   }
@@ -113,7 +124,12 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
       const { source, id, items } = prepared.chat;
       return planFor(records.get(keyOf(source, id)), { count: items.length, ...prepared });
     };
-    await readAll(start, controller.signal, (prepared) => check(prepared, planOf(prepared)), (problem) => progress.problems.push(problem));
+    const noteProblem = (problem: ReadProblem) => {
+      progress.problems.count++;
+      progress.problems.first.push(problem);
+    };
+    const problems = await readAll(start, controller.signal, (prepared) => check(prepared, planOf(prepared)), noteProblem);
+    if (problems !== undefined) progress.problems.count = problems;
     if (!options.write || controller.signal.aborted) return;
     const free = (deps.freeBytes ?? freeBytesOn)(deps.home);
     if (progress.bytes > free - SPARE_BYTES) throw new Error(`This import needs about ${megabytes(progress.bytes)}, and the disk has ${megabytes(free)} free; desk keeps 1 GB spare.`);

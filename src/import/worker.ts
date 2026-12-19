@@ -13,9 +13,13 @@ import type { Finding, PreparedChat } from "./write.ts";
 // known: how many items each existing record holds, by key, so a chat read
 // again comes with the hash of that many of its items (existing.ts's planFor).
 export type WorkerStart = { reader: string; path: string; secrets: SecretMode; known: Record<string, number> };
-export type FromWorker = { chat: PreparedChat } | { problem: ReadProblem } | { done: true } | { failed: string };
+// done carries how many problems the reader found in all.
+export type FromWorker = { chat: PreparedChat } | { problem: ReadProblem } | { done: true; problems: number } | { failed: string };
 // Desk posts "next" each time it takes a chat.
 const WAITING = 4;
+// Only this many problems are posted; the rest are only counted, so a small
+// file of bad lines can't flood desk's thread.
+const PROBLEMS_POSTED = 100;
 
 // builtinReaders (readers/index.ts) replaces this list once the readers land.
 const readers: ChatReader[] = [deskImportReader];
@@ -34,17 +38,19 @@ self.onmessage = (event: MessageEvent<WorkerStart | "next">) => {
 async function run(start: WorkerStart): Promise<void> {
   const reader = readers.find((each) => each.id === start.reader);
   if (!reader) return post({ failed: `desk has no reader named ${start.reader}` });
+  let problems = 0;
   try {
     for await (const found of reader.read(start.path, {})) {
       if ("problem" in found) {
-        post({ problem: found });
+        problems++;
+        if (problems <= PROBLEMS_POSTED) post({ problem: found });
         continue;
       }
       while (credits === 0) await new Promise<void>((resolve) => (wake = resolve));
       credits--;
       post({ chat: prepare(found, start) });
     }
-    post({ done: true });
+    post({ done: true, problems });
   } catch (error) {
     post({ failed: error instanceof Error ? error.message : String(error) });
   }
