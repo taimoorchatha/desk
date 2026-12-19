@@ -1,6 +1,7 @@
 // Shared contracts for M1. Every module imports these; change them only by
 // agreement, because parallel work depends on them staying put.
 import type Anthropic from "@anthropic-ai/sdk";
+import type { ContextEventData } from "./context-types.ts";
 import type { ModelFacts, ReplyContent } from "./model-types.ts";
 
 // ---------- Events (the log) ----------
@@ -43,8 +44,9 @@ export type InstructionRef = {
   reason?: string;
 };
 
-// Data shapes of the M1 event types, keyed by type.
-export type EventData = {
+// Data shapes of the M1 event types, keyed by type. Long chats' events are in
+// src/context-types.ts.
+export type EventData = ContextEventData & {
   // workspace and tools are new in M2; threads created in M1 have neither (no tools).
   // tools holds the full definitions as sent to the model: a later desk version that
   // rewords a tool must not change an existing thread's history.
@@ -455,7 +457,8 @@ export type SandboxPolicy = {
 
 // ---------- Models (src/model-types.ts) ----------
 
-export type { ToolSupport, ModelInfo, ModelFacts, EffortMessage, ResponsesItem, ReplyContent, AssistantTurn, LlmRequest, LlmEvent, LlmResult, BackgroundCause, Llm } from "./model-types.ts";
+export type { ToolSupport, ModelInfo, ModelFacts, EffortMessage, ResponsesItem, ReplyContent, AssistantTurn, LlmRequest, LlmEvent, LlmResult, CompactResult, BackgroundCause, Llm } from "./model-types.ts";
+export type { CompactionHow } from "./context-types.ts";
 
 // ---------- Live wire protocol (WebSocket /api/live) ----------
 
@@ -474,5 +477,7 @@ export type ServerFrame =
   | { type: "live.status"; thread: string; executionId: string; text: string }
   // How the machine is doing, never stored: sent when it changes, at most every 2 s (docs/spec/pool.md)
   | { type: "pool.state"; strain: "calm" | "busy" | "strained"; reason: string; deskPercent: number; totalPercent: number; memoryPercent: number; commands: number; cores: Record<string, number> }
+  // A compaction is being written for the thread; before: its estimated tokens (docs/spec/compaction.md, decision 5).
+  | { type: "compaction.live"; thread: string; state: "running" | "ended"; before: number }
   | { type: "dev.restarting" } // dev mode: desk is draining to restart after a code change
   | { type: "dev.failed" }; // dev mode: desk failed to start after a code change

@@ -65,6 +65,10 @@ export type LlmResult = {
   inputTransformations?: unknown[];
 };
 
+// What a compaction request returned: the block, or nothing with another stop
+// reason. usage is summed over the API's usage.iterations.
+export type CompactResult = { content: ReplyContent; stopReason: string | null; usage: Usage };
+
 // What would make a reply run without the owner's own message: another chat's
 // message, a resume after a restart, or YOLO's next step.
 export type BackgroundCause = "peer" | "resume" | "yolo";
@@ -77,4 +81,7 @@ export interface Llm {
   // Why a chat on this provider may not run for that cause, in words for the
   // chat, or null when it may. ChatGPT's plan needs the owner's consent first.
   backgroundRefusal?(provider: string, cause: BackgroundCause): string | null;
+  // The API's own summary of the request's conversation (docs/spec/compaction.md,
+  // decision 14). Absent where the provider has none: desk writes its own then.
+  compact?(req: LlmRequest, instructions: string, signal: AbortSignal): Promise<CompactResult>;
 }

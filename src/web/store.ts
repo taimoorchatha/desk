@@ -185,7 +185,7 @@ export function createStore() {
     return changed;
   }
 
-  function applyLive(frame: Extract<ServerFrame, { thread: string }>): string[] {
+  function applyLive(frame: Extract<ServerFrame, { executionId: string }>): string[] {
     const current = state.live.get(frame.thread);
     const sameReply = current?.executionId === frame.executionId;
     const base = sameReply ? current : { executionId: frame.executionId, text: "" };
@@ -226,6 +226,8 @@ export function createStore() {
       state = { ...state, pool: frame };
       return notify(["pool"]);
     }
+    // The compaction package's live row reads it (docs/spec/compaction.md, CPH).
+    if (frame.type === "compaction.live") return;
     notify(applyLive(frame));
   }
 
