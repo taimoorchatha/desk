@@ -128,7 +128,7 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
     // Once at the end: the CLI's slices don't catch search up as they go.
     if (write) createSearchIndex(opened.db)?.catchUp();
     if (progress.status === "failed") {
-      io.err(`desk: ${progress.error}`);
+      io.err(`desk: ${plain(progress.error ?? "")}`);
       return 1;
     }
     if (json) {
@@ -142,6 +142,13 @@ async function runSource(args: Extract<ImportArgs, { verb: "run" }>, home: strin
   } finally {
     opened.db.close();
   }
+}
+
+// Titles, ids and file names come from a source that may be another
+// machine's, and a terminal acts on control characters: an escape sequence in
+// a title could move the cursor and rewrite the report the owner decides on.
+function plain(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 // The same line and preview the Import screen shows (decision 9).
@@ -165,17 +172,17 @@ function report(progress: JobProgress, mode: { write: boolean; flagSecrets: bool
   if (secrets.count > 0) {
     const byKind = Object.entries(secrets.byKind).map(([kind, n]) => `${kind} ${n}`);
     lines.push(`Secrets: ${byKind.join(" · ")}`);
-    for (const { chat, count: inChat } of secrets.byChat) lines.push(`  ${chat}: ${inChat}`);
+    for (const { chat, count: inChat } of secrets.byChat) lines.push(`  ${plain(chat)}: ${inChat}`);
     for (const { chat, message, kind, mask } of secrets.first) {
       const where = message === undefined ? "its title" : `item ${message + 1}`;
-      lines.push(`  ${chat}, ${where}: ${kind} ${mask}`);
+      lines.push(`  ${plain(chat)}, ${where}: ${kind} ${plain(mask)}`);
     }
     const unlisted = secrets.count - secrets.first.length;
     if (unlisted > 0) lines.push(`  and ${unlisted.toLocaleString("en-US")} more`);
   }
   if (problems.count > 0) {
     lines.push(`Problems: ${problems.count.toLocaleString("en-US")}`);
-    for (const { file, line, problem } of problems.first) lines.push(`  ${file}${line === undefined ? "" : `:${line}`}: ${problem}`);
+    for (const { file, line, problem } of problems.first) lines.push(`  ${plain(file)}${line === undefined ? "" : `:${line}`}: ${plain(problem)}`);
     const unlisted = problems.count - problems.first.length;
     if (unlisted > 0) lines.push(`  and ${unlisted.toLocaleString("en-US")} more`);
   }

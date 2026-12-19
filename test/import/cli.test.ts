@@ -161,6 +161,24 @@ test("the text after an import names its batch, so it can be undone", async () =
   expect(shown.out.at(-1)).toBe(`Imported 1 chat. To undo: desk import undo ${batch}`);
 });
 
+test("the text report prints no control character from the source", async () => {
+  const esc = String.fromCharCode(27);
+  const lines = [
+    { desk_import: 1, source: "work-harness" },
+    { type: "chat", id: "c0", title: `${esc}]0;owned${String.fromCharCode(7)} ${KEY}` },
+    { type: "message", chat: "c0", role: "user", text: "hi" },
+    { type: "chat", id: `${esc}[3A${esc}[2K0 new`, title: "a" },
+    { type: "chat", id: `${esc}[3A${esc}[2K0 new`, title: "b" },
+  ];
+  const path = join(scratch, "escapes.jsonl");
+  writeFileSync(path, lines.map((line) => JSON.stringify(line)).join("\n"));
+  const shown = capture();
+  expect(await runImportCommand({ verb: "run", source: "desk-import", path, dryRun: true }, deskHome(), false, shown.io)).toBe(0);
+  const printed = shown.out.join("\n");
+  expect(printed).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  expect(printed).toContain("\\u001b[3A");
+});
+
 // Undo finds records by the batch on their thread.created, so a batch that
 // only added to records already here has nothing of its own to undo.
 test("an import that only adds to records already here offers no undo", async () => {
