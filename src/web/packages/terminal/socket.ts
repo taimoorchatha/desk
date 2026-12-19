@@ -20,7 +20,9 @@ export type TerminalStatus =
   | { kind: "taken" }
   | { kind: "ended"; text: string }
   | { kind: "refused"; text: string }
-  | { kind: "signed-out" };
+  | { kind: "signed-out" }
+  // Set by the view when xterm.js itself failed to load.
+  | { kind: "unloaded"; text: string };
 
 export type Notice = { kind: "skipped" | "dropped"; bytes: number };
 

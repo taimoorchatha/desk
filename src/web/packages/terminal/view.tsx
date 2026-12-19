@@ -35,6 +35,9 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const [notice, setNotice] = useState<Notice | null>(null);
   // Bumped by "Take it back", to attach again.
   const [attempt, setAttempt] = useState(0);
+  // A second click while desk starts the first shell would start a shell no tab shows.
+  const [restarting, setRestarting] = useState(false);
+  const isRestarting = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
 
@@ -94,7 +97,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
         observer.observe(box.current);
         follow();
       },
-      (err: unknown) => setStatus({ kind: "refused", text: `The terminal couldn't load: ${String(err)}` }),
+      (err: unknown) => setStatus({ kind: "unloaded", text: `The terminal couldn't load: ${String(err)}` }),
     );
 
     return () => {
@@ -109,6 +112,9 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   // A new shell in the same folder, in this tab. An exited one is ended on
   // desk first, so its ring of output doesn't stay behind.
   async function restart(): Promise<void> {
+    if (isRestarting.current) return;
+    isRestarting.current = true;
+    setRestarting(true);
     const old = id;
     try {
       const created = await startTerminal(folder, grid.current.cols, grid.current.rows);
@@ -118,13 +124,16 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       setId(created.id);
     } catch (err) {
       setStatus({ kind: "refused", text: String(err) });
+    } finally {
+      isRestarting.current = false;
+      setRestarting(false);
     }
   }
 
   const isDimmed = status.kind !== "running" && status.kind !== "connecting";
   return (
     <div className={isDimmed ? "terminal dimmed" : "terminal"}>
-      <TerminalBar status={status} notice={notice} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
+      <TerminalBar status={status} notice={notice} restarting={restarting} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
       <div ref={box} className="terminal-screen" data-desk-terminal="" />
     </div>
   );
@@ -136,13 +145,14 @@ function monoFont(): string {
   return mono || "ui-monospace, Menlo, monospace";
 }
 
-type BarProps = { status: TerminalStatus; notice: Notice | null; onRestart: () => void; onTakeBack: () => void };
+type BarProps = { status: TerminalStatus; notice: Notice | null; restarting?: boolean; onRestart: () => void; onTakeBack: () => void };
 
 // One line, only when there is something to say. Its words are desk's own;
 // nothing from the program's output is shown here.
-export function TerminalBar({ status, notice, onRestart, onTakeBack }: BarProps) {
+export function TerminalBar({ status, notice, restarting, onRestart, onTakeBack }: BarProps) {
+  if (status.kind === "unloaded") return <p className="terminal-bar">{status.text}</p>;
   const restart = (
-    <button className="terminal-action" onClick={onRestart}>
+    <button className="terminal-action" onClick={onRestart} disabled={restarting}>
       Restart
     </button>
   );

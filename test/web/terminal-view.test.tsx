@@ -83,6 +83,8 @@ class FakeSocket {
 let observers: (() => void)[] = [];
 const stored = new Map<string, string>();
 let requests: { path: string; method: string; body?: unknown }[] = [];
+// Set to hold desk's answer to POST /api/terminals until the test lets it go.
+let postAnswered: Promise<void> | null = null;
 const realWebSocket = globalThis.WebSocket;
 const realFetch = globalThis.fetch;
 
@@ -92,12 +94,16 @@ beforeEach(() => {
   observers = [];
   stored.clear();
   requests = [];
+  postAnswered = null;
   proposed = { cols: 100, rows: 30 };
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ path, method: init?.method ?? "GET", body });
-    if (init?.method === "POST") return Response.json({ id: "t9", folder: "/work", shell: "/bin/zsh" });
+    if (init?.method === "POST") {
+      await postAnswered;
+      return Response.json({ id: "t9", folder: "/work", shell: "/bin/zsh" });
+    }
     return Response.json({ ok: true });
   }) as unknown as typeof fetch;
   Object.assign(globalThis as any, {
@@ -242,6 +248,27 @@ test("an exited terminal dims, and Restart starts a new shell in the same folder
   }
 });
 
+test("Restart clicked twice before desk answers starts one shell, and waits disabled", async () => {
+  const { dom, root } = await mount();
+  try {
+    await act(async () => FakeSocket.all[0]!.text({ type: "exited", code: 0, signal: null }));
+    let answer = () => {};
+    postAnswered = new Promise((resolve) => (answer = resolve));
+    const restart = propsOf(button(dom.container, "Restart"));
+    await act(async () => {
+      restart.onClick();
+      restart.onClick();
+    });
+    expect(propsOf(button(dom.container, "Restart")).disabled).toBe(true);
+    await act(async () => answer());
+    expect(requests.filter((request) => request.method === "POST")).toHaveLength(1);
+    expect(FakeSocket.all.at(-1)!.url).toContain("/api/terminals/t9/socket");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("taken by another tab, Take it back attaches again", async () => {
   const { dom, root } = await mount();
   try {
@@ -263,6 +290,8 @@ test("the bar says nothing while running, and desk's own words otherwise", () =>
   expect(bar({ kind: "exited", code: null, signal: "SIGKILL" })).toContain("Exited (by SIGKILL) · ");
   expect(bar({ kind: "ended", text: "Ended when desk stopped" })).toContain("Ended when desk stopped · <button");
   expect(bar({ kind: "signed-out" })).toContain("Signed out.");
+  // A view that couldn't load xterm.js could never show a restarted shell.
+  expect(bar({ kind: "unloaded", text: "The terminal couldn't load: boom" })).toBe('<p class="terminal-bar">The terminal couldn&#x27;t load: boom</p>');
   expect(bar({ kind: "running" }, { kind: "skipped", bytes: 1.5 * (1 << 20) })).toContain("Skipped 1.5 MB of output while this tab fell behind.");
   expect(bar({ kind: "running" }, { kind: "dropped", bytes: 10 })).toContain("Input dropped: the program isn&#x27;t reading it.");
 });
