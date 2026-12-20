@@ -26,7 +26,8 @@ div.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 200
 /* One row (row.tsx): the label and its help on the left, the control on the right. */
 .settings .setting-row { padding: 12px 0; border-top: 1px solid var(--border); }
 .settings .setting-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; font: 14px/1.4 var(--font); }
-.settings .setting-label { flex: 1; min-width: 0; }
+/* A workspace path has no spaces: without "anywhere" it runs under the control on a phone. */
+.settings .setting-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .settings .setting-row.wide .setting-main { flex-direction: column; align-items: stretch; gap: 6px; }
 .settings .setting-row.wide input, .settings .setting-row.wide textarea { width: 100%; margin: 0; }
 .settings .setting-main textarea { min-height: 6em; font-family: var(--mono); }
