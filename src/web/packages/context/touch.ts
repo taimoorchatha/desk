@@ -56,7 +56,7 @@ export function pressStarted(e: PointerEvent, open: OpenAt): void {
 }
 
 export function pressMoved(e: PointerEvent): void {
-  if (pending?.pointer !== e.pointerId) return;
+  if (!pending || pending.pointer !== e.pointerId) return;
   const moved = Math.hypot(e.clientX - pending.x, e.clientY - pending.y);
   if (moved > SLOP_PX) cancelPending();
 }

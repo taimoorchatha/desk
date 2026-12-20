@@ -116,6 +116,11 @@ test("moving more than 8 px, lifting, or the browser taking the touch to scroll 
   expect(opened.length).toBe(1);
 });
 
+// A pane divider's drag dispatches a pointermove of its own, with no pointerId.
+test("a move with no press pending is ignored, whatever its pointerId", () => {
+  expect(() => pressMoved({ clientX: 300, clientY: 0 } as PointerEvent)).not.toThrow();
+});
+
 test("a mouse, a pen or a second finger starts no long-press", () => {
   pressStarted(pointer(chatRow(), { pointerType: "mouse" }), open);
   pressStarted(pointer(chatRow(), { pointerType: "pen" }), open);
