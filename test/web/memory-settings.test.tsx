@@ -13,6 +13,7 @@ import type { EventData } from "../../src/types.ts";
 import { GUARD_RAILS_CHANGED } from "../../src/web/api.ts";
 import { memory } from "../../src/web/packages/memory/index.ts";
 import { MemorySection } from "../../src/web/packages/memory/settings.tsx";
+import { createStore, StoreContext } from "../../src/web/store.ts";
 import { startDesk } from "../http/server.ts";
 import { installDom } from "./dom.ts";
 
@@ -59,7 +60,10 @@ async function render() {
     await act(async () => void (await work()));
     for (let i = 0; i < 20; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
   };
-  await settle(() => root.render(<MemorySection />));
+  // The page's store holds the chats desk has, as the live socket would give them.
+  const store = createStore();
+  for (const event of eventsOfTypes(desk.db, ["thread.created"])) store.apply({ type: "event", event });
+  await settle(() => root.render(<StoreContext.Provider value={store}><MemorySection /></StoreContext.Provider>));
   const find = (match: (node: any) => boolean) => {
     const found: any[] = [];
     const walk = (node: any) => (match(node) && found.push(node), node.childNodes?.forEach(walk));
@@ -318,5 +322,26 @@ test("forgetting a note chats started with offers Tell them, which leaves each o
   expect(notes.map((event) => (event.data as EventData["msg.system"]).text)).toEqual([`The owner forgot the memory ${id}; don't rely on it.`]);
   expect(row().textContent).toContain("Told.");
   expect(ui.inRow(row(), "Tell them")).toBeUndefined();
+  await ui.done();
+});
+
+// G507: the switch is turned on for a folder before any chat saved there.
+test("a folder a chat works in has its group, switch and Add before its first memory", async () => {
+  const code = folder("chat-only");
+  expect((await desk.api("/api/threads", { workspace: code })).status).toBe(200);
+  const ui = await render();
+  expect(ui.groups()).toContain(code);
+  expect(ui.addIn(code).attributes["aria-label"]).toBe("Add a memory for this folder");
+  const switchIn = () => {
+    const found: any[] = [];
+    const walk = (node: any) => (node.tagName === "input" && props(node).type === "checkbox" && found.push(node), node.childNodes?.forEach(walk));
+    walk(ui.groupNamed(code));
+    return found[0];
+  };
+  expect(props(switchIn()).checked).toBe(false);
+  await ui.settle(() => props(switchIn()).onChange({ target: { checked: true } }));
+  expect(readJson("permissions.json").memory.saveWithoutAsking).toEqual([code]);
+  await ui.settle(() => props(switchIn()).onChange({ target: { checked: false } }));
+  expect(readJson("permissions.json").memory.saveWithoutAsking).toEqual([]);
   await ui.done();
 });

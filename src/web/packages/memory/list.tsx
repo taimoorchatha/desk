@@ -8,7 +8,7 @@
 // only what desk holds.
 import { type KeyboardEvent, useContext, useEffect, useState } from "react";
 import { announceGuardRailsChanged, deskFetch, postJson } from "../../api.ts";
-import { StoreContext, threadLabel } from "../../store.ts";
+import { StoreContext, threadLabel, useStore, useThreads } from "../../store.ts";
 import { SettingRow } from "../settings/row.tsx";
 
 export type MemoryScope = "owner" | { folder: string };
@@ -33,13 +33,14 @@ const SWITCH_WARNING =
 
 // A memory forgotten in this visit stays, dimmed, with Undo; one forgotten
 // before it is gone from the list. A folder whose switch is on has a group
-// even with no memories, so a loosened switch is never out of sight.
-export function groupsOf(listing: Listing, forgottenHere: Set<string>): Group[] {
+// even with no memories, so a loosened switch is never out of sight; so does
+// each folder a chat works in, so its switch and Add work before its first memory.
+export function groupsOf(listing: Listing, forgottenHere: Set<string>, chatFolders: string[]): Group[] {
   const shown = listing.memories.filter((memory) => !memory.forgotten || forgottenHere.has(memory.id));
   const newestFirst = (a: Memory, b: Memory) => b.savedAt.localeCompare(a.savedAt);
   const everyChat = shown.filter((memory) => memory.scope === "owner").sort(newestFirst);
   const folderOf = (memory: Memory) => (memory.scope === "owner" ? null : memory.scope.folder);
-  const folders = new Set([...shown.map(folderOf).filter((folder) => folder !== null), ...listing.saveWithoutAsking]);
+  const folders = new Set([...shown.map(folderOf).filter((folder) => folder !== null), ...listing.saveWithoutAsking, ...chatFolders]);
   const groups: Group[] = [{ key: "owner", title: "Every chat", scope: "owner", memories: everyChat }];
   for (const folder of [...folders].sort()) {
     const memories = shown.filter((memory) => folderOf(memory) === folder).sort(newestFirst);
@@ -226,6 +227,7 @@ function MemoryGroup({ group, listing, readOnly, run, onForget }: GroupProps) {
 
 // readOnly: the owner turned memory off, so nothing here changes a note.
 export function MemoryList({ readOnly }: { readOnly: boolean }) {
+  const threads = useThreads(useStore());
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forgottenHere, setForgottenHere] = useState<Set<string>>(new Set());
@@ -262,10 +264,11 @@ export function MemoryList({ readOnly }: { readOnly: boolean }) {
   }
 
   if (!listing) return error ? <p className="error">{error}</p> : null;
+  const chatFolders = threads.map((thread) => thread.workspace).filter((workspace) => workspace !== undefined);
   return (
     <div className="memory-list">
       {error && <p className="error">{error}</p>}
-      {groupsOf(listing, forgottenHere).map((group) => (
+      {groupsOf(listing, forgottenHere, chatFolders).map((group) => (
         <MemoryGroup key={group.key} group={group} listing={listing} readOnly={readOnly} run={run} onForget={(id) => void forget(id)} />
       ))}
     </div>
