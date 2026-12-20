@@ -192,6 +192,8 @@ test("a lasting line in the panel keeps as a memory, for the chat's folder, and 
   await click(page, "Keep for this folder");
   await settle();
   const after = page.textContent;
+  // Which chats have the panel open is kept for the whole page, so a later file's chat t1 would show it.
+  await act(async () => propsOf(page, (node) => node.attributes?.["aria-label"] === "Close observations").onClick());
   await done();
 
   // Only the lasting line offers it.
