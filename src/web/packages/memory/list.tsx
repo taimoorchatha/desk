@@ -8,6 +8,7 @@
 // only what desk holds.
 import { type KeyboardEvent, useContext, useEffect, useState } from "react";
 import { announceGuardRailsChanged, deskFetch, postJson } from "../../api.ts";
+import { Shown } from "../../hidden.tsx";
 import { StoreContext, threadLabel, useStore, useThreads } from "../../store.ts";
 import { SettingRow } from "../settings/row.tsx";
 
@@ -92,7 +93,7 @@ function ForgottenRow({ memory, run }: { memory: Memory; run: Run }) {
   }
   return (
     <li className="memory-row forgotten">
-      <span className="memory-text">{memory.text}</span>
+      <span className="memory-text"><Shown text={memory.text} /></span>
       <span className="memory-note">
         Forgotten. <button type="button" className="link" onClick={() => void run(`${base}/restore`)}>Undo</button>
       </span>
@@ -131,7 +132,7 @@ function MemoryRow({ memory, readOnly, run, onForget }: RowProps) {
     return (
       <li className="memory-row">
         {isUnreviewed && <span className="memory-dot" aria-label="Not reviewed" />}
-        <span className="memory-text">{memory.text}</span>
+        <span className="memory-text"><Shown text={memory.text} /></span>
       </li>
     );
   }
@@ -140,7 +141,7 @@ function MemoryRow({ memory, readOnly, run, onForget }: RowProps) {
       {isUnreviewed && <span className="memory-dot" aria-label="Not reviewed" />}
       {draft === null ? (
         <button type="button" className="memory-text" title="Edit" onClick={() => setDraft(memory.text)}>
-          {memory.text}
+          <Shown text={memory.text} />
         </button>
       ) : (
         <textarea className="memory-edit" aria-label="Edit memory" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => void onEditKey(e)} />

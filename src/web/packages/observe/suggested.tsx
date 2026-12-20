@@ -7,6 +7,7 @@
 // src/http/observe.ts, which checks the text again.
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { deskFetch, postJson } from "../../api.ts";
+import { Shown } from "../../hidden.tsx";
 import { SettingRow } from "../settings/row.tsx";
 import "./suggested.css";
 
@@ -46,7 +47,7 @@ function NoteText({ text, setText }: { text: string; setText: (text: string) => 
   if (!isEditing) {
     return (
       <button type="button" className="suggested-text" title="Change the words" onClick={() => setBefore(text)}>
-        {text}
+        <Shown text={text} />
       </button>
     );
   }

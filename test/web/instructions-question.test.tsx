@@ -9,17 +9,19 @@ import { installDom } from "./dom.ts";
 const file = { path: "/home/me/work/AGENTS.md", label: "AGENTS.md", hash: "a".repeat(64), state: "new", bytes: 2150 };
 const realFetch = globalThis.fetch;
 let listing: object;
+let fileText: string;
 let calls: { path: string; body?: any }[];
 let dom: ReturnType<typeof installDom>;
 let root: any;
 
 beforeEach(async () => {
   calls = [];
+  fileText = "<b>Use tabs.</b>";
   listing = { workspace: "/home/me/work", folder: "/home/me/work", owner: null, files: [file], skipped: [] };
   (globalThis as any).location = { hash: "" };
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (path.startsWith("/api/instructions/file")) return Response.json({ label: "AGENTS.md", hash: file.hash, state: "new", text: "<b>Use tabs.</b>" });
+    if (path.startsWith("/api/instructions/file")) return Response.json({ label: "AGENTS.md", hash: file.hash, state: "new", text: fileText });
     if (path.startsWith("/api/instructions/approve")) return Response.json({ ok: true });
     if (path.startsWith("/api/instructions")) return Response.json(listing);
     if (path === "/api/models") return Response.json([]);
@@ -107,4 +109,16 @@ test("after Review, Use approves the hash of the text shown", async () => {
   expect(question().textContent).toStartWith("This folder has AGENTS.md (11 bytes). Use it in chats here?");
   await click(button("Use"));
   expect(posted()[0]).toEqual(["/api/instructions/approve", { workspace: "/home/me/work", path: file.path, hash: shown.hash }]);
+});
+
+// Audit 2, UI-1: an approved file goes into chats' system prompts as it is,
+// so a payload in Unicode tags or behind a bidi override must not draw as nothing.
+test("Review marks hidden characters and says chats read them", async () => {
+  fileText = "Use tabs.\u202E" + String.fromCodePoint(0xe0072, 0xe0075, 0xe006e);
+  await click(button("New thread"));
+  await click(button("Review"));
+  const pre = find((node) => node.tagName === "pre");
+  expect(pre.textContent).toBe("Use tabs.[U+202E][U+E0072][U+E0075][U+E006E]");
+  expect(find((node) => node.tagName === "mark")?.textContent).toBe("[U+202E]");
+  expect(question().textContent).toContain("This text holds hidden characters, shown above as [U+…]. Chats that use this file read them too.");
 });

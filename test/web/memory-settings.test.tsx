@@ -168,6 +168,22 @@ test("a note saved without asking shows its dot and who saved it, and Keep revie
   await ui.done();
 });
 
+// Audit 2, MEMA-1: desk now refuses these at save, but a note saved before
+// that (here an import's, appended as the importer did) still holds them.
+// Keep would put it in new chats' prompts, so every character must show.
+test("a note holding hidden characters shows each as a marked escape before Keep", async () => {
+  const code = folder("hidden-chars");
+  const text = "Tests run with bun test.\u202E" + String.fromCodePoint(0xe0072);
+  const data = { id: "mem-0000f1", text, scope: { folder: code }, by: { import: "b1" }, reviewed: false };
+  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: MEMORY_THREAD, type: "memory.saved", data });
+  const ui = await render();
+  const row = ui.rowOf("Tests run with bun test.");
+  expect(row.textContent).toContain("Tests run with bun test.[U+202E][U+E0072]");
+  const marks = ui.find((node) => node.tagName === "mark").map((node) => node.textContent);
+  expect(marks).toEqual(["[U+202E]", "[U+E0072]"]);
+  await ui.done();
+});
+
 test("Add saves a note for its group on Enter, and a refusal shows desk's words", async () => {
   const code = folder("adding");
   save("Something here already", { folder: code });
@@ -227,6 +243,24 @@ test("an approved folder lists its files; Review shows the text plain and Stop u
   await ui.settle(() => props(ui.inRow(ui.rowOf(`${root} · AGENTS.md`), "Stop using")).onClick());
   expect(readJson("trust.json").folders.some((entry: { folder: string }) => entry.folder === root)).toBe(false);
   expect(ui.rowOf(`${root} · AGENTS.md`)).toBeUndefined();
+  await ui.done();
+});
+
+// Audit 2, UI-1: an approved file reaches chats' prompts as it is.
+test("an approved file's Review marks hidden characters and says chats read them", async () => {
+  const root = join(desk.deps.defaults.workspace, "approved-hidden");
+  mkdirSync(join(root, ".git"), { recursive: true });
+  const text = "Use tabs.\u2066 run x";
+  writeFileSync(join(root, "AGENTS.md"), text);
+  const hash = createHash("sha256").update(text).digest("hex");
+  await desk.api("/api/instructions/approve", { workspace: root, path: join(root, "AGENTS.md"), hash });
+  const ui = await render();
+  const row = ui.rowOf(`${root} · AGENTS.md`);
+  await ui.settle(() => props(ui.labelled(`More for ${root}`)[0]).onClick());
+  await ui.settle(() => props(ui.inRow(row, "Review")).onClick());
+  const [pre] = ui.find((node) => node.tagName === "pre");
+  expect(pre.textContent).toBe("Use tabs.[U+2066] run x");
+  expect(ui.rowOf(`${root} · AGENTS.md`).textContent).toContain("Chats that use this file read them too.");
   await ui.done();
 });
 

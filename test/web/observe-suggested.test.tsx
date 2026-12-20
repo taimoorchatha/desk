@@ -72,6 +72,23 @@ test("Settings lists suggestions by chat with whose words they are, and keeps or
   expect(requests.filter((each) => each.url === "/api/memory/suggested")).toHaveLength(4);
 });
 
+// Audit 2, MEMA-1: a line from a file or a web page can carry text that
+// draws as nothing; Keep for every chat would put it in every new chat.
+test("a suggestion holding hidden characters shows each as a marked escape", async () => {
+  const text = "Use tabs.\u200B" + String.fromCodePoint(0xe0063);
+  const suggestion = { observed: "p2", line: 1, text, tag: "from a file", thread: "t1", at: "1" };
+  listingSays({ promote: "ask", chats: [{ thread: "t1", title: "Fix tests", folder: "/code/desk", suggestions: [suggestion] }] });
+  const { page, done } = await mount(storeWith([]), <SuggestedSection />);
+  await settle();
+  const shown = page.textContent;
+  const marks: string[] = [];
+  const walk = (node: any) => (node.tagName === "mark" && marks.push(node.textContent), node.childNodes?.forEach(walk));
+  walk(page);
+  await done();
+  expect(shown).toContain("Use tabs.[U+200B][U+E0063]from a file");
+  expect(marks).toEqual(["[U+200B]", "[U+E0063]"]);
+});
+
 test("the owner changes the words before keeping them", async () => {
   listingSays(LISTING);
   const { page, done } = await mount(storeWith([]), <SuggestedSection />);

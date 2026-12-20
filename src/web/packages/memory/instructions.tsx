@@ -1,9 +1,11 @@
 // The project-instruction parts of Settings → Memory (docs/spec/memory.md,
 // decision 10): "Your instructions", the owner's $DESK_HOME/AGENTS.md, and
 // the folders whose files the owner approved, each with Review and "Stop
-// using" behind "⋯". File text shows as plain text, never as HTML.
+// using" behind "⋯". File text shows as plain text, never as HTML, with any
+// hidden character marked.
 import { useEffect, useState } from "react";
 import { deskFetch, postJson } from "../../api.ts";
+import { HiddenNote, Shown } from "../../hidden.tsx";
 import { SettingRow } from "../settings/row.tsx";
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -104,7 +106,8 @@ function ApprovedRow({ entry, onStop }: { entry: Approved; onStop: () => void })
             {file.text === null && " is no longer there."}
             {file.state === "changed" && " changed since you approved it; new chats there will ask again."}
           </p>
-          {file.text !== null && <pre>{file.text}</pre>}
+          {file.text !== null && <pre><Shown text={file.text} /></pre>}
+          {file.text !== null && <HiddenNote texts={[file.text]} uses="Chats that use this file read them too." />}
         </div>
       ))}
     </li>

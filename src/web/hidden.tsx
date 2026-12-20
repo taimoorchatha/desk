@@ -1,6 +1,7 @@
-// Model-written text on an approval card, with every character that renders
-// as nothing or reorders text shown as a visible escape such as [U+202E].
-// A direction override or a zero-width space could otherwise make a command
+// Model-written or untrusted text the owner reviews (approval cards, the tool
+// timeline, memories, project instructions), with every character that renders
+// as nothing or reorders text shown as a visible escape such as [U+202E]. A
+// direction override or a zero-width space could otherwise make a command
 // read differently from what runs. Display only: the ask and the rule it
 // makes keep the raw text. Which characters count is in src/hidden-chars.ts.
 import type { ReactNode } from "react";
@@ -21,8 +22,9 @@ export function Shown({ text }: { text: string }) {
   return <>{parts}</>;
 }
 
-// One line under the card's text when any of it holds hidden characters.
-export function HiddenNote({ texts }: { texts: string[] }) {
+// One line under the text when any of it holds hidden characters. `uses` says
+// what takes the text as it really is; by default, a command that runs.
+export function HiddenNote({ texts, uses = "What runs includes them." }: { texts: string[]; uses?: string }) {
   if (!texts.some(hasHidden)) return null;
-  return <div className="hidden-note">This text holds hidden characters, shown above as [U+…]. What runs includes them.</div>;
+  return <div className="hidden-note">This text holds hidden characters, shown above as [U+…]. {uses}</div>;
 }

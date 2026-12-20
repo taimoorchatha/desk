@@ -1,9 +1,12 @@
 // The one-line question before a chat starts in a folder whose AGENTS.md (or
 // CLAUDE.md) the owner hasn't approved in its current content: Use · Review ·
 // Not now (docs/spec/memory.md, decision 4). Review shows the text plain,
-// never as HTML. The server checks every hash; this only asks and posts.
+// never as HTML, with any hidden character marked, since an approved file goes
+// into chats' system prompts as it is. The server checks every hash; this
+// only asks and posts.
 import { useState } from "react";
 import { deskFetch, postJson } from "../../api.ts";
+import { HiddenNote, Shown } from "../../hidden.tsx";
 import "./instructions.css";
 
 type AskFile = { path: string; label: string; hash: string; state: "new" | "changed"; bytes: number };
@@ -94,7 +97,8 @@ export function InstructionsQuestion({ toAsk, onUse, onNotNow }: { toAsk: ToAsk;
       {reviewed?.map((file) => (
         <figure key={file.label} className="iq-file">
           <figcaption>{file.label}</figcaption>
-          <pre>{file.text}</pre>
+          <pre><Shown text={file.text} /></pre>
+          <HiddenNote texts={[file.text]} uses="Chats that use this file read them too." />
         </figure>
       ))}
       {error && <p className="error">{error}</p>}
