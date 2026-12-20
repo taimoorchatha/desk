@@ -38,7 +38,7 @@ export function YourInstructions() {
   }
 
   if (text === null) return error ? <p className="error">{error}</p> : null;
-  const help = `Every new chat starts with this, after the system prompt. ${size(new TextEncoder().encode(text).length)} of 32 KB.`;
+  const help = `Every new chat starts with this, after the system prompt. ${size(new TextEncoder().encode(text).length)} of 16 KB.`;
   return (
     <>
       <SettingRow label="Your instructions" help={help} wide>

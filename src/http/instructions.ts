@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
+import { MAX_FROM_ONE_FILE } from "../instructions/find.ts";
 import { composeInstructions, isInstructionsOff, ownerFilePath, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
 import { readSettings } from "../settings/file.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
@@ -26,9 +27,9 @@ type ReloadNote = EventData["msg.system"] & { instructions: InstructionRef[] };
 
 const approveBody = z.object({ workspace: z.string().min(1), path: z.string().min(1), hash: z.string().regex(/^[0-9a-f]{64}$/) });
 const forgetBody = z.object({ folder: z.string().min(1) });
-// 32 KB, the cap on everything a chat's instructions may hold (docs/spec/memory.md, decision 3).
-const OWNER_FILE_MAX_BYTES = 32 * 1024;
-const homeBody = z.object({ text: z.string().refine((text) => Buffer.byteLength(text) <= OWNER_FILE_MAX_BYTES, "Your instructions are at most 32 KB") });
+// A chat loads at most 16 KB of any one file (capInstructions), so anything
+// longer would reach new chats cut, the rest in a file their tools can't read.
+const homeBody = z.object({ text: z.string().refine((text) => Buffer.byteLength(text) <= MAX_FROM_ONE_FILE, "Your instructions are at most 16 KB") });
 const KEPT_VERSIONS = 50;
 
 // Keeps the file as it was under history/instructions, as settings.json's

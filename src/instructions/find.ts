@@ -10,7 +10,7 @@ import { isInside } from "../tools/paths.ts";
 // The first name a folder has is its file; AGENTS.md wins because it is the open format.
 const NAMES = ["AGENTS.md", "CLAUDE.md", join(".claude", "CLAUDE.md")];
 const MAX_FILE_READ = 256 * 1024;
-const MAX_FROM_ONE_FILE = 16 * 1024;
+export const MAX_FROM_ONE_FILE = 16 * 1024;
 const MAX_IN_ALL = 32 * 1024;
 
 // path: the real file, to read, de-duplicate and approve; link: the name it has in its

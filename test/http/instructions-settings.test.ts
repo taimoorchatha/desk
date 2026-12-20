@@ -60,12 +60,23 @@ test("your instructions are read, saved with the old text kept, and start new ch
   expect(created.system).toContain("Answer in Scots.");
 });
 
-test("your instructions over 32 KB are refused and the file is left as it was", async () => {
+// A chat loads at most 16 KB of any one file, so a longer text would reach it cut.
+test("your instructions over 16 KB are refused and the file is left as it was", async () => {
   await json("/api/instructions/home", { text: "Keep it short." }, "PUT");
-  const refused = await json("/api/instructions/home", { text: "x".repeat(32 * 1024 + 1) }, "PUT");
+  const refused = await json("/api/instructions/home", { text: "x".repeat(16 * 1024 + 1) }, "PUT");
   expect(refused.status).toBe(400);
-  expect(refused.body).toContain("at most 32 KB");
+  expect(refused.body).toContain("at most 16 KB");
   expect(readFileSync(join(dataDir(), "AGENTS.md"), "utf8")).toBe("Keep it short.");
+});
+
+test("your instructions of 16 KB reach a new chat whole, never cut", async () => {
+  const text = `${"y".repeat(16 * 1024 - 4)}TAIL`;
+  expect((await json("/api/instructions/home", { text }, "PUT")).status).toBe(200);
+  const id = (await (await desk.api("/api/threads", { workspace: desk.deps.defaults.workspace })).json()).id;
+  const created = threadEvents(desk.db, id)[0]!.data as EventData["thread.created"];
+  expect(created.system).toContain(text);
+  expect(created.system).not.toContain("[cut at");
+  await json("/api/instructions/home", { text: "" }, "PUT");
 });
 
 test("approved folders are listed by their files, and Stop using forgets them", async () => {

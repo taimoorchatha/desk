@@ -199,7 +199,7 @@ test("your instructions show the owner's AGENTS.md and Save writes it", async ()
   const ui = await render();
   const [box] = ui.find((node) => node.tagName === "textarea");
   expect(props(box).value).toBe("Answer in British English.");
-  expect(ui.dom.container.textContent).toContain("Every new chat starts with this, after the system prompt. 26 bytes of 32 KB.");
+  expect(ui.dom.container.textContent).toContain("Every new chat starts with this, after the system prompt. 26 bytes of 16 KB.");
   await ui.settle(() => props(box).onChange({ target: { value: "Answer in Scots." } }));
   await ui.settle(() => props(ui.find((node) => node.tagName === "button" && node.textContent === "Save")[0]).onClick());
   expect(readFileSync(join(dataDir(), "AGENTS.md"), "utf8")).toBe("Answer in Scots.");
