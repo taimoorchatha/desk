@@ -1,6 +1,8 @@
 # Terminal: a shell in a pane, for Claude Code, htv and anything else
 
-Status: **draft, 2026-12-18.** Nothing here is built. The owner, the same day: "i would like to have a terminal pane as well. so i could run claude code in there." They also run their own full-screen TUI, htv ("htop for your AI coding sessions"), and want "a pretty good experience on the UI" for programs like it. desk doesn't install or integrate htv; it is one more program the owner runs. release-v0.1.md already expects this: "Later packages add other kinds through the `panel` slot, such as a diff view or a terminal."
+Status: **built, 2026-12-20,** except what is listed here. TMA to TML and TMN are on main with the owner's approval; TMM (this package's bench at `test/terminal/flood.bench.ts`, G470 to G488 in `docs/uat/golden-path.md`, the audit rows T-1 to T-11, `SECURITY.md` and hosted.md) is the last. Not done yet: closing a terminal's tab doesn't end its shell (a fix is in progress, audit T-10); the font size isn't in Settings; the fake shell lacks `alt`, the OSC senders, colours and a box frame that G473, G476, G481 and G483 use; the owner's own try with Claude Code and htv (G486, G487) hasn't run. The spec below is as written on 2026-12-18; where the code differs, the code is right.
+
+*Original status, 2026-12-18:* draft. Nothing here was built. The owner, the same day: "i would like to have a terminal pane as well. so i could run claude code in there." They also run their own full-screen TUI, htv ("htop for your AI coding sessions"), and want "a pretty good experience on the UI" for programs like it. desk doesn't install or integrate htv; it is one more program the owner runs. release-v0.1.md already expects this: "Later packages add other kinds through the `panel` slot, such as a diff view or a terminal."
 
 It is built as packages TMA to TMN, **after v0.1 is green**, alongside child chats, ACP and import. **Four of them change guard rails and need the owner's signed approval first:** TMA (the dependency, and maybe the page's CSP), TMB (a process outside the sandbox, its line in the spawn audit, and a deny for tty devices in the seatbelt profile), TMF (serve.ts) and TMG (the switch in permissions.json). The rest touch no guard rail.
 
@@ -279,6 +281,8 @@ xterm.js draws text into cells; nothing in the output is ever HTML. The rest, se
 | T-9 | On macOS a sandboxed command can read a terminal's tty device and take the owner's keystrokes. | fixed 2026-12-19: the seatbelt deny landed (item 7 below) |
 
 ## Golden paths (G470 to G488)
+
+*As run, with the fake's commands that exist and the known gaps, these are in `docs/uat/golden-path.md`; that copy is the one to follow.*
 
 G440 to G466 are child-chats.md's; nothing uses G467 and up. Run each on a fresh `DESK_HOME`, with `DESK_NO_OPEN=1`, on a port other than 4141, never with `~/.desk` or `~/.desk-dev`. G470 to G485 use the fake shell (`DESK_DEV=1`, `DESK_TERMINAL_FAKE=test/terminal/fake-shell.ts`). G486 to G488 are the owner's, with their real shell.
 

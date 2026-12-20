@@ -155,6 +155,7 @@ Also not one of the four, and the cheapest real answer today. cloud.md (FN) and 
   - **Funnel stays refused,** by structure: on the remote port, a request with `Tailscale-Funnel-Request`, or whose `Tailscale-User-Login` is missing or isn't the owner's, gets 403 (VC1). The local port refuses any request that carries Serve's headers (`Tailscale-*` or `X-Forwarded-For`), in case Serve is pointed at it by hand.
   - **What desk can't stop:** a raw TCP forward of the local port (`tailscale serve --tcp`, `ssh -R`, anything) adds no headers and looks local. The session is then the gate, as for every forwarder in signin.md. VC2 refuses to turn on while Tailscale's own config forwards the local port, and `desk remote status` reports it; other forwarders it can't see.
   - The machine name is published in Certificate Transparency logs.
+  - **With the terminal on, a device signed in over the tailnet can type in it** (terminal.md, decision 11). That is the owner's own device by construction, but it makes a signed-in phone as strong as the laptop: sign devices out in Settings, "Browsers signed in", and keep the terminal off unless it is needed.
 - **Cost:** $0; Tailscale's Personal plan is free, for up to 6 users and unlimited user devices (pricing page re-read 2026-12-16). The owner needs a Tailscale account and app on each device.
 - **Legal and trust:** no contract with us. But the owner now trusts:
   - **Tailscale's coordination server,** which decides who is in the tailnet and runs DNS for `ts.net`. A compromised or hostile control plane could add a device as the owner and get a certificate for the name, then take over sessions as in (e)'s caveat. Tailnet Lock (on the Personal plan) stops it adding devices on its own; it's open question 11.
@@ -278,6 +279,7 @@ No npm dependency is added in phases 1 and 2. VC drives the installed `tailscale
 - A desktop app or native mobile apps (PLAN section 7). A double-click installer is open question 3.
 - The relay's protocol and the passkey design, which get their own specs (VD, VE).
 - Windows.
+- **The terminal in a hosted desk.** The terminal (docs/spec/terminal.md) runs the owner's shell outside the sandbox, so it is never available in a desk hosted for other people: the terminal package isn't in such a build, and its switch is refused. Nothing here builds a hosted desk, so nothing checks this yet (`src/config.ts` has no hosted flag). A desk reached from the owner's own devices, option (f) and Tailscale Serve, is still the owner's, so the switch works there; every browser signed in can then type in a terminal, and Settings, "Browsers signed in" lists them.
 
 ## Done means
 
