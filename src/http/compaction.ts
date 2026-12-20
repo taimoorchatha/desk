@@ -8,7 +8,7 @@
 // they are.
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
-import { CHAT_SET } from "../compaction/chat.ts";
+import { CHAT_SET, chatFacts } from "../compaction/chat.ts";
 import { continueChat } from "../compaction/continue.ts";
 import { summaryPrompt } from "../compaction/prompt.ts";
 import { runCompaction } from "../compaction/run.ts";
@@ -126,7 +126,9 @@ export function createCompactionRoutes(deps: HttpDeps) {
     let stored: StoredEvent[] = [];
     const append = (...inputs: AppendInput[]) => void (stored = store(inputs));
     try {
-      const run = { thread, by: "owner" as const, instructions: body.instructions, keep: compactionSettings?.instructions, percent: body.percent, flavour: compactionSettings?.flavour, signal: controller.signal };
+      // The chat's own choice first, as automatic compaction reads it (decision 17).
+      const flavour = chatFacts(viewOf(thread)).flavour ?? compactionSettings?.flavour;
+      const run = { thread, by: "owner" as const, instructions: body.instructions, keep: compactionSettings?.instructions, percent: body.percent, flavour, signal: controller.signal };
       const result = await runCompaction({ llm, bus: deps.bus, append, eventsOf: viewOf }, run);
       if ("refused" in result) return conflict(result.refused);
       const answer: Answer = { ...result, eventId: stored.at(-1)!.id };

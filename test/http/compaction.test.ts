@@ -41,7 +41,9 @@ afterEach(() => {
   desk.stop();
 });
 
-const texts = (req: LlmRequest) => req.messages.flatMap((message) => (message.content as { text?: string }[]).flatMap((block) => (block.text ? [block.text] : [])));
+// The observer's one message is a plain string.
+const blocksOf = (content: unknown) => (typeof content === "string" ? [{ text: content }] : (content as { text?: string }[]));
+const texts = (req: LlmRequest) => req.messages.flatMap((message) => blocksOf(message.content).flatMap((block) => (block.text ? [block.text] : [])));
 const isSummary = (req: LlmRequest) => texts(req).at(-1)?.startsWith("Write a summary") ?? false;
 const types = () => threadEvents(desk.db, "t1").map((event) => event.type);
 const ofType = (type: string): any[] => threadEvents(desk.db, "t1").filter((event) => event.type === type);
@@ -190,6 +192,26 @@ test("the owner's 'What summaries should keep' setting follows the focus, on des
   expect(prompts).toEqual([summaryPrompt("keep paths", "keep test names"), summaryPrompt(undefined, "keep test names")]);
   expect(prompts.every((prompt) => prompt.endsWith(kept))).toBe(true);
   expect(threadEvents(desk.db, "t2").find((event) => event.type === "context.compacted")!.data).toMatchObject({ how: "anthropic" });
+});
+
+test("/compact condenses with the chat's own flavour first, then settings.json's", async () => {
+  loopDesk();
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ compaction: { flavour: "summary" } }));
+  await desk.api("/api/threads/t1/compaction", { flavour: "observational" });
+  await say("one");
+  await say("two");
+  expect((await compact()).status).toBe(200);
+  expect(ofType("context.compacted").at(-1).data).toMatchObject({ flavour: "observational" });
+
+  desk.stop();
+  loopDesk();
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ compaction: { flavour: "observational" } }));
+  await desk.api("/api/threads/t1/compaction", { flavour: "summary" });
+  await say("one");
+  await say("two");
+  expect((await compact()).status).toBe(200);
+  expect(ofType("context.compacted").at(-1).data).not.toHaveProperty("flavour");
+  expect(ofType("om.observed")).toHaveLength(0);
 });
 
 test("a focus that the setting pushes past 16,384 characters is refused in words", async () => {
