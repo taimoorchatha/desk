@@ -30,6 +30,14 @@ test("the memory note is registered, and desk_help explains scopes, review, the 
   for (const word of ["500 characters", "reviewed", "unreviewed", "secret", "Settings → Memory", "recall", "remember", "forget"]) expect(result.output).toContain(word);
 });
 
+// The note must describe what is built: the card's buttons, what the secret check catches, and no suggested-memories list yet.
+test("the note names the card's real buttons, the secret check's real reach, and no suggested memories", () => {
+  expect(memoryNote.help).toContain("Allow once or Deny");
+  expect(memoryNote.help).not.toContain("Don't save");
+  expect(memoryNote.help).toContain("not every password");
+  expect(memoryNote.help).not.toMatch(/suggest/i);
+});
+
 test("settings.json's memory switch takes the note out of new chats and desk_help's topics", async () => {
   expect(activeNotes({}, [memoryNote], true)).toEqual([memoryNote]);
   expect(activeNotes({ memory: false }, [memoryNote], true)).toEqual([]);
