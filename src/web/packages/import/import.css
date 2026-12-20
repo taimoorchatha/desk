@@ -1,0 +1,13 @@
+/* Settings, Import (settings.tsx and source-row.tsx). */
+.import-sources, .import-batches { list-style: none; margin: 0; padding: 0; }
+.import-source { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.import-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.import-line input { flex: 1; min-width: 160px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px var(--mono); }
+.import-line button, .import-check > button { margin-left: auto; padding: 3px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.import-check > button { margin-left: 0; }
+.import-check p, .import-done { margin: 6px 0; font-size: 13px; }
+.import-check ul, .import-secrets ul { margin: 4px 0; padding-left: 18px; font: 12px var(--mono); }
+.settings-section .import-switch { font-family: var(--font); color: var(--muted); }
+.import-progress { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.import-progress progress { flex: 1; }
+.import-batches li { margin: 4px 0; font-size: 13px; }

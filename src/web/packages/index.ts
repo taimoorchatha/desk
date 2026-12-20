@@ -12,6 +12,7 @@ import { compaction } from "./compaction/index.ts";
 import { connect } from "./connect.tsx";
 import { envFiles } from "./env-files/index.tsx";
 import { guardRails } from "./guard-rails/index.ts";
+import { importChats } from "./import/index.ts";
 import { instructions } from "./instructions/index.ts";
 import { machines } from "./machines/index.ts";
 import { palette } from "./palette/index.tsx";
@@ -31,7 +32,7 @@ import { updates } from "./updates/index.ts";
 import { workspace } from "./workspace/index.ts";
 import { yolo } from "./yolo/index.ts";
 
-export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches, tangents, pool, activity, updates, instructions, compaction, terminal, children, browser];
+export const builtinPackages: DeskPackage[] = [threads, chatView, chat, toolTimeline, connect, panes, approvals, rewind, redaction, pickers, peers, envFiles, settings, machines, workspace, guardRails, palette, yolo, branches, tangents, pool, activity, updates, instructions, compaction, terminal, children, browser, importChats];
 
 registerPackages(builtinPackages);
 // None on the first run: main.tsx turns packages off after this module loads.
