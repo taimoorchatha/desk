@@ -8,4 +8,7 @@
 .observations-panel button.observations-close { margin: 0 0 0 auto; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; opacity: 0; }
 .observations-panel:hover button.observations-close, .observations-panel:focus-within button.observations-close { opacity: 1; }
 .observations-text { flex: 1 1 auto; min-height: 0; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
-@media (hover: none) { .observations-panel button.observations-close { opacity: 1; } }
+/* "Keep as memory…" on a lasting line shows on hover or focus. */
+.observations-panel button.observation-keep { font-family: var(--font); font-size: 12px; opacity: 0; }
+.observation-lasting:hover button.observation-keep, .observation-lasting:focus-within button.observation-keep { opacity: 1; }
+@media (hover: none) { .observations-panel button.observations-close, .observations-panel button.observation-keep { opacity: 1; } }

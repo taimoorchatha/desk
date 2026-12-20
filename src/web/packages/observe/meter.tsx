@@ -1,7 +1,7 @@
 // Observational memory's face on compaction's meter and divider
 // (docs/spec/observational-memory.md, decision 11): a line in the meter's
-// hover, the per-chat switch, the status and "Observations" in its menu, and
-// what a divider says the compaction did.
+// hover, the per-chat switch, the status, "Observations" and the count of
+// suggested memories in its menu, and what a divider says the compaction did.
 import { useEffect, useState } from "react";
 import { CHAT_SET, type ChatSet } from "../../../compaction/chat.ts";
 import { logText, observationLog } from "../../../observe/log.ts";
@@ -9,6 +9,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { formatTokens } from "../yolo/info.ts";
 import { countOf, type Observations, openObservations, readObservations, statusLine } from "./panel.tsx";
+import { SUGGESTED_SECTION, suggestedCount } from "./suggested.tsx";
 
 export const OBSERVATIONAL = "observational";
 const CHARS_PER_TOKEN = 3.5;
@@ -79,6 +80,7 @@ export function ObservationsMenu({ thread, close }: MenuProps) {
     <>
       <button role="menuitemcheckbox" aria-checked={info.on} onClick={() => void flip()}>Observational memory for this chat: {info.on ? "on" : "off"}</button>
       {hasNotes && <button role="menuitem" onClick={() => { close(); openObservations(thread); }}>Observations</button>}
+      {info.suggested > 0 && <button role="menuitem" onClick={() => { close(); location.hash = `#settings/${SUGGESTED_SECTION}`; }}>{suggestedCount(info.suggested)}</button>}
       {info.on && <p className="compact-hint">{statusLine(info)}</p>}
       {info.failing && <p className="error">The observer is failing: {info.failing}</p>}
       {error && <p className="error">{error}</p>}

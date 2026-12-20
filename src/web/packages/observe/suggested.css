@@ -1,0 +1,12 @@
+/* Suggested memories (suggested.tsx) and the panel's "Keep as memory…". Secondary actions show on hover or focus. */
+.suggested-chat ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.suggested-chat h3 { overflow-wrap: anywhere; }
+.suggested-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.suggested-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.suggested-edit { flex: 1; width: 100%; min-width: 0; min-height: 3em; font: 14px var(--font); }
+.suggested-tag { color: var(--muted); font-size: 12px; }
+.suggested-actions { display: flex; gap: 10px; opacity: 0; }
+.suggested-row:hover .suggested-actions, .suggested-row:focus-within .suggested-actions { opacity: 1; }
+.suggested-keep { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 4px 0 8px; font-family: var(--font); white-space: normal; }
+.suggested-keep .error { width: 100%; }
+@media (hover: none) { .suggested-actions { opacity: 1; } }

@@ -9,13 +9,17 @@ import { dividerWords, hoverLines, OBSERVATIONAL, ObservationsMenu } from "./met
 import { ObservationsHeader } from "./panel.tsx";
 import { QuotingLine } from "./redact.tsx";
 import { ObservationalSection } from "./settings.tsx";
+import { SUGGESTED_SECTION, SuggestedSection } from "./suggested.tsx";
 
 export const observe = definePackage({
   id: "observe",
   slots: {
     "compaction.flavour": { id: OBSERVATIONAL, label: "Observational memory", render: ObservationsMenu, hover: hoverLines, divider: dividerWords },
     "chat.header": { render: ObservationsHeader },
-    "settings.section": { id: "observational-memory", title: "Observational memory", group: "Chats", render: ObservationalSection },
+    "settings.section": [
+      { id: "observational-memory", title: "Observational memory", group: "Chats", render: ObservationalSection },
+      { id: SUGGESTED_SECTION, title: "Suggested memories", group: "Chats", render: SuggestedSection },
+    ],
     "redact.card": { render: QuotingLine },
   },
 });

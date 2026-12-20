@@ -26,8 +26,8 @@ const text = (value: string) => [{ type: "text", text: value, citations: null }]
 const pass = (from: string | null, through: string, lines: string) => event("om.observed", { from, through, model: "m", content: text(lines), usage, tokens: 100 });
 
 // What the route answers, unless a test says otherwise.
-const OFF = { on: false, text: "", observations: 0, tokens: 0, unobserved: 0, condenseAt: 60_000, failures: [] };
-const ON = { on: true, text: "Date: 2026-12-19\n- (14:03) [high] <b>Owner</b> wants short commits.", observations: 1, tokens: 18, unobserved: 18_000, condenseAt: 60_000, failures: [] };
+const OFF = { on: false, text: "", observations: 0, tokens: 0, unobserved: 0, condenseAt: 60_000, failures: [], keepable: [], suggested: 0 };
+const ON = { on: true, text: "Date: 2026-12-19\n- (14:03) [high] <b>Owner</b> wants short commits.", observations: 1, tokens: 18, unobserved: 18_000, condenseAt: 60_000, failures: [], keepable: [], suggested: 0 };
 function routeSays(...answers: object[]) {
   let call = 0;
   answerWith((request) => {
