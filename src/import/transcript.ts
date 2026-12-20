@@ -20,7 +20,7 @@ const SHOWN_TAIL = 1_000;
 // or a desk-import file's own name for its source.
 export type RecordFacts = { title: string; source: string; cwd?: string };
 
-// budget: in tokens; the newest messages that fit go, after a line naming
+// budget: in tokens, for the messages; the newest that fit go, after a line naming
 // what was left out. Absent, the whole record goes. purpose: what the
 // message above the transcript does with it. summary: a summary chat's text,
 // placed before the messages.
@@ -140,10 +140,11 @@ export function transcript(record: RecordFacts, messages: StoredEvent[], options
   if (options.summary) top.push(`[summary of the conversation, written in desk chat ${options.summary.chat}]\n${indented(options.summary.text)}`);
 
   // The newest part that fits, as whole entries, each with the blank line
-  // that joins it to the next.
+  // that joins it to the next. The budget is the messages': a summary before
+  // them, however long, still leaves them all of it.
   let first = 0;
   if (options.budget !== undefined) {
-    const budgetChars = options.budget * CHARS_PER_TOKEN - top.join("\n\n").length;
+    const budgetChars = options.budget * CHARS_PER_TOKEN;
     let used = 0;
     first = entries.length;
     while (first > 0) {

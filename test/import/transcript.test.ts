@@ -60,19 +60,18 @@ test("a source no reader names is shown as written; with no folder or dates thos
 test("the recent part: the newest messages that fit, after a line naming what was left out", () => {
   const messages = [1, 2, 3, 4, 5].map((day) => message({ role: "user", text: `${day}`.repeat(700), at: `2026-03-0${day}T10:00:00Z` }));
   const whole = transcript(CODEX, messages).text;
-  const headerChars = whole.indexOf("[user");
-  // Room for the header and two 700-character messages with their labels.
-  const budget = Math.ceil((headerChars + 2 * 740) / CHARS_PER_TOKEN);
+  // Room for two 700-character messages with their labels; the header doesn't count.
+  const budget = Math.ceil((2 * 740) / CHARS_PER_TOKEN);
   const recent = transcript(CODEX, messages, { budget });
   expect(recent.leftOut).toBe(3);
   expect(recent.through).toBe(messages.at(-1)!.id);
   expect(recent.text).toContain("\n\nThe first 3 messages, 2026-03-01 to 2026-03-03, are in the imported record and not carried here.\n\n[user · 2026-03-04 10:00]");
   expect(recent.text).not.toContain("3".repeat(700));
   expect(recent.text).toContain("5".repeat(700));
-  expect(estimateTokens(recent.text)).toBeLessThan(budget + 50);
+  expect(estimateTokens(recent.text.slice(recent.text.indexOf("[user")))).toBeLessThanOrEqual(budget);
   // A budget the whole record fits leaves nothing out.
   expect(transcript(CODEX, messages, { budget: 1_000_000 }).text).toBe(whole);
-  const one = transcript(CODEX, messages.slice(0, 2), { budget: Math.ceil((headerChars + 740) / CHARS_PER_TOKEN) });
+  const one = transcript(CODEX, messages.slice(0, 2), { budget: Math.ceil(740 / CHARS_PER_TOKEN) });
   expect(one.text).toContain("The first message, 2026-03-01, is in the imported record and not carried here.");
 });
 
@@ -80,6 +79,9 @@ test("a summary goes before the recent messages; the summary chat's note says wh
   const messages = [message({ role: "user", text: "old" }), message({ role: "assistant", text: "new" })];
   const withSummary = transcript(CODEX, messages, { summary: { chat: "sum-1", text: "We fixed it.\nThe retry stays." } }).text;
   expect(withSummary).toContain('· 2 messages\nFolder then: ~/work/api (as written; it may not exist here)\n\n[summary of the conversation, written in desk chat sum-1]\n  We fixed it.\n  The retry stays.\n\n[user]\n  old');
+  // A long summary doesn't take the messages' budget.
+  const long = transcript(CODEX, messages, { budget: 10, summary: { chat: "sum-1", text: "s".repeat(5_000) } });
+  expect(long.leftOut).toBe(0);
   const forSummary = transcript(CODEX, messages, { purpose: "summarize" }).text;
   expect(forSummary.startsWith("The message above asks for a summary of a conversation imported into desk from Codex.")).toBe(true);
 });

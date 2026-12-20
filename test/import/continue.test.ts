@@ -100,11 +100,12 @@ function smallWindow() {
   desk.deps.models = async () => [{ id: "fake", name: "fake", contextWindow: 10_000, efforts: ["low", "medium", "high"] }];
 }
 
-const LONG: ChatItem[] = Array.from({ length: 30 }, (_, n) => ({
+// 100 messages of 1,000 characters, one a day from 2026-03-01: about 30,000 tokens.
+const LONG: ChatItem[] = Array.from({ length: 100 }, (_, n) => ({
   kind: "message" as const,
   role: n % 2 === 0 ? ("user" as const) : ("assistant" as const),
   text: `message ${n} `.padEnd(1_000, "."),
-  at: `2026-03-${String(n + 1).padStart(2, "0")}T10:00:00Z`,
+  at: new Date(Date.UTC(2026, 2, 1 + n, 10)).toISOString(),
 }));
 
 test("a record over the budget can't go whole; the recent part carries the newest messages that fit", async () => {
@@ -123,10 +124,10 @@ test("a record over the budget can't go whole; the recent part carries the newes
   expect(res.status).toBe(200);
   const { id } = (await res.json()) as { id: string };
   const note = (threadEvents(desk.db, id)[1]!.data as EventData["msg.system"]).text;
-  expect(note).toMatch(/\n\nThe first \d+ messages, 2026-03-01 to 2026-03-\d\d, are in the imported record and not carried here\.\n\n\[/);
-  expect(note).toContain("message 29 ");
+  expect(note).toMatch(/\n\nThe first \d+ messages, 2026-03-01 to 2026-\d\d-\d\d, are in the imported record and not carried here\.\n\n\[/);
+  expect(note).toContain("message 99 ");
   expect(note).not.toContain("message 0 ");
-  expect(note.length).toBeLessThan(14_000 + 200);
+  expect(note.length).toBeLessThan(14_000 + 1_000);
   expect(created(id).continues).toMatchObject({ record: "long", how: "recent", through: messagesOf("long").at(-1)!.id });
 });
 
@@ -155,6 +156,7 @@ test("only a finished, shown record can be continued, with a body desk acts on",
   expect((await continueRecord("rec", { since: "2026" })).status).toBe(400);
   expect((await continueRecord("rec", { how: "everything" })).status).toBe(400);
   expect((await continueRecord("rec", { text: "" })).status).toBe(400);
+  expect((await continueRecord("rec", { text: undefined })).status).toBe(400);
 
   expect((await desk.api("/api/imports/batches/batch-1/hide", { hidden: true })).status).toBe(200);
   const hidden = await continueRecord("rec", {});
@@ -180,4 +182,79 @@ test("a message redacted in the record isn't carried by a chat continued afterwa
   const raw = JSON.stringify(threadEvents(desk.db, id));
   expect(raw).not.toContain(secret);
   expect(raw).toContain("[redacted]");
+});
+
+// A 30,000-token window: the summary chat's transcript gets 14,000 tokens.
+function summaryWindow() {
+  desk.deps.models = async () => [{ id: "fake", name: "fake", contextWindow: 30_000, efforts: ["low", "medium", "high"] }];
+}
+
+// The summary chat's reply, as the reply loop would store it.
+function summaryReply(thread: string, outcome: EventData["execution.ended"]["outcome"], text: string) {
+  const user = threadEvents(desk.db, thread).at(-1)!;
+  const append = (type: string, data: unknown, parent?: string) => appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread, type, data, parent });
+  append("execution.started", { executionId: `e-${outcome}` });
+  append("msg.assistant", { executionId: `e-${outcome}`, model: "fake", content: [{ type: "text", text }], stopReason: "end_turn", usage }, user.id);
+  append("execution.ended", { executionId: `e-${outcome}`, outcome });
+}
+
+test("summarize makes a summary chat: the fixed prompt, no tools, as much of the record as its window takes, and the fixed ask", async () => {
+  record("long", LONG);
+  summaryWindow();
+  const estimate = (await (await desk.api("/api/imports/records/long/continue")).json()) as { summarizeTokens: number };
+  expect(estimate.summarizeTokens).toBeGreaterThan(14_000);
+  expect(estimate.summarizeTokens).toBeLessThan(16_000);
+
+  const res = await desk.api("/api/imports/records/long/continue", { how: "summarize", clientId: "s-1" });
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  expect(desk.started).toEqual([id]);
+  const data = created(id);
+  expect(data).toMatchObject({ title: "Summary of Fix the upload test", model: "fake", tools: [], continues: { record: "long", how: "summarize", through: messagesOf("long").at(-1)!.id } });
+  expect(data.system).toContain("You summarize a conversation imported into desk");
+  const [, note, ask] = threadEvents(desk.db, id);
+  const text = (note!.data as EventData["msg.system"]).text;
+  expect(text.startsWith("The message above asks for a summary of a conversation imported into desk from Codex.")).toBe(true);
+  expect(text).toMatch(/\n\nThe first \d+ messages, .* are in the imported record and not carried here\.\n\n/);
+  expect(text).toContain("message 99 ");
+  expect((ask!.data as EventData["msg.user"]).text).toBe("Summarize this imported conversation: what it was for, what was decided, what was done, and what was left open.");
+  const request = buildRequest(threadEvents(desk.db, id), { maxTokens: 1000 });
+  expect(request.tools ?? []).toEqual([]);
+});
+
+test("continue from this summary: once its reply is done, a chat carrying the summary and the newest messages that fit 20,000 tokens", async () => {
+  record("long", LONG);
+  record("rec", SHORT);
+  const summary = ((await (await desk.api("/api/imports/records/long/continue", { how: "summarize", clientId: "s-1" })).json()) as { id: string }).id;
+  const fromSummary = (body: object) => continueRecord("long", { how: "summary", summary, clientId: "c-9", ...body });
+
+  expect((await fromSummary({})).status).toBe(409);
+  desk.running.add(summary);
+  summaryReply(summary, "done", "We added a retry.\nThe flaky test passes.");
+  expect((await fromSummary({})).status).toBe(409);
+  desk.running.delete(summary);
+  expect((await fromSummary({ summary: undefined })).status).toBe(400);
+  expect((await continueRecord("rec", { how: "summary", summary })).status).toBe(404);
+
+  const res = await fromSummary({});
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  expect(created(id).continues).toEqual({ record: "long", through: messagesOf("long").at(-1)!.id, how: "summary", summary });
+  expect(created(id).tools!.length).toBeGreaterThan(0);
+  const note = (threadEvents(desk.db, id)[1]!.data as EventData["msg.system"]).text;
+  expect(note).toContain(`[summary of the conversation, written in desk chat ${summary}]\n  We added a retry.\n  The flaky test passes.\n\nThe first `);
+  expect(note).toContain("message 99 ");
+  expect(note).not.toContain("message 10 ");
+  const carried = note.slice(note.indexOf("not carried here."));
+  expect(carried.length).toBeLessThanOrEqual(20_000 * 3.5);
+  expect(carried.length).toBeGreaterThan(20_000 * 3.5 - 2_000);
+});
+
+test("a summary whose reply failed can't be continued from", async () => {
+  record("long", LONG);
+  const summary = ((await (await desk.api("/api/imports/records/long/continue", { how: "summarize", clientId: "s-1" })).json()) as { id: string }).id;
+  summaryReply(summary, "failed", "half a summ");
+  const res = await continueRecord("long", { how: "summary", summary });
+  expect(res.status).toBe(409);
+  expect(await res.text()).toContain("isn't finished");
 });
