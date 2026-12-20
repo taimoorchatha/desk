@@ -60,8 +60,9 @@ function keptPerScope(memories: Memory[]): Map<string, number> {
 // The memory lines of a desk-import file, after a valid header, saved
 // unreviewed under `batch`. writer: absent in a check, which only counts.
 // A memory refused (a secret, too long, a scope filled as far as an import
-// may, a folder desk can't resolve or one holding the home folder) is a problem on its line; a line that fails its check, and a file
-// desk can't read, are the reader's to report, not this. A failed write
+// may, a folder desk can't resolve or one holding the home folder) is a
+// problem on its line; a line that fails its check, and a file desk can't
+// read, are the reader's to report, not this. A failed write
 // throws, so the import ends failed rather than claiming memories it never wrote.
 export async function importMemories(db: Database, path: string, batch: string, options: { writer?: MemoryWriter; signal?: AbortSignal; onProblem?: (problem: ReadProblem) => void } = {}): Promise<MemoryTally> {
   const tally: MemoryTally = { new: 0, same: 0 };
@@ -169,9 +170,9 @@ function forgottenByUndo(db: Database): Map<string, string> {
 
 // Undo of an import batch forgets the memories it saved; restore brings back
 // only those that undo forgot and that are still forgotten, while their scope
-// has room an import may fill. One the owner or a chat forgot stays forgotten. Returns how many
-// the batch saved, how many changed, and how many a full scope kept forgotten,
-// with the store's words for why.
+// has room an import may fill. One the owner or a chat forgot stays
+// forgotten. Returns how many the batch saved, how many changed, and how
+// many a full scope kept forgotten, with the store's words for why.
 export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number; full: number; reason?: string } {
   const purged = purgedIds(db);
   const memories = listMemories(db);
