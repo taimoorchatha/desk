@@ -5,8 +5,16 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-type Step = { name?: string; uses?: string; with?: Record<string, unknown>; run?: string; env?: Record<string, string> };
-type Job = { "runs-on": string; if?: string; needs?: string; "continue-on-error"?: boolean; steps: Step[] };
+type Step = { name?: string; uses?: string; if?: string; with?: Record<string, unknown>; run?: string; env?: Record<string, string> };
+type Job = {
+  "runs-on": string;
+  if?: string;
+  needs?: string;
+  environment?: string;
+  permissions?: Record<string, string>;
+  "continue-on-error"?: boolean;
+  steps: Step[];
+};
 type Workflow = { on: Record<string, unknown>; jobs: Record<string, Job> };
 
 function load(name: string): Workflow {
@@ -14,7 +22,8 @@ function load(name: string): Workflow {
 }
 
 const ci = load("ci.yml");
-const workflows = [ci, load("release.yml")];
+const release = load("release.yml");
+const workflows = [ci, release];
 const allSteps = workflows.flatMap((workflow) => Object.values(workflow.jobs).flatMap((job) => job.steps));
 const MAIN_SUITE = "bun test --timeout 20000 --path-ignore-patterns='test/perf/**'";
 const TIMING_SUITE = "bun test --timeout 20000 test/perf";
@@ -127,4 +136,113 @@ test("no workflow repeats a key under the same parent", () => {
     }
   }
   expect(repeats).toEqual([]);
+});
+
+// Release signing: the build runs third-party package code, so it must never
+// see a secret; only sign-macos, in the release environment, does.
+const SIGNING_SECRETS = ["MACOS_CERT_P12", "MACOS_CERT_PASSWORD", "NOTARY_KEY_P8", "NOTARY_KEY_ID", "NOTARY_ISSUER_ID"];
+const signJob = release.jobs["sign-macos"]!;
+const signStep = (name: string) => signJob.steps.find((step) => step.name === name);
+
+test("the release signs macOS binaries after the build and before the attestations", () => {
+  expect(signJob.needs).toBe("build");
+  expect(release.jobs.attest!.needs).toBe("sign-macos");
+  expect(release.jobs.release!.needs).toBe("attest");
+  expect(signJob["runs-on"]).toStartWith("macos-");
+  expect(signJob.environment).toBe("release");
+  expect(signJob.permissions).toEqual({ contents: "read" });
+});
+
+test("only sign-macos mentions a secret, and only in a step's env", () => {
+  for (const [name, job] of Object.entries(release.jobs)) {
+    const text = JSON.stringify(job);
+    if (name !== "sign-macos") {
+      expect(text).not.toContain("secrets.");
+      expect(job.environment).toBeUndefined();
+      for (const secret of SIGNING_SECRETS) expect(text).not.toContain(secret);
+      continue;
+    }
+    for (const step of job.steps) {
+      expect(step.run ?? "").not.toContain("secrets.");
+      expect(JSON.stringify(step.with ?? {})).not.toContain("secrets.");
+    }
+  }
+  const usedSecrets = signJob.steps.flatMap((step) => Object.values(step.env ?? {})).join("\n");
+  for (const secret of SIGNING_SECRETS) expect(usedSecrets).toContain(`secrets.${secret} }}`);
+});
+
+test("sign-macos signs with the hardened runtime and the repo's entitlements", () => {
+  const sign = signStep("Sign the macOS binaries")?.run ?? "";
+  for (const flag of ["--timestamp", "--options runtime", "--entitlements scripts/macos-entitlements.plist", '--sign "Developer ID Application"']) {
+    expect(sign).toContain(flag);
+  }
+  expect(sign).toContain("codesign --verify --strict");
+  const notarize = signStep("Notarize the macOS binaries")?.run ?? "";
+  expect(notarize).toContain("ditto -c -k");
+  expect(notarize).toContain("xcrun notarytool submit");
+  expect(notarize).toContain("--wait");
+  expect(notarize).toContain('if [ "$status" = Accepted ]; then continue; fi');
+  expect(notarize).toContain("xcrun notarytool log");
+});
+
+test("the entitlements grant the JIT and nothing else", () => {
+  const plist = readFileSync(join(import.meta.dir, "../scripts/macos-entitlements.plist"), "utf8");
+  const keys = [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map((match) => match[1]);
+  expect(keys).toEqual(["com.apple.security.cs.allow-jit"]);
+});
+
+test("secrets go only to files in RUNNER_TEMP, and an always() step deletes them and the keychain", () => {
+  const writers = signJob.steps.filter((step) => step.run?.includes("base64 --decode"));
+  expect(writers.length).toBe(2);
+  for (const step of writers) {
+    expect(step.run).toStartWith("umask 077\n");
+    for (const line of step.run!.split("\n").filter((text) => text.includes("base64 --decode"))) {
+      expect(line).toMatch(/> "\$work\/[\w.-]+"$/);
+    }
+  }
+  const cleanup = signStep("Delete the keychain and the secrets");
+  expect(cleanup?.if).toBe("always()");
+  expect(cleanup?.run).toContain('security delete-keychain "$RUNNER_TEMP/signing/signing.keychain-db"');
+  expect(cleanup?.run).toContain('rm -rf "$RUNNER_TEMP/signing"');
+  const stepNames = signJob.steps.map((step) => step.name);
+  const lastSecretStep = Math.max(...signJob.steps.map((step, index) => (step.env ? index : -1)));
+  expect(stepNames.indexOf("Delete the keychain and the secrets")).toBeGreaterThan(lastSecretStep);
+  for (const step of signJob.steps) expect(step.run ?? "").not.toMatch(/echo "?\$(MACOS|NOTARY)_/);
+});
+
+// The doctor runs the build's code, so it must come after the secrets are gone.
+test("the signed arm64 binary runs desk doctor once the secrets are deleted", () => {
+  const names = signJob.steps.map((step) => step.name ?? step.uses ?? "");
+  const cleanup = names.indexOf("Delete the keychain and the secrets");
+  const doctor = names.indexOf("Run the signed arm64 binary's doctor");
+  expect(doctor).toBeGreaterThan(cleanup);
+  expect(signJob.steps[doctor]!.env).toBeUndefined();
+  expect(signJob.steps[doctor]!.run).toContain("doctor --port");
+});
+
+test("signing writes SHASUMS256.txt again, and attest and release use the signed binaries", () => {
+  const sums = signStep("Write SHASUMS256.txt again");
+  expect(sums?.run).toContain("shasum -a 256 desk-*");
+  const upload = signJob.steps.at(-1)!;
+  expect(upload.uses).toStartWith("actions/upload-artifact@");
+  expect(upload.with?.name).toBe("dist-signed");
+  for (const job of [release.jobs.attest!, release.jobs.release!]) {
+    const download = job.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+    expect(download?.with?.name).toBe("dist-signed");
+  }
+  expect(release.jobs.attest!.steps.map((step) => step.run)).toContain("sha256sum -c SHASUMS256.txt");
+});
+
+// Runs the real check, so a release without every secret stops and names them.
+test("a missing signing secret fails the job and is named", () => {
+  const check = signStep("Check every signing secret is set")!;
+  expect(Object.keys(check.env ?? {}).sort()).toEqual([...SIGNING_SECRETS].sort());
+  const run = (env: Record<string, string>) =>
+    Bun.spawnSync(["bash", "-e", "-c", check.run!], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...env } });
+
+  const partial = run({ MACOS_CERT_P12: "x", NOTARY_KEY_ID: "y", NOTARY_ISSUER_ID: "" });
+  expect(partial.exitCode).toBe(1);
+  expect(partial.stderr.toString()).toContain("missing signing secrets in the release environment: MACOS_CERT_PASSWORD NOTARY_KEY_P8 NOTARY_ISSUER_ID");
+  const all = Object.fromEntries(SIGNING_SECRETS.map((name) => [name, "set"]));
+  expect(run(all).exitCode).toBe(0);
 });

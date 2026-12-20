@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  What the hardened runtime lets desk's macOS binaries do, used by the
+  sign-macos job in .github/workflows/release.yml.
+  Bun's JavaScriptCore compiles JavaScript to machine code, and bun:ffi (which
+  desk uses to call libSystem) refuses to load without that, so a binary
+  signed with no entitlements prints its version, but `desk doctor` and the
+  server stop with "bun:ffi requires the JIT". allow-jit alone fixes both
+  (checked on an Intel Mac; the release job runs the signed arm64 binary's
+  doctor before anything is published).
+  Bun's own signature also grants allow-unsigned-executable-memory,
+  disable-executable-page-protection, disable-library-validation and
+  allow-dyld-environment-variables; desk doesn't need them (it loads only
+  Apple's system libraries), and each loosens the runtime, so they stay off.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>
