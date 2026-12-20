@@ -97,3 +97,23 @@ test("a summary that failed offers nothing", async () => {
   expect(view.text()).not.toContain("Continue from this summary");
   await view.done();
 });
+
+test("a second continue from a summary still on screen is a new draft, so desk makes a second chat", async () => {
+  const store = storeWith([record, summary, event("s", "execution.started", { executionId: "x1" }), event("s", "execution.ended", { executionId: "x1", outcome: "done" })]);
+  const view = await mount(store, <ContinuesHeader thread="s" />);
+  const button = (text: string) => find(view.dom.container, (node) => node.tagName === "button" && node.textContent === text);
+  const textarea = () => find(view.dom.container, (node) => node.tagName === "textarea");
+  async function continueWith(text: string) {
+    await act(async () => reactProps(button("Continue from this summary")).onClick({}));
+    await act(async () => reactProps(textarea()).onChange({ target: { value: text } }));
+    await act(async () => reactProps(button("Continue")).onClick({}));
+  }
+  await continueWith("First question");
+  // The view stays mounted in its pane: the form closes, its words gone.
+  expect(textarea()).toBeUndefined();
+  await continueWith("Second question");
+  const sent = calls.filter((call) => call.method === "POST").map((call) => call.body);
+  expect(sent.map((body) => body.text)).toEqual(["First question", "Second question"]);
+  expect(sent[0].clientId).not.toBe(sent[1].clientId);
+  await view.done();
+});

@@ -82,7 +82,8 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [clientId] = useState(() => crypto.randomUUID());
+  // One per draft, so a retried send finds the chat the first one made.
+  const [clientId, setClientId] = useState(() => crypto.randomUUID());
   if (running || !isSummaryDone(events)) return null;
   if (!isOpen) return <button type="button" className="link" onClick={() => setOpen(true)}>Continue from this summary</button>;
 
@@ -95,6 +96,11 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
     try {
       const body = { how: "summary", summary: thread, text: message, clientId, model: created?.model, provider: created?.provider };
       const { id } = await postJson(`/api/imports/records/${encodeURIComponent(record)}/continue`, body);
+      // The new chat opens in the main pane, so this view may stay on screen
+      // in another: the next Continue is a new draft.
+      setText("");
+      setClientId(crypto.randomUUID());
+      setOpen(false);
       location.hash = `#t-${id}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
