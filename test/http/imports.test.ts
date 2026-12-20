@@ -257,6 +257,21 @@ test("undo hides a batch from the list and search, and restore brings it back", 
   expect((await desk.api("/api/imports/batches/no-such-batch/hide", { hidden: true })).status).toBe(404);
 });
 
+test("an undo and a restore sent together: the second is refused, and the batch ends in one state", async () => {
+  // Over HIDE_SLICE (300) records, so the first request yields between slices.
+  const batch = await importNow("together.jsonl", 900);
+  const hide = (hidden: boolean) => desk.api(`/api/imports/batches/${batch}/hide`, { hidden });
+  const answers = await Promise.all([hide(true), hide(false)]);
+  expect(answers.map((res) => res.status).sort()).toEqual([200, 409]);
+
+  const hiddenCount = (await records()).filter((record) => record.hidden).length;
+  expect([0, 900]).toContain(hiddenCount);
+  const { written } = desk.db.query<{ written: number }, []>("SELECT COUNT(*) AS written FROM events WHERE type = 'import.hidden'").get()!;
+  expect(written).toBe(hiddenCount);
+  // Once the first has finished, the batch takes another.
+  expect((await hide(false)).status).toBe(200);
+}, 60_000);
+
 test("a kept file is served as the type its record names, an SVG only as a download", async () => {
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64");
   await importNow("files.jsonl", 1, [{ type: "attachment", chat: "c0", message: "q0", name: "it's (a) \"logo\".svg", mime: "image/svg+xml", base64: svg }]);

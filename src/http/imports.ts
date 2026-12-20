@@ -86,6 +86,10 @@ export function createImportRoutes(deps: HttpDeps) {
   const home = dirname(settingsFile(deps));
   const search = createSearchIndex(deps.db);
   const jobs = new Map<string, JobEntry>();
+  // Batches an undo or restore is writing. Each reads once which records to
+  // change, then writes in slices with yields between, so a second request
+  // for the same batch would work from a half-written state.
+  const hiding = new Set<string>();
 
   // settings.json's import.fileLimits (decision 8). The settings schema
   // doesn't name it, so it is checked here, where it is read; a bad value
@@ -227,6 +231,16 @@ export function createImportRoutes(deps: HttpDeps) {
     const body = await readBody(req, hideBody);
     if (typeof body === "string") return badRequest(body);
     const { batch } = req.params;
+    if (hiding.has(batch)) return new Response("This batch is still being undone or restored; wait for it to finish.", { status: 409 });
+    hiding.add(batch);
+    try {
+      return await hideBatch(batch, body.hidden);
+    } finally {
+      hiding.delete(batch);
+    }
+  }
+
+  async function hideBatch(batch: string, hidden: boolean): Promise<Response> {
     // Records it writes after the undo would come in shown.
     const job = jobs.get(batch);
     const isImporting = job !== undefined && job.write && !isFinished(job);
@@ -237,16 +251,16 @@ export function createImportRoutes(deps: HttpDeps) {
       WHERE t.kind = 'imported' AND json_extract(e.raw, '$.data.imported.batch') = ?`;
     const threads = deps.db.query<{ thread: string; hidden: number | null }, [string]>(sql).all(batch);
     if (threads.length === 0) return new Response("No such import batch", { status: 404 });
-    const changing = threads.filter((row) => (row.hidden === 1) !== body.hidden);
+    const changing = threads.filter((row) => (row.hidden === 1) !== hidden);
     for (let start = 0; start < changing.length; start += HIDE_SLICE) {
       const slice = changing.slice(start, start + HIDE_SLICE);
       const writeSlice = deps.db.transaction(() =>
-        slice.map(({ thread }) => appendEvent(deps.db, deps.node, deps.clock, { thread, type: "import.hidden", data: { batch, hidden: body.hidden } })),
+        slice.map(({ thread }) => appendEvent(deps.db, deps.node, deps.clock, { thread, type: "import.hidden", data: { batch, hidden } })),
       );
       for (const event of writeSlice.immediate()) deps.bus.publish({ type: "event", event });
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return Response.json({ batch, hidden: body.hidden, chats: changing.length });
+    return Response.json({ batch, hidden, chats: changing.length });
   }
 
   // Served only as a type the record itself names for this file, and only
