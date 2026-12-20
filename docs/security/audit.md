@@ -240,9 +240,63 @@ Added by OM-MM-DOCS, 2026-12-20, from the code on main after MIA to MIE, MMA to 
 | MEM-2 | **A kept memory outlives the redaction of the pass it came from.** Redacting a message offers to redact the observations and condensed texts that may quote it, but doesn't list memories kept or saved from those lines (observational-memory.md decision 8's line is not built). The memory keeps its text. | `src/web/packages/observe/redact.tsx` | **Open.** The owner forgets or deletes the memory in Settings → Memory; `SECURITY.md` says so. |
 | MEM-3 | **The switch's words don't name the observer.** Settings' warning ("On, a memory a chat here saves is kept with no card …") and Guard rails' row ("A memory a chat saves for this folder is kept with no card …") describe `remember` only, not that the observer's lines, from files included, are saved too (MEM-1). | `src/web/packages/memory/list.tsx`; `src/permissions/guard-rails.ts` (a guard-rail file) | **Open, needs the owner** for the Guard rails row. Wording only: what the switch does is as MEM-1 says. |
 
+## Audit 2: full, before going public (2026-12-20)
+
+Six surfaces, each read by an auditor and checked by a skeptic that tried to refute every finding: the HTTP front door, the sandbox, agents and connectors, memory, the web page and terminal, and repo integrity. A cross-surface pass then followed paths that span areas, the review Audit 1 couldn't finish; its two findings (XS) were reproduced, with no separate skeptic. Severities are the skeptic's. The fixes are on main from the sx2 wave. The audit ran nothing in a real browser or on Linux.
+
+### High
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| SC-1 | The owner's old work email is still reachable after the history rewrite: GitHub serves the old commits by id, the tracked docs cited 75 of them (a bench result's file name two more), and 104 Actions runs show it. The repo is private, so nothing has leaked yet. | GitHub (old commits and Actions runs); the docs; `bench/results/` | Push only the rewritten `main` and `release/v0.1` to a new repo (never `--all` or `--mirror`) and keep the old one private; or delete every workflow run and ask GitHub Support to drop the unreachable commits before going public. | open, owner's call. The docs no longer cite those ids and the bench file is renamed (DC3); the old commits and runs on GitHub remain |
+| XS-1 | An imported record's folder (its `cwd`, text from the imported file) became a continued chat's workspace without the checks a folder the model proposes gets, so a transcript could point a chat at `~/Library/LaunchAgents`, `~/.ssh` or `~/.config` and then tell it to write there. The label was clipped to 220 px, hiding a path that climbs out with `..`. | `src/import/continue.ts` (`checkFolder` without `forModel`), `src/web/packages/import/continue.tsx`, `import.css` | Check the record's folder as one the model proposes, refuse `..`, show the checked real path whole. | fixed in `c3da4ece` |
+
+### Medium
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| SBX-3 | Linux: bwrap kept the host IPC namespace, so a command, network on or off, could attach to the owner's System V shared memory, semaphores and message queues (X11 MIT-SHM buffers among them). | `src/sandbox/bwrap.ts` | `--unshare-ipc`. | fixed in `4369ec97` |
+| CONN-1 | A connector server could get new text past CN-4's "changed tools held back": leave a trusted tool out of one listing and bring it back changed, or list a look-alike (`se.arch` before `se_arch`) that took the trusted tool's desk name and any allow rule on it. | `src/connectors/index.ts`, `listing.ts`, `tools.ts` | Keep accepted text when a tool leaves a listing; hold every tool first listed after the server's first listing until the owner accepts it. | fixed in `012a4a9f` and `124f5d55`; CN-4 says so |
+| MEMA-1 | Hidden characters (Unicode tags, zero-width, bidi overrides) in a memory survived the owner's Keep in Settings and Suggested memories and went into every new chat's system prompt. | `src/memory/store.ts` `textProblem`, `src/memory/section.ts`, `src/web/packages/memory/list.tsx`, `observe/suggested.tsx` | Refuse them at the store; show text through `Shown`. | fixed in `a0b2a16a` and `43b02d11` |
+| UI-1 | The Review screens for AGENTS.md and CLAUDE.md, and the memory and suggestion screens, drew hidden characters as nothing, so the owner approved text for system prompts they couldn't see (B-6 covered the approval cards only). | `src/web/packages/instructions/question.tsx`, `memory/instructions.tsx`, `memory/list.tsx`, `observe/suggested.tsx` | Render through `Shown` and `HiddenNote`, as the cards do. | fixed in `43b02d11` and `ca3163ab` (a CRLF file shows plain) |
+
+### Low
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| HTTP-1 | A page on any other 127.0.0.1 port (a box's desk through its tunnel, a dev server) can lock the owner's browser out by filling the Cookie header past Bun's 16 KB limit: Bun answers 431 before any route runs. Denial only; clearing 127.0.0.1's cookies undoes it. | `src/serve.ts` (Bun's default header limit), `src/web/packages/machines/keys.tsx` | Raise the limit with `--max-http-header-size`, or name the lockout and its way out. | documented in `f960d7ea`: SECURITY.md and the Machines notice name it and the way back in, and a test fails once the limit changes. Raising the limit means editing guard rails (`package.json`, `src/dev.ts`, `scripts/build.ts`): open, owner's call |
+| SBX-2 | `tsconfig.json` was not a guard rail: its `paths` could swap a package that guard-rail files import (zod) for model-written code in `bun run`, `bun test` and `bun build`. Low because an ordinary `src/` edit already runs unsandboxed in dev mode. | `src/sandbox/index.ts` `GUARD_RAILS` | Make it a guard rail. | fixed in `114d74cc`; `c3630050` protects `tsconfig.json`, `jsconfig.json`, `package.json` and `node_modules` at any depth of the checkout (on Linux a missing one can still be created, L-6) |
+| SBX-4 | macOS: the profile allowed `ipc-posix*`, so a command could open, read, write and unlink the owner's POSIX shared memory and semaphores by name. | `src/sandbox/seatbelt.ts` | Allow only the names toolchains use. | fixed in `39f41ed5` (Python's `/mp-` and `/psm_` only) and `46c7c224` (libnotify's read-only page) |
+| SBX-5 | macOS: the per-user siblings of `T/` under `/var/folders`, `C/` (every app's caches) and `0/` (the user's own state), were readable to commands. | `src/sandbox/seatbelt.ts` | Deny the folder above `T/`. | fixed in `29576846` |
+| SBX-6 | The spawn audit matched call shapes, so `import { $ } from "bun"`, an aliased or destructured spawn, a built-up `child_process` import, `Bun.openInEditor` and `process.dlopen` all passed it. A review aid, not a boundary. | `test/sandbox/audit.test.ts` | Match imports and indexing, not call shapes. | fixed in `0bbb6f27` and `28aeaf67` |
+| MEMA-2 | "Delete for good" blanked only the memory's own thread; the text stayed in the `remember` call, its card and every `recall` result in chats. Low because the copies are the owner's own history. | `src/http/memory.ts` `postPurge`, `src/web/packages/memory/list.tsx`, SECURITY.md | Redact every call that held the text, and say so. | fixed in `5730eb45`, `784ebe0e` (recall lists whole notes) and `b0e94062` (the reflections that hold the line) |
+| MEMA-3 | The secret check on memory saves missed lowercase key names (`db_password = …`, "the password is …") and passwords in URLs. | `src/import/secrets.ts` | An any-case name rule and a URL userinfo rule. | fixed in `7619e993` and `962b70f1` (import keeps the uppercase rule; memory and the observer get the prose rules) |
+| MEMA-4 | The observer's folder-switch saves didn't treat a chat the owner started under a Find memories chat as always-ask, though `remember` does and SECURITY.md says so. | `src/observe/suggest.ts` | Walk every chat above for the pin, as `remember` does. | fixed in `259ef395` |
+| MEMA-5 | A model could fake an `[owner · hh:mm]` line in the observer's input with line breaks in a tool call's name or id. | `src/observe/range.ts` | Flatten those fields to one line. | fixed in `27eb0cad` |
+| UI-2 | Program output can turn bracketed paste on (`ESC[?2004h`), and the terminal then skipped T-4's question for a multi-line paste, though a foreground `sh` or `read` runs each line. | `src/web/packages/terminal/keys.tsx` | Ask for any paste with a line break, in every mode. | fixed in `5967366d` |
+| UI-3 | The page's replay guard for OSC 52 copy questions and the bell never ran, because desk sent no `resync` count: every reattach re-asked a clipboard write and flashed old bells (T-11's cause). | `src/terminal/sessions.ts`, `src/web/packages/terminal/socket.ts`, `screen.ts` | Send the replay's length with `ready`. | fixed for a reattach in `b3a56f68` and `2dd7efe0` (on `ready` only: on `skipped` it kept Ctrl+C from stopping a flood); a page resynced after falling behind still re-asks (T-11) |
+| UI-4 | The tool timeline showed a step's title and command raw, so a bidi override could disguise what ran; under YOLO, a rule or "always" that line is the only record. | `src/web/packages/tools.tsx` | Render the title, command and diff path through `Shown`. | fixed in `7d5fcca8` |
+| SC-2 | The owner's local branches still carry the old work email in 3,556 commits; pushing any old branch republishes it. | the owner's local clone (about 500 refs) | Delete or rewrite the pre-rewrite branches, or pin the push refspec. | open, owner's call |
+| XS-2 | "Continue in a new chat" from a Find memories chat dropped its always-ask pin, so the summary of the untrusted transcript landed in a chat whose `remember` saved with no card under the folder switch. | `src/compaction/continue.ts`, `src/memory/tools.ts` | Carry the pin to the new chat. | fixed in `dbb98cb3`; `a7279247` also stops switch saves from any chat started without memories |
+
+### Info
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| HTTP-2 | The page token is read from `?s=` on any route whose request carries `Upgrade: websocket`, not only on the two socket routes, as its comment said. Not exploitable: a page can't set Upgrade, and a cross-origin upgrade is refused. | `src/http/guard.ts` `pageToken` | Limit it to the socket routes, or reword the comment. | fixed in `3dce2058`: the comment matches the code |
+| MEMA-6 | An imported memory could take `/` as its scope, which reaches every chat, and an import could fill a scope's 200 cap. | `src/import/form.ts`, `src/memory/transfer.ts` | Refuse `/` and home; leave the owner room. | fixed in `02211b6b`: `/`, home and folders holding it are refused, and an import fills a scope only to 150 |
+| UI-5 | T-10 was listed open, though closing a terminal's tab ends its shell on main. | this file, `docs/spec/terminal.md`, SECURITY.md | Mark T-10 fixed. | fixed: T-10 cites `a5cbc676` and `960f956d`; terminal.md, SECURITY.md and G479 say the same |
+| SC-3 | Tracked files named the owner's private claude.ai artifacts, with two ids that disagreed. Both are private, so the ids give no access. | `CLAUDE.md`, `.claude/skills/show-docs/SKILL.md` | Move them to untracked local files. | open, owner's call: `b9c9058b` moved both to untracked local files; the ids stay in the old history with SC-1 |
+
+### Refuted
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| SBX-1 | An installed (compiled) desk protects none of a desk checkout's guard-rail files, because the checkout resolves to `/`. | `src/sandbox/index.ts` | Find a desk checkout by its content. | refuted: by design, as m3.md and SECURITY.md say; guard rails protect the code desk itself runs, and an installed binary never runs the checkout |
+
 ## Not yet audited
 
-- **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.
+- **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards in Audit 1; done in Audit 2 (XS-1, XS-2).
 - **Linux:** nothing ran on Linux. CI (package IA) is the first place it will.
 - **A second OS account, a real remote box, a real launchd or systemd install:** none were used, by rule. A real Chromium was used for the agent's browser (see "The agent's browser" above, on macOS 14.4 only). The sign-in flows and the page itself still haven't been driven in a real browser by an auditor.
 - **The agent's browser on Linux:** Chromium under bubblewrap (GR-B7) was never run, and nothing in the browser spec's checks ran on Linux, macOS 15 or 26, or Apple silicon. G351 to G363 haven't been run on either system.
