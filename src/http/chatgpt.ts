@@ -1,31 +1,23 @@
 // Sign in with ChatGPT's routes (docs/spec/chatgpt.md, decision 4, approved
 // by the owner on 2026-12-18). Starting and signing out pass the full guard.
-// The sign-in in progress lives only in memory: one at a time, for 10
-// minutes, tied to the session that started it. OpenAI sends the browser
-// back to /auth/callback, which can carry no session: it passes the guard's
-// signed-out check, then proves itself with that sign-in's one-time state.
-// It never makes a desk session. Review changes to this file as a guard
-// rail, as signin.ts and setup.ts are.
-import { timingSafeEqual } from "node:crypto";
+// The sign-in in progress waits in oauth-callback.ts's table: one at a time,
+// for 10 minutes, tied to the session that started it. OpenAI sends the
+// browser back to /auth/callback, which checks the state there and then runs
+// this file's steps 5 to 10. Review changes to this file as a guard rail, as
+// signin.ts and setup.ts are.
 import { verifyIdToken } from "../llm/chatgpt/id-token.ts";
 import { authorizeUrl, discover, exchangeCode, isIssuedClientId, newSecrets, PLAN_SCOPE, redirectUriFor, SignInError, type SignInSecrets } from "../llm/chatgpt/oauth.ts";
 import { NO_PLAN_USE } from "../llm/chatgpt/session.ts";
 import type { Connection } from "../llm/connection.ts";
 import type { Guard } from "./guard.ts";
+import { pendingSignIns } from "./oauth-callback.ts";
 import { withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
-const PENDING_MS = 10 * 60_000;
-const NOT_WAITING = "desk isn't waiting for this sign-in";
-
-function sameSecret(given: string, own: string): boolean {
-  const left = Buffer.from(given);
-  const right = Buffer.from(own);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
+const FLOW = "chatgpt";
 
 // clientId is null on a first sign-in, which registers desk.
-type Pending = SignInSecrets & { redirectUri: string; clientId: string | null; sessionHash: string; startedAt: number };
+type Pending = SignInSecrets & { redirectUri: string; clientId: string | null };
 
 export type ChatGptRouteDeps = { guard: Guard; connection: Connection; now?: () => number };
 
@@ -34,12 +26,7 @@ export function createChatGptRoutes(deps: ChatGptRouteDeps) {
   // Read when a route runs, not here: a desk under test may give a stub connection.
   const signIn = () => deps.connection.chatgpt;
   const now = deps.now ?? Date.now;
-  let pending: Pending | null = null;
-
-  // Signing out, or "everywhere", voids a sign-in its session started.
-  guard.onSessionsEnded((hashes) => {
-    if (pending && hashes.includes(pending.sessionHash)) pending = null;
-  });
+  const signIns = pendingSignIns(guard);
 
   // The answer is the authorize URL, which holds the state and the PKCE
   // challenge, never the verifier. The page goes there in the same tab.
@@ -61,27 +48,15 @@ export function createChatGptRoutes(deps: ChatGptRouteDeps) {
       return Response.json({ error: reason }, { status: 502 });
     }
     // A new start replaces the old one, whose state stops working.
-    pending = { ...secrets, redirectUri, clientId, sessionHash, startedAt: now() };
+    const started: Pending = { ...secrets, redirectUri, clientId };
+    signIns.begin({ flow: FLOW, state: secrets.state, sessionHash, finish: (params) => callback(params, started) });
     return Response.json({ url });
   }
 
   async function signOut(): Promise<Response> {
-    pending = null;
+    signIns.cancel(FLOW);
     const { confirmed } = await signIn().session.signOut();
     return Response.json({ confirmed, chatgpt: signIn().session.status() });
-  }
-
-  // decision 4's steps 2 to 4. The state is checked before anything else, so
-  // a page that makes the browser load this URL makes desk do nothing; a
-  // sign-in that matches is used up here, so a replayed URL fails.
-  function claim(params: URLSearchParams): Pending | null {
-    const states = params.getAll("state");
-    const isOurs = pending !== null && states.length === 1 && sameSecret(states[0]!, pending.state);
-    if (!isOurs) return null;
-    const started = pending!;
-    pending = null;
-    const isLive = now() - started.startedAt < PENDING_MS && guard.hasSession(started.sessionHash);
-    return isLive ? started : null;
   }
 
   // Steps 5 to 10. Returns why it didn't work, or null once the tokens are saved.
@@ -113,22 +88,17 @@ export function createChatGptRoutes(deps: ChatGptRouteDeps) {
     }
   }
 
-  // The 400 says only that desk wasn't waiting, and nothing changes. Every
-  // other answer goes back to Settings, which reads the outcome from /api/status.
-  async function callback(req: Request): Promise<Response> {
-    const params = new URL(req.url).searchParams;
-    const started = claim(params);
-    if (!started) return new Response(NOT_WAITING, { status: 400 });
+  // Every answer goes back to Settings, which reads the outcome from /api/status.
+  async function callback(params: URLSearchParams, started: Pending): Promise<string> {
     const problem = await finish(params, started);
     if (problem) signIn().session.noteProblem(problem);
-    return new Response(null, { status: 303, headers: { location: "/#settings", "referrer-policy": "no-referrer" } });
+    return "/#settings";
   }
 
   const owner = (handler: (req: Request) => Promise<Response>) => async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));
   return {
     "/api/chatgpt/signin": { POST: owner(start) },
     "/api/chatgpt/signout": { POST: owner(signOut) },
-    // The guard's signed-out check first: Host must be 127.0.0.1:<port> (421 otherwise).
-    "/auth/callback": { GET: async (req: Request) => withSecurityHeaders(guard.checkSignedOut(req) ?? (await callback(req))) },
+    ...signIns.routes,
   };
 }
