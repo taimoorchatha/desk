@@ -172,6 +172,22 @@ test("a restarted tab ends the newest shell, not the id the tab was saved with",
   expect(deleted()).toEqual(["DELETE /api/terminals/b2"]);
 });
 
+// The list is read every 5 s, so a shell started since (here, by a Restart in
+// another browser tab, which moves the shared 'a1' -> 'b2' entry) is not in it.
+// Desk can't say it has exited, so the question is asked.
+test("a restarted tab's shell that the cached list doesn't show yet is asked about, not ended", async () => {
+  saved.set("desk.terminal.restarts", JSON.stringify({ a1: "b2" }));
+  listed = [{ id: "a1", folder: "/work/desk", title: "", state: "exited" }];
+  await refreshTerminals();
+  await mounted(async (page) => {
+    await act(async () => propsOf(page, labelled("Close terminal desk"))[0].onClick());
+    expect(propsOf(page, labelled("End terminal desk?")).length).toBe(1);
+    expect(deleted()).toEqual([]);
+    await act(async () => propsOf(page, buttonSaying("Yes"))[0].onClick());
+  });
+  expect(deleted()).toEqual(["DELETE /api/terminals/b2"]);
+});
+
 test("closing a chat tab ends nothing", async () => {
   await mounted(async (page) => {
     await act(async () => propsOf(page, labelled("Close Title t1"))[0].onClick());

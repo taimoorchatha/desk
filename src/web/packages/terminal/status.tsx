@@ -65,6 +65,10 @@ export function runningTerminals(): Listed[] {
   return shown.listed.filter((each) => each.state === "running");
 }
 
+export function exitedTerminals(): Listed[] {
+  return shown.listed.filter((each) => each.state === "exited");
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

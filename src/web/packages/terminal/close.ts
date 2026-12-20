@@ -3,12 +3,15 @@
 // older than its shell: Restart gave the tab a newer one.
 import type { Item } from "../panes/layout.ts";
 import { endTerminal, restartedAs } from "./socket.ts";
-import { refreshTerminals, runningTerminals } from "./status.tsx";
+import { exitedTerminals, refreshTerminals } from "./status.tsx";
 
 function isRunning(item: Item): boolean {
   if (item.kind !== "terminal") return false;
   const shell = restartedAs(item.id);
-  return runningTerminals().some((each) => each.id === shell);
+  // Asks unless desk's list says the shell has exited. The list is up to 5 s
+  // old, and a Restart (here or in another browser tab) makes a shell it
+  // doesn't show yet; that one is running.
+  return !exitedTerminals().some((each) => each.id === shell);
 }
 
 function end(item: Item): void {
