@@ -192,6 +192,12 @@ export function putBack(pkg: DeskPackage): void {
 
 export function registerPackages(packages: DeskPackage[]): void {
   for (const pkg of packages) {
+    // A hot reload in dev mode can leave a package's import undefined for a
+    // moment; it must not stop the rest of the list from registering.
+    if (!pkg) {
+      failedPackages.push({ id: "(missing)", error: "A package in the list didn't load. Reload the page." });
+      continue;
+    }
     try {
       register(pkg);
     } catch (error) {

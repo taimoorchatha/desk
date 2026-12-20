@@ -5,7 +5,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../src/web/app.tsx";
 import { builtinPackages } from "../../src/web/packages/index.ts";
-import { definePackage, failedPackages, register, registerPackages, Slot, unregister } from "../../src/web/slots.tsx";
+import { definePackage, failedPackages, register, registerPackages, Slot, unregister, type DeskPackage } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
@@ -73,6 +73,18 @@ for (const id of ["threads", "chat-view", "connect", "panes", "chat", "tool-time
     }
   });
 }
+
+test("a missing package in the list is listed in failedPackages, and the others register", () => {
+  const fine = definePackage({ id: "test-after-missing", slots: { panel: { kind: "test-after-missing", render: () => <p>still here</p> } } });
+  registerPackages([undefined as unknown as DeskPackage, fine]);
+  try {
+    expect(failedPackages).toEqual([{ id: "(missing)", error: "A package in the list didn't load. Reload the page." }]);
+    expect(renderToStaticMarkup(<Slot name="panel" keyedBy="test-after-missing" />)).toBe("<p>still here</p>");
+  } finally {
+    unregister("test-after-missing");
+    failedPackages.length = 0;
+  }
+});
 
 test("a package whose register throws is listed in failedPackages, and the others register", () => {
   const broken = definePackage({ id: "test-broken", defines: { "elsewhere.card": { kind: "many" } } });
