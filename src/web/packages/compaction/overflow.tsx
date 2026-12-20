@@ -11,6 +11,7 @@ import type { MessageRendererProps } from "../../slots.tsx";
 import { TabThreadContext } from "../../store.ts";
 import { formatTokens } from "../yolo/info.ts";
 import { planCompact, startCompact } from "./commands.ts";
+import { openContinue } from "./continue.tsx";
 
 // Anthropic's "prompt is too long" and model_context_window_exceeded, and a
 // Responses server's context_length_exceeded.
@@ -47,7 +48,12 @@ function OverflowNotice({ event, events, store }: MessageRendererProps) {
   const message = ordered.findLast(isOwnersMessage);
   const messageTokens = Math.ceil(((message?.data as EventData["msg.user"] | undefined)?.text.length ?? 0) / CHARS_PER_TOKEN);
   if (messageTokens > window) {
-    return <div className="msg notice compaction-overflow">Your last message alone is ≈{formatTokens(messageTokens)} tokens, over {model.name}'s window. Edit it in a new branch, or continue in a new chat.</div>;
+    return (
+      <div className="msg notice compaction-overflow">
+        Your last message alone is ≈{formatTokens(messageTokens)} tokens, over {model.name}'s window. Edit it in a new branch, or continue in a new chat.{" "}
+        <button onClick={() => openContinue(tab)}>Continue in a new chat with a summary</button>
+      </div>
+    );
   }
 
   async function compactNow() {
@@ -66,7 +72,8 @@ function OverflowNotice({ event, events, store }: MessageRendererProps) {
   return (
     <div className="msg notice compaction-overflow">
       This chat is over {model.name}'s context window (≈{formatTokens(size)} of {formatTokens(window)} tokens).
-      {fits && <> <button onClick={() => void compactNow()}>Compact now</button></>}
+      {fits && <> <button onClick={() => void compactNow()}>Compact now</button></>}{" "}
+      <button onClick={() => openContinue(tab)}>Continue in a new chat with a summary</button>
       {error && <p className="error">{error}</p>}
     </div>
   );

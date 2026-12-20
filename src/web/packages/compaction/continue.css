@@ -1,0 +1,8 @@
+.continue-header { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }
+.continue-panel { display: flex; flex-direction: column; gap: 6px; max-width: 420px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.continue-panel label { display: flex; flex-direction: column; gap: 2px; }
+.continue-panel .continue-title { margin: 0; font-weight: 600; }
+.continue-panel .continue-estimate { margin: 0; color: var(--muted); font-size: 12px; }
+.continue-panel .continue-actions { display: flex; gap: 8px; }
+.continue-note > summary { cursor: pointer; }
+.continue-note pre { margin: 6px 0; white-space: pre-wrap; font-style: normal; }

@@ -70,7 +70,7 @@ export function planCompact(view: StoredEvent[], percent?: number): Plan | { ref
 }
 
 // At the full input price: an older request may have left the prompt cache.
-function costText(events: StoredEvent[], inputTokens: number): string {
+export function costText(events: StoredEvent[], inputTokens: number): string {
   const price = priceOf(threadProvider(events), threadSettings(events).model);
   if (!price) return "";
   const usage = { input: inputTokens, output: 0, cacheRead: 0, cacheWrite: 0 };

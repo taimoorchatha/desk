@@ -4,6 +4,7 @@ import { useContext, useState, type FocusEvent, type KeyboardEvent, type ReactNo
 import { StoreContext } from "../../store.ts";
 import { AutoCompactionSwitch } from "./chat.tsx";
 import { compactHint, startCompact } from "./commands.ts";
+import { openContinue } from "./continue.tsx";
 
 const SHARES = [10, 20, 30, 40, 50, 60, 70, 80, 90];
 
@@ -52,6 +53,7 @@ export function MeterMenu({ thread, hover, level, children }: Props) {
             </select>
           </span>
           <AutoCompactionSwitch thread={thread} />
+          <button role="menuitem" onClick={() => { setOpen(false); openContinue(thread); }}>Continue in a new chat with a summary</button>
           <p className="compact-hint">{compactHint(store.viewOf(thread), `${percent}%`)}</p>
           {error && <p className="error">{error}</p>}
         </div>
