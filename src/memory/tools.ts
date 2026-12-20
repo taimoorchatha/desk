@@ -160,8 +160,21 @@ function savedBy(by: MemoryBy, titleOf: (thread: string) => string): string {
   return `Saved by chat ${titleOf(by.thread)}`;
 }
 
+// Every kind of line break, as continue.ts and carry.ts split on.
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
+
+// Only desk's own lines start at the margin, so a note that holds line
+// breaks can't add a record line of its own, such as "Saved by the owner.",
+// that reads as desk's.
+function indented(text: string): string {
+  return text
+    .split(LINE_BREAK)
+    .map((line) => `  ${line}`)
+    .join("\n");
+}
+
 // One memory as recall shows it: where and when, who saved it and whether
-// the owner has seen it, then the note. An unchecked note says how to weigh it.
+// the owner has seen it, then the note, indented. An unchecked note says how to weigh it.
 function shown(memory: Memory, titleOf: (thread: string) => string, startedAt: string): string {
   const after = memory.savedAt > startedAt ? ", after this chat began" : "";
   const where = `${memory.id}, for ${chatsIn(memory.scope)}, saved ${when(memory.savedAt)}${after}.`;
@@ -169,7 +182,7 @@ function shown(memory: Memory, titleOf: (thread: string) => string, startedAt: s
   let check = `${who}; the owner checked it.`;
   if ("owner" in memory.by) check = `${who}.`;
   if (!memory.reviewed) check = `${who} ${UNCHECKED}`;
-  return `${where}\n${check}\n${memory.text}`;
+  return `${where}\n${check}\n${indented(memory.text)}`;
 }
 
 export const recallTool: ToolDef<RecallInput> = {
