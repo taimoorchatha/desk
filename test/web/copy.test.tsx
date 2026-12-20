@@ -16,9 +16,10 @@ afterEach(() => {
   delete (navigator as any).clipboard;
 });
 
-// Every element whose own text is the given text.
+// Every button whose text is the given text. Only buttons: a message's hover
+// actions row holds just its Copy button, so the row's text is "Copy" too.
 function findAll(node: any, text: string): any[] {
-  const own = node.nodeType === 1 && node.textContent === text ? [node] : [];
+  const own = node.nodeName === "BUTTON" && node.textContent === text ? [node] : [];
   return [...own, ...(node.childNodes ?? []).flatMap((child: any) => findAll(child, text))];
 }
 
