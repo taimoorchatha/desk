@@ -54,7 +54,7 @@ After `install.sh` on macOS, desk is already running and a signed-in tab is open
 - **Your data** lives in `~/.desk` (set `DESK_HOME` to move it). A service always uses `~/.desk`.
 - **The workspace,** the folder new threads work in, is `~/desk-workspace` unless you pass `--workspace PATH`. You can name another folder for each new thread, and move a thread later (see "Moving a chat to another folder").
 - **Back to desk later:** `desk open` opens the running desk in your browser, signed in.
-- **Something wrong?** `desk doctor` checks the sandbox, the model, the port, the data folder, git, ripgrep and disk space, and says how to fix each failure.
+- **Something wrong?** `desk doctor` checks the sandbox, the model and each provider you added, the port, the service, the data folder, the workspace, git, ripgrep, disk space and the agent browser (on Linux, the libraries it needs), and says how to fix each failure. `desk doctor --agents` also starts each agent program you turned on and times it.
 - `desk --help` lists the rest, such as `--port N` (the default is 4141).
 
 ## Signing in
@@ -73,12 +73,21 @@ With no working credentials, desk opens a "Connect a model" screen:
 - **Paste an Anthropic API key.** desk checks it with the API, saves it to `~/.desk/credentials.json` (readable only by you), and switches without a restart. The key never goes back to the browser, into a log or into the history.
 - **Or sign in** by running `ant auth login` in a terminal, then click "Check again".
 - **Or try the fake model,** whose replies are canned. A banner says so.
+- **Or use another provider:** Settings → Model providers.
 
-desk looks for credentials in this order: `ANTHROPIC_API_KEY`, then the saved key, then the `ant` profile. Claude Max, Ultra and Team plans include monthly API credits; the connect screen links to how to claim them. Settings → Connection says which one is in use, and has **Disconnect saved key** to delete the saved one (paste it again to undo).
+desk looks for Anthropic credentials in this order: `ANTHROPIC_API_KEY`, then the saved key, then the `ant` profile. Claude Max, Ultra and Team plans include monthly API credits; the connect screen links to how to claim them. Settings → Connection says which one is in use, and has **Disconnect saved key** to delete the saved one (paste it again to undo).
+
+**Other providers.** Settings → Model providers adds OpenAI, OpenRouter, Groq, Together, any other OpenAI-compatible server, and servers on your own machine: Ollama, LM Studio, vLLM and llama.cpp. desk offers to add an Ollama or LM Studio it finds running. A key you paste is saved to `credentials.json` like the Anthropic one. A chat stays on the provider it started on; the model picker switches models within it.
+
+**Sign in with ChatGPT.** Pick ChatGPT in Settings → Model providers, press Add, then **Continue with ChatGPT**. OpenAI's page opens and sends you back to desk. Chats on it use your ChatGPT plan, not an API key. By default a ChatGPT chat uses your plan only to answer your own messages; Settings → ChatGPT → "Let ChatGPT chats run in the background" also lets it answer another chat's message, resume after desk restarts and run YOLO's steps.
 
 ## What you can do
 
-Start a thread, talk, and watch the reply stream in. The model can read, list, search, write and edit files in the thread's workspace, and run commands there. The Model and Effort pickers under the message box apply to that thread. While a reply runs you can stop it, steer it with a new message, or queue one with Alt+Enter. Rename or archive a thread from its menu in the sidebar, search every thread with Mod+Shift+F, and press Mod+K for every command (Mod is Cmd on a Mac and Ctrl elsewhere). Cmd or Ctrl-click a thread to open it beside the current one, and drag tabs to split panes. Everything you and the model do is kept in an append-only history in `~/.desk/desk.db`.
+Start a thread, talk, and watch the reply stream in. The model can read, list, search, write and edit files in the thread's workspace, and run commands there. The Model and Effort pickers under the message box apply to that thread; type in the model picker to search every model by name or provider. While a reply runs you can stop it, steer it with a new message, or queue one with Alt+Enter. Rename or archive a thread from its menu in the sidebar, search every thread with Mod+Shift+F, and press Mod+K for every command (Mod is Cmd on a Mac and Ctrl elsewhere). Everything you and the model do is kept in an append-only history in `~/.desk/desk.db`.
+
+- **Panes and tabs.** Cmd or Ctrl-click a thread to open it beside the current one. Drag a chat from the sidebar, or a tab, to the edge of a pane to split it.
+- **Instructions.** A new chat reads the `AGENTS.md` (or `CLAUDE.md`) files from the repository root down to its folder, once you have approved each file's exact text. Your own `AGENTS.md` in `~/.desk` comes first.
+- **Activity** (in the Mod+K palette) shows what every chat is doing, tokens and estimated cost, and the machine's load.
 
 ### Moving a chat to another folder
 
@@ -95,6 +104,27 @@ A chat works in one folder, shown above it as "Folder: <name>". Press **Change**
 - **`/btw <question>`** asks on the side, in a panel beside the chat, even while a reply runs. The model sees the conversation so far, can't run tools in a side question, and nothing it says goes into the chat's history. From the panel you can copy the answer, **Continue as a branch**, **Run as a subtask**, or **Discard** it; Esc closes the panel. Two side questions can answer at once, and each takes at most three steps.
 - **`/subtask <task>`** starts a branch with tools that works in the background, in the same folder. Its result goes back to the chat only when you press **Send result to main**.
 
+### Chats under chats
+
+A chat can have child chats, each with its own task. Start one yourself with **New chat under this one** in a chat's sidebar menu, or let the model start one with its `start_chat` tool and read the reply with `read_chat`. Children nest under their parent in the sidebar, and you can open one and talk to it.
+
+- **A child the model starts can do no more than its parent:** the parent's tools, folder (or one inside it) and sandbox, no YOLO, and a token budget (500k by default). A folder outside the parent's always asks you first.
+- **Only your own messages can start one,** never another chat's message.
+- **Limits** in `permissions.json` (`limits.children`) cap how deep chats nest (3), how many one chat starts (20) and how many run at once in a family (4).
+- **When a child finishes and nothing waits for it,** a small worker reads its reply and leaves a note in the parent, notifies you, or lets the parent carry on by itself (at most three times an hour, within its budget). The "⋯" in the parent's header line fixes the choice instead: "Always a note", "Always continue" or "Always notify me".
+
+### Long chats
+
+The meter beside the message box shows how full the chat's context window is. Near the limit (80% by default), desk compacts on its own before the next step: it asks the model for a summary of the older part and sends that instead. `/compact` does it now, `/compact 40%` condenses only the oldest 40%, and text after it is a focus (`/compact keep every file path`). A divider marks each compaction and opens to the summary, with **Undo compaction** (the chat sends its earlier history again) and **Branch from before** (a branch with the full history). The stored history itself is never changed. Turn automatic compaction off or move its threshold in the `compaction` block of `~/.desk/settings.json`.
+
+### Connectors (MCP)
+
+Settings → Connectors adds MCP servers, which give chats more tools, such as Notion's. A remote server signs in through its own page (**Connect**), or takes a token you paste. A local server is a program you name, and desk runs it inside the sandbox in a folder of its own, with no network unless you allow it. Every tool a connector adds asks before it runs, showing its full arguments, until you set a rule. Turn a connector off for one chat from that chat's menu.
+
+### Importing chats
+
+`desk import` lists the tools it can import chats from (Claude Code, Codex, Kiro CLI, pi, oh-my-pi, a ChatGPT export and desk's own `desk-import` files) and how many chats it finds. `desk import SOURCE` brings them in while desk is stopped; `--dry-run` shows what would come in. Secrets that match known patterns (API keys, tokens, private keys) are replaced before anything is written; `--flag-secrets` keeps them and lists where they are. `desk import undo BATCH` hides one import's chats again. An imported chat is a record: desk never sends it to a model, and to carry on you continue it in a new chat that carries its text. `desk export` writes your chats to a `desk-import` file. The page has no Import screen yet.
+
 ### The agent's browser
 
 A chat can drive a headless Chromium: open a page, read it, click, type, take screenshots and read the console and network. This is the agent's browser, not yours: it never sees your browser's profile, cookies or saved passwords. It is optional and off until you install it.
@@ -109,9 +139,21 @@ A chat can drive a headless Chromium: open a page, read it, click, type, take sc
 - **Screenshots stay in the history.** A chat can take 20; each is a picture of up to 150 KB that every later request carries again, and **Redact** blanks one.
 - **With the network on, a page can reach devices on your own network,** your router or a printer, as a command can. desk refuses such addresses by name, but it is desk's check, not the operating system's, and a page's worker, a redirect or a prefetch can still get a request out. On Linux it can reach services on 127.0.0.1 too. Keep the network off for pages you don't trust. `SECURITY.md` has the detail.
 
+### The terminal pane (off by default)
+
+Settings → Terminal turns on a terminal in a pane (``Ctrl+Shift+` `` opens one). It runs your login shell outside desk's sandbox, as you, with your files, keys and network, so you can run Claude Code or any other program there. Only your signed-in browser can type in it; no model, tool or chat can. While it is on, Guard rails shows it as loosened. In dev mode it also needs `terminal.inDevMode`.
+
+### Chats on an agent program (off by default)
+
+A chat can run on Kiro, Codex or Claude Agent instead of desk's own loop. desk starts your own copy of the program (`kiro-cli`, `codex-acp` or `claude-agent-acp`) over the Agent Client Protocol, inside desk's sandbox, signed in with your own account in a terminal (`kiro-cli login`, `codex login`, or `claude` then `/login`). Turn each on in Settings → Agents, then pick it in the model picker of a new chat. The agent keeps its own tools and history, and asks through desk's cards. **Claude Agent is for personal use only:** it runs your own Claude Code on your own Claude account, for your own work. These chats have a looser sandbox than desk's own commands; `SECURITY.md` lists how.
+
+### Packages and changing desk
+
+Each feature desk ships is a package: Settings → "Loaded packages" lists them, and Settings → New threads turns tools and packages off for new chats. Every save in Settings keeps the earlier version to restore. When you run desk from its source (`bun run dev`), a chat working in the checkout can change desk itself: desk restarts on the edit, rewind undoes the files step by step, and git keeps the rest. The files that enforce the guard rails can't be edited this way. Self-editing for an installed desk comes in the next release.
+
 ## How desk keeps you safe
 
-- **Every command runs in an OS sandbox** (Seatbelt on macOS, bubblewrap on Linux). It can write only to the workspace and its own temp folder. It can't read your home folder, apart from toolchain folders such as `~/.cargo` and `~/.npm`, and it can never read desk's own data.
+- **Every command the model runs is in an OS sandbox** (Seatbelt on macOS, bubblewrap on Linux). It can write only to the workspace and its own temp folder. It can't read your home folder, apart from toolchain folders such as `~/.cargo` and `~/.npm`, and it can never read desk's own data. Chats on an agent program get a looser policy, which `SECURITY.md` lists; the terminal pane runs your own shell outside the sandbox.
 - **No network unless you allow it.** A command that asks for the network waits for your answer on a card (Allow for this command, Always allow network in this chat, or Deny). Your own rules go in `~/.desk/permissions.json`. On macOS it never reaches your own machine (localhost and local sockets stay closed). On Linux, a command with the network on can reach services on 127.0.0.1, and some local sockets stay reachable either way (see `SECURITY.md`).
 - **Some files are never written:** on macOS, `.env` files and git's control files anywhere in a workspace. On Linux, only the `.env` files at the top of the workspace and the git control files already in the workspace's top-level `.git` when a command starts. On both, when desk runs from its source, the code that enforces these rules.
 - **Before a step changes files, desk takes a checkpoint** of the workspace in `~/.desk-checkpoints`. **Rewind files to before this step**, under that step, shows the files it would restore and restores exactly those. **Redact**, under a command or its output, blanks a secret that leaked into the history.
@@ -129,11 +171,14 @@ Every guard rail ships safe, and you can loosen or tighten each one. It is your 
 - **Network, tools that ask, approval cards:** rules in `~/.desk/permissions.json`, a file shaped like `{"rules": [{"tool": "run_command", "match": "network", "effect": "allow"}]}`. `allow`, `ask` and `deny` are the effects; of the rules that match, the last decides, and a command is read part by part, so a deny on any part refuses it. Settings shows which rule decided.
 - **`.env` files:** hidden from tools and commands everywhere (on Linux, commands can still read a `.env` below the top of a workspace and create new ones: `SECURITY.md` L-1, L-2). Settings → ".env files" lets a workspace's be read; its chats then show "reads .env".
 - **Work requested by another chat:** Settings → "Work requested by another chat" chooses whether a message from a chat in the same folder borrows the receiving chat's own rules.
-- **Limits:** `limits` in `permissions.json` caps messages between chats, steps in one reply, how deep branches go and how many side questions answer at once. A misspelt key is reported, and desk's own limits stay in force.
+- **Limits:** `limits` in `permissions.json` caps messages between chats, steps in one reply, how deep branches go, how many side questions answer at once, and chats under chats (depth, count, budget, automatic continues). A misspelt key is reported, and desk's own limits stay in force.
+- **The terminal:** the `terminal` section of `permissions.json` (`on`, `inDevMode`, `shell`, `maxRunning`, `scrollbackKB`), switched from Settings → Terminal. Off as shipped.
+- **The agent browser's local ports:** `browser.localPorts` in `permissions.json` lets the agent's browser reach up to 10 ports on this machine, such as your dev server's, never desk's own.
+- **Connectors:** `connectors.<id>` in `permissions.json` gives one connector's local server the network (`network`) or more folders to read (`readable`), or lets a remote one reach this machine and private networks (`localAddress`). Each switch shows as its own loosened row.
 - **Tools and packages:** Settings → Tools or Turn packages off, or `disabledTools` and `disabledPackages` in `~/.desk/settings.json`, turn them off for new threads.
 - **YOLO:** see the next section. Its switches are the `yolo` part of `permissions.json`, and Settings → Guard rails edits them.
 
-desk keeps each earlier `permissions.json` as a version (the last 50), and Settings → Guard rails → "Earlier versions of permissions.json" restores one after asking. A `permissions.json` desk can't read stops every tool call, rather than dropping a deny. Some guard rails have no switch in v0.1, and Settings says why: who counts as you (the guard on every request), protected files, folders a chat can't work in, SSH host keys, security headers and linked folders.
+desk keeps each earlier `permissions.json` as a version (the last 50), and Settings → Guard rails → "Earlier versions of permissions.json" restores one after asking. A `permissions.json` desk can't read stops every tool call, rather than dropping a deny. Some guard rails have no switch in v0.1, and Settings says why: who counts as you (the guard on every request), protected files, folders a chat can't work in, typing into credential fields in the agent's browser, SSH host keys, security headers, linked folders, YOLO without the sandbox, and dev mode's environment.
 
 ### YOLO mode
 
@@ -158,9 +203,11 @@ desk can run on another machine you reach over SSH, such as a Mac mini at home o
 
 ## What isn't done yet
 
-- **Five Linux sandbox gaps are open,** because bubblewrap can't do what macOS's sandbox does: a command can read a `.env` below the top of a workspace, create a `.env`, plant git control files in a nested folder, add a `commondir` to a git folder that has none (L-5), and reach services on localhost when it has the network. `SECURITY.md` lists them.
+- **Six Linux sandbox gaps are open,** because bubblewrap can't do what macOS's sandbox does: a command can read a `.env` below the top of a workspace, create a `.env`, plant git control files in a nested folder, add a `commondir` to a git folder that has none (L-5), create a guard-rail file that doesn't exist yet, such as `dist/` (L-6), and reach services on localhost when it has the network. `SECURITY.md` lists them.
+- **The agent browser runs only from a source checkout for now.** The installed binary can't start its browser yet, because the build doesn't carry two files Playwright reads at run time (GR-B8 in `docs/spec/browser.md`).
+- **Agent chats share the agent's own home folders** with the copy you run yourself, so a command an agent chat runs can change the sessions and sign-in your own Codex or Kiro loads later. A separate home for desk's agents is the proposed fix. `SECURITY.md` says more.
+- **Importing has no screen in the page yet;** use `desk import`.
 - **macOS binaries are unsigned.** A download through `install.sh` isn't quarantined, so Gatekeeper doesn't block it; a binary downloaded with a browser is.
-- **The installed binary can't run the agent's browser yet.** Chromium's launcher, Playwright, reads two files from the folder it was built in, so a binary built for release can't find them. The agent's browser works when desk runs from its source (`bun run dev`). The fix is specified in `docs/spec/browser.md` (GR-B8) and isn't built.
 - **No sync between machines,** so a desk on another machine has its own threads.
 - **Apple Events aren't closed to the sandbox on macOS yet.** See `SECURITY.md`.
 
