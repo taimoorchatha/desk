@@ -2,6 +2,7 @@
 // 17): the header says when it is off, and the meter's menu flips it.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
+import { createStore } from "../../src/web/store.ts";
 import { ownAuto, AutoCompactionHeader } from "../../src/web/packages/compaction/chat.tsx";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 import { ContextMeter } from "../../src/web/packages/compaction/meter.tsx";
@@ -59,6 +60,23 @@ test("a chat that never chose follows settings.json: off says so, on and unset s
   const unset = await header(storeWith(threeExchanges()));
   expect(unset.page.textContent).toBe("");
   await unset.done();
+});
+
+test("while the chat's events are still loading the header says nothing and reads no settings", async () => {
+  settingsSay({ auto: false });
+  const store = createStore();
+  const { page, done } = await mount(store, <AutoCompactionHeader thread="t1" />);
+  expect(page.textContent).toBe("");
+
+  await act(async () => {
+    store.apply({ type: "event", event: created() });
+    store.apply({ type: "event", event: event("compaction.chat_set", { auto: true }) });
+    store.apply({ type: "synced", cursor: 2 });
+  });
+
+  expect(page.textContent).toBe("");
+  expect(requests.some((request) => request.url === "/api/settings")).toBe(false);
+  await done();
 });
 
 test("a side question has no header line, off or not", async () => {

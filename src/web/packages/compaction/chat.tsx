@@ -26,19 +26,22 @@ async function settingsAuto(): Promise<boolean | null> {
   return body?.file?.compaction?.auto !== false;
 }
 
-// null until it is known: a reload reads the chat's events first, and the
-// settings only when the chat never chose.
+// null until it is known. A view with no thread.created is still loading (the
+// first replay arrives whole), so it says nothing and reads no settings: the
+// chat may have chosen, and settings.json is only the answer when it never did.
 export function useAutoCompaction(thread: string, events: StoredEvent[]): boolean | null {
+  const isLoaded = events.some((event) => event.type === "thread.created");
   const own = ownAuto(events);
   const [fallback, setFallback] = useState<boolean | null>(null);
   useEffect(() => {
-    if (own !== undefined) return;
+    if (!isLoaded || own !== undefined) return;
     let isCurrent = true;
     void settingsAuto().then((value) => isCurrent && setFallback(value));
     return () => {
       isCurrent = false;
     };
-  }, [thread, own === undefined]);
+  }, [thread, isLoaded, own === undefined]);
+  if (!isLoaded) return null;
   return own ?? fallback;
 }
 

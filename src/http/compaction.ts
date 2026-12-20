@@ -1,8 +1,10 @@
 // /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
-// and 15), and a chat's own settings (decision 17), as owner routes behind the guard. Each runs under reply.ts's hold,
-// so no reply starts and the owner's new messages wait until it is stored;
-// reply.ts stays the one owner of reply state. Every refusal is a 409 that
-// says why in words the page can show as they are.
+// and 15) as owner routes behind the guard. /compact and Undo run under
+// reply.ts's hold, so no reply starts and the owner's new messages wait until
+// it is stored; reply.ts stays the one owner of reply state. A chat's own
+// settings (decision 17) take no hold, since they change when desk compacts,
+// never a request. Every refusal is a 409 that says why in words the page can
+// show as they are.
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { CHAT_SET } from "../compaction/chat.ts";

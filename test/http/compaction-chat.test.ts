@@ -1,6 +1,8 @@
 // POST /api/threads/:id/compaction (docs/spec/compaction.md, decision 17):
 // the owner's per-chat switch, stored as compaction.chat_set.
 import { afterEach, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { chatFacts } from "../../src/compaction/chat.ts";
 import { createCompactionRoutes } from "../../src/http/compaction.ts";
 import { buildRequest } from "../../src/loop/request.ts";
@@ -81,4 +83,16 @@ test("it works while the chat is replying and never changes a request", async ()
   expect(res.status).toBe(200);
   expect(chatSets()).toHaveLength(1);
   expect(JSON.stringify(buildRequest(threadEvents(desk.db, "t1"), { maxTokens: 64000 }))).toBe(before);
+});
+
+// Only the owner's route writes the event: no tool, and nothing a peer's
+// message reaches, names it.
+test("no ToolDef, src/tools/, src/peers/, src/children/ or src/agents/ file can write compaction.chat_set", () => {
+  const src = resolve(import.meta.dir, "../../src");
+  const inFolder = (folder: string) => readdirSync(join(src, folder), { recursive: true, encoding: "utf8" }).map((name) => join(folder, name));
+  const folders = ["tools", "peers", "children", "agents"].flatMap(inFolder);
+  const files = [...folders, "workspace/tool.ts"].filter((name) => name.endsWith(".ts"));
+  expect(files).toContain("peers/tools.ts");
+  const writers = files.filter((name) => /compaction\.chat_set|CHAT_SET/.test(readFileSync(join(src, name), "utf8")));
+  expect(writers).toEqual([]);
 });
