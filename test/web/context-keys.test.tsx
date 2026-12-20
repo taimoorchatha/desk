@@ -6,7 +6,7 @@ import { act, type ComponentType } from "react";
 import { onKeyDown as onPageKey } from "../../src/web/keys.ts";
 import { context } from "../../src/web/packages/context/index.ts";
 import type { MenuItem } from "../../src/web/packages/context/item.ts";
-import { closeMenu, onContextMenu, typeahead } from "../../src/web/packages/context/menu.tsx";
+import { closeMenu, onContextMenu, openFromTouch, typeahead } from "../../src/web/packages/context/menu.tsx";
 import { register, registeredIds, unregister, type CommandContext } from "../../src/web/slots.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -205,6 +205,24 @@ test("the browser's own contextmenu for the same press is taken while the menu i
   expect(e.defaultPrevented).toBe(true);
   expect(view.menus().length).toBe(1);
   expect(focused()).toBe(first);
+  await view.unmount();
+});
+
+test("Chrome's long-press contextmenu after desk's timer opened the menu puts the focus back in it", async () => {
+  const view = await mount();
+  const row = chatRow();
+  await act(async () => void openFromTouch({ target: { kind: "chat", thread: "t5" } } as any, 40, 50, createStore()));
+  expect(focused()).toBe(view.menus()[0]);
+  // About 650 ms in, Chrome focuses the pressed row's link, then fires its contextmenu.
+  const link = new El("A", { href: "#t-t5" });
+  link.parent = row;
+  link.focus();
+  const e: any = { shiftKey: false, isTrusted: true, target: link, clientX: 40, clientY: 50, defaultPrevented: false };
+  e.preventDefault = () => void (e.defaultPrevented = true);
+  await act(async () => onContextMenu(e, createStore()));
+  expect(e.defaultPrevented).toBe(true);
+  expect(view.menus().length).toBe(1);
+  expect(focused()).toBe(view.menus()[0]);
   await view.unmount();
 });
 

@@ -20,6 +20,8 @@ type Shown = { rows: Row[]; anchor: Rect; fromKeys?: boolean };
 let shown: Shown | null = null;
 // Each opening draws a fresh menu, with nothing left from the last one.
 let openings = 0;
+// The open menu's outer box and its top level, while it is open: see onContextMenu.
+let openBoxes: { root: HTMLElement; top: HTMLElement } | null = null;
 const listeners = new Set<() => void>();
 
 export function openMenu(next: Shown | null): void {
@@ -53,10 +55,18 @@ export function rememberSelection(e: PointerEvent): void {
 export function onContextMenu(e: MouseEvent, store: Store): void {
   const before = selectedBefore;
   selectedBefore = "";
-  // The browser's own contextmenu for the key that just opened the menu, such
+  // The browser's own contextmenu for the press that just opened the menu, such
   // as Chrome's on releasing the menu key in Windows. A right-click elsewhere
-  // closed the menu on pointerdown, before this.
-  if (shown) return e.preventDefault();
+  // closed the menu on pointerdown, before this. Chrome with touch fires its
+  // long-press contextmenu about 650 ms in, after desk's 500 ms timer opened
+  // the menu, and focuses the pressed element first; the focus goes back into
+  // the menu, so Esc stays the menu's and never stops a reply.
+  if (shown) {
+    e.preventDefault();
+    const isFocusOutside = openBoxes !== null && !openBoxes.root.contains(document.activeElement);
+    if (isFocusOutside) openBoxes!.top.focus();
+    return;
+  }
   if (e.defaultPrevented) return;
   const selected = selectedUnder(window.getSelection(), before, e.target);
   const picked = pickTarget(e, selected);
@@ -128,7 +138,9 @@ function MenuRoot({ shown }: { shown: Shown }) {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const menu = root.current;
+    openBoxes = { root: root.current!, top: top.current! };
     return () => {
+      openBoxes = null;
       const now = document.activeElement;
       const isMovedByItem = now !== null && now !== document.body && !menu?.contains(now);
       if (!isMovedByItem) before?.focus?.();
