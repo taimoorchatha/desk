@@ -8,7 +8,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useRunning, useStore, useThread, useThreadLabel, useThreads, type Store } from "../../store.ts";
-import { recordFacts, useSources } from "./requests.ts";
+import { recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
@@ -52,11 +52,10 @@ export function ContinuesHeader({ thread }: ChatHeaderProps) {
 }
 
 function ContinuesLine({ store, thread, continues }: { store: Store; thread: string; continues: Continues }) {
-  const sources = useSources();
   const recordEvents = useThread(store, continues.record);
   const title = useThreadLabel(store, continues.record) ?? "an imported chat";
   const facts = recordFacts(recordEvents);
-  const source = facts.imported ? sourceName(facts.imported.source, sources) : "another tool";
+  const source = facts.imported ? sourceName(facts.imported.source) : "another tool";
   const verb = continues.how === "summarize" ? "Summarizes" : "Continues";
   return (
     <div className="record-header">

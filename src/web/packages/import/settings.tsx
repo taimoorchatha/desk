@@ -21,9 +21,22 @@ export function batchesOf(records: ImportedRecordView[]): Batch[] {
   return [...byBatch.values()].sort((a, b) => b.importedAt.localeCompare(a.importedAt));
 }
 
+// The built-in readers' names (src/import/readers/), kept here so that naming
+// a record's source never has desk scan the disk for every source; a test
+// checks they match. Settings passes the rows it read, which name any reader.
+const READER_NAMES = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+  ["pi", "pi"],
+  ["oh-my-pi", "oh-my-pi"],
+  ["kiro", "Kiro CLI"],
+  ["chatgpt", "ChatGPT export"],
+  ["desk-import", "desk-import file"],
+]);
+
 // A reader's name, else the source as a desk-import file named it: text only.
-export function sourceName(source: string, sources: SourceRow[]): string {
-  return sources.find((each) => each.id === source)?.name ?? source;
+export function sourceName(source: string, sources: SourceRow[] = []): string {
+  return sources.find((each) => each.id === source)?.name ?? READER_NAMES.get(source) ?? source;
 }
 
 export function ImportSection() {

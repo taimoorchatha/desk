@@ -76,7 +76,6 @@ test("the list page shows records newest first, filters them, and draws titles a
   const records = [view("r1", "Fix the <b>flaky</b> test"), view("r2", "Billing retries", { source: "work-harness" }), view("r3", "Gone", { hidden: true }), view("r4", "Old", { archived: true })];
   globalThis.fetch = (async (url: string) => {
     if (url === "/api/imports/records") return Response.json({ records });
-    if (url === "/api/imports/sources") return Response.json([{ id: "codex", name: "Codex", confidence: "inferred" }]);
     return new Response("no", { status: 404 });
   }) as any;
   const store = storeWith([]);

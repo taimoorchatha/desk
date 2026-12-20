@@ -5,7 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { JobProgress } from "../../src/import/job.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
-import { ImportSection } from "../../src/web/packages/import/settings.tsx";
+import { builtinReaders } from "../../src/import/readers/index.ts";
+import { ImportSection, sourceName } from "../../src/web/packages/import/settings.tsx";
 import { checkLine } from "../../src/web/packages/import/source-row.tsx";
 import { installDom } from "./dom.ts";
 
@@ -170,9 +171,16 @@ test("recent imports group records by batch, with Undo or Restore", async () => 
   const records = [record, { ...record, thread: "r2" }, { ...record, thread: "r3", batch: "b0", source: "work-harness", importedAt: "2026-12-01T10:00:00.000Z", hidden: true }];
   const calls = fakeDesk({ records });
   const ui = await render();
-  expect(ui.text()).toContain("codex · 2 chats · Dec 18, 2026");
+  expect(ui.text()).toContain("Codex · 2 chats · Dec 18, 2026");
   expect(ui.text()).toContain("work-harness · 1 chat · Dec 1, 2026 · undone");
   await ui.click("Restore");
   expect(calls.find((call) => call.url === "/api/imports/batches/b0/hide")?.body).toEqual({ hidden: false });
   await ui.done();
+});
+
+test("the package names every built-in reader as the reader names itself, and anything else as itself", () => {
+  for (const reader of builtinReaders) expect(sourceName(reader.id)).toBe(reader.name);
+  expect(sourceName("work-harness")).toBe("work-harness");
+  expect(sourceName("constructor")).toBe("constructor");
+  expect(sourceName("community", [{ id: "community", name: "Community tool", confidence: "inferred" }])).toBe("Community tool");
 });

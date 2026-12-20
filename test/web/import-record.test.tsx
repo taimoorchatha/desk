@@ -6,6 +6,7 @@ import { act } from "react";
 import "../../src/web/packages/index.ts";
 import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
 import { packageDefinition, putBack, unregister } from "../../src/web/slots.tsx";
+import { refreshModels } from "../../src/web/models.ts";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
 import { created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
@@ -41,7 +42,6 @@ function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (url === "/api/imports/sources") return Response.json([{ id: "codex", name: "Codex", confidence: "inferred" }]);
     if (url.startsWith("/api/imports/records/r/messages")) return Response.json((answers.pages ?? [{ messages: page, next: null }])[read++]);
     if (url.startsWith("/api/imports/records/r/continue") && method === "GET") return Response.json(answers.estimate ?? estimate);
     if (url === "/api/imports/records/r/continue") return Response.json({ id: "new-chat" });
@@ -85,9 +85,11 @@ async function open(store: Store) {
 }
 
 test("a record opens as a record: the header line, then its messages, drawn as text", async () => {
-  fakeDesk();
+  const calls = fakeDesk();
   const view = await open(storeWith([record(), complete(5)]));
   expect(view.text()).toContain("Imported from Codex · Aug 12, 2026 · 5 messages");
+  // Naming the source never asks desk to scan the disk for sources.
+  expect(calls.some((call) => call.url === "/api/imports/sources")).toBe(false);
   expect(view.text()).toContain("Why is <b>this</b> flaky? [see](https://evil.example)");
   expect(findAll(view.dom.container, (node) => node.tagName === "b")).toHaveLength(0);
   expect(findAll(view.dom.container, (node) => node.tagName === "a" && String(node.attributes.href).includes("evil"))).toHaveLength(0);
@@ -228,6 +230,8 @@ test("when desk refuses its default model (an agent), the picker stays so anothe
     if (url === "/api/imports/records/r/continue") return new Response("An agent keeps its own history, so an imported chat can't be continued on one yet. Pick a model.", { status: 409 });
     return answer(url, init);
   }) as typeof fetch;
+  // The page's model list is shared, so another test file may have read it first.
+  await refreshModels();
   const view = await open(storeWith([record(), complete(5)]));
   expect(view.text()).toContain("Pick a model.");
   const picker = find(view.dom.container, (node) => node.tagName === "button" && node.attributes?.class === "mp-button");

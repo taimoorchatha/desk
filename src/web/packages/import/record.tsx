@@ -11,7 +11,7 @@ import { useThread } from "../../store.ts";
 import { ContinueComposer } from "./continue.tsx";
 import "./import.css";
 import { ContinuedIn } from "./continues.tsx";
-import { countText, dateText, getJson, recordFacts, useSources } from "./requests.ts";
+import { countText, dateText, getJson, recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 // How near the bottom, in pixels, the next page starts loading.
@@ -32,7 +32,6 @@ function withRedactions(messages: StoredEvent[], redactions: StoredEvent[]): Sto
 export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps) {
   const events = useThread(store, thread);
   const facts = recordFacts(events);
-  const sources = useSources();
   const [messages, setMessages] = useState<StoredEvent[]>([]);
   // The cursor the next page starts after; null once every message is here.
   const [next, setNext] = useState<number | null>(0);
@@ -72,7 +71,7 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
   // Before the first page arrives there is nothing to show more of.
   const hasMore = next !== null && messages.length > 0;
   const imported = facts.imported;
-  const source = imported ? sourceName(imported.source, sources) : "another tool";
+  const source = imported ? sourceName(imported.source) : "another tool";
   const header = [`Imported from ${source}`, dateText(imported?.createdAt ?? imported?.updatedAt), facts.messages === undefined ? "" : countText(facts.messages, "message")];
   return (
     <>

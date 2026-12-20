@@ -16,7 +16,6 @@ beforeEach(() => {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (url === "/api/imports/sources") return Response.json([{ id: "codex", name: "Codex", confidence: "inferred" }]);
     return Response.json({ id: "next-chat" });
   }) as typeof fetch;
 });

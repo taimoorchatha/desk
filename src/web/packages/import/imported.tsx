@@ -7,7 +7,7 @@ import type { EventData } from "../../../types.ts";
 import type { ThreadsFooterProps } from "../../slots.tsx";
 import { useStore, type ClientState, type Store } from "../../store.ts";
 import "./import.css";
-import { countText, dateText, readRecords, useSources, type ImportedRecordView, type SourceRow } from "./requests.ts";
+import { countText, dateText, readRecords, type ImportedRecordView } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 // Finished, shown, unarchived records, read from the page's copy of the log:
@@ -42,17 +42,17 @@ export function ImportedRow({ store, onPick }: ThreadsFooterProps) {
   return <a className="settings-link imported-link" href="#imported" onClick={onPick}>Imported ({count.toLocaleString("en-US")})</a>;
 }
 
-function recordLine(record: ImportedRecordView, sources: SourceRow[]): string {
+function recordLine(record: ImportedRecordView): string {
   const date = dateText(record.updatedAt ?? record.createdAt ?? record.importedAt);
-  return `${sourceName(record.source, sources)} · ${date} · ${countText(record.messages, "message")}`;
+  return `${sourceName(record.source)} · ${date} · ${countText(record.messages, "message")}`;
 }
 
 // Titles and source names are the records' own words: text only.
-function RecordItem({ record, sources }: { record: ImportedRecordView; sources: SourceRow[] }) {
+function RecordItem({ record }: { record: ImportedRecordView }) {
   return (
     <li>
       <a href={`#t-${record.thread}`}>{record.title}</a>
-      <div className="notice">{recordLine(record, sources)}</div>
+      <div className="notice">{recordLine(record)}</div>
     </li>
   );
 }
@@ -61,7 +61,6 @@ export function ImportedPage() {
   const store = useStore();
   const count = useRecordCount(store);
   const [records, setRecords] = useState<ImportedRecordView[] | null>(null);
-  const sources = useSources();
   const [source, setSource] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -90,18 +89,18 @@ export function ImportedPage() {
         <input aria-label="Search imported chats" placeholder="Search titles" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">Every source</option>
-          {sourcesHere.map((each) => <option key={each} value={each}>{sourceName(each, sources)}</option>)}
+          {sourcesHere.map((each) => <option key={each} value={each}>{sourceName(each)}</option>)}
         </select>
       </div>
       {records !== null && records.length === 0 && <p className="notice">Nothing imported yet. Bring chats in from Settings, <a href="#settings">Import</a>.</p>}
       <ul className="imported-list">
-        {listed.map((record) => <RecordItem key={record.thread} record={record} sources={sources} />)}
+        {listed.map((record) => <RecordItem key={record.thread} record={record} />)}
       </ul>
       {archived.length > 0 && (
         <details>
           <summary>Archived ({archived.length})</summary>
           <ul className="imported-list">
-            {archived.map((record) => <RecordItem key={record.thread} record={record} sources={sources} />)}
+            {archived.map((record) => <RecordItem key={record.thread} record={record} />)}
           </ul>
         </details>
       )}
