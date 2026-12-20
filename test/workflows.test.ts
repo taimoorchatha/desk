@@ -146,7 +146,8 @@ const signStep = (name: string) => signJob.steps.find((step) => step.name === na
 
 test("the release signs macOS binaries after the build and before the attestations", () => {
   expect(signJob.needs).toBe("build");
-  expect(release.jobs.attest!.needs).toBe("sign-macos");
+  expect(release.jobs["check-macos"]!.needs).toBe("sign-macos");
+  expect(release.jobs.attest!.needs).toBe("check-macos");
   expect(release.jobs.release!.needs).toBe("attest");
   expect(signJob["runs-on"]).toStartWith("macos-");
   expect(signJob.environment).toBe("release");
@@ -210,14 +211,20 @@ test("secrets go only to files in RUNNER_TEMP, and an always() step deletes them
   for (const step of signJob.steps) expect(step.run ?? "").not.toMatch(/echo "?\$(MACOS|NOTARY)_/);
 });
 
-// The doctor runs the build's code, so it must come after the secrets are gone.
-test("the signed arm64 binary runs desk doctor once the secrets are deleted", () => {
-  const names = signJob.steps.map((step) => step.name ?? step.uses ?? "");
-  const cleanup = names.indexOf("Delete the keychain and the secrets");
-  const doctor = names.indexOf("Run the signed arm64 binary's doctor");
-  expect(doctor).toBeGreaterThan(cleanup);
-  expect(signJob.steps[doctor]!.env).toBeUndefined();
-  expect(signJob.steps[doctor]!.run).toContain("doctor --port");
+// The doctor runs the build's code, so it runs in a job of its own: the VM
+// that held the signing secrets never runs third-party package code.
+test("the signed arm64 binary runs desk doctor in a job that never held a secret", () => {
+  const check = release.jobs["check-macos"]!;
+  expect(check.environment).toBeUndefined();
+  expect(check.permissions).toEqual({ contents: "read" });
+  expect(check["runs-on"]).toStartWith("macos-");
+  const doctor = check.steps.find((step) => step.name === "Run the signed arm64 binary's doctor");
+  expect(doctor?.run).toContain("doctor --port");
+  const download = check.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+  expect(download?.with?.name).toBe("dist-signed");
+  const signNames = signJob.steps.map((step) => step.name);
+  expect(signNames).not.toContain("Run the signed arm64 binary's doctor");
+  expect(signNames).not.toContain("Install ripgrep");
 });
 
 test("signing writes SHASUMS256.txt again, and attest and release use the signed binaries", () => {
