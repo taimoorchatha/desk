@@ -164,7 +164,10 @@ export function createTriage(deps: TriageDeps) {
     const text = triageMessage(task, done.report, deps.limits().children.triageTokens);
     const effort = effortFor({ effort: "low", efforts: {} }, model, info?.efforts);
     const request: LlmRequest = { provider, model, effort, system: SYSTEM, messages: [{ role: "user", content: text }], tools: [], maxTokens: MAX_TOKENS };
-    if (provider !== ANTHROPIC) request.facts = { efforts: info?.efforts ?? [], maxOutput: info?.maxOutput };
+    // The OpenAI adapter sends its cap only when it knows the model's maximum,
+    // which an ids-only list never gives; 200 fits under any. ChatGPT's route
+    // refuses the field, so there only the timeout bounds the call.
+    if (provider !== ANTHROPIC) request.facts = { efforts: info?.efforts ?? [], maxOutput: info?.maxOutput ?? MAX_TOKENS };
     const call = { provider, model };
     let result: LlmResult | "timed out";
     try {

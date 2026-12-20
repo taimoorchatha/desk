@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { createChild } from "../../src/children/create.ts";
 import { createChildren } from "../../src/children/report.ts";
 import { config } from "../../src/config.ts";
+import { PROFILES } from "../../src/llm/openai/profiles.ts";
+import { toResponsesBody } from "../../src/llm/openai/request.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { appendEvent, rebuildProjections } from "../../src/store/events.ts";
@@ -159,6 +161,15 @@ test("with no priced model on the parent's provider, the worker runs on the pare
   end(await start("z"));
   await until(() => triaged("z").length === 1);
   expect([requests[0]!.provider, requests[0]!.model]).toEqual(["zai", "glm"]);
+});
+
+test("the 200-token cap reaches an OpenAI-shaped server whose list gives no max output", async () => {
+  const { desk, requests, start, end, triaged } = triageDesk();
+  desk.chat("z", ws, { provider: "zai", model: "glm" });
+  end(await start("z"));
+  await until(() => triaged("z").length === 1);
+  const request = requests[0]!;
+  expect(toResponsesBody(request, PROFILES.other, request.facts!).body.max_output_tokens).toBe(200);
 });
 
 test("an answer that isn't JSON, a wrong choice, a provider error and a timeout each give a note with why", async () => {
