@@ -137,6 +137,8 @@ It can't:
 
 ## Agents
 
+**Changed 2026-12-20: child chats (`docs/spec/child-chats.md`) are built and replace BC, and parts of BE and BF.** The model starts a child with `start_chat` and reads it with `read_chat`; the host seam below is the children seam (`src/children/`, `create` with `by`), the lineage is `src/store/lineage.ts`, and permissions, resume, budgets and Stop come from child chats' decisions 5, 7 and 9. This section stays as the design for **profiles** (`.claude/agents`, BE), which become `start_chat {profile}` later (child-chats.md "Later"). Where it differs from child-chats.md, child-chats.md wins.
+
 ### Profiles
 
 A profile is a Markdown file with YAML frontmatter; the body is the child's system prompt (Claude Code's subagent format).
@@ -464,6 +466,8 @@ Package rules are the same as M1 to M3: at most 150 lines of code and 150 of tes
 
 ### BC: child threads (core, 4 commits, wave 1)
 
+**Replaced 2026-12-20 by child chats' CCA (lineage), CCC (`create`), CCE (`onRestart` in `resume.ts`, inherited rules in `asks.ts`) and CCG (routes).** Not built as written below: the lineage is `parent`, `parent_by`, `depth` and `root` (migration `core-010-children`), not `parent`, `root`, `kind`, `rootExecution` and `run`; "always" from a child lands on the child, not the root; the tool is `start_chat`, not `agent`. Kept for the record.
+
 - **Commit 1: lineage and usage.** A migration adds `parent`, `root`, `kind`, `rootExecution` and `run` to `threads`, and creates `thread_usage` and `execution_usage`, all written in the append transaction. Tests: the rebuild test covers them; a root's sum includes grandchildren; a run's sum includes its agents' children.
 - **Commit 2: reply.ts.** Add `settled(thread)`; read `limits` (steps, budget, the shrinking `max_tokens`) and the root ceiling; run only `offeredTools`; `resume()` doesn't start child threads; `onRestart` output in resume.
   - Tests: a child's budget ends it `done` with "budget reached"; a spent root pool ends a running grandchild; a call to a deferred tool never added is an unknown tool; after a restart a child is cut and not restarted, and the parent's call carries the `onRestart` text with `agent-<callId>`; `settled` resolves only after a queued follow-up execution also ends.
@@ -482,6 +486,8 @@ Package rules are the same as M1 to M3: at most 150 lines of code and 150 of tes
 
 ### BE: profiles and the `agent` tool (3 commits, wave 2)
 
+**Becomes `start_chat {profile}` later (child-chats.md "Later").** Commit 1 (profiles) stands; commit 2's create, start, wait and report is `start_chat` and `read_chat`, already built; commit 3 (`context: fork` skills) waits for profiles.
+
 - **Commit 1: `src/agents/profiles.ts`.** Recursive scan, the field table (comma-separated `tools`, the colour palette, the 200 cap, the name rule), the tool name mapping, model aliases from `listModels()`, `explore` and `general`, and pinning through `threadSetup`.
   - Tests: each mapping row; `tools: "Read, Grep"` splits; a pattern entry is left out; `bypassPermissions` is ignored with a note; an untrusted workspace's profile is unusable and only counted in the description; in a trusted one the workspace profile beats home.
 - **Commit 2: `src/agents/tool.ts`.** Create (through the seam), start, wait and report; `resume` with its rules; `runsAlongside` batching with at most 4 at once; the child tool rule; Stop propagation and the immediate return; `onRestart`.
@@ -489,6 +495,8 @@ Package rules are the same as M1 to M3: at most 150 lines of code and 150 of tes
 - **Commit 3: `context: fork` skills and `skills` preload.** Tests: a trusted fork skill runs as a child with its `agent` profile; an untrusted one loads inline with the reason; a skill that forks itself stops at depth 2 and then loads inline; a profile's trusted `skills` appear in the child's first message, and an untrusted or `disable-model-invocation` one is skipped with a reason; the 33rd is skipped.
 
 ### BF: agents and skills UI (2 commits, wave 3; contributes to the slot registry)
+
+**Commit 1 (children in view) is child chats' CCJ and CCK**: the sidebar nesting, the child's header, the `start_chat` and `read_chat` cards with the inline ask, Stop, and the Activity roll-up. Commit 2 (skills in the composer and Settings) stands.
 
 - **Commit 1: children in view.**
   - The sidebar lists root threads, with `agent` children folded under their parent (workflow agents appear only in the progress tree).

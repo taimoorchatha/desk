@@ -149,6 +149,8 @@ continues?: { record: string; through: string; how: "whole" | "recent" | "summar
 
 `through` is the last `import.message` id the chat carries. The record's header says "Continued in <chat>"; the new chat's header says "Continues <title>, imported from Codex (open)".
 
+**Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, because records live in their own Imported list and a child would be folded away there (child-chats.md, question 7: recommendation no, kept).
+
 **How the first request is built, exactly.** The owner types in the record's composer and presses Send. The import route, in one transaction:
 1. appends the new chat's `thread.created`, with desk's usual system prompt and tools for a new chat (as `postThread` builds them), `provider` and `model` as picked, `workspace` the default folder (or the record's `cwd`, when it exists and the owner ticks "Work in <folder>"), and `continues`;
 2. appends a `msg.system` (not `shown`) holding **the carried transcript**, made by `src/import/transcript.ts` from the record's events up to `through`;

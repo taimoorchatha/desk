@@ -76,7 +76,7 @@ The stored folder is a real path checked once, but the disk can change after the
 | 400 | A bad body, or the folder check below fails; the text is the reason. |
 | 409 | A reply is running, or a rewind holds the thread: "Wait for the reply to end before moving this chat to another folder." |
 | 409 | `from` isn't the current folder: "This chat moved to <current> meanwhile; check the folder and try again." This stops a second tab, or "Move back" on an older notice, from moving the chat somewhere the owner didn't mean, and keeps a relative path from resolving against a folder the owner didn't see. |
-| 409 | The thread has no workspace (made before M2): "This thread was made before desk had workspaces. Start a new thread." Later also a child thread (M5a: "a child works in its parent's folder") and a self-edit thread (M7: "this thread works in its own worktree"). |
+| 409 | The thread has no workspace (made before M2): "This thread was made before desk had workspaces. Start a new thread." Later also a self-edit thread (M7: "this thread works in its own worktree"). |
 | 200, `changed: false` | The folder is the one already in use. Nothing is appended, as with the model and effort pickers. |
 
 It takes `replies.hold(thread)`, which fails while a reply runs or a rewind holds, and releases it after the commit. So a message posted meanwhile waits (`untilReleased`) and is stored after the note, as with rewind. After the release it calls `replies.wake(thread)` too: a message from another chat that arrived during the hold found the thread held and wasn't taken, and nothing else would take it in.
@@ -154,7 +154,7 @@ kind: "other", parallel: false, checkpoint: false, title: "move to <path>"
   - a deny in `permissions.json` still denies, before any card;
   - no thread rule can ever allow it, because its only ask is `once`.
 - **Never from another chat.** `asks.ts` gains `OWNER_ONLY = new Set(["change_workspace"])`, beside `READS`. In a peer-started execution, under either peer-mode setting, the call is refused before rules and before any ask: "Only the owner's own messages can move this chat to another folder." BG's `run_workflow` refusal can join the same set.
-- **Never in a child** (M5a): the child tool rule drops it, and a child works in its parent's folder.
+- **A child chat can move, as any chat** (child-chats.md, 2026-12-20). It starts in its parent's folder, or one inside it, or a folder the owner approved, and the folder is pinned in its own `thread.created`; after that it is its own chat, with its own `workspace` and move notes. Its own `change_workspace` call asks the owner every time, as any chat's does. Only a Ultracode workflow agent (`parent.by: "workflow"`, ultracode.md) can't: `change_workspace` is `chatOnly` there.
 
 ### The step boundary
 
@@ -211,7 +211,7 @@ The tool is `parallel: false`, so it runs alone in its batch. After each batch, 
 - **A restart right after a move** loses nothing: it's in the log and the projection.
 - **Other chats' replies in the old folder** carry on. Released claims let them write files this chat held.
 - **Processes from old-folder commands** end with their call, as M3 says. On macOS, a daemon that escaped the call keeps running inside the old folder's sandbox (M3's disclosed limit), so it can still write the old folder and the thread's temp folder after the move. The temp folder (`$TMPDIR/desk-<thread>`) belongs to the thread and stays the same across moves, so such a daemon can leave files there that new-folder commands see. It gains no new write access, and if it swaps a folder for a link, the link check stops the chat instead of following it.
-- **M5a children.** A child works in its parent's folder, pinned when it's made. Until M5a says otherwise, the route and the tool refuse to move a chat while any child of it runs or waits: "A sub-agent of this chat is still working in <current>." Otherwise the parent would move and its child would keep writing the old folder for a parent that's gone.
+- **Child chats** (child-chats.md, which replaced M5a's children here). A child works in the folder it was made for, pinned when it's made, and keeps it when its parent moves: the parent's move is not refused while a child runs, and a child can be moved on its own. Children in the old folder carry on there, as other chats' replies do (the bullet above), and one writer per folder across the family holds through rewind's check (`root`), not through this route. The earlier plan, to refuse the parent's move while a child runs, is dropped.
 
 ## Trust, quality, machines and self-edit (later specs)
 
@@ -543,7 +543,7 @@ Read against main at 07de73b: `reply.ts`, `asks.ts`, `seam.ts`, `claims.ts`, `cl
 | 9 | **The tool's deny text was wrong after a drain:** `cancelWaiting` resolves the ask, and the tool's result, "The owner didn't allow", is written before the drain's own. | A neutral result naming the possible causes. |
 | 10 | **Rewind into an old folder** didn't re-check it; it may since have been removed, hidden or swapped. | The rewind and changes routes check the checkpoint's folder (WA0). Restoring the new folder from an old snapshot can't happen, since the shadow repo comes from the checkpoint's own folder. |
 | 11 | A step holding only `change_workspace` took a needless snapshot of the old folder. | `checkpoint: false` on the tool. |
-| 12 | Children (M5a) pinned to the parent's folder would keep writing the old folder after the parent moved. | The move is refused while a child runs or waits. |
+| 12 | Children (M5a) pinned to the parent's folder would keep writing the old folder after the parent moved. | Superseded by child chats (2026-12-20): a child keeps the folder it was made for, and the move isn't refused. |
 
 **Checked and found sound:**
 - **Firmlinks and letter case:** Bun's `realpathSync` on this Mac turns `/System/Volumes/Data/Users/<me>` and `/USERS/<ME>` into `/Users/<me>`, so neither passes the home check. A WA1 test keeps it so.

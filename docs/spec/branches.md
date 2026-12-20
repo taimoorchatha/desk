@@ -136,7 +136,7 @@ So:
 - **A queued message still waiting** (its execution hasn't ended) has no place in the order yet. Edit and Retry on it are refused: "This message is waiting for the reply before it. Branch from it when that reply ends."
 - **Branch from here on a reply that called tools,** in an execution that went on to more steps, keeps the reply's results. The branch's view then ends with results the model hasn't answered, so `needsReply` is true but nothing runs. That's the same state as a chat after a failed reply: your first message joins the results in one user turn, and a message from another chat waits until then (`takeMessage` treats it as busy). The fork route starts nothing.
 - **You can fork at another chat's released message** with "Branch from here" or "Retry". You can't edit it, because it isn't your text.
-- **A child thread of M5a** (`agent`, `workflow`, `workflow-agent`) can't be branched: "This thread works for <parent>. Branch the chat it works for." Neither can a `btw` thread, apart from "Continue as a branch" below.
+- **A child chat can be branched** (child-chats.md, 2026-12-20): it is a chat with a link to its parent, and a branch of it is a branch of that chat, with the child's own `root`. **A workflow child** (`parent.by: "workflow"`, Ultracode's agents and run thread, ultracode.md) **can't**: "This thread works for <parent>. Branch the chat it works for." Neither can a `btw` thread, apart from "Continue as a branch" below.
 - **Depth:** at most 16 forks between a branch and its chat's root by default: "This branch is 16 forks deep. Branch from an earlier branch instead." This bounds the recursion in `branchView`. See "Limits are the owner's" below and open question 13.
 
 ### Limits are the owner's
@@ -195,7 +195,7 @@ New file `src/http/branches.ts`, spread into `createRoutes` with one line, as EL
 `POST /api/threads/:id/branch`:
 - **404** for an unknown thread or `at`.
 - **400** for a refused fork point, with its text from `forkPoint`.
-- **409** for a child or `btw` thread, or past the depth limit.
+- **409** for a workflow child or a `btw` thread, or past the depth limit.
 - **"rewind" (412 and 409).** With `files: "rewind"`, the route rewinds the parent first. It answers 412 with the new list when `checkpointFiles` no longer matches, exactly as M3's rewind does, and 409 while any thread of the chat in that folder runs (see "One writer per folder during a rewind").
 - **What one fork writes,** in one transaction, then published:
   1. `thread.created` for the new id, with `title` set to the default title, so the first owner message names it through `autoTitle`'s `thread.renamed {auto: true}` (it reads only the branch's own events). This holds for `btw`, `subtask` and `promote` too. No title is ever stored from someone's text at creation, because redaction blanks only an `auto` rename: a question copied into `thread.created.title` would survive redacting the question, in the chip, the tree, the panel and the projection.
@@ -226,7 +226,7 @@ Does forking a conversation also fork the workspace's files? There are four opti
 ### One writer per folder during a rewind
 
 Today's rewind holds only its own thread (`replies.hold`), and restoring files is async. With branches, main and a subtask routinely run in one folder, so a sibling could start a step and write files while the restore runs. So every rewind on any thread of a chat, the root included, and the fork route's "rewind":
-- answers 409 while any thread of the chat whose current folder is the rewound folder runs: "Stop the replies in this chat's branches that work in ~/ws-a first." A `btw` thread doesn't count: it changes no files;
+- answers 409 while any thread of the chat's family (every thread with the same `root`: the chat, its branches, and the chats started above and under it, child-chats.md decision 11) whose current folder is the rewound folder runs: "Stop the replies in this chat's branches that work in ~/ws-a first." A `btw` thread doesn't count: it changes no files;
 - holds every one of those threads, not just its own, until the note is stored, and releases them all in `finally`. A message posted meanwhile waits, as it does today.
 
 Other chats in the same folder are M3's existing gap, not widened here. Siblings don't get the rewind note; their empty or stale `seen` hashes already force a re-read before any edit.
@@ -500,11 +500,11 @@ The status after the last dot is one of: "answering", "answered", "stopped", "fa
 
 ## How this relates to other features
 
-- **M5a subagents (`agent`) and subchats (#29).**
+- **Child chats (`start_chat`, child-chats.md; M5a subagents and subchats #29).**
   - These are new conversations: a child sees only the task its parent wrote, and a subchat starts from its orchestrator's first message. A branch continues the *same* conversation.
   - All three fold under their chat in the sidebar. Branches show ⑂, subchats and agents ↳.
-  - Children of a parent made before the fork stay the parent's: `agent {resume}` from a branch is refused with "That agent belongs to another branch of this chat; start a new one". Resuming would append to a thread both branches' histories point at.
-  - A branch is a root for M5a's budgets, its own executions and its own children.
+  - Children of a parent made before the fork stay the parent's: a follow-up to one from a branch (`start_chat {chat}`) is refused with "That chat belongs to another branch of this chat; start a new one."; a child the branch started itself is the branch's own, and a chat the parent never started with "This chat didn't start chat <id>.". Resuming would append to a thread both branches' histories point at.
+  - A branch starts its own children, with its own budgets and executions. The family, for the rewind's one-writer rule, is every thread with the same `root`.
   - Name clash: M5a's skill `context: fork` means "a child with a fresh context". Its docs line gains: "not a branch; see branches.md".
 - **Chats talking to chats.**
   - A branch is a `chat` thread. It can message and be messaged, and `list_chats` shows it as "<chat title> › <branch title>".

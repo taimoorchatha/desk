@@ -56,7 +56,7 @@ So, honestly:
   ```
   `project()` in `src/store/events.ts`:
   - on `perm.mode_changed`: upsert `mode` and `pinned`; when the previous mode was `default` (or there was no row) and the new one isn't, set `cap = capTokens` and `spent = 0`;
-  - on `msg.assistant`, when the row of the thread's **root** isn't `default`: that root row's `spent += countedTokens(usage)`. A chat is its own root; a child's root is the one m5a's `thread.created.parent` chain ends at. So children spend from their root chat's cap, and a child never has a row of its own.
+  - on `msg.assistant`, when the row of the thread's **root** isn't `default`: that root row's `spent += countedTokens(usage)`. A chat is its own root; a child's root would be the one the `thread.created.parent` chain ends at, so children would spend from their root chat's cap, and a child never has a row of its own. **Today (child-chats.md decision 6, 2026-12-20): every chat is its own root here.** A chat a model started runs in default mode and has no YOLO row (the route answers 409, below), and a chat the owner started under another has its own picker and its own cap. Following the root's mode and cap is child-chats.md's open question 2, a later package.
 
   `rebuildProjections` empties it with the rest, and EP's rebuild test covers it. `threadMode(db, thread)` reads the one row and returns `{mode, pinned, cap, spent}`, or `default` when there is none.
 - **`countedTokens(usage)`** is M5a's rule: input, output and cache writes in full, cache reads at one tenth. It lives in `src/store/events.ts` beside the projection. When M5a's `thread_usage` lands, both use the one function.
@@ -286,7 +286,7 @@ Claude Code's auto mode and Codex's auto-review send each uncertain action to a 
 
 ## The spending cap
 
-- **What it counts:** the tokens of every `msg.assistant` in the chat and its children while YOLO is on, counted as M5a counts them (`perm_modes.spent` on the root's row). That includes work other chats asked for, because it spends the owner's money in a chat the owner isn't watching.
+- **What it counts** (children join only if child-chats.md's open question 2 lands; until then a model-started child isn't in YOLO and an owner-started one has its own cap): the tokens of every `msg.assistant` in the chat and its children while YOLO is on, counted as M5a counts them (`perm_modes.spent` on the root's row). That includes work other chats asked for, because it spends the owner's money in a chat the owner isn't watching.
 - **The cap:** `capTokens`, copied into the event from `yolo.capTokens` (default 2,000,000) when a session starts. Changing the file later changes the next session, not this one.
 - **Where it's checked:** in `reply.ts`, the one owner of reply state, after each step: `threadMode(db, rootOf(thread))`. When the mode isn't `default` and `spent >= cap`, reply.ts appends `perm.mode_changed {mode: "default", by: "cap"}` to the root and ends the execution with `{outcome: "done", error: "YOLO's spending cap was reached (2.0M of 2.0M tokens), so YOLO is off. Send a message to go on."}`. That works like the step limit: a "done" with an error starts no further execution by itself. A child that sees the root's YOLO off ends the same way.
 - **The overshoot** is at most one step per thread running at the time: the root's step plus one for each child running side by side. desk doesn't shrink `max_tokens` near the cap, because that would put YOLO state into the request.
@@ -320,7 +320,7 @@ New `src/http/yolo.ts`, spread into `createRoutes` with one line, like workspace
 |---|---|
 | 404 | No such thread. |
 | 400 | A bad body, `from` missing included. |
-| 409 | Turning on while unavailable (the `reason` above); `yolo_network` while `yolo.network` is `false`; a thread with no workspace ("made before desk had workspaces"); a folder that overlaps desk's checkout in dev mode (`devCheckoutProblem`); later, a child thread ("a child follows its root chat"); `from` isn't the chat's mode now ("YOLO changed in this chat meanwhile; check it and try again."). Turning **off** never fails. |
+| 409 | Turning on while unavailable (the `reason` above); `yolo_network` while `yolo.network` is `false`; a thread with no workspace ("made before desk had workspaces"); a folder that overlaps desk's checkout in dev mode (`devCheckoutProblem`); a chat another chat's model (or an Ultracode workflow) started: "A chat another chat's model started asks as usual; YOLO isn't available here. Turn YOLO on in a chat you started." (the owner's own child has its own picker, and following the root is child-chats.md's open question 2); `from` isn't the chat's mode now ("YOLO changed in this chat meanwhile; check it and try again."). Turning **off** never fails. |
 | 200, `changed: false` | Mode and pin are already as asked. Nothing is appended, as with the pickers. |
 
 - **It works while a reply runs,** in both directions. YOLO never enters the request, so there is no reason to wait, and turning it off must work mid-reply. A change applies from the next call.
@@ -411,7 +411,7 @@ desk can't tell a good edit to these from a bad one. It names them: the YOLO-off
 ## Changes to other specs
 
 - **workspace-change.md:** `moveWrites` appends `perm.mode_changed {mode: "default", by: "moved"}` when the thread isn't in `default`. One line in WA, or in YC2 if WA has merged.
-- **m5a.md:** a child reads its root chat's row, so YOLO covers a child of a YOLO chat and never one started in peer mode. Children's usage counts toward the root's `spent`, through the projection's root lookup. A child's `.claude/agents` profile can't widen this: a child's tools are a subset of its parent's. Ultracode keeps its own toggle and allow rule.
+- **child-chats.md (replaces m5a.md here):** a chat a model started never runs in YOLO, so a child of a YOLO chat asks as usual, and one started in peer mode too. An owner-started child has its own mode and cap. The plan that a child reads its root chat's row, with its usage counted toward the root's `spent` through the projection's root lookup, is kept for open question 2. A child's `.claude/agents` profile can't widen this: a child's tools are a subset of its parent's. Ultracode keeps its own toggle and allow rule.
 - **chats.md:** no change. Peer mode already "borrows nothing", and YOLO is one more thing it doesn't borrow.
 
 ## Guard-rail edits for the owner
@@ -507,7 +507,7 @@ Each commit holds at most 150 lines of code and 150 of tests, with `bun test --t
   - **Code:** reply.ts's check after each step against the root's row and free space (append and end); `unrewindable` from `step()` through `runCall` to `mayRun`. About 65 lines.
   - **Tests:**
     - at the cap the execution ends "done" with the reason, YOLO is off in the same transaction, and nothing more starts by itself;
-    - a child's usage counts toward its root's cap, and a running child ends after its step once the root's YOLO is off;
+    - a model-started child's YOLO request gets 409; counting a child's usage toward its root's cap, and ending a running child after its step once the root's YOLO is off, wait for child-chats.md's open question 2;
     - with a fake `statfs` under `minFreeGB`, YOLO turns off `by: "disk"`;
     - under the cap nothing changes;
     - a failed snapshot under YOLO makes a write and a command ask, while reads run;

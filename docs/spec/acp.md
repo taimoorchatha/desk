@@ -262,6 +262,7 @@ Each agent process runs through `sandboxedSpawn`, so it and **every command and 
 ### 8. What the rest of desk does with an agent chat
 
 - **Chats talking to chats:** an agent chat can't call `read_message`, so a message from another chat would be a fixed line it can't open. `listChats` leaves agent chats out, and `deliverPeer` refuses one with "That chat runs on Kiro, which can't read messages from other chats." Agent chats have no desk tools, so they never send either.
+- **Child chats** (`docs/spec/child-chats.md`): a chat the owner starts under another may run on an agent, and it nests and folds as any child. Agent chats have no desk tools, so they never call `start_chat` or `read_chat` and never start children. A model can't start a child on an agent either (`start_chat` refuses: an agent reports no tokens, so no budget can hold it, and it takes only the owner's messages).
 - **Search, titles, archive, Settings' defaults:** as any chat. The default-model picker may pick an agent.
 - **Usage and cost:** zero tokens and no price. ACP reports neither per turn; each vendor's own plan or account pays.
 - **A provider that's gone:** when the agent is switched off, not found or its program removed, the chat stays readable and searchable and the composer says "This chat's agent, Kiro, isn't available. Turn it on in Settings, Agents." as providers.md does for an endpoint.

@@ -1,6 +1,6 @@
 # Child chats: chats under chats, started by the owner or by a model
 
-Status: **approved, 2026-12-18, with the owner's changes** (see "Owner's decisions"). Nothing here is built. The owner, the same day, after a chat on GLM answered "No — I don't have a way to create chats" when asked for a new chat under it: "Child chats is a fundamental part of desk, and the harness needs to know all the features of Desk so it can utilize it." This spec is issue #29 (subchats) and the core of #23 (child threads, M5a package BC), redesigned on what desk has now. It is built as packages CCA to CCL plus CCT, **right after v0.1 is green and before Ultracode**, which builds its workflow agents on it. The core changes (CCA, CCE, CCG, CCT) and the guard-rail edits (CCB) are approved. Telling each new chat what desk can do is AWARE's job (`docs/spec/awareness.md`), built for v0.1; child chats only register their line there (decision 12).
+Status: **approved, 2026-12-18, with the owner's changes** (see "Owner's decisions"). **Built on main by 2026-12-20 (CCA to CCK and CCT); CCL, the docs, is done:** the golden paths are in `docs/uat/golden-path.md` and the other specs carry the changes below. The owner, the same day, after a chat on GLM answered "No — I don't have a way to create chats" when asked for a new chat under it: "Child chats is a fundamental part of desk, and the harness needs to know all the features of Desk so it can utilize it." This spec is issue #29 (subchats) and the core of #23 (child threads, M5a package BC), redesigned on what desk has now. It is built as packages CCA to CCL plus CCT, **right after v0.1 is green and before Ultracode**, which builds its workflow agents on it. The core changes (CCA, CCE, CCG, CCT) and the guard-rail edits (CCB) are approved. Telling each new chat what desk can do is AWARE's job (`docs/spec/awareness.md`), built for v0.1; child chats only register their line there (decision 12).
 
 **Read first:** `docs/principles.md`, `CLAUDE.md` (the invariants), `docs/spec/m5a.md` "Agents" (the earlier design), `docs/spec/chats.md` (peer mode), `docs/spec/branches.md`, `docs/spec/ultracode.md`, `docs/spec/acp.md`, `docs/spec/import.md`, `docs/spec/yolo.md`. On main: `src/types.ts`, `src/loop/reply.ts`, `src/loop/asks.ts`, `src/loop/resume.ts`, `src/peers/seam.ts`, `src/peers/tools.ts`, `src/permissions/{limits,rules}.ts`, `src/http/threads.ts`, `src/store/{events,usage}.ts`.
 
@@ -397,7 +397,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 | CCH: carrying the conversation | CCF, CCG | 1: `carry.ts`, the transcript and its cap; used by `create.ts` and the new-thread route (~100) | new `src/children/carry.ts`; `test/children/carry.test.ts` |
 | CCJ: web: sidebar and header | CCG | 1: nesting, collapse, counts, the "!" roll-up, hidden workflow children (~130). 2: the child's and parent's header lines; ⋯ New chat under this one and the composer's parent and carry box (~100) | `src/web/packages/threads/{sidebar,thread-row,new-thread}.tsx`, new `src/web/packages/children/` |
 | CCK: web: cards, Stop, Activity | CCJ | 1: the `start_chat` and `read_chat` renderers with the inline ask (~120). 2: the Stop menu; Activity's roll-up and sub-rows, triage included (~90). 3: the "When a chat under this one finishes" menu, the header word, "↳ finished" and its seen state, the browser-notification switch and the notification (~110) | `src/web/packages/children/`, `src/web/packages/chat-view/composer.tsx`, `src/web/packages/activity/sections.tsx` |
-| CCL: docs and UAT | all | 1: G440 to G466 into `docs/uat/golden-path.md`; the changes below in other specs; `show-docs` | docs only |
+| CCL: docs and UAT (**done**; `show-docs` is the orchestrator's) | all | 1: G440 to G466 into `docs/uat/golden-path.md`; the changes below in other specs; `show-docs` | docs only |
 
 **Order:** CCA and CCB in parallel (AWARE has merged for v0.1); then CCC; then CCD; then CCE; then CCF and CCG in parallel; then CCT, CCH and CCJ (CCT after CCG, since both edit `src/http/routes.ts`); then CCK; then CCL. Until CCT merges, an idle child with nobody waiting gets the plain note. Then Ultracode. A model can start children end to end after CCF; CCJ makes them visible as a tree.
 
@@ -442,7 +442,7 @@ No sandbox, guard, link, `serve.ts` or `config.ts` change. AWARE's files gain on
 
 ## Changes this spec asks of other specs
 
-Made in CCL, except the golden-path renumbering, made on this branch.
+Made in CCL (2026-12-20), except the golden-path renumbering, made earlier on the branch.
 
 | Spec | Change |
 |---|---|
