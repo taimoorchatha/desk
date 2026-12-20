@@ -5,7 +5,7 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { branchOf, forkPrefix, joinView } from "../branches/view.ts";
 import { rewritesFor } from "../store/redact.ts";
-import type { ClientFrame, EventData, PoolState, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
+import type { BrowserView, ClientFrame, EventData, PoolState, ServerFrame, StoredEvent, ThreadSummary } from "../types.ts";
 
 export type LiveReply = { executionId: string; text: string; status?: string };
 
@@ -30,6 +30,9 @@ export type ClientState = {
   pool: PoolState | null;
   // Threads whose compaction is being written, with its estimated tokens. Live only.
   compacting: Map<string, number>;
+  // Each watched chat's browser as its last live.browser frame showed it;
+  // null once it closed. Live only, for the Browser panel (docs/spec/browser.md).
+  browsers: Map<string, BrowserView | null>;
 };
 
 export type Connection = "connecting" | "live" | "lost";
@@ -45,7 +48,7 @@ export const DEFAULT_TITLE = "New thread";
 export const TYPING_EVERY_MS = 3000;
 
 export function createStore() {
-  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null, compacting: new Map() };
+  let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null, compacting: new Map(), browsers: new Map() };
   const listeners = new Map<string, Set<() => void>>();
   // How to reach the server: set by the live socket while it's open.
   let send: ((frame: ClientFrame) => void) | null = null;
@@ -240,8 +243,12 @@ export function createStore() {
       state = { ...state, compacting };
       return notify([`compacting:${frame.thread}`]);
     }
-    // The Browser panel package reads it (docs/spec/browser.md, BR10a).
-    if (frame.type === "live.browser") return;
+    if (frame.type === "live.browser") {
+      const browsers = new Map(state.browsers);
+      browsers.set(frame.thread, frame.view);
+      state = { ...state, browsers };
+      return notify([`browser:${frame.thread}`]);
+    }
     notify(applyLive(frame));
   }
 
@@ -404,6 +411,13 @@ export function useLive(store: Store, id: string): LiveReply | undefined {
 export function useCompacting(store: Store, id: string): number | undefined {
   const snapshot = () => store.get().compacting.get(id);
   return useSyncExternalStore((fn) => store.subscribe(`compacting:${id}`, fn), snapshot, snapshot);
+}
+
+// The chat's browser as its last live frame showed it: undefined before any
+// frame, null once it closed.
+export function useBrowserView(store: Store, id: string): BrowserView | null | undefined {
+  const snapshot = () => store.get().browsers.get(id);
+  return useSyncExternalStore((fn) => store.subscribe(`browser:${id}`, fn), snapshot, snapshot);
 }
 
 export function useHeld(store: Store, id: string): string | undefined {
