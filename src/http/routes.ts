@@ -27,6 +27,7 @@ import { createGuardRailRoutes } from "./guard-rails.ts";
 import { createImportRoutes } from "./imports.ts";
 import { createInstructionsRoutes } from "./instructions.ts";
 import { createActivityRoutes } from "./activity.ts";
+import { createMemoryRoutes } from "./memory.ts";
 import { createMetricsRoutes } from "./metrics.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
@@ -351,6 +352,7 @@ export function createRoutes(deps: HttpDeps) {
     ...createActivityRoutes(deps),
     ...createUpdateRoutes(deps),
     ...createInstructionsRoutes(deps),
+    ...createMemoryRoutes(deps),
     ...createConnectorRoutes(deps),
     ...createBrowserRoutes(deps),
   };

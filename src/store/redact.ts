@@ -24,6 +24,9 @@ export const redactFields: Record<string, string[]> = {
   // Observational memory's notes may quote what the chat said.
   "om.observed": ["content"],
   "om.reflected": ["content"],
+  // A saved memory's text, for Settings → Memory's Delete for good (docs/spec/memory.md, decision 9).
+  "memory.saved": ["text"],
+  "memory.edited": ["text"],
 };
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 

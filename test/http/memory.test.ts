@@ -1,0 +1,209 @@
+// The owner's memory routes (docs/spec/memory.md, "Routes"; observational-
+// memory.md, decision 9): list, add, edit, review, forget, restore, purge,
+// tell and the without-asking switch, all behind the guard.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { savesWithoutAsking } from "../../src/memory/consent.ts";
+import { MEMORY_THREAD } from "../../src/memory/events.ts";
+import { listMemories, memoriesFor, saveMemory } from "../../src/memory/store.ts";
+import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
+import type { EventData } from "../../src/types.ts";
+import { startDesk } from "./server.ts";
+
+let desk: ReturnType<typeof startDesk>;
+beforeAll(() => {
+  desk = startDesk();
+});
+afterAll(() => desk.stop());
+
+const permissionsFile = () => join(dirname(desk.deps.settingsFile), "permissions.json");
+
+async function json(path: string, body?: unknown) {
+  const res = await desk.api(path, body);
+  return { status: res.status, body: res.status === 200 ? await res.json() : await res.text() };
+}
+
+function folder(name: string): string {
+  const path = join(desk.deps.defaults.workspace, name);
+  mkdirSync(path, { recursive: true });
+  return path;
+}
+
+async function add(text: string, scope: unknown = "owner") {
+  const res = await json("/api/memory", { text, scope });
+  if (res.status !== 200) throw new Error(res.body);
+  return res.body as { id: string };
+}
+
+async function listed(id: string) {
+  const { body } = await json("/api/memory");
+  return body.memories.find((memory: { id: string }) => memory.id === id);
+}
+
+// A chat whose system prompt pinned these memories, as the index section writes it.
+function chatPinning(id: string, ids: string[]): string {
+  const data: EventData["thread.created"] = { title: `Chat ${id}`, model: "fake", effort: "medium", system: "Be brief.", memory: { ids, unreviewed: 0 } };
+  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: id, type: "thread.created", data });
+  return id;
+}
+
+test("every memory route needs a session", async () => {
+  const signedOut = startDesk({ signedIn: false });
+  try {
+    expect((await signedOut.api("/api/memory")).status).toBe(401);
+    const posts = ["/api/memory", "/api/memory/without-asking", ...["edit", "review", "forget", "restore", "purge", "tell"].map((action) => `/api/memory/mem-000000/${action}`)];
+    for (const path of posts) expect((await signedOut.api(path, { text: "x", scope: "owner", folder: "/tmp", on: true })).status).toBe(401);
+    expect(listMemories(signedOut.db)).toEqual([]);
+    expect(existsSync(join(dirname(signedOut.deps.settingsFile), "permissions.json"))).toBe(false);
+  } finally {
+    signedOut.stop();
+  }
+});
+
+test("the owner adds a memory, reviewed, for every chat or for a folder's real path", async () => {
+  const repo = folder("add");
+  const link = join(desk.deps.defaults.workspace, "add-link");
+  symlinkSync(repo, link);
+  const everyChat = await add("Answer in British English.");
+  expect(everyChat).toMatchObject({ text: "Answer in British English.", scope: "owner", by: { owner: true }, reviewed: true, forgotten: false });
+  const forFolder = await add("Tests run with bun test.", { folder: link });
+  expect(forFolder).toMatchObject({ scope: { folder: repo }, reviewed: true });
+  expect(memoriesFor(desk.db, repo).map((memory) => memory.id)).toContain(forFolder.id);
+  expect(await listed(forFolder.id)).toMatchObject({ text: "Tests run with bun test.", chats: [] });
+});
+
+test("add and edit refuse a secret, text over 500 characters, and a bad body", async () => {
+  const secret = await json("/api/memory", { text: "key AKIAIOSFODNN7EXAMPLE", scope: "owner" });
+  expect(secret.status).toBe(409);
+  expect(secret.body).toContain("desk never saves secrets in memory");
+  expect((await json("/api/memory", { text: "x".repeat(501), scope: "owner" })).status).toBe(409);
+  expect((await json("/api/memory", { text: "Relative.", scope: { folder: "code/desk" } })).status).toBe(400);
+  expect((await json("/api/memory", { text: "No scope." })).status).toBe(400);
+
+  const memory = await add("Use tabs.");
+  const edit = await json(`/api/memory/${memory.id}/edit`, { text: "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----" });
+  expect(edit.status).toBe(409);
+  expect((await listed(memory.id)).text).toBe("Use tabs.");
+});
+
+test("edit, review, forget and restore change one memory, and an unknown id is 404", async () => {
+  const repo = folder("changes");
+  const unreviewed = saveMemory(desk.db, desk.deps.node, desk.deps.clock, {
+    text: "Run lint first.",
+    scope: { folder: repo },
+    by: { thread: "t-x", call: "c1", model: "fake", asked: "rule" },
+    reviewed: false,
+  });
+  if ("refused" in unreviewed) throw new Error(unreviewed.refused);
+  const id = unreviewed.memory.id;
+
+  expect((await json(`/api/memory/${id}/review`, {})).body).toMatchObject({ id, reviewed: true });
+  expect((await json(`/api/memory/${id}/review`, {})).status).toBe(409);
+  expect((await json(`/api/memory/${id}/edit`, { text: "Run lint, then tests." })).body).toMatchObject({ text: "Run lint, then tests." });
+  expect((await json(`/api/memory/${id}/forget`, {})).body).toMatchObject({ forgotten: true });
+  expect(memoriesFor(desk.db, repo).map((memory) => memory.id)).not.toContain(id);
+  expect((await json(`/api/memory/${id}/forget`, {})).status).toBe(409);
+  expect((await json(`/api/memory/${id}/restore`, {})).body).toMatchObject({ forgotten: false });
+  expect(memoriesFor(desk.db, repo).map((memory) => memory.id)).toContain(id);
+
+  const forgotten = eventsOfTypes(desk.db, ["memory.forgotten"], MEMORY_THREAD).at(-1)!.data;
+  expect(forgotten).toEqual({ id, by: "owner" });
+  for (const action of ["edit", "review", "forget", "restore", "purge", "tell"]) {
+    expect((await json(`/api/memory/mem-ffffff/${action}`, { text: "x" })).status).toBe(404);
+  }
+});
+
+test("the list names the chats that pinned each memory", async () => {
+  const memory = await add("Prefers short replies.");
+  chatPinning("t-pin-1", [memory.id]);
+  chatPinning("t-pin-2", ["mem-other", memory.id]);
+  expect((await listed(memory.id)).chats).toEqual([
+    { id: "t-pin-1", title: "Chat t-pin-1" },
+    { id: "t-pin-2", title: "Chat t-pin-2" },
+  ]);
+});
+
+test("Tell them appends one shown note to each chat that pinned a forgotten memory, once, and starts no reply (G509)", async () => {
+  const memory = await add("Never push to main.");
+  const first = chatPinning("t-tell-1", [memory.id]);
+  const second = chatPinning("t-tell-2", [memory.id]);
+  const unrelated = chatPinning("t-tell-3", []);
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).status).toBe(409);
+
+  await json(`/api/memory/${memory.id}/forget`, {});
+  desk.running.add(second);
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).status).toBe(409);
+  expect(threadEvents(desk.db, first).map((event) => event.type)).toEqual(["thread.created"]);
+  desk.running.delete(second);
+
+  const started = desk.started.length;
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).body).toEqual({ told: [first, second] });
+  const note = { text: `The owner forgot the memory ${memory.id}; don't rely on it.`, shown: true };
+  for (const thread of [first, second]) expect(threadEvents(desk.db, thread).at(-1)).toMatchObject({ type: "msg.system", data: note });
+  expect(threadEvents(desk.db, unrelated)).toHaveLength(1);
+  expect(desk.started.length).toBe(started);
+
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).body).toEqual({ told: [] });
+  expect(eventsOfTypes(desk.db, ["msg.system"], first)).toHaveLength(1);
+});
+
+test("Delete for good redacts each of the memory's events, and it is gone from the list (G509)", async () => {
+  const repo = folder("purge");
+  const memory = await add("Deploy key lives in the vault.", { folder: repo });
+  await json(`/api/memory/${memory.id}/edit`, { text: "The deploy key lives in the vault." });
+  const own = () => eventsOfTypes(desk.db, ["memory.saved", "memory.edited", "memory.forgotten"], MEMORY_THREAD).filter((event) => (event.data as { id: string }).id === memory.id);
+
+  expect((await json(`/api/memory/${memory.id}/purge`, {})).body).toEqual({ ok: true });
+  const events = own();
+  expect(events.map((event) => event.type)).toEqual(["memory.saved", "memory.edited", "memory.forgotten"]);
+  const redacted = eventsOfTypes(desk.db, ["event.redacted"], MEMORY_THREAD).map((event) => (event.data as EventData["event.redacted"]).target);
+  for (const event of events) expect(redacted).toContain(event.id);
+  const raw = desk.db.query<{ raw: string }, []>("SELECT raw FROM events").all().map((row) => row.raw).join("\n");
+  expect(raw).not.toContain("lives in the vault");
+
+  expect(await listed(memory.id)).toBeUndefined();
+  expect(JSON.stringify((await json("/api/memory")).body)).not.toContain("vault");
+  expect(memoriesFor(desk.db, repo).map((each) => each.id)).not.toContain(memory.id);
+  for (const action of ["restore", "purge", "tell", "edit"]) {
+    expect((await json(`/api/memory/${memory.id}/${action}`, { text: "back" })).status).toBe(404);
+  }
+});
+
+test("without-asking writes the folder's real path through the owner's writer, keeping the rest and a version (G507)", async () => {
+  const repo = folder("switch");
+  const link = join(desk.deps.defaults.workspace, "switch-link");
+  symlinkSync(repo, link);
+  const file = permissionsFile();
+  const deny = { tool: "run_command", match: "rm *", effect: "deny" };
+  writeFileSync(file, JSON.stringify({ rules: [deny], readEnvFiles: { "/w": true } }));
+
+  const on = await json("/api/memory/without-asking", { folder: link, on: true });
+  expect(on.body).toEqual({ saveWithoutAsking: [repo] });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ rules: [deny], readEnvFiles: { "/w": true }, memory: { saveWithoutAsking: [repo] } });
+  expect(savesWithoutAsking(file, { scope: { folder: repo } })).toBe(true);
+  expect(readdirSync(join(dirname(file), "history", "permissions"))).toHaveLength(1);
+  expect((await json("/api/memory")).body.saveWithoutAsking).toEqual([repo]);
+
+  // Turning it on twice lists the folder once.
+  await json("/api/memory/without-asking", { folder: repo, on: true });
+  expect(JSON.parse(readFileSync(file, "utf8")).memory.saveWithoutAsking).toEqual([repo]);
+
+  expect((await json("/api/memory/without-asking", { folder: repo, on: false })).body).toEqual({ saveWithoutAsking: [] });
+  expect(savesWithoutAsking(file, { scope: { folder: repo } })).toBe(false);
+  expect((await json("/api/memory/without-asking", { folder: "relative", on: true })).status).toBe(400);
+});
+
+test("without-asking leaves a broken permissions.json alone", async () => {
+  const file = permissionsFile();
+  const broken = JSON.stringify({ rules: [], memory: { saveWithoutAsking: ["/a"], typo: true } });
+  writeFileSync(file, broken);
+  const res = await json("/api/memory/without-asking", { folder: folder("broken"), on: true });
+  expect(res.status).toBe(409);
+  expect(res.body).toStartWith("Fix permissions.json first");
+  expect(readFileSync(file, "utf8")).toBe(broken);
+
+  writeFileSync(file, "{ not json");
+  expect((await json("/api/memory/without-asking", { folder: folder("broken"), on: true })).status).toBe(409);
+  expect(readFileSync(file, "utf8")).toBe("{ not json");
+});
