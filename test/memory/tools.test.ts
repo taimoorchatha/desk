@@ -16,6 +16,7 @@ import { forgetTool, memoryTools, recallTool, rememberTool } from "../../src/mem
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
+import { capText, OUTPUT_CAP } from "../../src/tools/registry.ts";
 import type { EventData, OwnerAsk, StoredEvent, ToolCtx, ToolDef } from "../../src/types.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-memory-tools-")));
@@ -357,6 +358,20 @@ test("recall with neither lists every memory the chat may read, and says when th
   expect(output).toStartWith(`Every memory for this chat, newest first:\n\n${everywhere.id}`);
   expect(output).toContain(here.id);
   expect(output).not.toContain("Other project note.");
+});
+
+// Delete for good finds a recall result by the "<id>, for" line above each
+// note, so capText must never cut a list through one.
+test("recall with neither lists whole notes under the cap, and says how many more there are", async () => {
+  chat("t1", repo);
+  const notes = Array.from({ length: 70 }, (_, i) => keep(`Note ${i}: ${"plain words ".repeat(40)}end.`, { folder: repo }));
+  const { output } = await run(recallTool, {}, ctxFor("t1", repo));
+  expect(output.length).toBeLessThanOrEqual(OUTPUT_CAP);
+  expect(capText(output)).toBe(output);
+  const shown = notes.filter((note) => output.includes(`Note ${note.text.slice(5, note.text.indexOf(":"))}:`));
+  expect(shown.length).toBeGreaterThan(0);
+  for (const note of shown) expect(output).toContain(`${note.id}, for `);
+  expect(output).toEndWith(`\n\nAnd ${notes.length - shown.length} more; recall with a query to find them.`);
 });
 
 test("a chat that moved reads its new folder's memories", async () => {

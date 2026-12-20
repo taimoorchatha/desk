@@ -310,6 +310,23 @@ test("Delete for good also redacts the observer pass a kept line came from", asy
   expect(JSON.stringify(threadEvents(desk.db, chat))).not.toContain("orange-kite");
 });
 
+// A list over the cap that capText cut before recall listed whole notes: the
+// note straddling the tail's start kept its text but lost its id line.
+test("Delete for good also redacts a cut recall list that may hold the text without its id", async () => {
+  const text = "The release key sits in the blue-heron drawer.";
+  const saved = saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text, scope: "owner", by: { owner: true }, reviewed: true });
+  if ("refused" in saved) throw new Error(saved.refused);
+  const reader = chatPinning("t-purge-cut", []);
+  const cut = `Every memory for this chat, newest first:\n\nmem-0a0a0a, for every chat, saved 2026-12-20 10:00 UTC.\nSaved by the owner.\n  Other note.\n\n[... 4000 characters cut from the middle ...]\n\n  ${text}`;
+  chatCall(reader, "recall", {}, cut);
+  const whole = chatCall(reader, "recall", {}, "Every memory for this chat, newest first:\n\nmem-0b0b0b, for every chat, saved 2026-12-20 10:00 UTC.\nSaved by the owner.\n  Unrelated.");
+
+  expect((await json(`/api/memory/${saved.memory.id}/purge`, {})).body).toEqual({ ok: true });
+  expect(JSON.stringify(threadEvents(desk.db, reader))).not.toContain("blue-heron");
+  const untouched = threadEvents(desk.db, reader).find((event) => event.type === "tool.ended" && (event.data as EventData["tool.ended"]).callId === whole);
+  expect((untouched!.data as EventData["tool.ended"]).output).toContain("Unrelated.");
+});
+
 // An open tab, as a page load makes one: the log replayed from the start, then every live frame.
 async function openTab() {
   const store = createStore();

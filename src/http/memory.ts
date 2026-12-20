@@ -30,6 +30,8 @@ const switchBody = z.object({ folder: folderPath, on: z.boolean() });
 
 const MEMORY_TYPES = ["memory.saved", "memory.edited", "memory.reviewed", "memory.forgotten", "memory.restored"];
 const PURGE_REASON = "Deleted for good in Settings → Memory";
+// The middle of capText's marker in src/tools/registry.ts.
+const CUT_MARKER = " characters cut from the middle ...]";
 
 export function createMemoryRoutes(deps: HttpDeps) {
   const { db } = deps;
@@ -137,8 +139,9 @@ export function createMemoryRoutes(deps: HttpDeps) {
   // remember call with any text it has had (redacting its tool.started blanks
   // the input, the tool_use and the card too), each forget of it (its card
   // shows the text), each recall result that showed it (recall prints the id
-  // as "<id>, for …" above the text), and the observer pass a kept line came
-  // from, unless an earlier redaction already took it.
+  // as "<id>, for …" above the text, and a cut list may hold the text alone),
+  // and the observer pass a kept line came from, unless an earlier redaction
+  // already took it.
   function chatCopies(id: string): StoredEvent[] {
     const own = eventsOf(id);
     const texts = new Set(own.map((event) => (event.data as { text?: string }).text).filter((text) => text !== undefined));
@@ -153,9 +156,13 @@ export function createMemoryRoutes(deps: HttpDeps) {
       if (isItsRemember || isItsForget) found.push(call);
       if (name === "recall") recalls.add(`${call.thread} ${callId}`);
     }
-    for (const result of resultsHolding.all(`${id}, for `).map(stored)) {
+    // A list that capText cut (before recall listed whole notes only) may
+    // hold the note's text without its id line, so every such list goes.
+    const showed = [...resultsHolding.all(`${id}, for `), ...resultsHolding.all(CUT_MARKER)].map(stored);
+    for (const result of showed) {
       const isRecall = recalls.has(`${result.thread} ${(result.data as EventData["tool.ended"]).callId}`);
-      if (isRecall) found.push(result);
+      const isNew = !found.some((each) => each.id === result.id);
+      if (isRecall && isNew) found.push(result);
     }
     const by = (own[0]?.data as MemoryEventData["memory.saved"] | undefined)?.by;
     const pass = by && "observed" in by ? eventById.get(by.observed) : null;
