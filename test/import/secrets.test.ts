@@ -218,3 +218,43 @@ test("most random 32-character tokens are flagged", () => {
   const flagged = tokens.filter((t) => scanSecrets(t, "replace").findings.length === 1);
   expect(flagged.length / tokens.length).toBeGreaterThan(0.95);
 });
+
+// Audit 2, MEMA-3: memory notes are prose, so key names come in any case and
+// credentials come inside URLs.
+test("lowercase and prose key names are found", () => {
+  const value = "Hunter2" + "Hunter2!";
+  const prose = [`The staging db password is ${value}`, `staging password: ${value}`, `db_password = ${value}`, `Api_Key: ${value}`];
+  for (const sample of prose) {
+    const { text, findings } = scanSecrets(sample, "replace");
+    expect(text).not.toContain(value);
+    expect(findings.map((f) => f.kind)).toEqual(["secret assignment"]);
+  }
+});
+
+test("a password inside a URL is replaced, the rest of the URL kept", () => {
+  const url = "postgres://admin:" + "S3cret" + "Passw0rd@db.example.com/prod";
+  const { text, findings } = scanSecrets(`Postgres URL ${url}`, "replace");
+  expect(text).toBe("Postgres URL postgres://admin:[redacted: password in url]@db.example.com/prod");
+  expect(findings.map((f) => f.kind)).toEqual(["password in url"]);
+  const assigned = scanSecrets(`DATABASE_URL=${url}`, "replace").text;
+  expect(assigned).toBe("DATABASE_URL=postgres://admin:[redacted: password in url]@db.example.com/prod");
+});
+
+test("prose that only mentions a secret is left alone", () => {
+  const notes = [
+    "the token is regenerated weekly by CI",
+    "the password is stored in the keychain",
+    "Connect to https://db.example.com:5432/prod",
+    "email me at someone@example.com",
+    "ssh://git@github.com/owner/repo.git",
+  ];
+  for (const sample of notes) expect(scanSecrets(sample, "replace").findings).toEqual([]);
+});
+
+test("long lowercase runs and many URL schemes scan in linear time", () => {
+  for (const unit of ["token", "password is ", "a://b:", "x://"]) {
+    const started = performance.now();
+    scanSecrets(unit.repeat(Math.ceil(32_000 / unit.length)), "replace");
+    expect(performance.now() - started).toBeLessThan(250);
+  }
+});

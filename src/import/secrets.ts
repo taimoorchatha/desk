@@ -66,12 +66,27 @@ const RULES: Rule[] = [
     shownChars: 3,
   },
   {
+    // Before the assignment rule, so DATABASE_URL=postgres://user:pass@host loses only the
+    // password. The scheme starts a word and both runs are capped, so the scan stays linear.
+    kind: "password in url",
+    pattern: /(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]{0,30}:\/\/[^/\s:@]{1,200}:([^@\s/]{3,200})@/gi,
+    shownChars: 0,
+  },
+  {
     // The "[redacted" lookahead keeps a second pass over already-replaced text from matching again.
     kind: "secret assignment",
+    // Any letter case: memory notes are prose ("staging password: …", "db_password = …").
     // The name tail is capped at 40 so a long run of keywords scans in linear time.
     // A quoted value is taken whole (it may hold spaces) before falling back to one word.
     pattern:
-      /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z_]{0,40}["']?\s*[=:]\s*(?!\[redacted)("[^"\n]{6,}"|'[^'\n]{6,}'|\S{8,})/g,
+      /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z_]{0,40}["']?\s*[=:]\s*(?!\[redacted)("[^"\n]{6,}"|'[^'\n]{6,}'|\S{8,})/gi,
+    shownChars: 0,
+  },
+  {
+    // "The staging password is Hunter2Hunter2!". Only a value with both letters and digits,
+    // so "the token is regenerated weekly" stays a note.
+    kind: "secret assignment",
+    pattern: /(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|API[_ ]?KEY)\s+is\s+(?!\[redacted)((?=\S*[A-Za-z])(?=\S*[0-9])\S{8,})/gi,
     shownChars: 0,
   },
 ];
