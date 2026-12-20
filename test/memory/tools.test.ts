@@ -44,9 +44,17 @@ beforeEach(() => {
   rmSync(permissionsFile, { force: true });
 });
 
+// A chat, and the reply on its model whose call runs the tool.
 function chat(thread: string, workspace: string, extra: Partial<EventData["thread.created"]> = {}) {
   const data = { title: thread.toUpperCase(), model: "claude-x", effort: "medium", system: "", workspace, ...extra };
   appendEvent(db, "node-a", clock, { thread, type: "thread.created", data });
+  replied(thread, data.model);
+}
+
+function replied(thread: string, model: string) {
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const data = { executionId: "e1", model, content: [], stopReason: "tool_use", usage };
+  appendEvent(db, "node-a", clock, { thread, type: "msg.assistant", data });
 }
 
 function ctxFor(thread: string, workspace: string): ToolCtx {
@@ -81,8 +89,23 @@ test("a save for every chat says so on the card", async () => {
 test("a save is credited to the model the chat runs on now", async () => {
   chat("t1", repo);
   appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.model_changed", data: { model: "claude-y" } });
+  replied("t1", "claude-y");
   await run(rememberTool, { text: TEXT }, ctxFor("t1", repo));
   expect(listMemories(db)[0]!.by).toMatchObject({ model: "claude-y" });
+});
+
+// A branch's thread.created holds its root's first model and no memory pin;
+// the root's model switches live only in the branch's view.
+test("a branch credits the model that wrote the call, and keeps its chat's ask-always and start", async () => {
+  switchOn(repo);
+  chat("t1", repo, { model: "m-old", memory: { ids: [], unreviewed: 0, askAlways: true } });
+  const sinceRoot = keep("Saved after the chat began.", { folder: repo });
+  chat("b1", repo, { model: "m-old", branch: { chat: "t1", from: "t1", after: null, through: "x", how: "after" } });
+  replied("b1", "m-new");
+  await run(rememberTool, { text: TEXT }, ctxFor("b1", repo));
+  expect(asked.map((ask) => ask.tool)).toEqual(["remember"]);
+  expect(listMemories(db).at(-1)!.by).toMatchObject({ thread: "b1", model: "m-new", asked: "card" });
+  expect((await run(recallTool, { id: sinceRoot.id }, ctxFor("b1", repo))).output).toContain(", after this chat began.");
 });
 
 test("a save the owner doesn't allow writes nothing", async () => {

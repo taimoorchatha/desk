@@ -38,20 +38,23 @@ function chatsIn(scope: MemoryScope): string {
   return scope === "owner" ? "every chat" : `chats in ${scope.folder}`;
 }
 
-// What the calling chat pinned and runs on: the model saves are credited to,
-// whether every save asks (a chat pinned with askAlways reads untrusted
-// text), and when it began, which recall marks later memories by.
+const NEWEST_REPLY_MODEL =
+  "SELECT json_extract(raw, '$.data.model') AS model FROM events WHERE type = 'msg.assistant' AND thread = ? ORDER BY cursor DESC LIMIT 1";
+
+// What the calling chat runs on and pinned. The model saves are credited to
+// is the one that wrote this call, so the thread's newest reply's: that is
+// exact for a branch, a child and a mid-chat switch alike. Whether every save
+// asks (a chat pinned with askAlways reads untrusted text) and when it began,
+// which recall marks later memories by, come from the chat's root: a branch
+// keeps its root's prompt, and its own thread.created pins no memory.
 function chatOf(log: NonNullable<ToolCtx["log"]>, thread: string) {
-  const events = eventsOfTypes(log.db, ["thread.created", "thread.model_changed"], thread);
-  const created = events.find((event) => event.type === "thread.created");
-  const data = created?.data as EventData["thread.created"] | undefined;
-  let model = data?.model ?? "";
-  for (const event of events) {
-    if (event.type === "thread.model_changed") model = (event.data as EventData["thread.model_changed"]).model;
-  }
-  const pinned = data?.memory;
+  const reply = log.db.query<{ model: string }, [string]>(NEWEST_REPLY_MODEL).get(thread);
+  let created = eventsOfTypes(log.db, ["thread.created"], thread)[0];
+  const branch = (created?.data as EventData["thread.created"] | undefined)?.branch;
+  if (branch) created = eventsOfTypes(log.db, ["thread.created"], branch.chat)[0];
+  const pinned = (created?.data as EventData["thread.created"] | undefined)?.memory;
   const askAlways = pinned !== undefined && "askAlways" in pinned && pinned.askAlways === true;
-  return { model, askAlways, startedAt: created?.at ?? "" };
+  return { model: reply?.model ?? "", askAlways, startedAt: created?.at ?? "" };
 }
 
 export const rememberTool: ToolDef<RememberInput> = {
