@@ -1,8 +1,8 @@
 // One connector's tools in Settings (docs/spec/connectors.md, decisions 4 and
 // 10): each tool's on/off switch, the server's own read-only mark, and its
 // description and schema as plain text. A tool whose text changed since the
-// owner last looked is held out of new chats until its old and new text are
-// shown here and the owner accepts the new.
+// owner last looked, or new since the server's first listing, is held out of
+// new chats until its text is shown here and the owner accepts it.
 import { useEffect, useState } from "react";
 import type { ConnectorStatus, ToolState } from "../../../connectors/index.ts";
 import type { LeftOut } from "../../../connectors/tools.ts";
@@ -48,7 +48,7 @@ function ToolRow({ tool, serverName, turn, accept }: { tool: ToolState; serverNa
       {tool.readOnly && <span className="notice"> · {serverName} says this tool only reads</span>}
       {tool.changed && (
         <>
-          <span className="error"> · Changed since you last looked</span>{" "}
+          <span className="error"> · {tool.accepted ? "Changed since you last looked" : "New since you last looked"}</span>{" "}
           <button type="button" className="link" onClick={() => setReviewing(!reviewing)}>{reviewing ? "Hide" : "Review"}</button>
         </>
       )}

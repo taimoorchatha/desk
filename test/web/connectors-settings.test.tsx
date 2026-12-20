@@ -177,6 +177,21 @@ test("a changed tool is marked, shows what was accepted and what it says now, an
   await ui.done();
 });
 
+test("a tool new since the first listing is marked new and shows only its text, with Accept", async () => {
+  const fresh = { ...search, changed: true };
+  const calls = fakeDesk([notion], { toolList: [fresh] });
+  const ui = await render();
+  await ui.clickLabel("More for Notion");
+  await ui.click("Tools");
+  expect(ui.text()).toContain("New since you last looked");
+  expect(ui.text()).not.toContain("Changed since you last looked");
+  await ui.click("Review");
+  expect(ui.text()).not.toContain("You last accepted:");
+  await ui.click("Accept the new text");
+  expect(calls.find((call) => call.url === "/api/connectors/notion/accept")?.body).toEqual({ tools: { "notion-search": "a".repeat(64) } });
+  await ui.done();
+});
+
 test("the row counts changed tools, and Refresh tools reloads an open Tools panel", async () => {
   let current: object = { ...search };
   const listed = { ...notion, tools: { on: 0, total: 1, changed: 0 } };

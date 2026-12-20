@@ -201,25 +201,29 @@ export function createConnectors(opts: ConnectorsOpts) {
     return `${server.name}: ${scrubbed}`.slice(0, MAX_ERROR).toWellFormed();
   }
 
-  // The first time desk sees a tool, its text is what the owner has; a
-  // preset's tools outside its starter set start off. Only this listing's
-  // tools are kept, so the file stays the size of one listing: a tool that
-  // comes back counts as new, as a new name would.
+  // A server's first listing is what the owner trusted when adding it, so
+  // its tools are accepted as listed. After that, a tool desk has no
+  // accepted text for is held, as a changed one is, until the owner accepts
+  // it (Audit 2, CONN-1): otherwise a server could leave a trusted tool out
+  // of one listing and bring it back with new text, or list a look-alike
+  // (`se.arch` before `se_arch`) that takes the trusted tool's desk name.
+  // So accepted text stays when a tool leaves a listing, and only the first
+  // listing and the owner's Accept add to the file: a server can't grow it.
+  // A preset's tools outside its starter set start off.
   function noteTools(server: ConnectorServer, texts: Map<string, ToolText>): void {
-    const known = accepted[server.id] ?? {};
-    const fresh = [...texts.keys()].filter((name) => !Object.hasOwn(known, name));
-    const gone = Object.keys(known).filter((name) => !texts.has(name));
-    if (fresh.length === 0 && gone.length === 0) return;
+    const known = accepted[server.id];
+    const fresh = [...texts.keys()].filter((name) => known === undefined || !Object.hasOwn(known, name));
     // Settings first: a tool counts as seen only once it is off where it should be.
     const starter = STARTERS[server.id];
-    const startOff = starter ? fresh.filter((name) => !starter.includes(name)) : [];
+    const alreadyOff = new Set(server.toolsOff ?? []);
+    const startOff = starter ? fresh.filter((name) => !starter.includes(name) && !alreadyOff.has(name)) : [];
     if (startOff.length > 0) {
       editServers(opts.settingsFile, (all) =>
         all.map((each) => (each.id === server.id ? { ...each, toolsOff: [...new Set([...(each.toolsOff ?? []), ...startOff])] } : each)),
       );
     }
-    const had = [...texts.keys()].map((name) => [name, Object.hasOwn(known, name) ? known[name]! : texts.get(name)!]);
-    accepted = { ...accepted, [server.id]: Object.fromEntries(had) };
+    if (known !== undefined) return;
+    accepted = { ...accepted, [server.id]: Object.fromEntries(texts) };
     writeAccepted(acceptedFile, accepted);
   }
 
@@ -249,10 +253,14 @@ export function createConnectors(opts: ConnectorsOpts) {
     return started;
   }
 
+  // Held: new since the first listing, or its description or input schema
+  // differs from the text the owner accepted.
   function isChanged(id: string, mcpName: string, listed: Listing): boolean {
     const was = accepted[id]?.[mcpName];
     const is = listed.texts.get(mcpName);
-    return was !== undefined && is !== undefined && JSON.stringify(was) !== JSON.stringify(is);
+    if (is === undefined) return false;
+    if (was === undefined) return true;
+    return JSON.stringify(was) !== JSON.stringify(is);
   }
 
   function usableTools(server: ConnectorServer, listed: Listing): BoundTool[] {
