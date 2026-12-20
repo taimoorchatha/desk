@@ -9,6 +9,7 @@ import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import { Slot } from "../../slots.tsx";
+import { CompactAutomatically, setAutoCompaction } from "../compaction/chat.tsx";
 import { instructionsToAsk, InstructionsQuestion, type ToAsk } from "../instructions/question.tsx";
 import type { UnderChoices } from "../children/under.ts";
 import { NewThreadConnectors } from "./new-thread-connectors.tsx";
@@ -20,7 +21,7 @@ const RECENT_LIMIT = 8;
 type Defaults = { model: string; provider?: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
 // What New thread posts; anything left out is the server's default. parent and
 // carry make the chat one under another (docs/spec/child-chats.md, decision 2).
-type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string; parent?: string; carry?: true; connectors?: string[] };
+type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string; parent?: string; carry?: true; connectors?: string[]; autoCompaction?: boolean };
 // "New chat under this one", asked for from a row's menu. A new `request` opens
 // the panel again, even for the same parent.
 export type Under = UnderChoices & { request: number };
@@ -38,6 +39,8 @@ type Panel = {
   carry: boolean;
   // The connectors ticked in the panel; undefined while all are, which the server reads as every one that is on.
   connectors?: string[];
+  // Set only once the owner flips the checkbox; undefined keeps settings.json's default.
+  autoCompaction?: boolean;
 };
 
 // Settings' effective defaults, or null when they can't be read.
@@ -123,11 +126,14 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
         setAsking({ body, folder, toAsk });
         return;
       }
-      const { id } = await postJson("/api/threads", body);
+      const { autoCompaction, ...thread } = body;
+      const { id } = await postJson("/api/threads", thread);
       if (folder) rememberFolder(folder);
       setError(null);
       setPanel(null);
       location.hash = `#t-${id}`;
+      // The chat exists now, so a failure here is said without undoing the start.
+      if (autoCompaction !== undefined) await setAutoCompaction(id, autoCompaction).catch((err) => setError(`The chat started, but its automatic compaction wasn't changed: ${err}`));
     } catch (err) {
       setError(String(err));
     } finally {
@@ -185,7 +191,7 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
     const provider = chosen?.provider === "anthropic" ? undefined : chosen?.provider;
     const parent = panel.under?.id;
     const carry = panel.under && panel.carry ? (true as const) : undefined;
-    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined, parent, carry, connectors: panel.connectors }, folder);
+    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined, parent, carry, connectors: panel.connectors, autoCompaction: panel.autoCompaction }, folder);
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -252,6 +258,7 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
             </label>
           )}
           <NewThreadConnectors chosen={panel.connectors} onChange={(connectors) => setPanel((now) => now && { ...now, connectors })} />
+          <CompactAutomatically chosen={panel.autoCompaction} onChange={(autoCompaction) => setPanel((now) => now && { ...now, autoCompaction })} />
           <button type="button" className="nt-start" onClick={startChosen}>Start</button>
           {!panel.under && <Slot name="threads.new" props={{ folder: panel.folder.trim() || panel.defaults?.workspace || defaultWorkspace, onDone: () => setPanel(null) }} />}
         </div>

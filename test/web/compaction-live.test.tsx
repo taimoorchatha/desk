@@ -101,7 +101,8 @@ test("Compact now sends no share, and a refusal opens the menu again with desk's
   const { page, done } = await mount(store, <ContextMeter thread="t1" running={false} events={store.viewOf("t1")} />);
   await act(async () => propsOf(page, (node) => node.tagName === "button" && node.attributes?.class === "context-meter").onClick());
   await click(page, "Compact now");
-  expect(Object.keys(requests.at(-1)!.body)).toEqual(["clientId"]);
+  // The open menu also reads settings.json's default for its switch.
+  expect(Object.keys(requests.findLast((request) => request.url.endsWith("/compact"))!.body)).toEqual(["clientId"]);
   expect(page.textContent).toContain("This chat is replying. Compact when the reply ends.");
   await done();
 });

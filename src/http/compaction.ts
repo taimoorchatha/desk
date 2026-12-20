@@ -1,10 +1,11 @@
 // /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
-// and 15), as owner routes behind the guard. Each runs under reply.ts's hold,
+// and 15), and a chat's own settings (decision 17), as owner routes behind the guard. Each runs under reply.ts's hold,
 // so no reply starts and the owner's new messages wait until it is stored;
 // reply.ts stays the one owner of reply state. Every refusal is a 409 that
 // says why in words the page can show as they are.
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
+import { CHAT_SET } from "../compaction/chat.ts";
 import { summaryPrompt } from "../compaction/prompt.ts";
 import { runCompaction } from "../compaction/run.ts";
 import { readSettings } from "../settings/file.ts";
@@ -29,6 +30,12 @@ const compactBody = z.object({
   percent: z.number().int(SHARE).min(10, SHARE).max(90, SHARE).optional(),
   clientId: z.string().min(1).max(200),
 });
+
+// An unknown flavour is accepted: it falls back to the summary at call time
+// (decision 18), as settings.json's does.
+const chatSetBody = z
+  .object({ auto: z.boolean().optional(), flavour: z.string().min(1).max(100).optional() })
+  .refine((body) => body.auto !== undefined || body.flavour !== undefined, "Say what to change: auto or flavour.");
 
 const undoBody = z.object({ compaction: z.string().min(1).max(200) });
 
@@ -164,6 +171,18 @@ export function createCompactionRoutes(deps: HttpDeps) {
     }
   }
 
+  // Takes no hold: it changes when desk compacts, never a request, so a chat
+  // mid-reply picks it up at its next step. Only the owner's session gets
+  // here; no tool, peer or model has a route to it (decision 17).
+  async function postChatSet(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, chatSetBody);
+    if (typeof body === "string") return badRequest(body);
+    const [set] = store([{ thread, type: CHAT_SET, data: body }]);
+    return Response.json({ eventId: set!.id });
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -171,5 +190,6 @@ export function createCompactionRoutes(deps: HttpDeps) {
   return {
     "/api/threads/:id/compact": { POST: guarded(postCompact), DELETE: guarded(deleteCompact) },
     "/api/threads/:id/compact/undo": { POST: guarded(postUndo) },
+    "/api/threads/:id/compaction": { POST: guarded(postChatSet) },
   };
 }

@@ -2,6 +2,7 @@
 // the oldest share (docs/spec/compaction.md, decisions 7 and 15).
 import { useContext, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { StoreContext } from "../../store.ts";
+import { AutoCompactionSwitch } from "./chat.tsx";
 import { compactHint, startCompact } from "./commands.ts";
 
 const SHARES = [10, 20, 30, 40, 50, 60, 70, 80, 90];
@@ -50,6 +51,7 @@ export function MeterMenu({ thread, hover, level, children }: Props) {
               {SHARES.map((share) => <option key={share} value={share}>{share}%</option>)}
             </select>
           </span>
+          <AutoCompactionSwitch thread={thread} />
           <p className="compact-hint">{compactHint(store.viewOf(thread), `${percent}%`)}</p>
           {error && <p className="error">{error}</p>}
         </div>

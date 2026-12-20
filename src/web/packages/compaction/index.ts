@@ -4,6 +4,7 @@
 // to desk's compaction routes; turned off, nothing else changes, and a chat
 // already compacted still sends its summary.
 import { definePackage } from "../../slots.tsx";
+import { AutoCompactionHeader } from "./chat.tsx";
 import { compactCommand } from "./commands.ts";
 import { condensedMark, dividerRenderers } from "./divider.tsx";
 import { CompactingRow } from "./live.tsx";
@@ -14,6 +15,7 @@ export const compaction = definePackage({
   id: "compaction",
   slots: {
     command: compactCommand,
+    "chat.header": { render: AutoCompactionHeader },
     "composer.action": [{ render: CompactingRow }, { render: ContextMeter }],
     "message.renderer": [...dividerRenderers, overflowRenderer],
     "event.action": condensedMark,
