@@ -21,8 +21,15 @@ function envOf(lines: string): Record<string, string> {
   return env;
 }
 
+// The form is its own component so its fields are thrown away when it closes.
+// Kept, the last server's token would ride along with the next one added.
 export function AddServer({ onAdded }: { onAdded: () => void }) {
   const [open, setOpen] = useState(false);
+  if (!open) return <button type="button" onClick={() => setOpen(true)}>Add a server</button>;
+  return <AddServerForm onAdded={onAdded} close={() => setOpen(false)} />;
+}
+
+function AddServerForm({ onAdded, close }: { onAdded: () => void; close: () => void }) {
   const [kind, setKind] = useState<"remote" | "local">("remote");
   const [name, setName] = useState("");
   const [id, setId] = useState<string | null>(null);
@@ -33,8 +40,6 @@ export function AddServer({ onAdded }: { onAdded: () => void }) {
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  if (!open) return <button type="button" onClick={() => setOpen(true)}>Add a server</button>;
 
   function body() {
     const common = { id: id ?? suggestedId(name), name };
@@ -49,8 +54,9 @@ export function AddServer({ onAdded }: { onAdded: () => void }) {
     setError(null);
     try {
       await sendConnector("/api/connectors", body());
-      setOpen(false);
       onAdded();
+      close();
+      return;
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));
     }
@@ -72,7 +78,7 @@ export function AddServer({ onAdded }: { onAdded: () => void }) {
       {kind === "remote" ? (
         <>
           <label>URL <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} required /></label>
-          <label>Token, if it takes one <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+          <label>Token, if it takes one <input type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} /></label>
         </>
       ) : (
         <>
@@ -81,7 +87,7 @@ export function AddServer({ onAdded }: { onAdded: () => void }) {
           {secrets.map((secret, at) => (
             <div key={at} className="connector-secret">
               <input aria-label="Secret name" placeholder="NAME" value={secret.name} onChange={(e) => setSecret(at, { name: e.target.value })} />
-              <input aria-label="Secret value" type="password" autoComplete="off" value={secret.value} onChange={(e) => setSecret(at, { value: e.target.value })} />
+              <input aria-label="Secret value" type="password" autoComplete="new-password" value={secret.value} onChange={(e) => setSecret(at, { value: e.target.value })} />
             </div>
           ))}
           <button type="button" className="link" onClick={() => setSecrets([...secrets, { name: "", value: "" }])}>Add a secret</button>
@@ -90,7 +96,7 @@ export function AddServer({ onAdded }: { onAdded: () => void }) {
       {error && <p className="error">{error}</p>}
       <div className="connector-add-actions">
         <button type="submit" disabled={busy}>Add</button>
-        <button type="button" onClick={() => setOpen(false)}>Cancel</button>
+        <button type="button" onClick={close}>Cancel</button>
       </div>
     </form>
   );

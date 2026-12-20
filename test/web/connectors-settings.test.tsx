@@ -200,6 +200,50 @@ test("Add a server posts a remote server with an id suggested from its name", as
   await ui.done();
 });
 
+// The form's fields are thrown away when it closes, so a token typed for one
+// server can never ride along with the next.
+test("a second Add a server opens empty, and posts no token or secret the owner didn't type", async () => {
+  const calls = fakeDesk([]);
+  const ui = await render();
+  const typeInto = (match: (node: any) => boolean, value: string) => act(async () => ui.props(ui.find((node) => node.tagName === "input" && match(node))[0]).onChange({ target: { value } }));
+  const submit = () => act(async () => ui.props(ui.find((node) => node.tagName === "form")[0]).onSubmit({ preventDefault() {} }));
+  const posts = () => calls.filter((call) => call.method === "POST" && call.url === "/api/connectors").map((call) => call.body);
+
+  await ui.click("Add a server");
+  await typeInto((node) => node.type !== "url" && node.type !== "password", "Wiki");
+  await typeInto((node) => node.type === "url", "https://wiki.example/mcp");
+  await typeInto((node) => node.type === "password", "wiki-token-123");
+  await submit();
+
+  await ui.click("Add a server");
+  const reopened = ui.find((node) => node.tagName === "input").map((node) => ui.props(node).value);
+  expect(reopened).toEqual(["", "", "", ""]);
+  await typeInto((node) => node.type !== "url" && node.type !== "password", "Docs");
+  await typeInto((node) => node.type === "url", "https://docs.example/mcp");
+  await submit();
+  expect(posts()[1]).toEqual({ kind: "remote", id: "docs", name: "Docs", url: "https://docs.example/mcp", bearer: undefined });
+
+  // Cancel throws the fields away too, and a local server's secret values with them.
+  await ui.click("Add a server");
+  await act(async () => ui.props(ui.find((node) => node.tagName === "select")[0]).onChange({ target: { value: "local" } }));
+  await ui.click("Add a secret");
+  await act(async () => ui.props(ui.find((node) => node.tagName === "input" && ui.props(node)["aria-label"] === "Secret value")[0]).onChange({ target: { value: "notes-secret-xyz" } }));
+  await ui.click("Cancel");
+  await ui.click("Add a server");
+  await act(async () => ui.props(ui.find((node) => node.tagName === "select")[0]).onChange({ target: { value: "local" } }));
+  expect(ui.find((node) => node.tagName === "input" && ui.props(node)["aria-label"] === "Secret value")).toEqual([]);
+  await ui.done();
+});
+
+test("the token and secret fields tell a browser not to fill in a saved password", async () => {
+  fakeDesk([]);
+  const ui = await render();
+  await ui.click("Add a server");
+  const passwords = ui.find((node) => node.tagName === "input" && node.type === "password");
+  expect(passwords.map((node) => ui.props(node).autoComplete)).toEqual(["new-password"]);
+  await ui.done();
+});
+
 test("a refused add shows the server's words and keeps the form", async () => {
   fakeDesk([], {}, { "POST /api/connectors": () => new Response("A connector with the id wiki is already added.", { status: 409 }) });
   const ui = await render();
