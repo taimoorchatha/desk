@@ -80,6 +80,13 @@ test("add and edit refuse a secret, text over 500 characters, and a bad body", a
   const secret = await json("/api/memory", { text: "key AKIAIOSFODNN7EXAMPLE", scope: "owner" });
   expect(secret.status).toBe(409);
   expect(secret.body).toContain("desk never saves secrets in memory");
+  // G508 promises a tester that a key refused here is nowhere in the log.
+  const anthropicKey = "sk-ant-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5";
+  const anthropic = await json("/api/memory", { text: `key ${anthropicKey}`, scope: "owner" });
+  expect(anthropic.status).toBe(409);
+  expect(anthropic.body).toContain("(anthropic key)");
+  const rows = desk.db.query<{ raw: string }, []>("SELECT raw FROM events").all();
+  expect(rows.filter((row) => row.raw.includes(anthropicKey) || row.raw.includes("AKIAIOSFODNN7EXAMPLE"))).toEqual([]);
   expect((await json("/api/memory", { text: "x".repeat(501), scope: "owner" })).status).toBe(409);
   expect((await json("/api/memory", { text: "Relative.", scope: { folder: "code/desk" } })).status).toBe(400);
   expect((await json("/api/memory", { text: "No scope." })).status).toBe(400);
