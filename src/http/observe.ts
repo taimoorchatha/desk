@@ -1,8 +1,12 @@
-// Observational memory's route (docs/spec/observational-memory.md, decisions
-// 8 and 11), owner-only behind the guard. It reads the chat's events and
-// writes nothing: the Observations panel and the meter's menu show what it
-// answers as plain text, and the redaction card asks it what may quote a
-// message before it offers to redact those too.
+// Observational memory's routes (docs/spec/observational-memory.md, decisions
+// 8, 10 and 11), owner-only behind the guard. The observations route reads
+// the chat's events and writes nothing: the Observations panel and the
+// meter's menu show what it answers as plain text, and the redaction card
+// asks it what may quote a message before it offers to redact those too.
+// The suggested routes list the lines the observer marked lasting, and keep
+// or dismiss one; a new pass in a folder whose switch is on saves its lines
+// at once, unreviewed (suggest.ts, which asks consent.ts).
+import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { chatFacts } from "../compaction/chat.ts";
@@ -13,11 +17,12 @@ import { OBSERVATIONAL, rawStretch } from "../observe/background.ts";
 import type { ObserveEventData } from "../observe/events.ts";
 import { logText, observationLog, scrubSecrets } from "../observe/log.ts";
 import { DATED_LINE, observerFailing } from "../observe/observe.ts";
+import { dismissSuggestion, keepableLines, keepSuggestion, listSuggestions, saveUnasked, type Suggestion } from "../observe/suggest.ts";
 import { readSettings } from "../settings/file.ts";
-import { threadEvents } from "../store/events.ts";
+import { threadEvents, threadWorkspace } from "../store/events.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { sharedBy } from "./branches.ts";
-import { badRequest, type HttpDeps, withSecurityHeaders } from "./routes.ts";
+import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
 
 type Server = { upgrade?: unknown };
@@ -28,6 +33,9 @@ const CONDENSE_AT = 60_000;
 const CHARS_PER_TOKEN = 3.5;
 
 const query = z.object({ event: z.string().min(1).max(200).optional() });
+const pickBody = z.object({ observed: z.string().min(1).max(200), line: z.number().int().min(1).max(100_000) });
+const folderPath = z.string().min(1).max(4096).refine(isAbsolute, "a folder must be an absolute path");
+const keepBody = pickBody.extend({ scope: z.union([z.literal("owner"), z.object({ folder: folderPath })]), text: z.string().optional() });
 
 // An event that may quote a message, named so the page can redact it where it
 // is stored: a branch's inherited passes live in the chat they came from.
@@ -89,6 +97,25 @@ export function createObserveRoutes(deps: HttpDeps) {
   const { db } = deps;
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
   const viewOf = (thread: string) => threadOrder(branchView((id) => threadEvents(db, id), thread));
+  const titleOf = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?");
+  // Beside settings.json, as the memory routes find it, so a test's temp home holds both.
+  const permissionsFile = () => join(dirname(settingsFile(deps)), "permissions.json");
+  const promoteOf = () => readSettings(settingsFile(deps)).settings.observational?.promote ?? "ask";
+
+  // The folder switch's save, after the pass is stored and published, so a
+  // failure here never reaches the observer that appended it.
+  deps.bus.subscribe((frame) => {
+    if (frame.type !== "event" || frame.event.type !== "om.observed") return;
+    const pass = frame.event;
+    setTimeout(() => {
+      try {
+        if (promoteOf() === "never") return;
+        for (const saved of saveUnasked(db, deps.node, deps.clock, permissionsFile(), pass)) deps.bus.publish({ type: "event", event: saved });
+      } catch (err) {
+        console.error("desk: saving a suggested memory under the folder switch failed", err);
+      }
+    }, 0);
+  });
 
   // The log as the panel shows it, its size, how far the observer is behind,
   // when the chat condenses, and why the observer is failing, if it is.
@@ -137,6 +164,9 @@ export function createObserveRoutes(deps: HttpDeps) {
       failures.unshift({ what, reason });
     }
     const failing = observerFailing(view);
+    const keepable = keepableLines(db, view);
+    const suggested = promoteOf() === "never" ? 0 : keepable.filter((line) => !line.dismissed).length;
+    const folder = threadWorkspace(db, thread);
 
     return Response.json({
       on,
@@ -147,7 +177,49 @@ export function createObserveRoutes(deps: HttpDeps) {
       condenseAt: settings.observational?.condenseAt ?? CONDENSE_AT,
       failures,
       ...(failing === undefined ? {} : { failing }),
+      keepable,
+      suggested,
+      ...(folder === undefined ? {} : { folder }),
     });
+  }
+
+  // Waiting suggestions, grouped by the chat whose pass wrote them, newest
+  // chat first, and in each the owner's own words first.
+  function getSuggested(): Response {
+    const promote = promoteOf();
+    if (promote === "never") return Response.json({ promote, chats: [] });
+    const byChat = new Map<string, Suggestion[]>();
+    for (const suggestion of listSuggestions(db)) {
+      if (!byChat.has(suggestion.thread)) byChat.set(suggestion.thread, []);
+      byChat.get(suggestion.thread)!.push(suggestion);
+    }
+    const ownersFirst = (a: Suggestion, b: Suggestion) => Number(b.tag === "owner") - Number(a.tag === "owner");
+    const chats = [...byChat].map(([thread, suggestions]) => {
+      const folder = threadWorkspace(db, thread);
+      const title = titleOf.get(thread)?.title ?? thread;
+      return { thread, title, ...(folder === undefined ? {} : { folder }), suggestions: suggestions.sort(ownersFirst) };
+    });
+    const newestAt = (chat: { suggestions: Suggestion[] }) => chat.suggestions.reduce((newest, each) => (each.at > newest ? each.at : newest), "");
+    chats.sort((a, b) => newestAt(b).localeCompare(newestAt(a)));
+    return Response.json({ promote, chats });
+  }
+
+  async function postKeep(req: Request): Promise<Response> {
+    const body = await readBody(req, keepBody);
+    if (typeof body === "string") return badRequest(body);
+    const result = keepSuggestion(db, deps.node, deps.clock, body);
+    if ("refused" in result) return new Response(result.refused, { status: 409 });
+    deps.bus.publish({ type: "event", event: result.event });
+    return Response.json(result.memory);
+  }
+
+  async function postDismiss(req: Request): Promise<Response> {
+    const body = await readBody(req, pickBody);
+    if (typeof body === "string") return badRequest(body);
+    const result = dismissSuggestion(db, deps.node, deps.clock, body);
+    if ("refused" in result) return new Response(result.refused, { status: 409 });
+    deps.bus.publish({ type: "event", event: result.event });
+    return Response.json({ ok: true });
   }
 
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
@@ -156,5 +228,8 @@ export function createObserveRoutes(deps: HttpDeps) {
 
   return {
     "/api/threads/:id/observations": { GET: guarded(getObservations) },
+    "/api/memory/suggested": { GET: guarded(getSuggested) },
+    "/api/memory/suggested/keep": { POST: guarded(postKeep) },
+    "/api/memory/suggested/dismiss": { POST: guarded(postDismiss) },
   };
 }
