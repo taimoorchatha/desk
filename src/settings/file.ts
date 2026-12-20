@@ -104,6 +104,16 @@ export const settingsSchema = z.looseObject({
   // MCP servers whose tools new chats get (docs/spec/connectors.md). Their
   // tokens are in credentials.json, their loosened guard rails in permissions.json.
   connectors: connectorsSchema.optional(),
+  // When a chat a model started under another finishes and nobody waits
+  // (docs/spec/child-chats.md, decision 13): whenDone is what a chat does
+  // until the owner picks for it, "worker" when absent; triage is the model
+  // the worker asks, absent meaning the cheapest priced one on the parent's provider.
+  children: z
+    .looseObject({
+      whenDone: z.enum(["worker", "note", "continue", "notify"]).optional(),
+      triage: z.looseObject({ provider: z.string().min(1).max(50).optional(), model: z.string().min(1).max(200) }).optional(),
+    })
+    .optional(),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

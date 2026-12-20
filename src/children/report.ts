@@ -1,14 +1,16 @@
 // What comes back from a chat a model started (docs/spec/child-chats.md,
 // decision 3): the report of its work since its latest task, waiting for it
-// to go idle, and the note in the parent when it went idle with nobody waiting.
+// to go idle, and handing a chat that went idle with nobody waiting to triage.ts.
 // The child may have read a hostile file, so its words reach the parent only
 // as a tool result, and the note carries ids alone.
 import type { Database } from "bun:sqlite";
 import { replyText } from "../llm/content.ts";
+import { cleanTitle } from "../peers/seam.ts";
 import { countedTokens, eventsOfTypes } from "../store/events.ts";
 import type { EventData, StartChatInput, StoredEvent, ToolCtx, ToolResult } from "../types.ts";
 import { BUDGET_NOTE, later, thousands, watchBudgets } from "./budget.ts";
 import { type ChildrenDeps, createChild, startedFrom } from "./create.ts";
+import { createTriage } from "./triage.ts";
 
 type Work = { steps: number; tokens: number; last?: EventData["msg.assistant"]; ended?: EventData["execution.ended"]; ownerJoined: boolean; overBudget: boolean };
 
@@ -80,6 +82,7 @@ export function createChildren(deps: ChildrenDeps) {
   // The calls in flight waiting for each chat.
   const waiters = new Map<string, Set<() => void>>();
   watchBudgets(deps);
+  const triage = createTriage(deps);
 
   // reply.ts publishes an end before it releases the thread and goes on with
   // what arrived meanwhile, so whether the chat is idle is asked a tick later.
@@ -97,16 +100,28 @@ export function createChildren(deps: ChildrenDeps) {
     if (deps.replies.isRunning(chat)) return;
     const waiting = waiters.get(chat);
     waiting?.forEach((done) => done());
-    const row = deps.db.query<{ parent: string | null; parent_by: string | null }, [string]>("SELECT parent, parent_by FROM threads WHERE id = ?").get(chat);
+    const row = deps.db.query<{ parent: string | null; parent_by: string | null; title: string }, [string]>("SELECT parent, parent_by, title FROM threads WHERE id = ?").get(chat);
     if (row?.parent_by !== "model") return;
     const events = deps.viewOf(chat);
     const task = events.findLast(isTask);
     // A waiting call takes the report as its result.
     if (!task || waiting || isReported(deps.db, row.parent!, chat, task)) return;
-    const outcome = outcomeOf(workOf(events));
-    const text = `[desk] Chat ${chat}, which this chat started, finished its task (${outcome}). Read its reply with read_chat.`;
-    deps.append({ thread: row.parent!, type: "msg.system", data: { text, shown: true } });
+    const report = reportText(events, chat, cleanTitle(row.title));
+    void triage.finished({ chat, parent: row.parent!, task, outcome: outcomeOf(workOf(events)), report });
   }
+
+  // A triage a restart cut short runs again. Not at once: serve.ts makes the
+  // reply loop before it connects to the model, and repairs what the last desk
+  // left only after that, so this waits for desk's first event since then.
+  // (The machine meter's frames come earlier, so they don't count.)
+  const stopWaiting = deps.bus.subscribe((frame) => {
+    if (frame.type !== "event") return;
+    stopWaiting();
+    later(() => {
+      const children = deps.db.query<{ id: string }, []>("SELECT id FROM threads WHERE parent_by = 'model' AND archived = 0").all();
+      for (const child of children) wentIdle(child.id);
+    });
+  });
 
   // Resolves once the chat is idle, or at once when the signal fires.
   function waitForChat(chat: string, signal: AbortSignal): Promise<void> {

@@ -121,9 +121,10 @@ export type EventData = ContextEventData & {
   // "queue" waits for it to finish. Absent means "steer". `from` marks desk's
   // fixed line for a message released from another chat: never the owner's.
   // `quote`: on a /btw's first question only; see BtwQuote.
-  // `parent` marks the task a parent chat gave this child chat; its `peer?:
-  // undefined` keeps `from?.peer` readable on either shape.
-  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string } | { parent: { thread: string; call: string }; peer?: undefined }; quote?: BtwQuote };
+  // `parent` marks the task a parent chat gave this child chat; `child`, desk's
+  // line waking a parent when a chat it started finished (src/children/triage.ts).
+  // Their `peer?: undefined` keeps `from?.peer` readable on every shape.
+  "msg.user": { text: string; clientId: string; delivery?: Delivery; from?: { peer: string } | { parent: { thread: string; call: string }; peer?: undefined } | { child: string; peer?: undefined }; quote?: BtwQuote };
   // Chats talking to chats (docs/spec/chats.md). A message waits in its target
   // as peer.pending, which the conversation order ignores, until reply.ts
   // releases it; its text reaches the model only through read_message.
