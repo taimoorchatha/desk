@@ -74,7 +74,7 @@ export function newMemoryId(): string {
 // A secret is refused, never redacted and saved (docs/spec/memory.md,
 // decision 9). A long random string, which the importer only flags, is
 // refused too: here nothing is lost by asking the owner to leave it out.
-function textProblem(text: string): string | undefined {
+export function textProblem(text: string): string | undefined {
   if (text.trim() === "") return "A memory needs some text.";
   // Characters, not UTF-16 units, so an emoji counts once.
   const length = [...text].length;

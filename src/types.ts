@@ -1,6 +1,7 @@
 // Shared contracts for M1. Every module imports these; change them only by
 // agreement, because parallel work depends on them staying put.
 import type Anthropic from "@anthropic-ai/sdk";
+import type { Database } from "bun:sqlite";
 import type { ContextEventData, ContinuesChat } from "./context-types.ts";
 import type { ModelFacts, ReplyContent } from "./model-types.ts";
 
@@ -415,6 +416,10 @@ export type ToolCtx = {
   // Moves the chat to `folder`, a real path the owner just allowed on this
   // call's card. Returns why it was refused, or nothing once the chat moved.
   moveWorkspace?: (folder: string, callId?: string) => string | undefined;
+  // desk's event log, for a tool that keeps a package's own system thread, as
+  // memory's tools keep `memory` (docs/spec/memory.md, decision 6). Absent
+  // where no reply loop runs the call.
+  log?: { db: Database; node: string; clock: { tick(): string } };
 };
 
 // An image a tool returns, such as a screenshot (docs/spec/browser.md, CP-B1).
