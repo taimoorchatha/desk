@@ -1,6 +1,6 @@
 {
-  "commit": "9cabdee",
-  "ref": "0dce3de",
+  "commit": "feat(web): a package that fails to register is left out and listed",
+  "ref": "fix(peers): Stop beside the composer shows only when it reaches work",
   "runs": [
     {
       "n": 0,
