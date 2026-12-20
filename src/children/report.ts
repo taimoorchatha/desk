@@ -62,21 +62,29 @@ export function reportText(events: StoredEvent[], chat: string, title: string): 
   return `${status}\n\n${text === "" ? "(it gave no text)" : text}`;
 }
 
-// Whether the parent already has this task's report: a note, or a
-// start_chat or read_chat result, written after the task. Read from the log,
-// so a restart doesn't forget it.
-function isReported(db: Database, parent: string, chat: string, task: StoredEvent): boolean {
+// Whether the parent already has this task's report: its triage, a note, or
+// a start_chat or read_chat result, written after the task. Read from the
+// log, so a restart doesn't forget it, and in SQL: a parent's history can be
+// long, and the restart pass asks this for every chat a model started.
+const TRIAGED_SQL = "SELECT 1 FROM events WHERE type = 'child.triaged' AND thread = ? AND cursor > ? AND json_extract(raw, '$.data.task') = ? LIMIT 1";
+// A cleaned title has no quote, so the id follows the first `" (`.
+const REPORTED_SQL = `SELECT 1 FROM (
+  SELECT json_extract(raw, '$.data.text') AS text, json_extract(raw, '$.data.output') AS output FROM events
+  WHERE type IN ('msg.system', 'tool.ended') AND thread = ?1 AND cursor > ?2
+) WHERE substr(text, 1, length(?3)) = ?3
+  OR substr(output, 1, length(?4)) = ?4
+  OR (substr(output, 1, 16) = 'Reply from chat ' AND instr(output, '" (') > 0 AND substr(output, instr(output, '" (') + 3, length(?5)) = ?5)
+LIMIT 1`;
+
+function isReported(db: Database, parent: string, chat: string, task: { id: string; cursor: number }): boolean {
+  if (db.query(TRIAGED_SQL).get(parent, task.cursor, task.id) !== null) return true;
   const note = `[desk] Chat ${chat}, which this chat started, finished its task`;
   const ownerJoined = `The owner joined chat ${chat} after your task`;
-  const since = eventsOfTypes(db, ["msg.system", "tool.ended"], parent).filter((event) => event.cursor > task.cursor);
-  return since.some((event) => {
-    if (event.type === "msg.system") return (event.data as EventData["msg.system"]).text.startsWith(note);
-    const { output } = event.data as EventData["tool.ended"];
-    if (output.startsWith(ownerJoined)) return true;
-    // A cleaned title has no quote, so the id follows the first `" (`.
-    return output.startsWith("Reply from chat ") && output.split('" (')[1]?.startsWith(`${chat}): `) === true;
-  });
+  return db.query(REPORTED_SQL).get(parent, task.cursor, note, ownerJoined, `${chat}): `) !== null;
 }
+
+// The newest task in a chat's own events: a child is never a branch, so it has no inherited ones.
+const TASK_SQL = "SELECT cursor, json_extract(raw, '$.id') AS id FROM events WHERE type = 'msg.user' AND thread = ? AND json_extract(raw, '$.data.from.parent') IS NOT NULL ORDER BY cursor DESC LIMIT 1";
 
 export function createChildren(deps: ChildrenDeps) {
   // The calls in flight waiting for each chat.
@@ -101,11 +109,13 @@ export function createChildren(deps: ChildrenDeps) {
     const waiting = waiters.get(chat);
     waiting?.forEach((done) => done());
     const row = deps.db.query<{ parent: string | null; parent_by: string | null; title: string }, [string]>("SELECT parent, parent_by, title FROM threads WHERE id = ?").get(chat);
-    if (row?.parent_by !== "model") return;
-    const events = deps.viewOf(chat);
-    const task = events.findLast(isTask);
     // A waiting call takes the report as its result.
-    if (!task || waiting || isReported(deps.db, row.parent!, chat, task)) return;
+    if (row?.parent_by !== "model" || waiting) return;
+    const newest = deps.db.query<{ cursor: number; id: string }, [string]>(TASK_SQL).get(chat);
+    if (!newest || isReported(deps.db, row.parent!, chat, newest)) return;
+    // Only a chat whose report is still owed reads its history.
+    const events = deps.viewOf(chat);
+    const task = events.findLast(isTask)!;
     const report = reportText(events, chat, cleanTitle(row.title));
     void triage.finished({ chat, parent: row.parent!, task, outcome: outcomeOf(workOf(events)), report });
   }
@@ -117,9 +127,16 @@ export function createChildren(deps: ChildrenDeps) {
   const stopWaiting = deps.bus.subscribe((frame) => {
     if (frame.type !== "event") return;
     stopWaiting();
+    // One chat per tick, so the owner's first request never waits for the whole pass.
     later(() => {
       const children = deps.db.query<{ id: string }, []>("SELECT id FROM threads WHERE parent_by = 'model' AND archived = 0").all();
-      for (const child of children) wentIdle(child.id);
+      const next = () => {
+        const child = children.shift();
+        if (!child) return;
+        later(next);
+        wentIdle(child.id);
+      };
+      next();
     });
   });
 

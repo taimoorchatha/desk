@@ -94,7 +94,8 @@ test("when the budgeted chat is idle, the note goes in each chat under it that d
   spend(under, 500);
   await tick();
   expect(desk.stopped).toEqual([under]);
-  expect(desk.events(chat, "msg.system")).toEqual([]);
+  // The restart pass, a tick per chat, may find under idle and leave chat its finished note.
+  expect(desk.events(chat, "msg.system").filter((note) => note.text.startsWith(BUDGET_NOTE))).toEqual([]);
   const note = `${BUDGET_NOTE} last of the 1k-token budget chat a gave chat ${chat}, which this chat works under. Send a message to go on; what you ask for yourself isn't counted.`;
   expect(desk.events(under, "msg.system")).toEqual([{ text: note, shown: true }]);
 });
