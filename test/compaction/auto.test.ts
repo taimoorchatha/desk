@@ -229,6 +229,24 @@ test("a flavour that is due compacts before the trigger, and the chat's flavour 
   expect(ofType("context.compacted")[0]!.data).toMatchObject({ flavour: "early", by: "auto" });
 });
 
+test("an early condense cuts where the flavour proposes, if that ends a request the chat sent", async () => {
+  let proposal: string | undefined;
+  const early: Flavour = { ...summaryFlavour, id: "early", label: "Early", due: (_view: StoredEvent[], estimate: number) => estimate > 100 && { through: proposal } };
+  const { chat, beforeStep, ofType } = setup({ ...small, flavour: "early" }, {}, { flavours: [summaryFlavour, early] });
+  const first = chat.exchange("one", 50);
+  chat.exchange("two", 200);
+  proposal = first.parent;
+  await beforeStep();
+  expect(ofType("context.compacted").map((event) => (event.data as EventData["context.compacted"]).through)).toEqual([first.parent!]);
+
+  // A message no reply answered yet ends no request the chat sent: decision 3's cut.
+  chat.exchange("three", 300);
+  const unanswered = chat.ask("four");
+  proposal = unanswered.id;
+  await beforeStep();
+  expect(ofType("context.compacted").map((event) => (event.data as EventData["context.compacted"]).through)).toEqual([first.parent!, ofType("msg.assistant").at(-1)!.parent!]);
+});
+
 // A reply written under a withdrawn summary reports the compacted request's
 // size, but the next request sends the whole history again.
 test("after an Undo or a redacted summary, the size counts the history the summary stood in for", async () => {

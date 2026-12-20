@@ -144,8 +144,8 @@ export function createCompactions(deps: AutoDeps) {
     if (!now) return NOTHING;
     const { settings, chat, estimate, flavour } = now;
     const isOver = estimate >= now.trigger;
-    const flavourWantsIt = flavour.due !== undefined && flavour.due(chat.ordered, estimate) !== false;
-    if (!isOver && !flavourWantsIt) return NOTHING;
+    const due = flavour.due?.(chat.ordered, estimate) ?? false;
+    if (!isOver && due === false) return NOTHING;
     if (tally.compactions >= AUTO_PER_EXECUTION) return { stored: false, error: THRASHING };
 
     // No model call, so the chat doesn't pause at its trigger.
@@ -155,7 +155,9 @@ export function createCompactions(deps: AutoDeps) {
       return { stored: true };
     }
     const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
-    const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, signal };
+    // At the trigger the chat must get under it, so only an early condense takes the flavour's cut.
+    const proposed = !isOver && due !== false ? due.through : undefined;
+    const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, through: proposed, signal };
     const compacting = runCompaction(runDeps, run);
     prepared.holdWhile(thread, compacting);
     const result = await compacting;

@@ -202,3 +202,15 @@ export function percentCut(view: StoredEvent[], percent: number): CutResult {
   if (fitting) return { ...cut, percent };
   return { ...cut, percent, share: Math.round((condenses(picked) * 100) / condensable) };
 }
+
+// A flavour's proposed cut (decision 18), taken only when it ends one of the
+// requests /compact N% could cut at; anything else gets decision 3's cut.
+export function proposedCut(view: StoredEvent[], through: string): CutResult {
+  const whole = wholeCut(view);
+  if ("refused" in whole) return whole;
+  const events = threadOrder(view);
+  const unsized = repliesUnderWithdrawnCompactions(events);
+  const proposed = candidates(events, unsized).find((reply) => reply.parent === through);
+  if (!proposed) return whole;
+  return cutAt(events, proposed, unsized);
+}

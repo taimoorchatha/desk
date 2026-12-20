@@ -8,7 +8,7 @@ import type { Bus } from "../bus.ts";
 import { buildRequest } from "../loop/request.ts";
 import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "../loop/retry.ts";
 import type { AppendInput, EventData, Llm, LlmRequest, StoredEvent } from "../types.ts";
-import { type Cut, NOT_COMPACTED, percentCut, tokensAfter, wholeCut } from "./cut.ts";
+import { type Cut, type CutResult, NOT_COMPACTED, percentCut, proposedCut, tokensAfter, wholeCut } from "./cut.ts";
 import { type Failed, type Flavour, type FlavourRun, findFlavour, summaryFlavour, type Written } from "./flavours.ts";
 
 // Room for the summary; the request itself already fit the window once.
@@ -26,7 +26,8 @@ export type RunDeps = {
 };
 
 // percent: /compact N%, absent for the whole cut. flavour: the chat's, by id.
-// keep: the owner's "What summaries should keep" setting.
+// keep: the owner's "What summaries should keep" setting. through: the
+// flavour's proposed cut for an early condense, checked by proposedCut.
 export type CompactionRun = {
   thread: string;
   by: "owner" | "auto";
@@ -35,6 +36,7 @@ export type CompactionRun = {
   keep?: string;
   percent?: number;
   flavour?: string;
+  through?: string;
   signal: AbortSignal;
 };
 
@@ -112,7 +114,10 @@ function isAgentChat(view: StoredEvent[]): boolean {
 export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<RunResult> {
   const view = deps.eventsOf(run.thread);
   if (isAgentChat(view)) return { refused: NOT_COMPACTED };
-  const cut = run.percent === undefined ? wholeCut(view) : percentCut(view, run.percent);
+  let cut: CutResult;
+  if (run.percent !== undefined) cut = percentCut(view, run.percent);
+  else if (run.through !== undefined) cut = proposedCut(view, run.through);
+  else cut = wholeCut(view);
   if ("refused" in cut) return cut;
 
   const request = buildRequest(view, { maxTokens: SUMMARY_MAX_TOKENS, endAt: cut.through });
