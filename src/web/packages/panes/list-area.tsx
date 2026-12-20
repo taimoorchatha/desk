@@ -200,7 +200,10 @@ export function ListArea({ ctx }: Props) {
     if (node && frame.current) return inertAround(node, frame.current);
   }, [maximizedRow?.key]);
   const isMaximized = maximizedRow !== undefined;
-  useEffect(() => (isMaximized ? trackViewport() : undefined), [isMaximized]);
+  useEffect(() => {
+    if (!isMaximized) return;
+    return trackViewport();
+  }, [isMaximized]);
 
   // The chip counts only rows that need you and are scrolled out of sight.
   function measure() {
