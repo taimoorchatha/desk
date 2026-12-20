@@ -1,14 +1,17 @@
 // The owner's routes for project instructions (docs/spec/memory.md, "Routes"):
 // what a new chat in a folder would load, one file's text to review, approving
-// a file's exact content, and a chat's header line with its Reload. Only these
-// guarded routes write trust.json, so no tool, command or model can approve.
-import { dirname, relative } from "node:path";
+// a file's exact content, and a chat's header line with its Reload; and for
+// Settings → Memory, the owner's own AGENTS.md and the approved folders, with
+// "Stop using". Only these guarded routes write trust.json and the owner's
+// file, so no tool, command or model can approve or change them.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
-import { composeInstructions, isInstructionsOff, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
+import { composeInstructions, isInstructionsOff, ownerFilePath, type Survey, surveyInstructions, trustFilePath } from "../instructions/section.ts";
 import { readSettings } from "../settings/file.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
-import { approveFile } from "../trust/file.ts";
+import { approveFile, forgetFiles, readTrust } from "../trust/file.ts";
 import type { EventData, InstructionRef, StoredEvent } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
@@ -22,6 +25,32 @@ type ThreadRequest = Request & { params: { id: string } };
 type ReloadNote = EventData["msg.system"] & { instructions: InstructionRef[] };
 
 const approveBody = z.object({ workspace: z.string().min(1), path: z.string().min(1), hash: z.string().regex(/^[0-9a-f]{64}$/) });
+const forgetBody = z.object({ folder: z.string().min(1) });
+// 32 KB, the cap on everything a chat's instructions may hold (docs/spec/memory.md, decision 3).
+const OWNER_FILE_MAX_BYTES = 32 * 1024;
+const homeBody = z.object({ text: z.string().refine((text) => Buffer.byteLength(text) <= OWNER_FILE_MAX_BYTES, "Your instructions are at most 32 KB") });
+const KEPT_VERSIONS = 50;
+
+// Keeps the file as it was under history/instructions, as settings.json's
+// versions are kept, so a save can be undone by hand; then swaps the new
+// text in whole, so a crash leaves either the old file or the new one.
+function writeOwnerFile(dataDir: string, text: string): void {
+  const file = ownerFilePath(dataDir);
+  if (existsSync(file)) {
+    const folder = join(dataDir, "history", "instructions");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // Named by the time, never reused, so two saves in one millisecond keep a version each.
+    let time = Date.now();
+    while (existsSync(join(folder, `${time}.md`))) time++;
+    writeFileSync(join(folder, `${time}.md`), readFileSync(file), { mode: 0o600 });
+    const oldestFirst = readdirSync(folder).filter((name) => /^\d+\.md$/.test(name)).sort((a, b) => parseInt(a) - parseInt(b));
+    for (const old of oldestFirst.slice(0, -KEPT_VERSIONS)) rmSync(join(folder, old));
+  }
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const temp = `${file}.tmp`;
+  writeFileSync(temp, text, { mode: 0o600 });
+  renameSync(temp, file);
+}
 
 function reloadText(text: string): string {
   if (text === "") return "The owner reloaded the project instructions. From here on, there are none.";
@@ -69,6 +98,44 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     if (file.hash !== body.hash) return new Response(`${file.label} changed since you reviewed it; review it again`, { status: 409 });
     try {
       approveFile(trustFilePath(dataDir()), found.stop, file.key, file.hash);
+    } catch (err) {
+      return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
+    }
+    return Response.json({ ok: true });
+  }
+
+  function getHome(): Response {
+    const file = ownerFilePath(dataDir());
+    const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+    return Response.json({ text, bytes: Buffer.byteLength(text) });
+  }
+
+  async function putHome(req: Request): Promise<Response> {
+    const body = await readBody(req, homeBody);
+    if (typeof body === "string") return badRequest(body);
+    writeOwnerFile(dataDir(), body.text);
+    return Response.json({ text: body.text, bytes: Buffer.byteLength(body.text) });
+  }
+
+  // Each folder with an approved file, as trust.json names it. A broken file
+  // approves nothing, and says why.
+  function getApproved(): Response {
+    const { trust, problem } = readTrust(trustFilePath(dataDir()));
+    const withFiles = trust.folders.filter((entry) => Object.keys(entry.files).length > 0);
+    const folders = withFiles.map((entry) => ({ folder: entry.folder, files: Object.keys(entry.files) }));
+    return Response.json({ folders, problem: problem ?? null });
+  }
+
+  // "Stop using": the folder's approved files, exactly as listed, so a folder
+  // that has gone away can still be taken off the list.
+  async function postForget(req: Request): Promise<Response> {
+    const body = await readBody(req, forgetBody);
+    if (typeof body === "string") return badRequest(body);
+    const file = trustFilePath(dataDir());
+    const isListed = readTrust(file).trust.folders.some((entry) => entry.folder === body.folder);
+    if (!isListed) return new Response(`${body.folder} has no approved instruction files`, { status: 404 });
+    try {
+      forgetFiles(file, body.folder);
     } catch (err) {
       return new Response(err instanceof Error ? err.message : String(err), { status: 409 });
     }
@@ -148,6 +215,9 @@ export function createInstructionsRoutes(deps: HttpDeps) {
     "/api/instructions": { GET: guarded(getInstructions) },
     "/api/instructions/file": { GET: guarded(getFile) },
     "/api/instructions/approve": { POST: guarded(postApprove) },
+    "/api/instructions/home": { GET: guarded(getHome), PUT: guarded(putHome) },
+    "/api/instructions/approved": { GET: guarded(getApproved) },
+    "/api/instructions/forget": { POST: guarded(postForget) },
     "/api/threads/:id/instructions": { GET: guarded(getThreadInstructions) },
     "/api/threads/:id/instructions/reload": { POST: guarded(postReload) },
   };
