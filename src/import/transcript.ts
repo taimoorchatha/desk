@@ -98,11 +98,14 @@ function entry(data: EventData["import.message"]): string {
 }
 
 // "2026-03-02 to 2026-06-30", one date, or nothing when no message has one.
+// Only the first and last dated messages are read, so a long record costs little.
 function dateRange(messages: EventData["import.message"][]): string | undefined {
-  const dates = messages.map((data) => stamp(data.at)?.slice(0, 10)).filter((date) => date !== undefined);
-  const first = dates[0];
-  const last = dates.at(-1);
-  if (first === undefined || last === undefined) return undefined;
+  const dayOf = (data: EventData["import.message"]) => stamp(data.at)?.slice(0, 10);
+  const firstDated = messages.find((data) => dayOf(data) !== undefined);
+  const lastDated = messages.findLast((data) => dayOf(data) !== undefined);
+  if (firstDated === undefined || lastDated === undefined) return undefined;
+  const first = dayOf(firstDated);
+  const last = dayOf(lastDated);
   return first === last ? first : `${first} to ${last}`;
 }
 
@@ -133,33 +136,47 @@ function leftOutLine(left: EventData["import.message"][]): string {
   return `${which}${range ? `, ${range},` : ""} ${verb} in the imported record and not carried here.`;
 }
 
-// messages: the record's import.message events, in log order.
+// The newest entries that fit the budget, each with the blank line that
+// joins it to the next. Built newest first, so a long record's older part
+// is never built.
+function newestThatFit(items: EventData["import.message"][], budget: number): string[] {
+  const budgetChars = budget * CHARS_PER_TOKEN;
+  const kept: string[] = [];
+  let used = 0;
+  for (let n = items.length - 1; n >= 0; n--) {
+    const text = entry(items[n]!);
+    used += text.length + 2;
+    if (used > budgetChars) break;
+    kept.push(text);
+  }
+  return kept.reverse();
+}
+
+// estimateTokens(transcript(record, messages).text), without building the
+// text: the record view asks on every open, and a record can be 80 MB.
+// Each entry adds its length and the blank line before it; making the text
+// well formed changes no length.
+export function transcriptTokens(record: RecordFacts, messages: StoredEvent[]): number {
+  const items = messages.map((event) => event.data as EventData["import.message"]);
+  let chars = header(record, items, undefined).length;
+  for (const item of items) chars += 2 + entry(item).length;
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+
+// messages: the record's import.message events, in log order. With a
+// budget, the messages' part is the newest that fit: a summary before them,
+// however long, still leaves them all of it.
 export function transcript(record: RecordFacts, messages: StoredEvent[], options: TranscriptOptions = {}): Transcript {
   const items = messages.map((event) => event.data as EventData["import.message"]);
-  const entries = items.map(entry);
   const top = [header(record, items, options.purpose)];
   if (options.summary) top.push(`[summary of the conversation, written in desk chat ${options.summary.chat}]\n${indented(options.summary.text)}`);
-
-  // The newest part that fits, as whole entries, each with the blank line
-  // that joins it to the next. The budget is the messages': a summary before
-  // them, however long, still leaves them all of it.
-  let first = 0;
-  if (options.budget !== undefined) {
-    const budgetChars = options.budget * CHARS_PER_TOKEN;
-    let used = 0;
-    first = entries.length;
-    while (first > 0) {
-      const size = entries[first - 1]!.length + 2;
-      if (used + size > budgetChars) break;
-      used += size;
-      first--;
-    }
-  }
+  const entries = options.budget === undefined ? items.map(entry) : newestThatFit(items, options.budget);
+  const first = items.length - entries.length;
 
   const leftOut = first === 0 ? [] : [leftOutLine(items.slice(0, first))];
   // The cuts and the source's own text can hold half an emoji. The note goes
   // out with every request of the new chat and is never edited, so half a
   // character in it would make strict JSON decoders refuse them all.
-  const text = [...top, ...leftOut, ...entries.slice(first)].join("\n\n").toWellFormed();
+  const text = [...top, ...leftOut, ...entries].join("\n\n").toWellFormed();
   return { text, through: messages.at(-1)?.id ?? "", leftOut: first };
 }

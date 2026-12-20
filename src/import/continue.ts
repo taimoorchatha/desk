@@ -26,7 +26,7 @@ import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { EventData, ModelInfo, StoredEvent } from "../types.ts";
 import { checkFolder } from "../workspace/folder.ts";
-import { continueBudget, estimateTokens, type RecordFacts, type TranscriptOptions, transcript } from "./transcript.ts";
+import { continueBudget, estimateTokens, type RecordFacts, type TranscriptOptions, transcript, transcriptTokens } from "./transcript.ts";
 
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 
@@ -223,8 +223,9 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   }
   if (body.text === undefined) return badRequest("Give the message to continue the chat with.");
 
-  let options: TranscriptOptions = {};
-  if (how === "recent") options = { budget: continueBudget(window) };
+  // whole is built as recent is, newest first within the budget, so a record
+  // too long for it stops early; it is refused if anything was left out.
+  let options: TranscriptOptions = { budget };
   if (how === "summary") {
     const summary = finishedSummary(deps, record, body.summary);
     if (summary instanceof Response) return summary;
@@ -237,9 +238,9 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     options = { budget: Math.min(AFTER_SUMMARY, room), summary };
   }
   const carried = transcript(found.facts, found.messages, options);
-  const tokens = estimateTokens(carried.text);
-  if (how === "whole" && tokens > budget) {
-    return new Response(`This chat is too long to carry whole: about ${tokensText(tokens)}, over this model's ${budget.toLocaleString("en-US")}. Continue with the recent part, or summarize it first.`, { status: 409 });
+  const isTooLong = carried.leftOut > 0 || estimateTokens(carried.text) > budget;
+  if (how === "whole" && isTooLong) {
+    return new Response(`This chat is too long to carry whole: over this model's ${tokensText(budget)}. Continue with the recent part, or summarize it first.`, { status: 409 });
   }
   if (how === "recent" && carried.leftOut === found.messages.length) {
     return new Response(`The newest message alone is over this model's ${tokensText(budget)}, so the recent part would carry nothing. Summarize it first, or pick a model with a larger window.`, { status: 409 });
@@ -260,7 +261,7 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   const pick = await pickModel(deps, query.data);
   if (pick instanceof Response) return pick;
   const budget = continueBudget(pick.info?.contextWindow);
-  const tokens = estimateTokens(transcript(found.facts, found.messages).text);
+  const tokens = transcriptTokens(found.facts, found.messages);
   // What "Summarize, then continue" sends: its note, for the button's estimate.
   const forSummary = transcript(found.facts, found.messages, { budget: summarizeBudget(pick.info?.contextWindow), purpose: "summarize" });
   const summarizeTokens = estimateTokens(SUMMARY_SYSTEM) + estimateTokens(SUMMARY_ASK) + estimateTokens(forSummary.text);

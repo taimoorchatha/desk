@@ -1,6 +1,6 @@
 // The transcript a continued chat carries: its text, the budget and the recent part.
 import { expect, test } from "bun:test";
-import { CHARS_PER_TOKEN, continueBudget, estimateTokens, transcript } from "../../src/import/transcript.ts";
+import { CHARS_PER_TOKEN, continueBudget, estimateTokens, transcript, transcriptTokens } from "../../src/import/transcript.ts";
 import type { EventData, StoredEvent } from "../../src/types.ts";
 
 let cursor = 0;
@@ -115,4 +115,17 @@ test("a cut through an emoji, or a source's lone surrogate, leaves the text well
   const text = transcript(CODEX, [message({ role: "result", text: split, call: "c", status: "completed" }), message({ role: "user", text: lone })]).text;
   expect(text.isWellFormed()).toBe(true);
   expect(() => encodeURIComponent(text)).not.toThrow();
+});
+
+test("the whole transcript's size is counted without building its text, to the same number", () => {
+  const messages = [
+    message({ role: "user", text: "Why?\r\nIt fails \ud800 here", at: "2026-08-12T14:03:09Z", files: [{ name: "log.txt", mime: "text/plain", bytes: 9 }] }),
+    message({ role: "call", text: "x".repeat(5_000), name: "shell", call: "c1" }),
+    message({ role: "result", text: "y\n".repeat(3_000), call: "c1", status: "completed" }),
+    message({ role: "assistant", text: "Fixed.", model: "m", at: "2026-08-13T10:00:00Z" }),
+  ];
+  for (const record of [CODEX, { title: "Plan", source: "work-harness" }]) {
+    expect(transcriptTokens(record, messages)).toBe(estimateTokens(transcript(record, messages).text));
+    expect(transcriptTokens(record, [])).toBe(estimateTokens(transcript(record, []).text));
+  }
 });
