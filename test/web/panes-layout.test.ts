@@ -102,10 +102,18 @@ test("moving a tab onto an edge splits that way, and onto the middle joins the t
   expectValid(layout);
 });
 
-test("a pane's only tab dropped on its own edge stays where it is", () => {
-  const layout = openBeside(open("a"), "b");
-  const moved = moveThread(layout, "b", leafOf(layout, "b"), "bottom");
-  expect(shape(moved.root)).toBe(shape(layout.root));
+test("a pane's only tab dropped on its own edge moves the pane there, keeping its share", () => {
+  const beside = openBeside(open("a"), "b");
+  const layout = resize(beside, beside.root!.id, 0.7);
+  const pane = leafOf(layout, "b");
+  const below = moveThread(layout, "b", pane, "bottom");
+  expect(shape(below.root)).toBe("column(*a | *b)");
+  expect((below.root as Split).ratio).toBeCloseTo(0.7);
+  const left = moveThread(layout, "b", pane, "left");
+  expect(shape(left.root)).toBe("row(*b | *a)");
+  expect((left.root as Split).ratio).toBeCloseTo(0.3);
+  expect(left.focused).toBe(pane);
+  expectValid(left);
 });
 
 test("closing the last tab of a pane removes the pane, and main moves to a pane left", () => {

@@ -108,6 +108,32 @@ test("a terminal tab moves to each edge of a pane, or into its tabs, as a chat t
   }
 });
 
+// Where New terminal puts it, the terminal is its pane's only tab, so a drop
+// on its own pane's edge moves the whole pane beside the one that took its place.
+test("a terminal alone in its pane moves to each edge of that pane", () => {
+  const layout = chatAboveTerminal();
+  const terminalPane = leaves(layout.root)[1]!.id;
+  const expected: Record<Exclude<Edge, "middle">, string> = {
+    left: "row(terminal:a1 | t1)",
+    right: "row(t1 | terminal:a1)",
+    top: "column(terminal:a1 | t1)",
+    bottom: "column(t1 | terminal:a1)",
+  };
+  for (const [edge, drawn] of Object.entries(expected)) {
+    const moved = moveThread(layout, "terminal:a1", terminalPane, edge as Edge);
+    expect(draw(moved.root)).toBe(drawn);
+    expect(moved.focused).toBe(terminalPane);
+  }
+});
+
+test("a terminal in the only pane there is stays where it is, whichever edge it drops on", () => {
+  const layout = openTerminal(EMPTY_LAYOUT, "a1", "/work");
+  const pane = leaves(layout.root)[0]!.id;
+  for (const edge of ["left", "right", "top", "bottom", "middle"] as const) {
+    expect(moveThread(layout, "terminal:a1", pane, edge).root).toEqual(layout.root);
+  }
+});
+
 function created(thread: string) {
   const data = { title: `Title ${thread}`, model: "m", effort: "medium", system: "s" };
   return { id: "e1", origin: "n", originSeq: 1, thread, type: "thread.created", v: 1, at: "1", epoch: 0, data, cursor: 1 };
@@ -155,6 +181,16 @@ test("a chat tab dragged over a pane showing a terminal shows where it lands, an
     expect(walk(container).some((node) => node.attributes?.class === "drop-hint right")).toBe(true);
     await act(async () => terminalPane.onDrop(right));
     expect(shape()).toBe("row(terminal:a1 | t1)");
+  });
+});
+
+test("a terminal dropped on its own pane's right edge moves to the chat's right, keeping its screen", async () => {
+  await mounted(async (container) => {
+    const right = tabDrag("terminal:a1", 390, 200);
+    await act(async () => paneShowing(container, true).onDrop(right));
+    expect(shape()).toBe("row(t1 | terminal:a1)");
+    expect(FakeTerm.all).toHaveLength(1);
+    expect(FakeSocket.all).toHaveLength(1);
   });
 });
 

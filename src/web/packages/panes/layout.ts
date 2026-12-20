@@ -212,8 +212,9 @@ export function moveThread(layout: Layout, key: string, target: string, edge: Ed
   const source = leafWith(layout, key);
   const targetLeaf = leaves(layout.root).find((leaf) => leaf.id === target);
   if (!source || !targetLeaf) return layout;
-  const staysPut = source.id === target && (edge === "middle" || source.tabs.length === 1);
-  if (staysPut) return selectThread(layout, key);
+  const isOwnPane = source.id === target;
+  if (isOwnPane && edge === "middle") return selectThread(layout, key);
+  if (isOwnPane && source.tabs.length === 1) return movePane(layout, source, edge);
 
   const rest = removeTab(layout.root, key);
   if (!rest) return layout;
@@ -221,6 +222,28 @@ export function moveThread(layout: Layout, key: string, target: string, edge: Ed
   if (edge === "middle") return settle(replace(rest, target, (leaf) => addTab(leaf as Leaf, item)), layout.main, target);
   const leaf = newLeaf(item);
   return settle(replace(rest, target, (old) => splitOff(old, leaf, edge)), layout.main, leaf.id);
+}
+
+function parentOf(pane: Pane, id: string): Split | null {
+  if (pane.type === "leaf") return null;
+  if (pane.first.id === id || pane.second.id === id) return pane;
+  return parentOf(pane.first, id) ?? parentOf(pane.second, id);
+}
+
+// A pane's only tab dropped on that pane's own edge: the pane leaves its split,
+// and the pane that took its place splits on that edge to take it back. It
+// keeps its share of the space, so a terminal below a chat at a third of the
+// height sits beside it at a third of the width. With no other pane, nothing moves.
+function movePane(layout: Layout, moved: Leaf, edge: Edge): Layout {
+  const parent = layout.root ? parentOf(layout.root, moved.id) : null;
+  if (!parent) return selectThread(layout, itemKey(moved.tabs[0]!));
+  const wasFirst = parent.first.id === moved.id;
+  const sibling = wasFirst ? parent.second : parent.first;
+  const share = wasFirst ? parent.ratio : 1 - parent.ratio;
+  const addedFirst = edge === "left" || edge === "top";
+  const rest = replace(layout.root!, parent.id, () => sibling);
+  const root = replace(rest, sibling.id, (old) => splitOff(old, opened(moved), edge, addedFirst ? share : 1 - share));
+  return settle(root, layout.main, moved.id);
 }
 
 // A chat dragged in from the sidebar lands like a dragged tab: in a pane's tabs
