@@ -12,13 +12,15 @@ import { config } from "../../src/config.ts";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import { SUMMARY_HEADER } from "../../src/loop/compacted.ts";
 import { createReplies } from "../../src/loop/reply.ts";
+import { createThreadCache } from "../../src/loop/thread-cache.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import { DEFAULT_LIMITS } from "../../src/permissions/limits.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
+import { redact } from "../../src/store/redact.ts";
 import { toApiTools } from "../../src/tools/registry.ts";
-import type { AppendInput, EventData, Llm, LlmRequest, ServerFrame, ToolDef } from "../../src/types.ts";
+import type { AppendInput, EventData, Llm, LlmRequest, ServerFrame, StoredEvent, ToolDef } from "../../src/types.ts";
 import { createChat } from "./chat.ts";
 
 // settings.json follows config.home, so the owner's own file is never read.
@@ -193,6 +195,61 @@ test("a chat that changes while its summary is written stores none, and prepares
   replied("two", 650);
   await until(() => ofType("context.prepared").length === 1);
   expect(ofType("context.prepared")[0]!.data).toHaveProperty("model", "other");
+});
+
+test("redacting the parent while its branch's summary is written stops it, so the branch never quotes the redacted text", async () => {
+  const SECRET = "sk-live-SECRET-123";
+  const db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  const clock = createClock();
+  const bus = createBus();
+  // The reply loop's cache, which builds a branch's view from its parent's events.
+  const eventsOf = createThreadCache(db, bus).viewOf;
+  const add = (thread: string, type: string, data: unknown, parent?: string): StoredEvent => {
+    const event = appendEvent(db, "node-a", clock, { thread, type, data, parent });
+    bus.publish({ type: "event", event });
+    return event;
+  };
+  const usage = (input: number) => ({ input, output: 10, cacheRead: 0, cacheWrite: 0 });
+  const reply = (thread: string, text: string, input: number) => {
+    const asked = add(thread, "msg.user", { text, clientId: text });
+    return add(thread, "msg.assistant", { executionId: "e1", model: "fake", content: [{ type: "text", text: "ok", citations: null }], stopReason: "end_turn", usage: usage(input) }, asked.id);
+  };
+  const created = { title: "T", model: "fake", effort: "high", system: "Be brief." };
+  add("A", "thread.created", created);
+  const first = reply("A", `my key is ${SECRET}`, 100);
+  const secret = eventsOf("A").find((event) => event.type === "msg.user")!;
+  add("B", "thread.created", { ...created, branch: { chat: "A", from: "A", after: first.id, through: first.id, how: "after" } });
+
+  // The summary quotes what it reads, as a real one may. Only the first waits.
+  const gate = Promise.withResolvers<void>();
+  let streams = 0;
+  const fake = createFakeLlm((request) => {
+    const quotes = JSON.stringify(request.messages).includes(SECRET);
+    return { text: `<summary>${quotes ? SECRET : "No key."}</summary>`, usage: usage(50) };
+  });
+  const llm: Llm = {
+    ...fake,
+    async stream(request, onEvent, signal) {
+      if (++streams === 1) await gate.promise;
+      return fake.stream(request, onEvent, signal);
+    },
+  };
+  const append = (...inputs: AppendInput[]) => {
+    for (const input of inputs) add(input.thread, input.type, input.data, input.parent);
+  };
+  const compactions = createCompactions({ llm, bus, append, eventsOf, settings: () => small });
+
+  reply("B", "go on", 600);
+  await until(() => streams === 1);
+  for (const event of redact(db, "node-a", clock, secret, "secret")) bus.publish({ type: "event", event });
+  gate.resolve();
+  await quiet();
+  expect(eventsOf("B").filter((event) => event.type === "context.prepared")).toHaveLength(0);
+
+  reply("B", "and more", 900);
+  await compactions.beforeStep("B", { executionId: "e2" }, new AbortController().signal);
+  expect(JSON.stringify(buildRequest(eventsOf("B"), { maxTokens: 1000 }))).not.toContain(SECRET);
 });
 
 test("a prepared summary that no longer brings the chat under the mark is left, and the chat compacts fresh", async () => {

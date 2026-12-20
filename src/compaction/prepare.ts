@@ -141,6 +141,10 @@ export function createPrepared(deps: PrepareDeps) {
     if (frame.type !== "event") return;
     const { event } = frame;
     if (discards(event)) inFlight.get(event.thread)?.controller.abort();
+    // A branch's view takes in its parent's later redactions, but the event
+    // names the parent, so a branch's summary would quote the redacted text.
+    // Redactions are rare: every summary in flight is stopped.
+    if (event.type === "event.redacted") for (const writing of inFlight.values()) writing.controller.abort();
     if (event.type === "context.compacted") gaveUp.delete(event.thread);
     // Later, so the step that stored the reply goes on first.
     if (event.type === "msg.assistant") setTimeout(() => void consider(event.thread), 0);
