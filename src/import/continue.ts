@@ -31,16 +31,16 @@ import { lastModelFile, listedPick, readLastModel, withLastModel } from "../sett
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { EventData, ModelInfo, StoredEvent } from "../types.ts";
-import { checkFolder } from "../workspace/folder.ts";
+import { checkFolder, type FolderCheck } from "../workspace/folder.ts";
 import { continueBudget, estimateTokens, type RecordFacts, type TranscriptOptions, transcript, transcriptTokens } from "./transcript.ts";
 
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 
 // Strict, as the import routes' bodies are: a field desk doesn't act on is
-// refused rather than ignored. workspace: the record's folder, when the
-// owner ticks "Work in <folder>"; absent, the default folder. text: the
-// owner's message, which "summarize" doesn't take; summary: the summary
-// chat "summary" continues from. "memories" is Find memories, which takes no text.
+// refused rather than ignored. workspace: the record's folder, as the
+// estimate resolved it, when the owner ticks "Work in <folder>"; absent, the
+// default folder. text: the owner's message, which "summarize" doesn't take;
+// summary: the summary chat "summary" continues from. "memories" is Find memories, which takes no text.
 const continueBody = z.strictObject({
   how: z.enum(["whole", "recent", "summarize", "summary", "memories"]),
   model: z.string().min(1).max(200).optional(),
@@ -76,6 +76,17 @@ const estimateQuery = z.object({
 });
 
 type FoundRecord = { facts: RecordFacts; messages: StoredEvent[] };
+
+// The record's folder is text from the imported file, so it is checked as a
+// folder the model proposes (forModel): a transcript must not be able to
+// point a chat at ~/Library/LaunchAgents or ~/.ssh, where commands and
+// edits run without asking. A ".." can make a path read like a project
+// folder while it climbs out of it, so it's refused outright.
+function recordFolder(input: string): FolderCheck {
+  const climbs = input.split(/[\\/]/).includes("..");
+  if (climbs) return { problem: "the imported chat's folder climbs with \"..\", so desk won't work there" };
+  return checkFolder(input, undefined, { forModel: true });
+}
 
 // A finished record that isn't hidden, with its messages, or why it can't be continued.
 function readRecord(deps: HttpDeps, thread: string): FoundRecord | Response {
@@ -208,7 +219,8 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (typeof body === "string") return badRequest(body);
   const found = readRecord(deps, record);
   if (found instanceof Response) return found;
-  const checked = checkFolder(body.workspace ?? newThreadDefaults(deps).workspace);
+  // The page only ever offers the record's folder; the default is the owner's own setting.
+  const checked = body.workspace === undefined ? checkFolder(newThreadDefaults(deps).workspace) : recordFolder(body.workspace);
   if ("problem" in checked) return badRequest(checked.problem);
   const pick = await pickModel(deps, body);
   if (pick instanceof Response) return pick;
@@ -275,7 +287,8 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
 }
 
 // What the record view shows before the owner types: whether the record
-// goes whole on this model, how large it is, and what summarizing it sends.
+// goes whole on this model, how large it is, what summarizing it sends, and
+// its folder's real path, or why the new chat can't work there.
 export async function getContinueEstimate(deps: HttpDeps, record: string, req: Request): Promise<Response> {
   const query = estimateQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
   if (!query.success) return badRequest(z.prettifyError(query.error));
@@ -290,5 +303,6 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   const summarizeTokens = estimateTokens(SUMMARY_SYSTEM) + estimateTokens(SUMMARY_ASK) + estimateTokens(forSummary.text);
   // False when the window has no room for any message beside a summary, so summarize is refused.
   const summarizeFits = forSummary.leftOut < found.messages.length;
-  return Response.json({ model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits });
+  const folder = found.facts.cwd ? { recordFolder: recordFolder(found.facts.cwd) } : {};
+  return Response.json({ model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits, ...folder });
 }

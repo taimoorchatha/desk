@@ -191,15 +191,31 @@ test("Find memories shows what it carries, sends no text, and keeps the owner's 
   await fits.done();
 });
 
-test("Work in the record's folder sends it as the workspace", async () => {
-  const calls = fakeDesk();
+// The record's cwd (/home/me/api) is text from the imported file; the page
+// shows and sends only the real path desk checked, whole.
+test("Work in the record's folder shows and sends the folder desk resolved", async () => {
+  const calls = fakeDesk({ estimate: { ...estimate, recordFolder: { folder: "/Users/me/code/api" } } });
   const view = await open(storeWith([record(), complete(5)]));
-  expect(view.text()).toContain("Work in /home/me/api");
+  const label = find(view.dom.container, (node) => node.attributes?.class === "record-folder");
+  expect(label.textContent).toBe(" Work in /Users/me/code/api");
+  expect(label.attributes.title).toBeUndefined();
   const box = find(view.dom.container, (node) => node.tagName === "input" && reactProps(node).type === "checkbox");
   await act(async () => reactProps(box).onChange({ target: { checked: true } }));
   await view.type("go");
   await view.click("Send");
-  expect(calls.find((call) => call.method === "POST")?.body.workspace).toBe("/home/me/api");
+  expect(calls.find((call) => call.method === "POST")?.body.workspace).toBe("/Users/me/code/api");
+  await view.done();
+});
+
+test("a record's folder desk refuses is not offered, and the page says why", async () => {
+  const problem = "/Users/me/Library/LaunchAgents holds settings or programs that run outside desk's sandbox";
+  const calls = fakeDesk({ estimate: { ...estimate, recordFolder: { problem } } });
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(find(view.dom.container, (node) => node.tagName === "input" && reactProps(node).type === "checkbox")).toBeUndefined();
+  expect(view.text()).toContain(`The new chat works in your default folder: ${problem}`);
+  await view.type("go");
+  await view.click("Send");
+  expect(calls.find((call) => call.method === "POST")?.body.workspace).toBeUndefined();
   await view.done();
 });
 

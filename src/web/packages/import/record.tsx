@@ -98,7 +98,7 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
         {error && <p className="error">{error}</p>}
         {hasMore && <button className="earlier" onClick={() => void loadAfter(next)}>Show more messages</button>}
       </div>
-      {!facts.isHidden && facts.messages !== undefined && <ContinueComposer thread={thread} cwd={imported?.cwd} autoFocus={autoFocus} />}
+      {!facts.isHidden && facts.messages !== undefined && <ContinueComposer thread={thread} autoFocus={autoFocus} />}
     </>
   );
 }

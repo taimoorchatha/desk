@@ -1,7 +1,7 @@
 // Continuing an imported record in a new desk chat: the route, whole and
 // recent, in one transaction; the record itself stays as it was.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
@@ -10,24 +10,44 @@ import { transcript } from "../../src/import/transcript.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import { listMemories } from "../../src/memory/store.ts";
 import { rememberTool } from "../../src/memory/tools.ts";
+import * as sandbox from "../../src/sandbox/index.ts";
 import { FIND_MEMORIES_TASK } from "../../src/memory/transfer.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
 import type { EventData, OwnerAsk, StoredEvent, ToolCtx } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
 
+// A fake home with the folders a record's cwd may point at: the folder
+// check reads home's dot-entries, never the owner's.
+const savedHome = process.env.HOME;
+const home = realpathSync(mkdtempSync(join(tmpdir(), "desk-continue-home-")));
+beforeAll(() => {
+  for (const folder of ["code/api", "Library/LaunchAgents", ".ssh"]) mkdirSync(join(home, folder), { recursive: true });
+  process.env.HOME = home;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+});
+
 let desk: ReturnType<typeof startDesk>;
+let noShared: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   desk = startDesk();
+  // Every test folder sits in tmpdir(), which a record's folder is refused as
+  // a whole (shared with other programs); these tests are about the rest.
+  noShared = spyOn(sandbox, "sharedFolders").mockReturnValue([]);
 });
 
-afterEach(() => desk.stop());
+afterEach(() => {
+  noShared.mockRestore();
+  desk.stop();
+});
 
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
 
 // A finished record of a synthetic Codex chat, as the import writer leaves it.
-function record(thread: string, items: ChatItem[], opts: { complete?: boolean } = {}): void {
-  const chat = { source: "codex", id: `codex-${thread}`, title: "Fix the upload test", cwd: "/work/api", items, skipped: {} };
+function record(thread: string, items: ChatItem[], opts: { complete?: boolean; cwd?: string } = {}): void {
+  const chat = { source: "codex", id: `codex-${thread}`, title: "Fix the upload test", cwd: opts.cwd ?? "/work/api", items, skipped: {} };
   const events = [createdEvent(chat, thread, "batch-1"), ...messageEvents(chat, thread)];
   const kept = opts.complete === false ? events.slice(0, -1) : events;
   for (const input of kept) appendEvent(desk.db, desk.deps.node, desk.deps.clock, input);
@@ -148,6 +168,39 @@ test("the owner's folder is the new chat's workspace; one desk can't use is refu
   expect(created(id).workspace).toBe(folder);
   const missing = await continueRecord("rec", { workspace: join(folder, "gone"), clientId: "c-2" });
   expect(missing.status).toBe(400);
+});
+
+// The record's cwd is text from the imported file: one tick on "Work in"
+// must not put a chat where a written file runs outside the sandbox.
+test("a record's folder under ~/Library, in a home dot-folder or climbing with '..' is refused, here and in the estimate", async () => {
+  const ownerOnly = "holds settings or programs that run outside desk's sandbox";
+  const refusals = [
+    { cwd: join(home, ".ssh"), problem: ownerOnly },
+    // It reads like a project folder in its first characters, and resolves to a fine one.
+    { cwd: `${home}/code/api/../api`, problem: 'climbs with ".."' },
+  ];
+  // ~/Library holds what runs at login only on macOS (src/workspace/folder.ts).
+  if (process.platform === "darwin") refusals.push({ cwd: join(home, "Library", "LaunchAgents"), problem: ownerOnly });
+  for (const [n, { cwd, problem }] of refusals.entries()) {
+    record(`rec-${n}`, SHORT, { cwd });
+    const estimate = (await (await desk.api(`/api/imports/records/rec-${n}/continue`)).json()) as { recordFolder: { problem: string } };
+    expect(estimate.recordFolder.problem).toContain(problem);
+    const res = await continueRecord(`rec-${n}`, { workspace: cwd, clientId: `c-${n}` });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain(problem);
+  }
+  expect(desk.db.query("SELECT COUNT(*) AS n FROM threads WHERE kind IS NULL").get()).toEqual({ n: 0 });
+  expect(desk.started).toEqual([]);
+});
+
+test("the estimate gives a record's folder as its real path, which the new chat then works in", async () => {
+  const link = join(home, "api-link");
+  symlinkSync(join(home, "code", "api"), link);
+  record("rec", SHORT, { cwd: link });
+  const estimate = (await (await desk.api("/api/imports/records/rec/continue")).json()) as { recordFolder: { folder: string } };
+  expect(estimate.recordFolder).toEqual({ folder: join(home, "code", "api") });
+  const { id } = (await (await continueRecord("rec", { workspace: estimate.recordFolder.folder })).json()) as { id: string };
+  expect(created(id).workspace).toBe(join(home, "code", "api"));
 });
 
 test("only a finished, shown record can be continued, with a body desk acts on", async () => {

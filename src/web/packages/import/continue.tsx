@@ -4,6 +4,10 @@
 // part, or have desk summarize it first. Both read desk's estimate for the
 // picked model before anything is sent. Find memories starts a chat that
 // reads the record and proposes memories, each asking the owner.
+//
+// "Work in <folder>" shows the record's folder as desk resolved and checked
+// it, whole: the record's own text could read like a project folder in its
+// first characters and lead somewhere else.
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
 import { providerOf } from "../../../llm/providers.ts";
@@ -12,7 +16,8 @@ import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import { getJson, numberText } from "./requests.ts";
 
-export type Estimate = { model: string; provider: string; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean };
+type FolderCheck = { folder: string } | { problem: string };
+export type Estimate = { model: string; provider: string; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck };
 type Pick = { model: string; provider: string } | null;
 
 const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
@@ -22,9 +27,9 @@ function pickQuery(pick: Pick): string {
   return `?${new URLSearchParams({ model: pick.model, provider: pick.provider })}`;
 }
 
-type Props = { thread: string; cwd?: string; autoFocus?: boolean };
+type Props = { thread: string; autoFocus?: boolean };
 
-export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
+export function ContinueComposer({ thread, autoFocus }: Props) {
   // An agent keeps its own history, so desk refuses to continue a record on one.
   const models = useModels().filter((model) => !agentName(providerOf(model)));
   const [pick, setPick] = useState<Pick>(null);
@@ -37,6 +42,8 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
   // One per draft, so a retried send finds the chat the first one made.
   const [clientId, setClientId] = useState(() => crypto.randomUUID());
   const base = `/api/imports/records/${encodeURIComponent(thread)}/continue`;
+  const checked = estimate?.recordFolder;
+  const folder = checked && "folder" in checked ? checked.folder : undefined;
 
   useEffect(() => {
     setError(null);
@@ -56,7 +63,7 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? cwd : undefined };
+      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined };
       const { id } = await postJson(base, body);
       // Find memories leaves the owner's draft for a continuation of their own.
       if (how !== "memories") setText("");
@@ -121,13 +128,14 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
         </p>
       )}
       <textarea aria-label="Continue this chat" placeholder="Continue this chat" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} autoFocus={autoFocus} disabled={busy} />
+      {folder && (
+        <label className="record-folder">
+          <input type="checkbox" checked={inFolder} onChange={(e) => setInFolder(e.target.checked)} /> Work in {folder}
+        </label>
+      )}
+      {checked && "problem" in checked && <p className="record-folder">The new chat works in your default folder: {checked.problem}</p>}
       <div className="composer-bar">
         <span className="hint">Enter opens a new chat that carries this one · {tokensText(estimate.tokens)}</span>
-        {cwd && (
-          <label className="record-folder" title={cwd}>
-            <input type="checkbox" checked={inFolder} onChange={(e) => setInFolder(e.target.checked)} /> Work in {cwd}
-          </label>
-        )}
         {findMemories}
         {picker}
         <button className="send record-send" disabled={busy || text.trim() === ""} onClick={() => void send(how)}>Send</button>
