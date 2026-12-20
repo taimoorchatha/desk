@@ -1,0 +1,12 @@
+/* The same look as the ⋯ menus: no icons, no colours for danger, no animation. */
+.context-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; min-width: 180px; max-width: 320px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px; outline: none; }
+.context-row { display: contents; }
+.context-item { display: grid; grid-template-columns: 1fr auto; column-gap: 16px; align-items: baseline; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.context-item:hover, .context-item:focus-visible, .context-item[aria-expanded="true"] { background: var(--sunken); outline: none; }
+.context-item[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.context-key { color: var(--muted); text-align: right; }
+.context-reason { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.context-separator { height: 1px; margin: 4px 0; background: var(--border); }
+.context-said, .context-ask { margin: 4px 0 0; padding: 4px 8px; font-size: 12px; }
+.context-said { color: var(--muted); }
+.context-ask input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
