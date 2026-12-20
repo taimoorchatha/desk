@@ -190,6 +190,10 @@ The tool is `parallel: false`, so it runs alone in its batch. After each batch, 
 - **Running work in peer mode** can't move: the tool refuses there, and the owner's route waits for the reply to end.
 - **Claims:** this chat's claims in the old folder are released at once, so other chats there can write those files. Claims never cross workspaces (chats.md), so nothing is claimed in the new folder until this chat writes there. A command's after-the-fact check uses the step's folder.
 
+## The agent's browser
+
+A move closes the chat's browser (browser.md). Its `file://` pages, downloads and uploads belonged to the old folder, so desk closes it on `thread.workspace_changed`. The chat's next browser call opens a new, empty one in the new folder and says so. A move that drops the chat's "Always" answers also drops its network switch, so the new browser starts under the switch as it now stands.
+
 ## Checkpoints and rewind
 
 - **Each checkpoint is of the folder its step ran in** (`checkpoint.created.workspace`). Shadow repos are already per folder (sha1 of the real path), so two folders never share one.

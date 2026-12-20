@@ -16,7 +16,9 @@ This matters for the design. **desk's default is already what other agents call 
 |---|---|---|---|
 | A command with `network: true` | built-in row `run_command` / `network` → ask | still asks | **runs**, after the risk check |
 | The owner's own `ask` rules in `permissions.json` on the workspace tools | the owner's file | **set aside**, unless listed in `yolo.alwaysAsk` | **set aside**, the same |
-| A tool desk's rows don't list (`*` → ask): none on main; later MCP, browser and other packages' tools | built-in `*` row | still asks | still asks |
+| A tool desk's rows don't list (`*` → ask): `browser_upload` (see the next two rows), and later MCP and other packages' tools | built-in `*` row | still asks | still asks |
+| The agent's browser opening a web page while the chat's network is off (browser.md) | the network card. The other browser tools have built-in rows that allow them, because they act inside the chat's own empty browser, so they don't ask | still asks | **runs**: the network is on, so the browser starts with it |
+| The agent's browser uploading a file, or typing into a field that looks like a credential (not a password, one-time-code or payment field, which are refused in every mode) | `browser_upload` falls to the `*` row; the field ask is the tool's own `ctx.ask` | still asks | still asks |
 | A message to a chat in another workspace, unless the two are already paired; `list_chats {all}`; `change_workspace` (WB) | the tool's own `ctx.ask` | still asks | still asks |
 | Any non-read call in work another chat's message started (peer mode) | asks.ts | still asks: YOLO never applies to peer work | still asks |
 | Commands the risk check flags, and file-tool writes to files checkpoints don't record | new | **asks** | **asks** |

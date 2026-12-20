@@ -291,7 +291,9 @@ Run on a fresh `DESK_HOME` with `DESK_NO_OPEN=1` and without `DESK_LLM=fake`, wh
 - **Servers that drop or reuse call ids** are refused (decision 8). If a popular one does this, revisit: desk would have to assign ids itself without changing what it stores.
 - **A local server may cut an over-long prompt instead of refusing it,** dropping the system prompt and the tool list without a word. The context note and doctor's check are the only defence.
 - **Linux and L-4.** With network on for a command, a local model server is reachable from that command. That needs the owner's decision on L-4, not a change here.
-- **Images.** desk takes no image input yet, so the `vision` badge only informs.
+- **Images.** The owner can't send an image yet, so the `vision` badge only informs the owner's own messages. Tool results can carry images, though: the agent's browser stores a screenshot inside `tool.ended` (browser.md, CP-B1), and the request builder sends it to the Anthropic API as an image block after the result's text.
+  - **What an adapter must do with it:** send the image in whatever way its API allows, or, when the model has no vision, send "[an image this model can't see]" in its place. A model that can't see images isn't offered `browser_screenshot`.
+  - **As built:** neither is done. The Responses adapter sends only a result's text, so a model on it never sees a screenshot, and nothing yet hides `browser_screenshot` from a model without vision. Closing both belongs to the provider work.
 
 ## Later
 

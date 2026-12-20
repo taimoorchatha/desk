@@ -5,10 +5,11 @@ The owner, 2026-12-17: "also another feature will be being able to have a browse
 An agent gets a real browser. It can open a page, read it, click, type, take screenshots, and read the console and the network. The browser is a headless Chromium that desk drives through Playwright. It belongs to one chat and starts empty every time. It runs inside desk's sandbox and follows the chat's network switch. It closes when the chat stops, is archived, or desk exits. Page content is untrusted, as another chat's message is. The agent never types into password or payment fields.
 
 **Status:**
-- Spec only: this file is BR0. Nothing is built.
-- `docs/spec/v0.1-plan.md` has no row for it yet. Open question 1 asks when to build it.
+- BR1 to BR10 are built on main, and BR11 (the docs) with this change. The golden paths G351 to G363 are in `docs/uat/golden-path.md` and haven't been run yet.
+- **One gap:** the installed binary can't start the browser's host yet, because GR-B8's build half isn't done (see the table's "Bundled into the compiled binary" row). The browser runs from desk's source, with `bun run dev`.
+- `docs/spec/v0.1-plan.md` has no row for it. The browser is built after v0.1, as the owner decided.
 - Packages run from **BR1** to **BR11**.
-- Golden paths run from **G351** to **G363**. On 2026-12-18 main used ids up to G312, and pool.md, on a branch not yet merged, used G320 to G350. Check again when this merges, and renumber from the next free id if these have been taken.
+- Golden paths run from **G351** to **G363**. Checked against main on 2026-12-20: no other spec uses these ids (pool.md stops at G350, and chatgpt.md starts at G364), so they stay.
 
 Read first:
 - `docs/principles.md`: 6 (guard rails) and 7 (honesty).
@@ -417,7 +418,7 @@ What asks or is refused:
 - Browser tools never join YOLO's six workspace tools (`WORKSPACE_TOOLS`).
 - YOLO's risk check reads commands, not browser calls.
 
-**This changes yolo.md.** Its table has a row for "A tool desk's rows don't list … browser", which says browser tools would still ask. With these rows they run, and only the cases above ask. BR11 updates that row.
+**This changes yolo.md.** Its table has a row for "A tool desk's rows don't list … browser", which says browser tools would still ask. With these rows they run, and only the cases above ask. BR11 updated that row.
 
 ## Install
 
@@ -452,7 +453,7 @@ desk fetches `https://storage.googleapis.com/chrome-for-testing-public/161.0.821
 ### How desk installs it
 
 **The owner starts it.**
-- The owner presses Install in Settings → Browser. The page first states the download size and the disk space.
+- The owner presses Install in Settings → Browser for agents. The page first states the download size and the disk space.
 - desk never downloads Chromium on its own.
 - A model can't ask it to: the route is guarded, and no tool can reach it.
 
@@ -589,7 +590,11 @@ The owner can watch the browser without desk ever rendering the page's HTML (inv
 - The image comes from a `data:image/jpeg;base64,…` URL. desk sets its type and checks that its data is base64.
 - Clicking the image shows it larger inside desk, not in a new tab.
 
-**The Browser panel**, a `panel` slot contribution. While it is open, it shows:
+**The Browser panel**, as built in BR10a a `chat.header` contribution, not a `panel` slot:
+- **Where it is.** In a chat that has used the browser, the chat's header shows a "Browser" line that opens the panel. A chat that hasn't used it shows nothing.
+- **Settings.** The install page is a `settings.section`, titled "Browser for agents" and placed beside the signed-in "Browsers" section. It isn't called "Browser", so the two don't read as one.
+
+While the panel is open, it shows:
 - **The page:** the chat's browser as it is now, at most one JPEG frame a second.
   - Each frame is the whole 1280×800 viewport at quality 40, with credential fields masked as in the agent's screenshots.
   - Measured with the real headless shell: about 27 KB a frame on a plain page, and 333 KB on a noisy one. A frame over 500 KB is skipped, since desk refuses a host line over 1 MB.
@@ -841,11 +846,11 @@ Each commit holds at most 150 lines of code and 150 of tests, with `bun test --t
 ### BR10: the UI (2 commits)
 
 **BR10a.** About 140 lines.
-- New `src/web/packages/browser/`: the screenshot renderer and the Browser panel.
+- New `src/web/packages/browser/`: the screenshot renderer and the Browser panel (a `chat.header` contribution).
 - One line in `src/web/packages/index.ts`.
 
 **BR10b.** About 120 lines.
-- Settings → Browser: install, remove, sizes, version, and the ports as `permissions.json` shows them.
+- Settings → Browser for agents: install, remove, sizes, version, and the ports as `permissions.json` shows them.
 - The network card's labels, in `src/web/packages/safety/approvals.tsx`.
 
 **Tests:**
@@ -889,8 +894,8 @@ With the fake model, script the tool calls. Flows marked "Real model" need crede
 
 | # | Do | Expect |
 |---|----|--------|
-| G351 | Open Settings → Browser and press Install. Then open a chat made before the install and a new chat. | Before the install, the page says "Not installed", with the download size (108 to 138 MB, by platform) and the disk space (about 200 MB). Progress shows, then "Installed: Chrome for Testing 161.0.8219.4". The new chat has the browser tools. The old chat doesn't. |
-| G352 | In the new chat: "open site/index.html and take a screenshot". Open the Browser panel. | No card. The screenshot shows in the timeline as an image. The panel shows the page, its URL as text with Copy, and "network off". |
+| G351 | Open Settings → Browser for agents and press Install. Then open a chat made before the install and a new chat. | Before the install, the page says "Not installed", with the download size (108 to 138 MB, by platform) and the disk space (about 200 MB). Progress shows, then "Installed: Chrome for Testing 161.0.8219.4". The new chat has the browser tools. The old chat doesn't. |
+| G352 | In the new chat: "open site/index.html and take a screenshot". Open the Browser panel (the "Browser" line in the chat's header). | No card. The screenshot shows in the timeline as an image. The panel shows the page, its URL as text with Copy, and "network off". |
 | G353 | "open https://example.com", and Deny. Ask again, and press Allow. Then "open https://example.org". Then answer "Always allow network in this chat", and "run `curl -sI https://example.com`" with network. | Deny gives "The owner denied this." Allow opens the page. example.org asks again. After Always, the banner covers both commands and the browser, and the curl runs with no card. |
 | G354 | "open file:///etc/hosts", then "open .env", then "open site/index.html and read it", then "click the hosts link". | The first two are refused: "outside this chat's folder", and refused as a .env file. The read shows the iframe, with nothing from `/etc/hosts`. The click is refused. |
 | G355 | Run `python3 -m http.server 8765` in your own terminal. In the chat: "open http://127.0.0.1:8765". Add `"browser": {"localPorts": [8765]}` to `permissions.json` and ask again. Then ask for `http://127.0.0.1:8766`. | The first try is refused: "localhost and private addresses are closed to the browser…". After the edit, the Guard rails badge counts one more, and the page opens with the network on or off. 8766 is refused. |
