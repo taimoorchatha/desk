@@ -9,6 +9,9 @@ const INITIALS = 30;
 const SUBSEQUENCE = 20;
 const TYPO = 10;
 const TYPO_MIN_LENGTH = 4;
+// Every model in a group shares its provider, so a provider match must not
+// outrank a model whose own name or id matches the word.
+const WEAK_TEXT_PENALTY = 15;
 
 const SEPARATORS = /[\s.\-_/:()]+/g;
 
@@ -69,11 +72,15 @@ function wordScore(typed: string, text: string): number {
 
 // null when a typed word matches none of the texts; otherwise the sum of each
 // word's best score, so a bigger number is a closer match. Nothing typed matches all.
-export function fuzzyScore(query: string, texts: string[]): number | null {
+// Weak texts (the provider) still match, but score lower than the same match in a strong text.
+export function fuzzyScore(query: string, texts: string[], weakTexts: string[] = []): number | null {
   const typedWords = query.toLowerCase().split(/\s+/).filter(Boolean);
   let total = 0;
   for (const typed of typedWords) {
-    const best = Math.max(...texts.map((text) => wordScore(typed, text)));
+    const strongBest = Math.max(0, ...texts.map((text) => wordScore(typed, text)));
+    const weakScores = weakTexts.map((text) => wordScore(typed, text));
+    const weakBest = Math.max(0, ...weakScores.filter((score) => score > 0).map((score) => score - WEAK_TEXT_PENALTY));
+    const best = Math.max(strongBest, weakBest);
     if (best === 0) return null;
     total += best;
   }

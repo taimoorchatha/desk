@@ -125,3 +125,11 @@ test("the last five picks are kept, newest first, and a hand-edited list is chec
   expect(recentModels()).toEqual([]);
   expect(shortName("Qwen: Coder (free)")).toBe("Coder (free)");
 });
+
+test("a model named like its provider beats the others in that provider's group", () => {
+  const gemma = { id: "gemma-2-9b", name: "gemma-2-9b", contextWindow: 0, efforts: [], provider: "llamacpp-1" };
+  const llama = { id: "llama-3.1-8b-instruct", name: "llama-3.1-8b-instruct", contextWindow: 0, efforts: [], provider: "llamacpp-1" };
+  const find = (query: string) => values(sectionsFor({ models: [gemma, llama] as any[], providers, query, recent: [] }));
+  expect(find("llama")).toEqual(["llamacpp-1/llama-3.1-8b-instruct", "llamacpp-1/gemma-2-9b"]);
+  expect(find("llama.cpp gemma")).toEqual(["llamacpp-1/gemma-2-9b"]);
+});

@@ -87,7 +87,7 @@ export function sectionsFor({ models, providers, pinned, query, recent, empty }:
   const isOther = (provider: string) => pinned !== undefined && provider !== pinned;
   const providerOf = (model: ModelInfo) => model.provider ?? "anthropic";
   const nameOf = (model: ModelInfo) => providerName(providerOf(model), providers);
-  const scoreOf = (model: ModelInfo) => fuzzyScore(query, [model.name, model.id, nameOf(model)]);
+  const scoreOf = (model: ModelInfo) => fuzzyScore(query, [model.name, model.id], [nameOf(model)]);
   // Best match first; typing nothing leaves every score equal, so the list keeps its order.
   const bestFirst = (found: ModelInfo[]) => {
     const scored = found.flatMap((model) => {
