@@ -5,10 +5,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { act } from "react";
 import { App } from "../../src/web/app.tsx";
+import { commandById, onKeyDown } from "../../src/web/keys.ts";
 import "../../src/web/packages/index.ts";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { EMPTY_LAYOUT, openAt, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { isPaletteOpen, setPaletteOpen } from "../../src/web/packages/palette/state.ts";
+import { searchCommand } from "../../src/web/packages/threads/search.tsx";
+import { setDrawerOpen } from "../../src/web/packages/threads/sidebar-hide.tsx";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
 import { answered, asked, childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
@@ -43,6 +46,7 @@ afterEach(async () => {
   dom?.uninstall();
   attachShell(null);
   setPaletteOpen(false);
+  setDrawerOpen(false);
   globalThis.fetch = realFetch;
   for (const name of ["matchMedia", "localStorage", "location"]) delete (globalThis as any)[name];
 });
@@ -221,6 +225,42 @@ test("the closed drawer's Threads button says when a chat needs you or one under
   await act(async () => store.apply({ type: "event", event: triaged }));
   expect(label()).toBe("Threads (a chat under another finished)");
   expect(hasDot()).toBe(true);
+});
+
+const pressModB = (store: Store) => {
+  const e = { code: "KeyB", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, target: null, isComposing: false, defaultPrevented: false, preventDefault() {} };
+  return act(async () => onKeyDown(e as any, store, false));
+};
+
+// The stored choice waits for a wide window, so on a narrow one nothing may change it unseen.
+test("below 700 px Mod+B and its palette item open and close the drawer, and keep the wide window's choice", async () => {
+  saved.set("desk.sidebar", "hidden");
+  const store = storeWith("t1");
+  await mountSidebar(store);
+  expect(commandById("threads.sidebar")?.title).toBe("Show threads");
+  await pressModB(store);
+  expect(nav().attributes.class).toBe("sidebar open");
+  expect(button("Threads").attributes["aria-expanded"]).toBe("true");
+  expect(commandById("threads.sidebar")?.title).toBe("Hide threads");
+  await act(async () => void (await commandById("threads.sidebar")!.run({ store, thread: "" }, "")));
+  expect(nav().attributes.class).toBe("sidebar");
+  expect(saved.get("desk.sidebar")).toBe("hidden");
+  await resizeTo(false);
+  expect(nav().attributes.class).toBe("sidebar collapsed");
+  expect(commandById("threads.sidebar")?.title).toBe("Show sidebar");
+  await pressModB(store);
+  expect(saved.get("desk.sidebar")).toBe("shown");
+});
+
+test("below 700 px Search threads leaves a list hidden on a wide window hidden there", async () => {
+  saved.set("desk.sidebar", "hidden");
+  const store = storeWith("t1");
+  await mountSidebar(store);
+  await act(async () => void (await searchCommand.run({ store, thread: "" }, "")));
+  await settle();
+  expect(saved.get("desk.sidebar")).toBe("hidden");
+  await resizeTo(false);
+  expect(nav().attributes.class).toBe("sidebar collapsed");
 });
 
 // Nothing here lays out, so these check the rules a phone relies on.

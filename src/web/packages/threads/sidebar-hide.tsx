@@ -1,6 +1,10 @@
-// Hiding the thread list, on any width. The choice is kept per browser in
-// localStorage under one key, and a command and Mod+B change it from anywhere,
-// so it is module state rather than React state (as the palette's is).
+// Putting the thread list away. On a wide window it is hidden, a choice kept
+// per browser in localStorage under one key. Under 700 px, where the panes
+// become rows (docs/spec/mobile.md), the list is a drawer under the top bar
+// instead and the stored choice waits for a wide window; nothing there may
+// change it, since its effect would only show later, as a surprise. A command
+// and Mod+B act from anywhere, on whichever the width has, so both are module
+// state rather than React state (as the palette's is).
 import { useSyncExternalStore } from "react";
 import type { Command, Keybinding } from "../../slots.tsx";
 
@@ -8,6 +12,40 @@ const STORAGE_KEY = "desk.sidebar";
 const HIDE_LABEL = "Hide sidebar";
 const SHOW_LABEL = "Show sidebar";
 const listeners = new Set<() => void>();
+
+// The width where the panes become rows (panes/mode.ts) and sidebar.css's drawer starts.
+const NARROW = "(max-width: 699px)";
+
+// Tests render without a browser, where there is no matchMedia.
+export function isNarrowWindow(): boolean {
+  return typeof matchMedia !== "undefined" && matchMedia(NARROW).matches;
+}
+
+function subscribeToWidth(onChange: () => void) {
+  if (typeof matchMedia === "undefined") return () => {};
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+export function useNarrow(): boolean {
+  return useSyncExternalStore(subscribeToWidth, isNarrowWindow, () => false);
+}
+
+let drawerOpen = false;
+
+export function isDrawerOpen(): boolean {
+  return drawerOpen;
+}
+
+export function setDrawerOpen(open: boolean): void {
+  drawerOpen = open;
+  for (const listener of listeners) listener();
+}
+
+export function useDrawerOpen(): boolean {
+  return useSyncExternalStore(subscribe, isDrawerOpen, () => false);
+}
 
 export function isSidebarHidden(): boolean {
   if (typeof localStorage === "undefined") return false;
@@ -43,9 +81,13 @@ export function useSidebarHidden(): boolean {
 export const sidebarCommand: Command = {
   id: "threads.sidebar",
   get title() {
+    if (isNarrowWindow()) return isDrawerOpen() ? "Hide threads" : "Show threads";
     return isSidebarHidden() ? SHOW_LABEL : HIDE_LABEL;
   },
-  run: async () => setSidebarHidden(!isSidebarHidden()),
+  run: async () => {
+    if (isNarrowWindow()) return setDrawerOpen(!isDrawerOpen());
+    setSidebarHidden(!isSidebarHidden());
+  },
 };
 
 export const sidebarKeys: Keybinding[] = [{ keys: "Mod+B", command: sidebarCommand.id, inInputs: true }];

@@ -4,7 +4,7 @@
 // everything below New thread is a drawer under a top bar, opened by its
 // Threads button and closed again by picking a link; the bar's Commands button
 // opens the palette, which a phone has no keys for.
-import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
 import { commandById, threadInUrl } from "../../keys.ts";
 import { Logo } from "../../logo.tsx";
@@ -17,7 +17,7 @@ import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
 import { SearchBox, SearchResults } from "./search.tsx";
-import { CollapsedSidebar, HideControl, outOfSightReasons, setSidebarHidden, useSidebarHidden } from "./sidebar-hide.tsx";
+import { CollapsedSidebar, HideControl, outOfSightReasons, setDrawerOpen, setSidebarHidden, useDrawerOpen, useNarrow, useSidebarHidden } from "./sidebar-hide.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
@@ -28,22 +28,6 @@ function lastBranchOf(store: Store, chat: string): string {
   if (typeof localStorage === "undefined") return chat;
   const last = localStorage.getItem(lastBranchKey(chat));
   return last !== null && store.get().threads.has(last) ? last : chat;
-}
-
-// The width where the panes become rows (panes/mode.ts) and sidebar.css's drawer starts.
-const NARROW = "(max-width: 699px)";
-
-// Tests render without a browser, where there is no matchMedia.
-function subscribeToWidth(onChange: () => void) {
-  if (typeof matchMedia === "undefined") return () => {};
-  const query = matchMedia(NARROW);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-function useNarrow(): boolean {
-  const matches = () => typeof matchMedia !== "undefined" && matchMedia(NARROW).matches;
-  return useSyncExternalStore(subscribeToWidth, matches, () => false);
 }
 
 // A pick in the drawer shows its chat's row (panes/list-area.tsx) expanded and
@@ -68,7 +52,8 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const isNarrow = useNarrow();
   const isHidden = useSidebarHidden() && !isNarrow;
   const anyFinished = useAnyFinished(store);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Mod+B opens and closes it too (sidebar-hide.tsx).
+  const drawerOpen = useDrawerOpen();
   const [query, setQuery] = useState("");
   // Chats whose chats are unfolded, and the New chat under this one asked for.
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
