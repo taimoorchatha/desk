@@ -1,6 +1,6 @@
 # Context menu: desk's own right-click menu
 
-Status: **draft, 2026-12-19.** Nothing here is built. The owner, the same day: "we will probably need a right click menu that we make our own. so we can create chats (to whichever direction, or as a tab), and other things." It is built as packages CMA to CMH. **No core file and no guard-rail file changes,** and no new dependency. Whether it lands in v0.1 or right after is open question 1.
+Status: **approved, 2026-12-19, with the recommendations** (see "Owner's decisions"). Nothing here is built. The owner, the same day: "we will probably need a right click menu that we make our own. so we can create chats (to whichever direction, or as a tab), and other things." It is built as packages CMA to CMH. **No core file and no guard-rail file changes,** and no new dependency. Whether it lands in v0.1 or right after is open question 1.
 
 **Read first:** `docs/principles.md` (1, 2, 6), `CLAUDE.md` (invariant 6), `docs/spec/ui-packages.md` ("Package-defined slots"), `docs/spec/tonight.md` ("Rules for every package"), `docs/spec/child-chats.md` (decision 2). On main: `src/web/slots.tsx`, `src/web/keys.ts`, `src/web/packages/index.ts`, `src/web/packages/panes/{layout,keys,shell}.ts*`, `src/web/packages/threads/{thread-row,sidebar,new-thread}.tsx`, `src/web/packages/palette/`, `src/web/packages/branches/actions.tsx`, `src/web/packages/tangents/{commands,keys,selection}.ts`, `src/web/packages/safety/redact.tsx`, `src/web/hover-actions.tsx`.
 
@@ -289,6 +289,17 @@ Made in CMH.
 | child-chats.md | Decision 2 gains a second way in: New chat › Under this chat. |
 | terminal.md | Right-click on a terminal's screen stays the terminal's; desk's menu stops at `data-desk-terminal`. A terminal tab gets the tab menu. |
 | docs/uat/golden-path.md | G580 to G594, in a new section "Context menu (packages CMA to CMH)". |
+
+## Owner's decisions (2026-12-19)
+
+- **Approved** ("yes for the right click menu"), with every open question taking its recommendation:
+  - built right after v0.1;
+  - desk's menu only on what desk marks; the browser's menu everywhere else;
+  - a new chat in a direction uses Settings' default model, in the right-clicked chat's folder;
+  - it is created at once, without the options panel first;
+  - right-clicking a tab selects it;
+  - the ⋯ menus stay.
+- The label stays desk's "Branch from here".
 
 ## Open questions for the owner
 
