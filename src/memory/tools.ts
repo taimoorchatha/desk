@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { eventsOfTypes, listThreads } from "../store/events.ts";
-import { isInside } from "../tools/paths.ts";
+import { isInside, swappedFolder } from "../tools/paths.ts";
 import type { EventData, ToolCtx, ToolDef, ToolResult } from "../types.ts";
 import { savesWithoutAsking } from "./consent.ts";
 import type { MemoryBy, MemoryScope } from "./events.ts";
@@ -77,6 +77,10 @@ export const rememberTool: ToolDef<RememberInput> = {
   async run(input, ctx) {
     const { log, ask } = ctx;
     if (!log || !ask) return NOT_HERE;
+    // The step checked the folder once, but it may since have become a link
+    // to a folder the owner never listed; the switch and the save would follow it.
+    const swapped = swappedFolder(ctx.workspace);
+    if (swapped) return { output: swapped, isError: true };
     // Refused before the card, so the owner is never asked about a note desk won't keep.
     const problem = textProblem(input.text);
     if (problem) return { output: problem, isError: true };
@@ -89,6 +93,10 @@ export const rememberTool: ToolDef<RememberInput> = {
       const allowed = await ask({ tool: "remember", reason, summary: input.text, once: true });
       if (!allowed) return { output: "The owner didn't save this.", isError: true };
     }
+    // The card may have been open a long time: the folder must still be the
+    // one it named. No await from here to the save.
+    const swappedSince = swappedFolder(ctx.workspace);
+    if (swappedSince) return { output: swappedSince, isError: true };
     const by = { thread: ctx.thread, call: ctx.call ?? "", model: chat.model, asked: skipsCard ? ("rule" as const) : ("card" as const) };
     const result = saveMemory(log.db, log.node, log.clock, { text: input.text, scope, by, reviewed: !skipsCard });
     if ("refused" in result) return { output: result.refused, isError: true };
@@ -124,6 +132,8 @@ export const forgetTool: ToolDef<ForgetInput> = {
   async run(input, ctx) {
     const { log, ask } = ctx;
     if (!log || !ask) return NOT_HERE;
+    const swapped = swappedFolder(ctx.workspace);
+    if (swapped) return { output: swapped, isError: true };
     // Only a memory this chat could read: another folder's ids stay unknown to it.
     const memory = memoriesFor(log.db, ctx.workspace).find((each) => each.id === input.id);
     if (!memory) return { output: `No memory with the id ${input.id} is saved for this chat's folder.`, isError: true };
@@ -182,6 +192,8 @@ export const recallTool: ToolDef<RecallInput> = {
   async run(input, ctx) {
     const { log } = ctx;
     if (!log) return { output: "Memories can't be read from here.", isError: true };
+    const swapped = swappedFolder(ctx.workspace);
+    if (swapped) return { output: swapped, isError: true };
     const titles = new Map(listThreads(log.db).map((thread) => [thread.id, thread.title]));
     const titleOf = (thread: string) => JSON.stringify(titles.get(thread) ?? thread);
     const { startedAt } = chatOf(log, ctx.thread);

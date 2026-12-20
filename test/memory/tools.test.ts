@@ -4,7 +4,7 @@
 // reads what the chat's folder may read; a chat with memory off has none.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
@@ -157,6 +157,45 @@ test("without the event log or a way to ask, neither tool changes anything", asy
   const bare: ToolCtx = { workspace: repo, thread: "t1", signal: new AbortController().signal, seen: new Map() };
   expect(await run(rememberTool, { text: TEXT }, bare)).toEqual({ output: "Memories can't be changed from here.", isError: true });
   expect(await run(forgetTool, { id: "mem-000000" }, bare)).toEqual({ output: "Memories can't be changed from here.", isError: true });
+});
+
+// As a chat working in the folder's parent could do while a step runs: the
+// folder becomes a link to one the owner never listed.
+function swapForLink(folder: string, target: string) {
+  renameSync(folder, `${folder}-old`);
+  symlinkSync(target, folder);
+}
+
+test("a folder swapped for a link since the step began: no tool reads or saves through it, and no card", async () => {
+  const listed = join(base, "listed");
+  mkdirSync(listed);
+  switchOn(listed);
+  chat("t1", listed);
+  saveMemory(db, "node-a", clock, { text: "Other project note.", scope: { folder: other }, by: { owner: true }, reviewed: true });
+  const { id } = listMemories(db)[0]!;
+  swapForLink(listed, other);
+  const ctx = ctxFor("t1", listed);
+  const refused = { output: `This chat's folder ${listed} is now a link to ${other}; desk won't follow it.`, isError: true };
+  expect(await run(recallTool, {}, ctx)).toEqual(refused);
+  expect(await run(recallTool, { query: "project" }, ctx)).toEqual(refused);
+  expect(await run(recallTool, { id }, ctx)).toEqual(refused);
+  expect(await run(rememberTool, { text: TEXT }, ctx)).toEqual(refused);
+  expect(await run(forgetTool, { id }, ctx)).toEqual(refused);
+  expect(asked).toEqual([]);
+  expect(listMemories(db).map((memory) => memory.text)).toEqual(["Other project note."]);
+  expect(listMemories(db)[0]!.forgotten).toBe(false);
+});
+
+test("a folder swapped for a link while the owner looked at the card saves nothing", async () => {
+  const listed = join(base, "listed-card");
+  mkdirSync(listed);
+  chat("t1", listed);
+  const ctx = ctxFor("t1", listed);
+  ctx.ask = async (request) => (asked.push(request), swapForLink(listed, other), true);
+  const result = await run(rememberTool, { text: TEXT }, ctx);
+  expect(asked[0]!.reason).toContain(`chats in ${listed}?`);
+  expect(result).toEqual({ output: `This chat's folder ${listed} is now a link to ${other}; desk won't follow it.`, isError: true });
+  expect(listMemories(db)).toEqual([]);
 });
 
 // Saved straight to the store, as the owner or a chat would have.
