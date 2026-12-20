@@ -209,20 +209,20 @@ export function createConnectors(opts: ConnectorsOpts) {
   // (`se.arch` before `se_arch`) that takes the trusted tool's desk name.
   // So accepted text stays when a tool leaves a listing, and only the first
   // listing and the owner's Accept add to the file: a server can't grow it.
-  // A preset's tools outside its starter set start off.
+  // A preset's tools outside its starter set start off, at the first listing
+  // only: a later new tool is held anyway, and its switch is the owner's, so
+  // no listing writes over it while the tool waits for Accept.
   function noteTools(server: ConnectorServer, texts: Map<string, ToolText>): void {
-    const known = accepted[server.id];
-    const fresh = [...texts.keys()].filter((name) => known === undefined || !Object.hasOwn(known, name));
+    if (accepted[server.id] !== undefined) return;
     // Settings first: a tool counts as seen only once it is off where it should be.
     const starter = STARTERS[server.id];
     const alreadyOff = new Set(server.toolsOff ?? []);
-    const startOff = starter ? fresh.filter((name) => !starter.includes(name) && !alreadyOff.has(name)) : [];
+    const startOff = starter ? [...texts.keys()].filter((name) => !starter.includes(name) && !alreadyOff.has(name)) : [];
     if (startOff.length > 0) {
       editServers(opts.settingsFile, (all) =>
         all.map((each) => (each.id === server.id ? { ...each, toolsOff: [...new Set([...(each.toolsOff ?? []), ...startOff])] } : each)),
       );
     }
-    if (known !== undefined) return;
     accepted = { ...accepted, [server.id]: Object.fromEntries(texts) };
     writeAccepted(acceptedFile, accepted);
   }

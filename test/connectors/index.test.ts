@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectorTools, createConnectors, type Connectors, useConnectors } from "../../src/connectors/index.ts";
+import { connectorTools, createConnectors, type Connectors, editServers, useConnectors } from "../../src/connectors/index.ts";
 import { createConnectorStore } from "../../src/connectors/store.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import type { ConnectorServer } from "../../src/settings/file.ts";
@@ -92,6 +92,31 @@ test("a new chat pins Notion's starter tools; the rest are listed, off, and writ
   expect(manager.list()).toEqual([{ id: "notion", name: "Notion", kind: "remote", on: true, connected: true, workspace: null, tools: { on: 2, total: 3, changed: 0 }, error: null }]);
 });
 
+// A later new tool is held until Accept; while it waits, a listing must not
+// write over the switch the owner gave it, nor turn it off after Accept.
+test("the owner's switch on a Notion tool new since the first listing survives listings before and after Accept", async () => {
+  const listed = [...TOOLS];
+  const { db, manager, settingsFile } = setup({ script: { tools: listed } });
+  const toolsOff = () => readSettings(settingsFile).settings.connectors!.servers![0]!.toolsOff;
+  const turn = (off: string[]) => editServers(settingsFile, (all) => all.map((each) => ({ ...each, toolsOff: off })));
+  await manager.refresh("notion");
+  listed.push({ name: "notion-create-database", description: "Make a database.", inputSchema: schema("title") });
+  await manager.refresh("notion");
+  expect(toolsOff()).toEqual(["notion-delete-pages"]);
+  const held = manager.detail("notion")!.toolList[3]!;
+  expect([held.mcpName, held.on, held.changed]).toEqual(["notion-create-database", true, true]);
+  expect(newChat(db, manager).tools.map((def) => def.name)).not.toContain("notion__notion-create-database");
+
+  turn(["notion-delete-pages", "notion-create-database"]);
+  turn(["notion-delete-pages"]);
+  await manager.refresh("notion");
+  expect(toolsOff()).toEqual(["notion-delete-pages"]);
+  expect(manager.accept("notion", { "notion-create-database": held.textHash })).toBe(true);
+  await manager.refresh("notion");
+  expect(toolsOff()).toEqual(["notion-delete-pages"]);
+  expect(newChat(db, manager).tools.map((def) => def.name)).toContain("notion__notion-create-database");
+});
+
 test("a listing never writes a settings.json that wouldn't read back: odd names stay out of toolsOff, and too many is an error", async () => {
   const listed: Record<string, unknown>[] = [
     { name: "", description: "No name.", inputSchema: schema("q") },
@@ -104,16 +129,17 @@ test("a listing never writes a settings.json that wouldn't read back: odd names 
   expect(readSettings(settingsFile).problem).toBeUndefined();
   expect(readSettings(settingsFile).settings.connectors!.servers![0]!.toolsOff).toBeUndefined();
 
-  for (const round of [0, 1]) {
-    const many = Array.from({ length: 600 }, (_, i) => ({ name: `r${round}-${i}`, description: "d", inputSchema: { type: "object" } }));
-    listed.splice(0, listed.length, ...many);
-    await manager.refresh("notion");
-  }
-  const after = readSettings(settingsFile);
+  // Only a first listing starts tools off: one of 600 where the owner turned 500 off already.
+  const ownerOff = Array.from({ length: 500 }, (_, i) => `owner-${i}`);
+  const many = Array.from({ length: 600 }, (_, i) => ({ name: `r-${i}`, description: "d", inputSchema: { type: "object" } }));
+  const second = setup({ script: { tools: many }, server: { toolsOff: ownerOff } });
+  writeFileSync(second.settingsFile, JSON.stringify({ ...readSettings(second.settingsFile).settings, disabledTools: ["run_command"] }));
+  await second.manager.refresh("notion");
+  const after = readSettings(second.settingsFile);
   expect(after.problem).toBeUndefined();
   expect(after.settings.disabledTools).toEqual(["run_command"]);
-  expect(after.settings.connectors!.servers![0]!.toolsOff).toHaveLength(600);
-  expect(manager.list()[0]!.error).toStartWith("Notion: That change would break settings.json:");
+  expect(after.settings.connectors!.servers![0]!.toolsOff).toEqual(ownerOff);
+  expect(second.manager.list()[0]!.error).toStartWith("Notion: That change would break settings.json:");
 });
 
 test("another server starts with every tool on; a chat that chose none, or a server that is off, gets nothing", async () => {
