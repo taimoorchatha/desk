@@ -284,3 +284,57 @@ test("src/import calls no Bun API: those stay in src/store, src/http and process
   const usingBun = files.filter((name) => /\bBun\./.test(readFileSync(join(folder, name), "utf8")));
   expect(usingBun).toEqual([]);
 });
+
+// Models whose windows are too small for what a budgeted path would carry.
+function windowOf(contextWindow: number) {
+  desk.deps.models = async () => [{ id: "fake", name: "fake", contextWindow, efforts: ["low", "medium", "high"] }];
+}
+
+test("summarize is refused, and the estimate says so, when the window leaves no room for any message", async () => {
+  record("long", LONG);
+  windowOf(16_000);
+  const estimate = (await (await desk.api("/api/imports/records/long/continue")).json()) as { summarizeFits: boolean };
+  expect(estimate.summarizeFits).toBe(false);
+  const res = await desk.api("/api/imports/records/long/continue", { how: "summarize", clientId: "s-1" });
+  expect(res.status).toBe(409);
+  expect(await res.text()).toContain("larger window");
+  expect(desk.started).toEqual([]);
+  expect(desk.db.query("SELECT COUNT(*) AS n FROM threads").get()).toEqual({ n: 1 });
+
+  windowOf(30_000);
+  const roomy = (await (await desk.api("/api/imports/records/long/continue")).json()) as { summarizeFits: boolean };
+  expect(roomy.summarizeFits).toBe(true);
+});
+
+test("recent is refused when the newest message alone is over the budget", async () => {
+  record("rec", [...SHORT, { kind: "message", role: "user", text: `Here is the full log:\n${"x".repeat(20_000)}` }]);
+  smallWindow();
+  const res = await continueRecord("rec", { how: "recent" });
+  expect(res.status).toBe(409);
+  expect(await res.text()).toContain("newest message alone");
+  expect(desk.started).toEqual([]);
+});
+
+test("continuing from a summary keeps the note within the picked model's budget, and refuses a summary over it", async () => {
+  record("long", LONG);
+  const summarize = async (clientId: string, text: string) => {
+    const id = ((await (await desk.api("/api/imports/records/long/continue", { how: "summarize", clientId })).json()) as { id: string }).id;
+    summaryReply(id, "done", text);
+    return id;
+  };
+  const short = await summarize("s-1", "We added a retry. ".repeat(100));
+  const long = await summarize("s-2", "We added a retry. ".repeat(1_000));
+  smallWindow();
+
+  const res = await continueRecord("long", { how: "summary", summary: short, clientId: "c-1" });
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  const note = (threadEvents(desk.db, id)[1]!.data as EventData["msg.system"]).text;
+  expect(note).toContain("message 99 ");
+  const fromSummary = note.slice(note.indexOf("[summary of the conversation"));
+  expect(fromSummary.length).toBeLessThanOrEqual(4_000 * 3.5);
+
+  const over = await continueRecord("long", { how: "summary", summary: long, clientId: "c-2" });
+  expect(over.status).toBe(409);
+  expect(await over.text()).toContain("summary alone");
+});

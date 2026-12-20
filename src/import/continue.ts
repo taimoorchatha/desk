@@ -209,8 +209,14 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
 
   const { how, clientId } = body;
   const window = pick.info?.contextWindow;
+  const budget = continueBudget(window);
+  const tokensText = (tokens: number) => `${tokens.toLocaleString("en-US")} tokens`;
   if (how === "summarize") {
     const carried = transcript(found.facts, found.messages, { budget: summarizeBudget(window), purpose: "summarize" });
+    // A summary chat carrying no message would be a billed request to summarize nothing.
+    if (carried.leftOut === found.messages.length) {
+      return new Response("This model's window leaves no room for even the newest message beside a summary. Pick a model with a larger window.", { status: 409 });
+    }
     const continues: Continues = { record, through: carried.through, how };
     const created = summaryCreated(deps, pick, checked.folder, found.facts.title, continues);
     return startChat(deps, record, created, carried.text, { text: SUMMARY_ASK, clientId });
@@ -222,13 +228,21 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (how === "summary") {
     const summary = finishedSummary(deps, record, body.summary);
     if (summary instanceof Response) return summary;
-    options = { budget: AFTER_SUMMARY, summary };
+    // The summary and the messages after it share the model's budget; the
+    // header is left out of the sum, since 40% of the window leaves room for it.
+    const room = budget - estimateTokens(summary.text);
+    if (room <= 0) {
+      return new Response(`The summary alone is about ${tokensText(estimateTokens(summary.text))}, over this model's ${tokensText(budget)}. Pick a model with a larger window.`, { status: 409 });
+    }
+    options = { budget: Math.min(AFTER_SUMMARY, room), summary };
   }
   const carried = transcript(found.facts, found.messages, options);
-  const budget = continueBudget(window);
   const tokens = estimateTokens(carried.text);
   if (how === "whole" && tokens > budget) {
-    return new Response(`This chat is too long to carry whole: about ${tokens.toLocaleString("en-US")} tokens, over this model's ${budget.toLocaleString("en-US")}. Continue with the recent part, or summarize it first.`, { status: 409 });
+    return new Response(`This chat is too long to carry whole: about ${tokensText(tokens)}, over this model's ${budget.toLocaleString("en-US")}. Continue with the recent part, or summarize it first.`, { status: 409 });
+  }
+  if (how === "recent" && carried.leftOut === found.messages.length) {
+    return new Response(`The newest message alone is over this model's ${tokensText(budget)}, so the recent part would carry nothing. Summarize it first, or pick a model with a larger window.`, { status: 409 });
   }
   const continues: Continues = { record, through: carried.through, how };
   if (how === "summary") continues.summary = body.summary;
@@ -250,5 +264,7 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   // What "Summarize, then continue" sends: its note, for the button's estimate.
   const forSummary = transcript(found.facts, found.messages, { budget: summarizeBudget(pick.info?.contextWindow), purpose: "summarize" });
   const summarizeTokens = estimateTokens(SUMMARY_SYSTEM) + estimateTokens(SUMMARY_ASK) + estimateTokens(forSummary.text);
-  return Response.json({ model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, tokens, budget, fits: tokens <= budget, summarizeTokens });
+  // False when the window has no room for any message beside a summary, so summarize is refused.
+  const summarizeFits = forSummary.leftOut < found.messages.length;
+  return Response.json({ model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits });
 }
