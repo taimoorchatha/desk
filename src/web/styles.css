@@ -117,7 +117,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(
 .markdown th, .markdown td { border: 1px solid var(--border); padding: 4px 10px; }
 .markdown hr { border: 0; border-top: 1px solid var(--border); }
 
-@media (max-width: 640px) {
+/* Below 700 px the panes become rows and the list a drawer (docs/spec/mobile.md). */
+@media (max-width: 699px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   /* The list wraps under the bar as the threads package's drawer (packages/threads/sidebar.css). */
   .sidebar { border-right: 0; border-bottom: 1px solid var(--border); padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

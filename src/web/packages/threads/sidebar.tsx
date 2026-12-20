@@ -1,11 +1,14 @@
 // The thread list: desk's name, New thread, every thread with its marks, the
 // archived ones folded away at the bottom, a Settings link and desk's version.
-// On a narrow screen everything below New thread is a drawer under the bar,
-// opened by its Threads button and closed again by picking a link.
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+// Under 700 px, where the panes become a list of rows (docs/spec/mobile.md),
+// everything below New thread is a drawer under a top bar, opened by its
+// Threads button and closed again by picking a link; the bar's Commands button
+// opens the palette, which a phone has no keys for.
+import { useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
+import { commandById, threadInUrl } from "../../keys.ts";
 import { Logo } from "../../logo.tsx";
-import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
+import { Slot, useRegistry, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
 import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
@@ -27,9 +30,43 @@ function lastBranchOf(store: Store, chat: string): string {
   return last !== null && store.get().threads.has(last) ? last : chat;
 }
 
+// The width where the panes become rows (panes/mode.ts) and sidebar.css's drawer starts.
+const NARROW = "(max-width: 699px)";
+
+// Tests render without a browser, where there is no matchMedia.
+function subscribeToWidth(onChange: () => void) {
+  if (typeof matchMedia === "undefined") return () => {};
+  const query = matchMedia(NARROW);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function useNarrow(): boolean {
+  const matches = () => typeof matchMedia !== "undefined" && matchMedia(NARROW).matches;
+  return useSyncExternalStore(subscribeToWidth, matches, () => false);
+}
+
+// A pick in the drawer shows its chat's row (panes/list-area.tsx) expanded and
+// in view. The list does that for a chat that becomes the focused tab, but a
+// pick can be the chat already focused, folded or scrolled away, and the list
+// scrolls before the row has grown. So once the pick has rendered, the row is
+// opened through its header, a disclosure button, and brought wholly into view
+// once that has rendered too. With Layout: Panes there is no row to show.
+function showRow(thread: string) {
+  setTimeout(() => {
+    const row = document.querySelector(`[data-row="${thread}"]`);
+    if (!row) return;
+    const header = row.querySelector<HTMLElement>("button[aria-expanded]");
+    if (header?.getAttribute("aria-expanded") === "false") header.click();
+    setTimeout(() => row.scrollIntoView({ block: "nearest" }));
+  });
+}
+
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
-  const isHidden = useSidebarHidden();
+  // A phone has the drawer, so the hidden list, a wide screen's choice, waits for a wide one.
+  const isNarrow = useNarrow();
+  const isHidden = useSidebarHidden() && !isNarrow;
   const anyFinished = useAnyFinished(store);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -41,6 +78,15 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     setDrawerOpen(false);
     setQuery("");
     onThreadClick?.(thread, e);
+    if (isNarrow) showRow(thread);
+  };
+  // Run by id, as a key press is, so this package needs nothing of the palette's
+  // but its command's name; with the palette switched off there is no button.
+  useRegistry();
+  const openPalette = commandById("palette.open");
+  const openCommands = () => {
+    setDrawerOpen(false);
+    void openPalette?.run({ store, thread: threadInUrl() }, "");
   };
   // Archiving a chat hides it with all its branches and the chats under it.
   // Imported records have their own list (docs/spec/import.md, decision 9).
@@ -131,6 +177,11 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       <button className="drawer-toggle" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
         Threads
       </button>
+      {openPalette && (
+        <button className="commands-button" aria-haspopup="dialog" onClick={openCommands}>
+          Commands
+        </button>
+      )}
       <div className="drawer">
         {isSearching && <SearchResults query={query.trim()} store={store} onPick={pick} />}
         {!isSearching && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}

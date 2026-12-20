@@ -15,12 +15,16 @@
 .sidebar .archived ul { margin-top: 4px; }
 /* Read by screen readers only, such as the running dot's "replying". */
 .sidebar .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* On a narrow screen the list is a drawer under the bar, full width and vertical. */
-.sidebar .drawer-toggle { display: none; }
-@media (max-width: 640px) {
+/* Under 700 px, where the panes become rows (docs/spec/mobile.md), the list is a
+   drawer under the bar, full width and vertical. The bar also opens the palette,
+   and has no hide button: the drawer is already the list put away. */
+.sidebar .drawer-toggle, .sidebar .commands-button { display: none; }
+@media (max-width: 699px) {
   .sidebar .brand { padding: 0; }
   .sidebar .drawer-toggle { display: block; margin-left: auto; padding: 6px 10px; }
+  .sidebar .commands-button { display: block; padding: 6px 10px; }
   .sidebar .drawer-toggle[aria-expanded="true"] { background: var(--sunken); }
+  .sidebar .hide-sidebar { display: none; }
   .sidebar .drawer { display: none; flex-basis: 100%; max-height: calc(100dvh - 72px); overflow-y: auto; }
   .sidebar.open .drawer { display: block; }
 }
@@ -37,13 +41,9 @@
 .sidebar.collapsed { padding: 8px 4px; overflow: visible; }
 .sidebar .show-sidebar { position: relative; width: 28px; padding: 4px 0; color: var(--muted); }
 .sidebar .needs-you-dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-/* The panes take the width the list gave up. */
-@media (min-width: 641px) {
+/* The panes take the width the list gave up. Under 700 px the list is never hidden (sidebar.tsx). */
+@media (min-width: 700px) {
   .app:has(> .sidebar.collapsed) { grid-template-columns: 40px 1fr; }
-}
-@media (max-width: 640px) {
-  .sidebar.collapsed { padding: 4px 8px; }
-  .sidebar .show-sidebar { width: auto; padding: 4px 10px; }
 }
 /* The brand is the link home: it looks like the plain name, not a link. */
 .sidebar a.brand-home { display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; }

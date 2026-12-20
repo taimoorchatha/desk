@@ -162,9 +162,9 @@ test("a replying thread's dot says so to a screen reader", async () => {
 });
 
 // Nothing here lays out, so these check the rules a 400 px screen relies on.
-test("below 640 px the list is a vertical drawer, not a strip of tabs", async () => {
+test("below 700 px the list is a vertical drawer, not a strip of tabs", async () => {
   const read = (path: string) => Bun.file(join(import.meta.dir, "../../src/web", path)).text();
-  const narrow = (css: string) => css.slice(css.indexOf("@media (max-width: 640px)"));
+  const narrow = (css: string) => css.slice(css.indexOf("@media (max-width: 699px)"));
   const core = narrow(await read("styles.css"));
   const own = narrow(await read("packages/threads/sidebar.css"));
   expect(core.slice(0, core.indexOf("\n}"))).not.toContain(".sidebar ul");
