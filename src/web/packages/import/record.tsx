@@ -54,10 +54,14 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
     void loadAfter(0);
   }, []);
   // A record imported again after it grew says so with a newer import.complete.
+  // Checked again when a load lands too, since the newer count may arrive
+  // while a page is in flight. A load that adds nothing changes no dep, so
+  // this can't loop.
   useEffect(() => {
     const isAllLoaded = next === null && messages.length > 0;
-    if (isAllLoaded && (facts.messages ?? 0) > messages.length) void loadAfter(messages.at(-1)!.cursor);
-  }, [facts.messages]);
+    const hasGrown = (facts.messages ?? 0) > messages.length;
+    if (isAllLoaded && hasGrown && !isLoading.current) void loadAfter(messages.at(-1)!.cursor);
+  }, [facts.messages, next, messages.length]);
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;

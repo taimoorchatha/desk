@@ -252,3 +252,31 @@ test("when desk refuses its default model (an agent), the picker stays so anothe
   expect(find(view.dom.container, (node) => node.tagName === "textarea")).toBeDefined();
   await view.done();
 });
+
+// Every /messages read waits until the test answers it; the rest is fakeDesk's.
+function slowPages() {
+  const calls = fakeDesk();
+  const answer = globalThis.fetch;
+  const waiting: ((page: object) => void)[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!url.startsWith("/api/imports/records/r/messages")) return answer(url, init);
+    calls.push({ method: "GET", url });
+    return Response.json(await new Promise((resolve) => waiting.push(resolve)));
+  }) as typeof fetch;
+  const reads = () => calls.filter((call) => call.url.includes("/messages")).map((call) => call.url.split("?")[1]);
+  return { waiting, reads };
+}
+
+test("a record that grows while its first page loads still loads what was added", async () => {
+  const desk = slowPages();
+  const store = storeWith([record(), complete(2)]);
+  const view = await open(store);
+  // A re-import adds two messages; its import.complete lands before the first page, read before the append.
+  await act(async () => store.apply({ type: "event", event: complete(4) }));
+  await act(async () => desk.waiting[0]!(({ messages: page.slice(0, 2), next: null })));
+  expect(desk.reads()).toEqual(["after=0", "after=101"]);
+  await act(async () => desk.waiting[1]!({ messages: page.slice(2, 4), next: null }));
+  expect(view.text()).toContain("1 failing");
+  expect(desk.reads()).toHaveLength(2);
+  await view.done();
+});
