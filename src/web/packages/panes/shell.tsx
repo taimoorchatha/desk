@@ -185,7 +185,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
   }
   function openDroppedChat(e: DragEvent) {
     const thread = e.dataTransfer.getData(THREAD_DRAG_TYPE);
-    if (!thread) return;
+    if (!store.get().threads.has(thread)) return;
     e.preventDefault();
     setLayout((now) => openThread(now, thread));
   }
@@ -319,7 +319,9 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     e.stopPropagation();
     setDropEdge(null);
     if (key) return setLayout((now) => moveThread(now, key, leaf.id, edge));
-    if (thread) setLayout((now) => openAt(now, thread, leaf.id, edge));
+    // The id comes from whoever started the drag, which may be another window or site.
+    const isKnownChat = store.get().threads.has(thread);
+    if (isKnownChat) setLayout((now) => openAt(now, thread, leaf.id, edge));
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 

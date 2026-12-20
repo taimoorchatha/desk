@@ -156,6 +156,28 @@ test("a dragged tab still splits and moves as before, and a stranger's drag is i
   });
 });
 
+test("a dropped id that is not a known chat opens nothing", async () => {
+  const store = storeWith("t1");
+  save(openThread(EMPTY_LAYOUT, "t1"));
+  await mounted(store, async (container) => {
+    const stranger = "../../etc/passwd<img src=x onerror=alert(1)>";
+    await dropOn(sectionOf(container, "t1"), chatDrag(stranger, 390, 200));
+    await dropOn(sectionOf(container, "t1"), chatDrag("ghost"));
+    const [tabRow] = propsOf(container, (node) => node.attributes?.role === "tablist");
+    await dropOn(tabRow, chatDrag("ghost"));
+    expect(shape()).toBe("t1");
+  });
+});
+
+test("a dropped id that is not a known chat opens no pane on the empty page", async () => {
+  const store = storeWith("t1");
+  await mounted(store, async (container) => {
+    const [main] = propsOf(container, (node) => node.tagName === "main");
+    await act(async () => main.onDrop(chatDrag("ghost")));
+    expect(JSON.parse(saved.get("desk.panes") ?? '{"root":null}').root).toBeNull();
+  });
+});
+
 test("openAt on a pane that is gone opens the chat as openThread does", () => {
   const layout = openThread(EMPTY_LAYOUT, "t1");
   expect(draw(openAt(layout, "t2", "nope", "left").root)).toBe(draw(openThread(layout, "t2").root));
