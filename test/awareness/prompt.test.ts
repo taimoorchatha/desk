@@ -56,9 +56,11 @@ test("the block's exact text for fixed facts and a fixed note list", () => {
 });
 
 // Raised from 1,400 for project instructions' line (docs/spec/memory.md, 11),
-// then from 1,450 for child chats' (docs/spec/child-chats.md, 12).
+// then from 1,450 for child chats' (docs/spec/child-chats.md, 12), then from
+// 1,600 for automatic compaction's (docs/spec/compaction.md, 12), shortened
+// from the spec's wording to fit.
 test("every shipped note fits in about 400 tokens, each line led by its topic", () => {
-  expect(chatSystem(facts, {}, "", true).length).toBeLessThanOrEqual(1600);
+  expect(chatSystem(facts, {}, "", true).length).toBeLessThanOrEqual(1610);
   for (const note of builtinNotes) expect(note.line.toLowerCase()).toStartWith(`${note.topic}: `);
 });
 

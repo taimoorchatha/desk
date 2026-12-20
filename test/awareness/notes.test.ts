@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { activeNotes, builtinNotes, type FeatureNote } from "../../src/awareness/notes.ts";
 import { builtinTools } from "../../src/tools/registry.ts";
+import { longChatsNote } from "../../src/web/packages/compaction/about.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 
 const plain: FeatureNote = { package: "plain", topic: "plain", line: "Plain.", help: "Plain help." };
@@ -48,4 +49,11 @@ test("a note goes once every tool it needs is off, and stays while one is on wit
   for (const note of manyTooled) {
     for (const tool of note.tools!) expect(note.line).not.toContain(tool);
   }
+});
+
+// Automatic compaction is on by default and spends money, so the model must
+// be able to tell the owner it happens and how to change it.
+test("the long chats note says desk compacts on its own, and how the owner changes that", () => {
+  expect(longChatsNote.line).toContain("desk compacts near the window");
+  for (const setting of ["settings.json", "auto", "pauseAfterUndo", "windows"]) expect(longChatsNote.help).toContain(setting);
 });
