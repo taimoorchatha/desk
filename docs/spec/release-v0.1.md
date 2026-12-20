@@ -51,14 +51,32 @@ Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V
 ### W: binaries and the release pipeline (3 commits)
 
 - **Build:** `scripts/build.ts` runs `bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig` for `darwin-arm64`, `darwin-x64`, `linux-x64` and `linux-arm64`, from one machine (Bun cross-compiles). The web UI is embedded through the HTML import. Output is `dist/desk-<version>-<target>` plus `SHASUMS256.txt`.
-- **Release workflow:** `.github/workflows/release.yml` runs on a `v*` tag. It runs the tests and typecheck, builds every target, writes checksums, adds a GitHub artifact attestation per binary (`actions/attest-build-provenance`), and publishes a GitHub Release. Pin every action to a commit SHA.
+- **Release workflow:** `.github/workflows/release.yml` runs on a `v*` tag. It runs the tests and typecheck, builds every target, writes checksums, signs and notarizes the macOS binaries (below), adds a GitHub artifact attestation per binary (`actions/attest-build-provenance`), and publishes a GitHub Release. Pin every action to a commit SHA.
 - **`install.sh`:**
   - Detect the OS and CPU.
   - Download the matching binary and `SHASUMS256.txt` from the latest release, or from `DESK_VERSION`.
   - **Refuse to install on a checksum mismatch.**
   - Install to `~/.local/bin/desk` and say how to add that folder to PATH.
   - Never use sudo.
-- **Signing:** macOS binaries are unsigned in v0.1. A curl download has no quarantine flag, so Gatekeeper doesn't block it; the README notes this. Developer ID and notarization are a later item that needs the owner's Apple account.
+- **Signing (as built, SIGN):** the release signs both macOS binaries with the owner's Developer ID and has Apple notarize them, so a binary downloaded with a browser opens too.
+  - **Where:** the `sign-macos` job, on `macos-latest` after `build` and before `attest`, in the GitHub environment `release`, with `contents: read` only. It is the only job that sees the signing secrets; the build, which runs third-party package code, still sees none. It checks the build's `SHASUMS256.txt`, imports the certificate into a keychain made for the job, signs each `desk-*-darwin-*` with `codesign --force --timestamp --options runtime --entitlements scripts/macos-entitlements.plist --identifier desk`, checks it with `codesign --verify --strict` and that the signature names a Developer ID with a timestamp and the hardened runtime, then zips it with `ditto` and sends it to `xcrun notarytool submit --wait`. Anything but `Accepted` fails the job and prints Apple's log. It writes `SHASUMS256.txt` again (signing changes the darwin binaries) and uploads `dist-signed`, which `attest` (still running `sha256sum -c`) and `release` publish. An `always()` step deletes the keychain and every secret file; only then does the job run the signed arm64 binary's `desk doctor`, since that runs the build's code.
+  - **No stapling.** A bare binary has nowhere to hold a ticket, so Gatekeeper looks it up online the first time a quarantined copy runs. `install.sh` and `desk update` download with curl and fetch, which set no quarantine flag, so they never needed it.
+  - **Entitlements:** only `com.apple.security.cs.allow-jit`. Checked on an Intel Mac with the darwin-x64 build, ad-hoc signed with the same flags: with no entitlements `desk --version` works but `desk doctor` and the server stop with "bun:ffi requires the JIT", and a JavaScript loop ran about 6 times slower (7.0 s against 1.2 s); with allow-jit alone, `--version`, `doctor` and the server all work. Bun's own signature also grants `allow-unsigned-executable-memory`, `disable-executable-page-protection`, `disable-library-validation` and `allow-dyld-environment-variables`; desk needs none of them (its `bun:ffi` calls load only Apple's system libraries), and each weakens the hardened runtime. The release job's doctor step checks the same on Apple silicon before anything is published.
+  - **The identifier is `desk`,** not the file's versioned name, so macOS sees one program across updates.
+  - **Secrets,** all in the `release` environment: `MACOS_CERT_P12` (the Developer ID Application certificate and its key as a `.p12`, base64), `MACOS_CERT_PASSWORD` (that file's password), `NOTARY_KEY_P8` (the App Store Connect API key's `.p8`, base64), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. A missing one fails the job with its name, so no unsigned macOS release can be published. They are written only to files in `$RUNNER_TEMP` with `umask 077`, never echoed, and the `.p12`'s password reaches only `security import`, which takes it no other way.
+  - **The owner's one-time setup:**
+    1. In the Apple Developer site, Certificates, create a **Developer ID Application** certificate (a certificate signing request from Keychain Access, Certificate Assistant). Install it, then in Keychain Access export the certificate with its private key as a `.p12` with a strong password.
+    2. In App Store Connect, Users and Access, Integrations, App Store Connect API, create a **team key** with the **Developer** role. Download the `.p8` (it can be downloaded once) and note its key ID and the issuer ID shown above the list.
+    3. In the repository's Settings, Environments, create the environment `release` (optionally limited to `v*` tags), then add the five secrets to it:
+       ```sh
+       base64 -i desk-developer-id.p12 | gh secret set MACOS_CERT_P12 -R taimoorchatha/desk --env release
+       gh secret set MACOS_CERT_PASSWORD -R taimoorchatha/desk --env release
+       base64 -i AuthKey_XXXXXXXXXX.p8 | gh secret set NOTARY_KEY_P8 -R taimoorchatha/desk --env release
+       gh secret set NOTARY_KEY_ID -R taimoorchatha/desk --env release
+       gh secret set NOTARY_ISSUER_ID -R taimoorchatha/desk --env release
+       ```
+       `gh secret set` asks for the value when nothing is piped in, so the password and IDs never land in shell history. Then delete the `.p12` and `.p8` copies you no longer need.
+  - **Not checked here:** the job itself, which needs the secrets and GitHub's macOS runner. `test/workflows.test.ts` holds its shape, and runs its missing-secret check. The first tagged release after the setup is its real test.
 - **Tests:**
   - `install.sh` against a local HTTP server: the right file, mismatch refusal, an unknown platform.
   - The compiled binary passes G1 to G12 in the UAT run.

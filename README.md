@@ -198,7 +198,6 @@ desk can run on another machine you reach over SSH, such as a Mac mini at home o
 - **Six Linux sandbox gaps are open,** because bubblewrap can't do what macOS's sandbox does: a command can read a `.env` below the top of a workspace, create a `.env`, plant git control files in a nested folder, add a `commondir` to a git folder that has none (L-5), create a guard-rail file that doesn't exist yet, such as `dist/` (L-6), and reach services on localhost when it has the network. `SECURITY.md` lists them.
 - **The agent browser runs only from a source checkout for now.** The installed binary can't start its browser yet, because the build doesn't carry two files Playwright reads at run time (GR-B8 in `docs/spec/browser.md`).
 - **Agent chats share the agent's own home folders** with the copy you run yourself, so a command an agent chat runs can change the sessions and sign-in your own Codex or Kiro loads later. A separate home for desk's agents is the proposed fix. `SECURITY.md` says more.
-- **macOS binaries are unsigned.** A download through `install.sh` isn't quarantined, so Gatekeeper doesn't block it; a binary downloaded with a browser is.
 - **No sync between machines,** so a desk on another machine has its own threads.
 - **Apple Events aren't closed to the sandbox on macOS yet.** See `SECURITY.md`.
 
