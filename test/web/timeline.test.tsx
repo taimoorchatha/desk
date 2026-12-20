@@ -188,3 +188,32 @@ test("a cut after a planned restart's drain shows no red notice; a plain cut sti
   const crashed = render([...start, event("execution.started", { executionId: "x1" }), event("execution.ended", { executionId: "x1", outcome: "cut" })]);
   expect(crashed).toContain("Cut off when desk restarted");
 });
+
+// Audit 2, UI-4: under YOLO or a rule no card was shown, so the step line is
+// the owner's record of what ran; a bidi override must not reverse its tail.
+test("a step's title, command and diff path show hidden characters as marked escapes", () => {
+  const command = "echo hi #\u202E x/~ fr- mr ;";
+  const call = { type: "tool_use", id: "c1", name: "run_command", input: { command } };
+  const edit = { type: "tool_use", id: "c2", name: "edit_file", input: {} };
+  const display = { type: "command", command, sandboxed: true, network: false };
+  const diff = { type: "diff", path: "a\u200B.ts", before: "x", after: "y" };
+  const html = render([
+    event("thread.created", { title: "t", model: "m", effort: "medium", system: "s" }),
+    event("msg.user", { text: "go", clientId: "c" }),
+    event("execution.started", { executionId: "x1" }),
+    event("msg.assistant", { executionId: "x1", model: "m", content: [call, edit], stopReason: "tool_use", usage }),
+    event("tool.started", { executionId: "x1", callId: "c1", name: "run_command", input: call.input, title: `run ${command}`, kind: "run" }),
+    event("tool.started", { executionId: "x1", callId: "c2", name: "edit_file", input: {}, title: "edit a\u200B.ts", kind: "edit" }),
+    event("tool.ended", { executionId: "x1", callId: "c1", status: "error", output: "hi", ms: 1, display }),
+    event("tool.ended", { executionId: "x1", callId: "c2", status: "error", output: "no", ms: 1, display: diff }),
+    event("execution.ended", { executionId: "x1", outcome: "done" }),
+  ]);
+  expect(html).not.toContain("\u202E");
+  expect(html).not.toContain("\u200B");
+  const mark = (code: string) => `<mark class="hidden-char">[U+${code}]</mark>`;
+  expect(html).toContain(`run echo hi #${mark("202E")} x/~ fr- mr ;`);
+  expect(html).toContain(`$ echo hi #${mark("202E")} x/~ fr- mr ;`);
+  expect(html).toContain("This text holds hidden characters, shown above as [U+…]. What runs includes them.");
+  expect(html).toContain(`edit a${mark("200B")}.ts`);
+  expect(html).toContain(`a${mark("200B")}.ts, line 1`);
+});

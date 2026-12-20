@@ -1,9 +1,13 @@
 // The tool timeline: a reply's consecutive tool steps fold into one line that
 // opens to show each step. How a step shows comes from the tool.renderer slot,
-// keyed by tool name, with ToolStep as the default.
+// keyed by tool name, with ToolStep as the default. A step's title, command
+// and diff path mark hidden characters, as the approval cards do: under YOLO
+// or a rule this line is the owner's only record of what ran, and a bidi
+// override could make it read as something else. Output stays raw.
 import { useContext, useState, type ReactNode } from "react";
 import { replyText } from "../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../types.ts";
+import { HiddenNote, Shown } from "../hidden.tsx";
 import { WithActions } from "../hover-actions.tsx";
 import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex, type ToolRendererProps } from "../slots.tsx";
@@ -121,7 +125,7 @@ function ToolStep({ started, ended }: ToolRendererProps) {
   return (
     <details className={`step ${status}`}>
       <summary>
-        {started.title} <span className="step-status">{status}</span>
+        <Shown text={started.title} /> <span className="step-status">{status}</span>
         {badge && <span className={badge.startsWith("sandboxed") ? "badge" : "badge danger"}>{badge}</span>}
       </summary>
       {ended && <StepDetail ended={ended} />}
@@ -134,10 +138,16 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
   if (display?.type === "diff") return <DiffView path={display.path} before={display.before} after={display.after} line={display.line} />;
   if (display?.type !== "command") return <pre>{ended.output}</pre>;
   const isOlderEvent = display.stdout !== undefined || display.stderr !== undefined;
+  const command = (
+    <>
+      <pre className="command">$ <Shown text={display.command} /></pre>
+      <HiddenNote texts={[display.command]} />
+    </>
+  );
   if (!isOlderEvent) {
     return (
       <>
-        <pre className="command">$ {display.command}</pre>
+        {command}
         <pre>{ended.output}</pre>
         <CopyButton text={ended.output} />
       </>
@@ -146,7 +156,7 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
   const output = outputText(ended);
   return (
     <>
-      <pre className="command">$ {display.command}</pre>
+      {command}
       {display.stdout && <pre>{display.stdout}</pre>}
       {display.stderr && <pre className="stderr">{display.stderr}</pre>}
       <div className="step-status">exit code {display.exitCode ?? "none (killed)"}</div>
@@ -169,7 +179,7 @@ function DiffView({ path, before, after, line = 1 }: { path: string; before: str
   const added = now.slice(same, now.length - sameAtEnd);
   return (
     <pre className="diff">
-      <div className="step-status">{`${path}, line ${line + same}`}</div>
+      <div className="step-status"><Shown text={path} />{`, line ${line + same}`}</div>
       {removed.map((line, i) => <div key={`-${i}`} className="del">-{line}</div>)}
       {added.map((line, i) => <div key={`+${i}`} className="add">+{line}</div>)}
     </pre>
