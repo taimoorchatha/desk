@@ -26,7 +26,9 @@ export type FlavourRun = {
   llm: Llm;
   signal: AbortSignal;
 };
-export type Written = { how: CompactionHow; model: string; provider?: string; content: ReplyContent; stopReason: string | null; usage: Usage };
+// tokens: the written text's size, for a flavour whose usage doesn't give
+// it (its text was billed elsewhere, or not at all); else usage.output is.
+export type Written = { how: CompactionHow; model: string; provider?: string; content: ReplyContent; stopReason: string | null; usage: Usage; tokens?: number };
 // failed: the reason in plain words. usage: set when the call was billed.
 // unavailable: the flavour can't run for this chat at all (its background
 // use is refused), not a failed try, so whoever compacts gets the summary.

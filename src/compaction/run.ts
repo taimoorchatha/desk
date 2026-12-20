@@ -96,7 +96,7 @@ function compactedEvent(run: CompactionRun, cut: Cut, flavour: Flavour, written:
     stopReason: written.stopReason,
     usage: written.usage,
     ...(hasInstructions ? { instructions: run.instructions } : {}),
-    tokens: { before: cut.before, after: tokensAfter(cut, written.usage.output) },
+    tokens: { before: cut.before, after: tokensAfter(cut, written.tokens ?? written.usage.output) },
     ...(cut.percent === undefined ? {} : { percent: cut.percent }),
     // Absent means the summary, so most events never carry it.
     ...(flavour.id === summaryFlavour.id ? {} : { flavour: flavour.id }),

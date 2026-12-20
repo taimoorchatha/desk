@@ -3,11 +3,11 @@
 // plays the observer itself (OMC).
 import { expect, test } from "bun:test";
 import { createBus } from "../../src/bus.ts";
-import { wholeCut } from "../../src/compaction/cut.ts";
+import { tokensAfter, wholeCut } from "../../src/compaction/cut.ts";
 import { type FlavourRun, summaryFlavour } from "../../src/compaction/flavours.ts";
 import { runCompaction } from "../../src/compaction/run.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
-import { SUMMARY_HEADER } from "../../src/loop/compacted.ts";
+import { SUMMARY_HEADER, summaryText } from "../../src/loop/compacted.ts";
 import { buildRequest } from "../../src/loop/request.ts";
 import type { BackgroundSettings } from "../../src/observe/background.ts";
 import type { ObserveEventData } from "../../src/observe/events.ts";
@@ -97,9 +97,25 @@ test("write renders the log up to the cut with no model call when the passes rea
 
   expect(seen).toHaveLength(0);
   const text = renderLog(observationLog(chat.view(), run.through));
-  expect(written).toEqual({ how: "desk", model: "fake", content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage: ZERO });
+  const tokens = Math.ceil((SUMMARY_HEADER.length + 2 + text.length) / 3.5);
+  expect(written).toEqual({ how: "desk", model: "fake", content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage: ZERO, tokens });
   expect(text.startsWith(LOG_HEADER)).toBe(true);
   expect(text).toContain("Exchange 7.");
+});
+
+test("a condense point's tokens.after counts the rendered log its turn sends", async () => {
+  const { chat, llm, flavour, append } = setup();
+  observedChat(chat);
+  const cut = wholeCut(chat.view());
+  if ("refused" in cut) throw new Error(cut.refused);
+  const deps = { llm, bus: createBus(), append, eventsOf: () => chat.view(), flavours: [summaryFlavour, flavour], retryDelaysMs: [] };
+
+  await runCompaction(deps, { thread: "t1", by: "owner", flavour: "observational", signal: new AbortController().signal });
+
+  const compacted = chat.view().at(-1)!.data as EventData["context.compacted"];
+  const turn = Math.ceil((SUMMARY_HEADER.length + 2 + summaryText(compacted.content).length) / 3.5);
+  expect(compacted.usage).toEqual(ZERO);
+  expect(compacted.tokens.after).toBe(tokensAfter(cut, turn));
 });
 
 test("write observes the gap first, as one blocking pass stored before it returns", async () => {

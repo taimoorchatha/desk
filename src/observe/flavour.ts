@@ -8,6 +8,7 @@
 import { join } from "node:path";
 import type { Failed, Flavour, FlavourRun, Written } from "../compaction/flavours.ts";
 import { config } from "../config.ts";
+import { SUMMARY_HEADER } from "../loop/compacted.ts";
 import { readSettings } from "../settings/file.ts";
 import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
 import { type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
@@ -17,6 +18,7 @@ import { observe, observerFailing, observerRefusal } from "./observe.ts";
 
 const CONDENSE_AT = 60_000;
 const KEEP_RAW = 0.2;
+const CHARS_PER_TOKEN = 3.5;
 // The passes were billed when they ran, and a blocking pass is stored as its
 // own om.observed, which is billed too: the compaction itself cost nothing.
 const NO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -97,8 +99,12 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     if (!newest) return { failed: NO_NOTES };
 
     const { model, provider } = newest.data as ObserveEventData["om.observed"];
-    const content: Written["content"] = [{ type: "text", text: renderLog(log), citations: null }];
-    return { how: "desk", model, ...(provider === undefined ? {} : { provider }), content, stopReason: "end_turn", usage: NO_USAGE };
+    const text = renderLog(log);
+    const content: Written["content"] = [{ type: "text", text, citations: null }];
+    // Zero usage leaves the turn's size out, so it is counted from the text
+    // the compaction turn sends, under its header, as background.ts sizes it.
+    const tokens = Math.ceil((SUMMARY_HEADER.length + 2 + text.length) / CHARS_PER_TOKEN);
+    return { how: "desk", model, ...(provider === undefined ? {} : { provider }), content, stopReason: "end_turn", usage: NO_USAGE, tokens };
   }
 
   return {
