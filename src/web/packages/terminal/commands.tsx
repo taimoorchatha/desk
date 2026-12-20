@@ -9,7 +9,7 @@ import { refreshTerminals, showInPanes, terminalIsOn, terminalOffWhy, useTermina
 import "./opening.css";
 
 const NEW_TERMINAL = "terminal.new";
-const OFF_TITLE = "The terminal is off. Turn it on in Settings, Terminal.";
+const OFF_REASON = "off. Turn it on in Settings, Terminal.";
 // The grid is a first guess: the tab fits it to its box as soon as it shows.
 const FIRST_GRID = { cols: 80, rows: 24 };
 
@@ -31,7 +31,8 @@ const newTerminal: Command = {
   id: NEW_TERMINAL,
   // Read each time the palette lists its commands, so it follows the switch.
   get title() {
-    return terminalIsOn() ? "New terminal" : (terminalOffWhy() ?? OFF_TITLE);
+    // Starts with the command's name so searching "new terminal" finds it and says why it is off.
+    return terminalIsOn() ? "New terminal" : `New terminal: ${terminalOffWhy() ?? OFF_REASON}`;
   },
   run: async (ctx) => {
     if (!terminalIsOn()) {

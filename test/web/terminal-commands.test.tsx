@@ -51,7 +51,8 @@ function press(target: unknown = null): boolean {
 test("while the switch is off the palette says how to turn it on, and running it opens Settings", async () => {
   const desk = fakeDesk({ on: false });
   await refreshTerminals();
-  expect(newTerminal!.title).toBe("The terminal is off. Turn it on in Settings, Terminal.");
+  expect(newTerminal!.title).toBe("New terminal: The terminal is off. Turn it on in Settings, Terminal.")
+  expect(newTerminal!.title.toLowerCase()).toContain("new terminal");
   await newTerminal!.run({ store: storeWith(), thread: "t1" }, "");
   expect((globalThis as any).location.hash).toBe("#settings");
   expect(desk.sent.filter((sent) => sent.method === "POST")).toEqual([]);
@@ -60,7 +61,7 @@ test("while the switch is off the palette says how to turn it on, and running it
 test("the palette says desk's own reason for refusing, not always the off switch", async () => {
   fakeDesk({ on: false, offText: "Terminals are off in dev mode unless terminal.inDevMode is on." });
   await refreshTerminals();
-  expect(newTerminal!.title).toBe("Terminals are off in dev mode unless terminal.inDevMode is on.");
+  expect(newTerminal!.title).toBe("New terminal: Terminals are off in dev mode unless terminal.inDevMode is on.");
 });
 
 test("with the panes package off, nothing is started and the owner is told why", async () => {
