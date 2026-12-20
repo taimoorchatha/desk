@@ -6,7 +6,7 @@ import { IS_MAC } from "../../src/web/keys.ts";
 import { context } from "../../src/web/packages/context/index.ts";
 import type { MenuItem } from "../../src/web/packages/context/item.ts";
 import { closeMenu, onContextMenu, rememberSelection } from "../../src/web/packages/context/menu.tsx";
-import { contributionsOf, register, registeredIds, unregister, type CommandContext } from "../../src/web/slots.tsx";
+import { contributionsOf, contributorsOf, packageDefinition, putBack, register, registeredIds, unregister, type CommandContext, type DeskPackage } from "../../src/web/slots.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -47,8 +47,18 @@ let written: string[] = [];
 let opened: unknown[][] = [];
 let selection = { toString: () => "", containsNode: () => true };
 
+// An earlier file that loads desk's packages leaves them on, and their own
+// items (a chat row's Archive, a message's Copy) would join this file's. They
+// are set aside here and put back after, as is context if it was already on.
+let setAside: DeskPackage[] = [];
+let isOurs = false;
 beforeAll(() => {
-  if (!registeredIds().includes("context")) register(context);
+  const contributors = new Set(contributorsOf("context.menu").map((each) => each.packageId));
+  contributors.delete("context");
+  setAside = [...contributors].map((id) => packageDefinition(id)!);
+  for (const pkg of setAside) unregister(pkg.id);
+  isOurs = !registeredIds().includes("context");
+  if (isOurs) register(context);
   register({
     id: "test-context",
     slots: {
@@ -60,7 +70,8 @@ beforeAll(() => {
 });
 afterAll(() => {
   unregister("test-context");
-  unregister("context");
+  if (isOurs) unregister("context");
+  for (const pkg of setAside) putBack(pkg);
 });
 
 beforeEach(() => {
