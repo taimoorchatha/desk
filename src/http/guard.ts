@@ -119,8 +119,11 @@ function isWebSocketUpgrade(req: Request): boolean {
 }
 
 // The page's token comes as X-Desk-Session. A browser can't put a header on
-// a WebSocket, so an upgrade may bring it in the URL's s parameter instead;
-// no other request may, as a URL ends up in history and logs.
+// a WebSocket, so a request with Upgrade: websocket may bring it in the URL's
+// s parameter instead, on any route, since the guard picks nothing by path. No
+// other request may, as a URL ends up in history and logs. That is no wider
+// in practice: a page can't set Upgrade on a fetch or a load, an upgrade from
+// another origin is refused, and whoever holds the token could send the header.
 function pageToken(req: Request): string {
   const header = req.headers.get("x-desk-session");
   if (header) return header;
