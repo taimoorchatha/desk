@@ -1,0 +1,176 @@
+// Settings → Memory's list against a real desk's memory routes: grouped and
+// newest first, edit in place, Forget with Undo, Keep, and Add.
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { act } from "react";
+import { listMemories, saveMemory } from "../../src/memory/store.ts";
+import { memory } from "../../src/web/packages/memory/index.ts";
+import { MemorySection } from "../../src/web/packages/memory/settings.tsx";
+import { startDesk } from "../http/server.ts";
+import { installDom } from "./dom.ts";
+
+let desk: ReturnType<typeof startDesk>;
+beforeAll(() => {
+  desk = startDesk();
+});
+afterAll(() => desk.stop());
+
+const realFetch = globalThis.fetch;
+afterEach(() => void (globalThis.fetch = realFetch));
+const props = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+
+// The page's fetches reach the test's desk, signed in.
+function routeToDesk() {
+  globalThis.fetch = ((path: string, init?: RequestInit) => {
+    const headers = { ...desk.headers, ...Object.fromEntries(new Headers(init?.headers)) };
+    return realFetch(`http://${desk.host}${path}`, { ...init, headers });
+  }) as typeof fetch;
+}
+
+function folder(name: string): string {
+  const path = join(desk.deps.defaults.workspace, name);
+  mkdirSync(path, { recursive: true });
+  return path;
+}
+
+function save(text: string, scope: "owner" | { folder: string }, reviewed = true, by: any = { owner: true }) {
+  const result = saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text, scope, by, reviewed });
+  if ("refused" in result) throw new Error(result.refused);
+  return result.memory.id;
+}
+
+const memoryOf = (id: string) => listMemories(desk.db).find((each) => each.id === id)!;
+
+async function render() {
+  routeToDesk();
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  // The list loads, then each change posts and reads it again: let both land.
+  const settle = async (work: () => unknown = () => {}) => {
+    await act(async () => void (await work()));
+    for (let i = 0; i < 20; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+  };
+  await settle(() => root.render(<MemorySection />));
+  const find = (match: (node: any) => boolean) => {
+    const found: any[] = [];
+    const walk = (node: any) => (match(node) && found.push(node), node.childNodes?.forEach(walk));
+    walk(dom.container);
+    return found;
+  };
+  const rowOf = (text: string) => find((node) => node.attributes?.class?.startsWith("memory-row") && node.textContent.includes(text))[0];
+  const inRow = (row: any, name: string) => {
+    const found: any[] = [];
+    const walk = (node: any) => (node.tagName === "button" && node.textContent === name && found.push(node), node.childNodes?.forEach(walk));
+    walk(row);
+    return found[0];
+  };
+  const labelled = (label: string) => find((node) => node.attributes?.["aria-label"] === label);
+  const groupNamed = (title: string) => find((node) => node.attributes?.class === "memory-group" && node.childNodes[0]?.textContent === title)[0];
+  const addIn = (title: string) => {
+    const found: any[] = [];
+    const walk = (node: any) => (node.attributes?.class === "memory-add" && found.push(node), node.childNodes?.forEach(walk));
+    walk(groupNamed(title));
+    return found[0];
+  };
+  const groups = () => find((node) => node.tagName === "h3").map((node) => node.textContent);
+  const done = async () => (await act(async () => root.unmount()), dom.uninstall());
+  return { dom, find, rowOf, inRow, labelled, groups, addIn, settle, done };
+}
+
+test("Memory is a Settings section in the Chats group", () => {
+  const section = (memory.slots as any)["settings.section"];
+  expect(section).toMatchObject({ id: "memory", title: "Memory", group: "Chats" });
+});
+
+test("memories are grouped every chat first, then by folder, newest first; one forgotten before is gone", async () => {
+  const code = folder("grouped");
+  save("Older note for every chat", "owner");
+  save("Folder note", { folder: code });
+  save("Newer note for every chat", "owner");
+  const gone = save("Forgotten long ago", "owner");
+  await desk.api(`/api/memory/${gone}/forget`, {});
+  const ui = await render();
+  expect(ui.groups()).toEqual(expect.arrayContaining(["Every chat", code]));
+  expect(ui.groups()[0]).toBe("Every chat");
+  const text = ui.dom.container.textContent;
+  expect(text.indexOf("Newer note for every chat")).toBeLessThan(text.indexOf("Older note for every chat"));
+  expect(text).not.toContain("Forgotten long ago");
+  await ui.done();
+});
+
+test("a click edits a note in place; Enter saves it, Escape leaves it", async () => {
+  const id = save("Tests run with bun test", "owner");
+  const ui = await render();
+  await ui.settle(() => props(ui.inRow(ui.rowOf("Tests run with bun test"), "Tests run with bun test")).onClick());
+  const [box] = ui.labelled("Edit memory");
+  await ui.settle(() => props(box).onChange({ target: { value: "Tests run with nice bun test" } }));
+  await ui.settle(() => props(ui.labelled("Edit memory")[0]).onKeyDown({ key: "Escape", preventDefault() {} }));
+  expect(memoryOf(id).text).toBe("Tests run with bun test");
+
+  await ui.settle(() => props(ui.inRow(ui.rowOf("Tests run with bun test"), "Tests run with bun test")).onClick());
+  await ui.settle(() => props(ui.labelled("Edit memory")[0]).onChange({ target: { value: "Tests run with nice bun test" } }));
+  await ui.settle(() => props(ui.labelled("Edit memory")[0]).onKeyDown({ key: "Enter", shiftKey: false, preventDefault() {} }));
+  expect(memoryOf(id).text).toBe("Tests run with nice bun test");
+  expect(ui.labelled("Edit memory")).toEqual([]);
+  expect(ui.rowOf("Tests run with nice bun test")).toBeDefined();
+  await ui.done();
+});
+
+test("an edit desk refuses keeps the box open and shows why", async () => {
+  save("Short note", "owner");
+  const ui = await render();
+  await ui.settle(() => props(ui.inRow(ui.rowOf("Short note"), "Short note")).onClick());
+  await ui.settle(() => props(ui.labelled("Edit memory")[0]).onChange({ target: { value: "x".repeat(501) } }));
+  await ui.settle(() => props(ui.labelled("Edit memory")[0]).onKeyDown({ key: "Enter", preventDefault() {} }));
+  expect(ui.labelled("Edit memory")).toHaveLength(1);
+  expect(ui.dom.container.textContent).toContain("A memory is at most 500 characters");
+  await ui.done();
+});
+
+test("Forget dims the row with Undo, and Undo restores it", async () => {
+  const id = save("Never push to main", "owner");
+  const ui = await render();
+  await ui.settle(() => props(ui.inRow(ui.rowOf("Never push to main"), "Forget")).onClick());
+  expect(memoryOf(id).forgotten).toBe(true);
+  const row = ui.rowOf("Never push to main");
+  expect(row.attributes.class).toContain("forgotten");
+  await ui.settle(() => props(ui.inRow(row, "Undo")).onClick());
+  expect(memoryOf(id).forgotten).toBe(false);
+  expect(ui.rowOf("Never push to main").attributes.class).not.toContain("forgotten");
+  await ui.done();
+});
+
+test("a note saved without asking shows its dot and who saved it, and Keep reviews it", async () => {
+  const code = folder("unreviewed");
+  const id = save("Builds go through qrun", { folder: code }, false, { thread: "t-saver", call: "c1", model: "fake", asked: "rule" });
+  const ui = await render();
+  const row = ui.rowOf("Builds go through qrun");
+  expect(ui.find((node) => node.attributes?.["aria-label"] === "Not reviewed")).toHaveLength(1);
+  expect(row.textContent).toContain("saved by a chat without asking");
+  await ui.settle(() => props(ui.inRow(row, "Keep")).onClick());
+  expect(memoryOf(id).reviewed).toBe(true);
+  expect(ui.rowOf("Builds go through qrun").textContent).not.toContain("without asking");
+  await ui.done();
+});
+
+test("Add saves a note for its group on Enter, and a refusal shows desk's words", async () => {
+  const code = folder("adding");
+  save("Something here already", { folder: code });
+  const ui = await render();
+  expect(ui.addIn(code).attributes["aria-label"]).toBe("Add a memory for this folder");
+  await ui.settle(() => props(ui.addIn(code)).onChange({ target: { value: "Use tabs here" } }));
+  await ui.settle(() => props(ui.addIn(code)).onKeyDown({ key: "Enter" }));
+  const added = listMemories(desk.db).find((each) => each.text === "Use tabs here")!;
+  expect(added).toMatchObject({ scope: { folder: code }, by: { owner: true }, reviewed: true });
+  expect(ui.rowOf("Use tabs here")).toBeDefined();
+
+  const [forEvery] = ui.labelled("Add a memory for every chat");
+  await ui.settle(() => props(forEvery).onChange({ target: { value: "key AKIAIOSFODNN7EXAMPLE" } }));
+  await ui.settle(() => props(ui.labelled("Add a memory for every chat")[0]).onKeyDown({ key: "Enter" }));
+  expect(ui.dom.container.textContent).toContain("desk never saves secrets in memory");
+  expect(listMemories(desk.db).some((each) => each.text.includes("AKIA"))).toBe(false);
+  expect(props(ui.labelled("Add a memory for every chat")[0]).value).toBe("key AKIAIOSFODNN7EXAMPLE");
+  await ui.done();
+});

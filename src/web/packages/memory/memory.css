@@ -1,0 +1,14 @@
+/* Settings → Memory (settings.tsx, list.tsx). Secondary actions show on hover or focus. */
+.memory-group ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.memory-add { width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: 14px var(--font); }
+.memory-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.memory-row.forgotten .memory-text { opacity: 0.5; text-decoration: line-through; }
+.memory-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.memory-edit { flex: 1; min-width: 0; min-height: 3em; font: 14px var(--font); }
+.memory-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.memory-note { color: var(--muted); font-size: 13px; }
+.memory-actions { display: flex; gap: 10px; opacity: 0; }
+.memory-row:hover .memory-actions, .memory-row:focus-within .memory-actions { opacity: 1; }
+@media (hover: none) { .memory-actions { opacity: 1; } }
+.memory-actions .more { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+.memory-menu { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; }
