@@ -104,7 +104,7 @@ test("it stores the summary on the old chat, and a new chat that carries it afte
   const [created] = ofType(answer.id, "thread.created");
   expect(created.data).toMatchObject({ title: "Plans (continued)", model: "fake", workspace: desk.deps.defaults.workspace, continuesChat: { thread: "t1", summary: summarised.id } });
   const [note] = ofType(answer.id, "msg.system");
-  expect(note.data.text).toBe(`${CONTINUE_HEADER}\n\n[summary]\nTwo questions, both answered.\n\n[its last reply]\n${lastReply.data.content[0].text}`);
+  expect(note.data.text).toBe(`${CONTINUE_HEADER}\n\n[summary]\n  Two questions, both answered.\n\n[its last reply]\n  ${lastReply.data.content[0].text}`);
   expect(ofType(answer.id, "msg.user")).toHaveLength(0);
 
   // The summary went out on the request the old chat already sent, plus desk's prompt.
