@@ -6,7 +6,7 @@ import { App } from "../../src/web/app.tsx";
 import { onKeyDown } from "../../src/web/keys.ts";
 import "../../src/web/packages/index.ts";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
-import { activeThread, collapsed, edgeAt, EMPTY_LAYOUT, itemKey, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { activeThread, closeThread, collapsed, edgeAt, EMPTY_LAYOUT, itemKey, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { parseLayout } from "../../src/web/packages/panes/saved.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
@@ -26,7 +26,7 @@ const propsOf = (node: any) => node[Object.keys(node).find((name) => name.starts
 beforeEach(() => {
   (globalThis as any).location = { hash: "" };
   current = twoPanes();
-  attachShell({ layout: () => current, change: (next) => void (current = next) });
+  attachShell({ layout: () => current, change: (next) => void (current = next), close: (key) => void (current = closeThread(current, key)) });
 });
 afterEach(() => {
   attachShell(null);
@@ -171,11 +171,11 @@ test("a terminal asked for while no shell is on the page appears when the next s
   attachShell(null);
   showTerminal("late", "/home/me");
   let layout: Layout = EMPTY_LAYOUT;
-  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => void (layout = next), close: (key) => void (layout = closeThread(layout, key)) });
   expect(leaves(layout.root).flatMap((leaf) => leaf.tabs.map(itemKey))).toEqual(["terminal:late"]);
 
   // Asked for once only: a later shell starts clean.
   let again: Layout = EMPTY_LAYOUT;
-  attachShell({ layout: () => again, change: (next) => void (again = next) });
+  attachShell({ layout: () => again, change: (next) => void (again = next), close: (key) => void (again = closeThread(again, key)) });
   expect(again).toBe(EMPTY_LAYOUT);
 });

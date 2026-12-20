@@ -4,7 +4,7 @@ import { useRef, type Dispatch, type KeyboardEvent, type SetStateAction, type Sy
 import { useTabLabel } from "../../branch-labels.ts";
 import { Slot } from "../../slots.tsx";
 import { useRunning, type Store } from "../../store.ts";
-import { closeThread, moveThread, terminalName, type Layout } from "./layout.ts";
+import { moveThread, terminalName, type Layout } from "./layout.ts";
 
 export type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect: () => void; onClose: () => void };
 
@@ -31,17 +31,48 @@ export function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabe
   );
 }
 
-export function TerminalTabLabel({ id, folder, selected, onSelect, onClose }: Omit<TabLabelProps, "store" | "thread"> & { id: string; folder: string }) {
+export type TerminalTabLabelProps = Omit<TabLabelProps, "store" | "thread"> & {
+  id: string;
+  folder: string;
+  isAsking: boolean;
+  onEnd: () => void;
+  onKeep: () => void;
+};
+
+export function TerminalTabLabel({ id, folder, selected, onSelect, onClose, isAsking, onEnd, onKeep }: TerminalTabLabelProps) {
   const name = terminalName(folder);
   return (
     <>
       <button role="tab" aria-selected={selected} title={folder} onClick={onSelect}>
         <Slot name="tab.label" keyedBy="terminal" props={{ id, folder, name }} fallback={TerminalFolderName} />
       </button>
-      <button className="tab-close" aria-label={`Close terminal ${name}`} title="Close this tab" onClick={onClose}>
-        ×
-      </button>
+      {isAsking ? (
+        <EndPrompt name={name} onEnd={onEnd} onKeep={onKeep} />
+      ) : (
+        <button className="tab-close" aria-label={`Close terminal ${name}`} title="Close this tab" onClick={onClose}>
+          ×
+        </button>
+      )}
     </>
+  );
+}
+
+// Closing a running terminal ends its shell, so the tab asks once. The caret
+// starts on No, so a stray Enter keeps the shell.
+function EndPrompt({ name, onEnd, onKeep }: { name: string; onEnd: () => void; onKeep: () => void }) {
+  const keepOnEsc = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    onKeep();
+  };
+  return (
+    <span className="end-prompt" role="group" aria-label={`End terminal ${name}?`} onKeyDown={keepOnEsc}>
+      End?
+      <button onClick={onEnd}>Yes</button>
+      <button autoFocus onClick={onKeep}>
+        No
+      </button>
+    </span>
   );
 }
 
@@ -55,9 +86,9 @@ export function TerminalOff() {
   return <p className="empty">The terminal is off.</p>;
 }
 
-type TabMenuProps = { tab: string; leaf: string; setLayout: Dispatch<SetStateAction<Layout>> };
+type TabMenuProps = { tab: string; leaf: string; setLayout: Dispatch<SetStateAction<Layout>>; onClose: () => void };
 
-export function TabMenu({ tab, leaf, setLayout }: TabMenuProps) {
+export function TabMenu({ tab, leaf, setLayout, onClose }: TabMenuProps) {
   const summary = useRef<HTMLElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   // The menu is position: fixed so the tab strip can't clip it, which also
@@ -90,7 +121,7 @@ export function TabMenu({ tab, leaf, setLayout }: TabMenuProps) {
       <div ref={menu} className="menu">
         <button onClick={() => setLayout((now) => moveThread(now, tab, leaf, "right"))}>Split right</button>
         <button onClick={() => setLayout((now) => moveThread(now, tab, leaf, "bottom"))}>Split down</button>
-        <button onClick={() => setLayout((now) => closeThread(now, tab))}>Close</button>
+        <button onClick={onClose}>Close</button>
       </div>
     </details>
   );

@@ -2,10 +2,11 @@
 // core key listener runs. The mounted shell lends its layout here; with no
 // pane shell on the page, the keys stay the browser's.
 import type { Command, Keybinding } from "../../slots.tsx";
-import { activeKey, closeThread, cycleTab, focusNth, leaves, minimizePane, moveThread, openTerminal, restoreAll, type Layout } from "./layout.ts";
+import { activeKey, cycleTab, focusNth, leaves, minimizePane, moveThread, openTerminal, restoreAll, type Layout } from "./layout.ts";
 
-// narrow: whether the splits have collapsed into one pane of tabs.
-type Shell = { layout: () => Layout; change: (next: Layout) => void; narrow?: () => boolean };
+// narrow: whether the splits have collapsed into one pane of tabs. close: the
+// shell's way to close a tab, which may ask first and end what the tab held.
+type Shell = { layout: () => Layout; change: (next: Layout) => void; close: (key: string) => void; narrow?: () => boolean };
 let shell: Shell | null = null;
 // A terminal asked for while no shell is on the page (a page such as Settings
 // is shown); the next shell to attach shows it.
@@ -29,9 +30,10 @@ function paneCommand(id: string, title: string, step: (layout: Layout) => Layout
   return { id, title, run };
 }
 
-function closeTab(layout: Layout): Layout | null {
-  const key = activeKey(layout);
-  return key ? closeThread(layout, key) : null;
+async function closeActiveTab(): Promise<void> {
+  if (!shell) return;
+  const key = activeKey(shell.layout());
+  if (key) shell.close(key);
 }
 
 function splitRight(layout: Layout): Layout | null {
@@ -66,7 +68,7 @@ function minimizeFocused(layout: Layout): Layout | null {
 const PANE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export const paneCommands: Command[] = [
-  paneCommand("panes.close", "Close tab", closeTab),
+  { id: "panes.close", title: "Close tab", run: closeActiveTab },
   paneCommand("panes.split-right", "Move tab to a new pane on the right", splitRight),
   paneCommand("panes.next-tab", "Next tab", cycleTab),
   paneCommand("panes.previous-tab", "Previous tab", previousTab),

@@ -134,7 +134,7 @@ test("Ctrl+M minimizes the focused pane, Alt+Shift+M restores them all, and belo
   await import("../../src/web/packages/index.ts");
   let current = threePanes();
   let isNarrow = false;
-  attachShell({ layout: () => current, change: (next) => void (current = next), narrow: () => isNarrow });
+  attachShell({ layout: () => current, change: (next) => void (current = next), close() {}, narrow: () => isNarrow });
   press("KeyM", { ctrlKey: true });
   expect(minimized(current)).toEqual(["t3"]);
   press("KeyM", { ctrlKey: true });

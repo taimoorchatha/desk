@@ -7,3 +7,5 @@
 @media (hover: none) {
   .tab > .tab-close { opacity: 1; }
 }
+.tab > .end-prompt { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 4px; font-size: 12px; white-space: nowrap; }
+.tab > .end-prompt > button { padding: 0 4px; font-size: 12px; }

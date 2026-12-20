@@ -20,7 +20,7 @@ let addedPanes = false;
 
 beforeEach(() => {
   layout = EMPTY_LAYOUT;
-  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => void (layout = next), close() {} });
   (globalThis as any).location = { hash: "" };
   addedPanes = !registeredIds().includes("panes");
   if (addedPanes) register({ id: "panes", slots: {} });
@@ -85,7 +85,7 @@ test("opened from a page, it leaves the page and shows the terminal once the pan
   await newTerminal!.run({ store: storeWith(), thread: "" }, "");
   expect((globalThis as any).location.hash).toBe("");
   expect(openTabs()).toEqual([]);
-  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => void (layout = next), close() {} });
   expect(openTabs()).toEqual(["terminal:new1"]);
 });
 

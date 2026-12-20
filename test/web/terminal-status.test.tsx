@@ -19,7 +19,7 @@ let layout: Layout;
 beforeEach(() => {
   (globalThis as any).location = { hash: "" };
   layout = EMPTY_LAYOUT;
-  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => void (layout = next), close() {} });
   intervals = [];
   globalThis.setInterval = ((run: () => void, ms: number) => {
     intervals.push({ run, ms, cleared: false });
@@ -118,7 +118,7 @@ test("choosing a terminal while a page is shown leaves the page and shows it onc
   await act(async () => propsOf(byText(ui.container, "button", ">_ 1")).onClick());
   await act(async () => propsOf(byText(ui.container, "button", "desk")).onClick());
   expect((globalThis as any).location.hash).toBe("");
-  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => void (layout = next), close() {} });
   expect(leaves(layout.root).flatMap((leaf) => leaf.tabs.map(itemKey))).toEqual(["terminal:a"]);
   await ui.done();
 });

@@ -100,7 +100,7 @@ test("with no panes a terminal opens as the only pane", () => {
 test("showTerminal opens a terminal in the mounted shell's layout, and does nothing with no shell", () => {
   let layout = paneOf(chat("t1"));
   showTerminal("a1", "/work/desk");
-  attachShell({ layout: () => layout, change: (next) => (layout = next) });
+  attachShell({ layout: () => layout, change: (next) => (layout = next), close() {} });
   showTerminal("a1", "/work/desk");
   attachShell(null);
   expect(keysOf(layout)).toEqual([["t1"], ["terminal:a1"]]);

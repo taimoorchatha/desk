@@ -243,6 +243,8 @@ test("a draft survives the tree changing around its pane: Cmd-clicking another t
     await act(async () => link.onClick({ metaKey: true, ctrlKey: false, preventDefault() {} }));
     expect(propsOf(container, (node) => node.tagName === "section").length).toBe(2);
     expect(textareaIn(container, one.focused).value).toBe("half-written message");
+    // Closing puts the caret in the next pane's message box, which the fake DOM can't find.
+    (document as any).querySelector = () => null;
     await act(async () => click(container, "Close", 1));
     expect(propsOf(container, (node) => node.tagName === "section").length).toBe(1);
     expect(textareaIn(container, one.focused).value).toBe("half-written message");

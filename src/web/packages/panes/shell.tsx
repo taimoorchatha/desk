@@ -18,6 +18,7 @@ import { definePackage, Slot } from "../../slots.tsx";
 import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { showingChats } from "../../socket.ts";
 import { OPEN_THREAD, useSynced, type OpenThread } from "../../store.ts";
+import { closerFor } from "./close.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
   activeItem,
@@ -52,7 +53,14 @@ import { TabLabel, TabMenu, TerminalOff, TerminalTabLabel } from "./tabs.tsx";
 import "./panes.css";
 import "./tab-close.css";
 
-type Ctx = Pick<ShellProps, "store"> & { layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
+// asking: the tab whose "End? Yes, No" is showing. close(key, true) is the Yes.
+type Ctx = Pick<ShellProps, "store"> & {
+  layout: Layout;
+  setLayout: Dispatch<SetStateAction<Layout>>;
+  asking: string | null;
+  close: (key: string, confirmed?: boolean) => void;
+  cancelClose: () => void;
+};
 
 function threadFromHash(): string | null {
   if (typeof location === "undefined") return null;
@@ -102,6 +110,28 @@ function PaneShell({ store, status, banner }: ShellProps) {
   latest.current = layout;
   const isNarrow = useRef(narrow);
   isNarrow.current = narrow;
+  const [asking, setAsking] = useState<string | null>(null);
+
+  // The ref moves at once, so a second key before the next render sees the first.
+  function change(next: Layout) {
+    latest.current = next;
+    setLayout(next);
+    focusComposer(next.focused);
+  }
+
+  // A tab whose package says closing it loses something asks first; only the
+  // browser tab where the owner closed it ends what it held, never one that
+  // merely finds the tab gone from the shared saved layout.
+  function closeTab(key: string, confirmed = false) {
+    const item = leavesOf(latest.current.root).flatMap((leaf) => leaf.tabs).find((tab) => itemKey(tab) === key);
+    if (!item) return;
+    const closer = closerFor(item);
+    const mustAsk = !confirmed && closer?.isRunning?.(item) === true;
+    if (mustAsk) return setAsking(key);
+    setAsking(null);
+    change(closeThread(latest.current, key));
+    closer?.end(item);
+  }
 
   useEffect(() => {
     saveLayout(layout);
@@ -156,15 +186,15 @@ function PaneShell({ store, status, banner }: ShellProps) {
     return () => window.removeEventListener(OPEN_THREAD, onOpen);
   }, []);
 
-  // The core's key listener runs the pane commands on this layout. The ref
-  // moves at once, so a second key before the next render sees the first.
+  // A question about a tab that has since gone has no tab to answer it.
   useEffect(() => {
-    const change = (next: Layout) => {
-      latest.current = next;
-      setLayout(next);
-      focusComposer(next.focused);
-    };
-    attachShell({ layout: () => latest.current, change, narrow: () => isNarrow.current });
+    const stillOpen = leavesOf(layout.root).some((leaf) => leaf.tabs.some((tab) => itemKey(tab) === asking));
+    if (asking !== null && !stillOpen) setAsking(null);
+  }, [layout, asking]);
+
+  // The core's key listener runs the pane commands on this layout.
+  useEffect(() => {
+    attachShell({ layout: () => latest.current, change, close: closeTab, narrow: () => isNarrow.current });
     return () => attachShell(null);
   }, []);
 
@@ -187,7 +217,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
     setLayout((now) => openThread(now, thread));
   }
 
-  const ctx: Ctx = { store, layout, setLayout };
+  const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null) };
   return (
     <div className="app">
       <Slot
@@ -322,13 +352,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
-  // The closed tab's button leaves the page, so the caret goes to the composer
-  // of whichever pane has focus now.
-  function close(key: string) {
-    const next = closeThread(layout, key);
-    setLayout(next);
-    focusComposer(next.focused);
-  }
+  const { asking, close, cancelClose } = ctx;
   // Focus moves to an open pane, and back here when this pane is restored.
   function minimize() {
     const next = minimizePane(layout, leaf.id);
@@ -361,6 +385,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
         {leaf.tabs.map((item, index) => {
           const key = itemKey(item);
           const label = { selected: index === leaf.active, onSelect: () => setLayout((now) => selectThread(now, key)), onClose: () => close(key) };
+          const ask = { isAsking: asking === key, onEnd: () => close(key, true), onKeep: cancelClose };
           return (
             <div
               key={key}
@@ -369,8 +394,8 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
               onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, key)}
               onAuxClick={(e) => onAuxClick(e, key)}
             >
-              {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel id={item.id} folder={item.folder} {...label} />}
-              <TabMenu tab={key} leaf={leaf.id} setLayout={setLayout} />
+              {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel id={item.id} folder={item.folder} {...label} {...ask} />}
+              <TabMenu tab={key} leaf={leaf.id} setLayout={setLayout} onClose={() => close(key)} />
             </div>
           );
         })}
@@ -392,4 +417,10 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   );
 }
 
-export const panes = definePackage({ id: "panes", slots: { shell: { render: PaneShell }, command: paneCommands, keybinding: paneKeys } });
+// panes.tab-close: a package that owns a kind of tab says what closing one
+// means (see close.ts). The terminal package ends its shell through it.
+export const panes = definePackage({
+  id: "panes",
+  defines: { "panes.tab-close": { kind: "many", keyedBy: "kind" } },
+  slots: { shell: { render: PaneShell }, command: paneCommands, keybinding: paneKeys },
+});

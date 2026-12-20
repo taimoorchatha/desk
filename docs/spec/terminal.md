@@ -172,6 +172,8 @@ By structure, not by rule:
 
 **The tab:** `>_` and the title: the program's title if it set one, else the folder's last part (`desk`). Close on hover, as chat tabs have; closing a running terminal asks once, inline in the tab, "End? · Yes · No".
 
+**As built (TERM-CLOSE, 2026-12-20):** closing a terminal tab (its x, a middle-click, the tab menu's Close, Mod+W) ends the shell with `DELETE`, of the tab's newest id after any Restart. The panes package defines the slot `panes.tab-close`, keyed by tab kind; the terminal package contributes a closer (`isRunning`, `end`), so panes import no terminal code. A running shell asks first ("End? Yes, No", the caret on No, Esc keeps it); an exited one closes at once and is ended to free its output. Only the browser tab where the owner closed it ends the shell: the end runs in the close action, never from a change in the shared saved layout.
+
 **Minimize** (the pane-minimizing package being built): a minimized pane's terminal detaches and keeps its size; restoring reattaches and resizes only if the grid changed.
 
 ### 7. Keys, focus, copy and paste

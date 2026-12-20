@@ -2,6 +2,7 @@
 // "terminal". The shell runs on desk, behind the guard and the owner's switch;
 // with this package off, the panes show "The terminal is off." in its place.
 import { definePackage } from "../../slots.tsx";
+import { terminalCloser } from "./close.ts";
 import { NewTerminalEntry, openingCommands, openingKeys } from "./commands.tsx";
 import { terminalCommands, terminalKeys } from "./keys.tsx";
 import { TerminalSection } from "./settings.tsx";
@@ -16,6 +17,7 @@ export const terminal = definePackage({
     "tab.label": { kind: "terminal", render: TerminalTabTitle },
     command: [...terminalCommands, ...openingCommands],
     keybinding: [...terminalKeys, ...openingKeys],
+    "panes.tab-close": terminalCloser,
     status: { render: TerminalsStatus },
     "settings.section": { render: TerminalSection },
     "threads.new": { render: NewTerminalEntry },
