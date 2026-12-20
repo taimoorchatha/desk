@@ -69,15 +69,17 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
   }
   if (data.role === "system") {
     return (
-      <details className="msg imported-note">
-        <summary>Note from the imported chat</summary>
-        <div className="imported-text">{data.text}</div>
-        <Cut data={data} />
-      </details>
+      <WithActions actions={actions}>
+        <details className="msg imported-note">
+          <summary>Note from the imported chat</summary>
+          <div className="imported-text">{data.text}</div>
+          <Cut data={data} />
+        </details>
+      </WithActions>
     );
   }
   const result = data.role === "call" && data.call !== undefined ? pairs.results.get(data.call) : undefined;
-  return <CallCard event={event} result={result} />;
+  return <CallCard event={event} result={result} events={events} />;
 }
 
 function AssistantText({ event, data }: { event: StoredEvent; data: Message }) {
@@ -99,9 +101,12 @@ function AssistantText({ event, data }: { event: StoredEvent; data: Message }) {
 }
 
 // A call with its result; a result whose call isn't loaded shows on its own.
-function CallCard({ event, result }: { event: StoredEvent; result: StoredEvent | undefined }) {
+// The call and the result each carry their own actions, as desk's own tool
+// steps do, so a secret in either can be redacted alone.
+function CallCard({ event, result, events }: { event: StoredEvent; result: StoredEvent | undefined; events: StoredEvent[] }) {
   const data = event.data as Message;
-  const answer = data.role === "result" ? data : (result?.data as Message | undefined);
+  const answerEvent = data.role === "result" ? event : result;
+  const answer = answerEvent?.data as Message | undefined;
   const status = answer?.status ?? (data.role === "call" ? "no result" : "");
   const title = data.role === "call" ? data.name ?? "tool" : "Result";
   return (
@@ -109,11 +114,28 @@ function CallCard({ event, result }: { event: StoredEvent; result: StoredEvent |
       <summary>
         {title} <span className="step-status">{status}</span>
       </summary>
-      {data.role === "call" && <pre>{data.text}</pre>}
-      {data.role === "call" && <Cut data={data} />}
-      {answer && <pre>{answer.text}</pre>}
-      {answer && <Cut data={answer} />}
-      {result && <FileList event={result} />}
+      {data.role === "call" && (
+        <WithActions className="imported-part" actions={<PartActions event={event} events={events} />}>
+          <pre>{data.text}</pre>
+          <Cut data={data} />
+        </WithActions>
+      )}
+      {answerEvent && answer && (
+        <WithActions className="imported-part" actions={<PartActions event={answerEvent} events={events} />}>
+          <pre>{answer.text}</pre>
+          <Cut data={answer} />
+          {result && <FileList event={result} />}
+        </WithActions>
+      )}
     </details>
+  );
+}
+
+function PartActions({ event, events }: { event: StoredEvent; events: StoredEvent[] }) {
+  return (
+    <>
+      <CopyButton text={(event.data as Message).text} />
+      <Slot name="event.action" props={{ event, events }} />
+    </>
   );
 }

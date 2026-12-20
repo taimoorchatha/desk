@@ -202,3 +202,21 @@ test("with the import package off, a record says so instead of drawing as a chat
     putBack(pkg);
   }
 });
+
+test("a call, its result and a system note each offer Redact, as desk's own tool steps do", async () => {
+  fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  const redactIn = (node: any) => findAll(node, (each) => each.tagName === "button" && each.textContent === "Redact");
+  const card = find(view.dom.container, (node) => node.attributes?.class === "msg imported-call");
+  const parts = findAll(card, (node) => String(node.attributes?.class ?? "").startsWith("imported-part"));
+  expect(parts).toHaveLength(2);
+  expect(parts[0].textContent).toContain('{"command":["npm","test"]}');
+  expect(redactIn(parts[0])).toHaveLength(1);
+  expect(parts[1].textContent).toContain("1 failing");
+  expect(redactIn(parts[1])).toHaveLength(1);
+  const note = find(view.dom.container, (node) => node.tagName === "details" && String(node.attributes?.class).includes("imported-note"));
+  expect(redactIn(note.parentNode)).toHaveLength(1);
+  // The owner's message, the assistant's, the call, its result and the note.
+  expect(redactIn(view.dom.container)).toHaveLength(5);
+  await view.done();
+});

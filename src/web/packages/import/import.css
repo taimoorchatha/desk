@@ -36,3 +36,5 @@
 .record-folder { display: flex; align-items: center; gap: 4px; max-width: 220px; overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 .from-summary { max-width: 760px; margin: 0 auto 6px; }
 .from-summary textarea { display: block; width: 100%; min-height: 48px; margin-bottom: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
+/* A call's or a result's own actions row sits under its text, inside the card. */
+.imported-part.with-actions { margin-bottom: 22px; }
