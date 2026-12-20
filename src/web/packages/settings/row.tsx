@@ -12,10 +12,13 @@ type Props = {
   help?: ReactNode; // muted, under the label
   warning?: ReactNode; // what a guard-rail switch lets through: always shown, never on hover
   wide?: boolean; // a text box or a picker that takes the row's full width under the label
+  // false for a control that isn't one field, such as a picker with its own
+  // popup: a click on a label's text would reach the control's first button.
+  asLabel?: boolean;
   children: ReactNode; // the control: a checkbox, a select, an input
 };
 
-export function SettingRow({ label, help, warning, wide = false, children }: Props) {
+export function SettingRow({ label, help, warning, wide = false, asLabel = true, children }: Props) {
   const report = useContext(RowLabels);
   // The label counts while the row is drawn; the returned function takes it back.
   useEffect(() => {
@@ -23,10 +26,17 @@ export function SettingRow({ label, help, warning, wide = false, children }: Pro
   }, [report, label]);
   return (
     <div className={wide ? "setting-row wide" : "setting-row"}>
-      <label className="setting-main">
-        <span className="setting-label">{label}</span>
-        {children}
-      </label>
+      {asLabel ? (
+        <label className="setting-main">
+          <span className="setting-label">{label}</span>
+          {children}
+        </label>
+      ) : (
+        <div className="setting-main">
+          <span className="setting-label">{label}</span>
+          {children}
+        </div>
+      )}
       {help && <p className="setting-help">{help}</p>}
       {warning && <p className="setting-warning">{warning}</p>}
     </div>

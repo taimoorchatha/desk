@@ -10,7 +10,7 @@ import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { EFFORTS, modelValue, useModels } from "../../models.ts";
 import { registeredIds, useRegistry } from "../../slots.tsx";
-import "./defaults.css";
+import { SettingRow } from "./row.tsx";
 
 type Defaults = { model?: string; provider?: string; effort?: Effort; efforts?: Record<string, Effort>; workspace?: string; title?: string; system?: string; followLastModel?: boolean };
 type SettingsFile = { defaults?: Defaults; disabledTools?: string[]; disabledPackages?: string[] } & Record<string, unknown>;
@@ -130,62 +130,65 @@ export function NewThreadDefaults() {
       <p className="notice">What New thread starts with. A thread's own effort picker changes that thread only.</p>
       {answer.problem && <p className="error">settings.json can't be used, so desk's own defaults apply: {answer.problem}</p>}
       {error && <p className="error">{error}</p>}
-      <label>
-        Model{" "}
+      <SettingRow label="Model" asLabel={false}>
         <ModelPicker label="Model" models={draft.model && !modelListed ? [unlisted, ...models] : models} value={draftValue} empty="Desk's default" onChange={changeModel} />
-      </label>
+      </SettingRow>
       {/* Absent means on: the owner asked for it (docs/spec/new-thread.md, 2026-12-18). */}
-      <label className="switch">
+      <SettingRow label="New chats use the model you last picked">
         <input type="checkbox" checked={draft.followLastModel !== false} onChange={(e) => {
           setDraft({ ...draft, followLastModel: e.target.checked });
           setDone(null);
-        }} /> New chats use the model you last picked
-      </label>
-      <label>
-        Effort{" "}
+        }} />
+      </SettingRow>
+      <SettingRow label="Effort">
         <select value={draft.effort ?? ""} onChange={(e) => change("effort", e.target.value)}>
           <option value="">Desk's default</option>
           {EFFORTS.map((level) => <option key={level} value={level}>{level}</option>)}
         </select>
-      </label>
+      </SettingRow>
       {withEfforts.map((model) => {
         const saved = draft.efforts?.[model.id];
         // A level from a hand-edited file or an older model list: show it rather than let the select fall to its first option.
         const savedNotTaken = saved !== undefined && !model.efforts.includes(saved);
         return (
-          <label key={modelValue(model)}>
-            Effort for {model.name}{" "}
+          <SettingRow key={modelValue(model)} label={`Effort for ${model.name}`}>
             <select value={saved ?? ""} onChange={(e) => changeEffortOf(model.id, e.target.value)}>
               <option value="">Same as default</option>
               {model.efforts.map((level) => <option key={level} value={level}>{level}</option>)}
               {savedNotTaken && <option value={saved}>{saved} (not taken by {model.name})</option>}
             </select>
-          </label>
+          </SettingRow>
         );
       })}
-      <FolderPicker label="Folder" value={draft.workspace ?? ""} placeholder={fallback("workspace")} browseFrom={answer.effective.defaults.workspace} onChange={(path) => change("workspace", path)} />
-      <label>
-        Title <input value={draft.title ?? ""} placeholder={fallback("title")} onChange={(e) => change("title", e.target.value)} />
-      </label>
-      <label>
-        System prompt <textarea value={draft.system ?? ""} placeholder={fallback("system")} onChange={(e) => change("system", e.target.value)} />
-      </label>
+      {/* The picker draws its own label beside its Browse button. */}
+      <div className="setting-row">
+        <FolderPicker label="Folder" value={draft.workspace ?? ""} placeholder={fallback("workspace")} browseFrom={answer.effective.defaults.workspace} onChange={(path) => change("workspace", path)} />
+      </div>
+      <SettingRow label="Title" wide>
+        <input value={draft.title ?? ""} placeholder={fallback("title")} onChange={(e) => change("title", e.target.value)} />
+      </SettingRow>
+      <SettingRow label="System prompt" wide>
+        <textarea value={draft.system ?? ""} placeholder={fallback("system")} onChange={(e) => change("system", e.target.value)} />
+      </SettingRow>
       <h3>Tools</h3>
       <p className="notice">New threads get the tools that are on. A thread keeps the tools it started with.</p>
       {answer.tools.map((name) => (
-        <label key={name} className="switch">
-          <input type="checkbox" checked={!toolsOff.includes(name)} onChange={(e) => switchTool(name, e.target.checked)} /> {name}
-        </label>
+        <SettingRow key={name} label={name}>
+          <input type="checkbox" checked={!toolsOff.includes(name)} onChange={(e) => switchTool(name, e.target.checked)} />
+        </SettingRow>
       ))}
+      {/* Above the packages, which save on their own as they are switched. */}
+      <div className="settings-actions">
+        <button onClick={() => save(settings)}>Save</button>
+        {done && <span className="notice" role="status">{done}</span>}
+      </div>
       <h3>Turn packages off</h3>
       <p className="notice">A package goes away as soon as you untick it, and comes back as soon as you tick it, with no reload. Settings, threads and the guard-rail packages aren't offered: without them you couldn't get back here or see a loosened guard rail. Settings is always at /#settings.</p>
       {packageIds.map((id) => (
-        <label key={id} className="switch">
-          <input type="checkbox" checked={registeredIds().includes(id)} onChange={(e) => void turnPackage(id, e.target.checked)} /> {id}
-        </label>
+        <SettingRow key={id} label={id}>
+          <input type="checkbox" checked={registeredIds().includes(id)} onChange={(e) => void turnPackage(id, e.target.checked)} />
+        </SettingRow>
       ))}
-      <button onClick={() => save(settings)}>Save</button>
-      {done && <span className="notice" role="status"> {done}</span>}
       {answer.versions.length > 0 && <h3>Earlier versions</h3>}
       <ul>
         {answer.versions.map((stamp) => (

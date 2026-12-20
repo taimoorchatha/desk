@@ -42,8 +42,10 @@ test("off by default, and turning it on saves only chatgpt.background", async ()
   await ui.done();
 });
 
-test("without a ChatGPT endpoint there is nothing to show", async () => {
+// Settings lists the section either way, so it never opens on an empty page.
+test("without a ChatGPT endpoint the section offers no switch and says where to add one", async () => {
   const ui = await render({ endpoints: [{ ...chatgpt, id: "openai", kind: "openai" }] });
-  expect(ui.text).toBe("");
+  expect(ui.text).toBe("ChatGPTAdd ChatGPT under Model providers to choose this.");
+  expect(ui.box).toBeUndefined();
   await ui.done();
 });
