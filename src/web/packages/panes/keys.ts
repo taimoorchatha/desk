@@ -3,6 +3,7 @@
 // pane shell on the page, the keys stay the browser's.
 import type { Command, Keybinding } from "../../slots.tsx";
 import { activeKey, cycleTab, focusNth, leaves, minimizePane, moveThread, openTerminal, restoreAll, type Layout } from "./layout.ts";
+import { loadMode, saveMode, showsList } from "./mode.ts";
 
 // narrow: whether the splits have collapsed into one pane of tabs. close: the
 // shell's way to close a tab, which may ask first and end what the tab held.
@@ -11,6 +12,15 @@ let shell: Shell | null = null;
 // A terminal asked for while no shell is on the page (a page such as Settings
 // is shown); the next shell to attach shows it.
 let waitingTerminal: { id: string; folder: string } | null = null;
+
+// The list layout (docs/spec/mobile.md) lends its rows while it shows, so the
+// keys act on rows there: a row folds where a pane would minimize.
+type List = { fold: (key: string) => void; maximized: () => string | null; maximize: (key: string | null) => void };
+let list: List | null = null;
+
+export function attachList(next: List | null): void {
+  list = next;
+}
 
 export function attachShell(next: Shell | null): void {
   shell = next;
@@ -58,11 +68,41 @@ function previousTab(layout: Layout): Layout {
   return next;
 }
 
-// Below 700 px every tab shares one pane, so there is nothing to minimize.
-// The last open pane stays open, and minimizePane returns it unchanged.
+// The same query as mode.ts: below 700 px, Automatic shows the list.
+const NARROW = "(max-width: 699px)";
+
+function listShows(): boolean {
+  const narrow = typeof matchMedia !== "undefined" && matchMedia(NARROW).matches;
+  return showsList(loadMode(), narrow);
+}
+
+// In the list, Ctrl+M folds the focused row and leaves the panes as they are,
+// since folding never touches the tree. Below 700 px every tab shares one
+// pane, so there is nothing to minimize. The last open pane stays open, and
+// minimizePane returns it unchanged.
 function minimizeFocused(layout: Layout): Layout | null {
+  if (listShows()) {
+    const key = activeKey(layout);
+    if (key) list?.fold(key);
+    return null;
+  }
   if (shell?.narrow?.()) return null;
   return minimizePane(layout, layout.focused);
+}
+
+// A maximized row is the focused tab, since maximizing selects it, so one
+// command both maximizes the focused row and goes back to the list.
+async function maximizeRow(): Promise<void> {
+  if (!list || !shell) return;
+  if (list.maximized() !== null) return list.maximize(null);
+  const key = activeKey(shell.layout());
+  if (key) list.maximize(key);
+}
+
+// Flips what shows now, so Automatic turns into whichever of the two isn't
+// showing. Kept in this browser, as the setting is.
+async function flipLayout(): Promise<void> {
+  saveMode(listShows() ? "panes" : "list");
 }
 
 const PANE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -74,6 +114,8 @@ export const paneCommands: Command[] = [
   paneCommand("panes.previous-tab", "Previous tab", previousTab),
   paneCommand("panes.minimize", "Minimize pane", minimizeFocused),
   paneCommand("panes.restore-all", "Restore minimized panes", restoreAll),
+  { id: "panes.maximize", title: "Maximize or restore row", run: maximizeRow },
+  { id: "panes.layout", title: "Layout: list / panes", run: flipLayout },
   ...PANE_NUMBERS.map((n) => paneCommand(`panes.focus-${n}`, `Focus pane ${n}`, (layout) => focusNth(layout, n - 1))),
 ];
 

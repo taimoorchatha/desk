@@ -6,9 +6,12 @@ import { App } from "../../src/web/app.tsx";
 import { switchPackage, unregisterDisabledPackages } from "../../src/web/disabled-packages.ts";
 import { refreshModels } from "../../src/web/models.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
+import { saveMode } from "../../src/web/packages/panes/mode.ts";
+import { panes } from "../../src/web/packages/panes/shell.tsx";
+import { AppearanceSection } from "../../src/web/packages/settings/appearance.tsx";
 import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx";
 import { PackagesSection } from "../../src/web/packages/settings/packages.tsx";
-import { definePackage, failedPackages, register, registeredIds, registerPackages, unregister } from "../../src/web/slots.tsx";
+import { definePackage, failedPackages, putBack, register, registeredIds, registerPackages, unregister } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -38,12 +41,12 @@ function fakeServer(first: object) {
   return { requests, answerWith: (next: object) => (answer = next) };
 }
 
-async function renderSection() {
+async function renderSection(Section = NewThreadDefaults) {
   await refreshModels();
   const dom = installDom();
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(dom.container);
-  await act(async () => root.render(<NewThreadDefaults />));
+  await act(async () => root.render(<Section />));
   const find = (tag: string) => {
     const found: any[] = [];
     const walk = (node: any) => {
@@ -442,4 +445,40 @@ test("Browse in New threads starts at the folder that applies now, and its choic
   await act(async () => ui.props(button("Save")).onClick());
   await ui.done();
   expect(server.requests.at(-1)!.body).toEqual({ settings: { defaults: { workspace: "/home/me" } } });
+});
+
+test("Appearance offers the Layout, Automatic until chosen, kept in this browser and following the palette", async () => {
+  fakeServer({});
+  const saved = new Map<string, string>();
+  (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
+  try {
+    const ui = await renderSection(AppearanceSection);
+    const [layout] = ui.find("select");
+    expect(layout.parentNode.textContent).toStartWith("Layout");
+    expect(ui.find("option").map((option) => option.textContent)).toEqual(["Automatic", "Panes", "List"]);
+    expect(ui.props(layout).value).toBe("automatic");
+
+    await act(async () => ui.props(layout).onChange({ target: { value: "list" } }));
+    expect(saved.get("desk.layout.mode")).toBe("list");
+    expect(ui.props(layout).value).toBe("list");
+
+    // "Layout: list / panes" in the palette saves the mode while the section shows.
+    await act(async () => saveMode("panes"));
+    expect(ui.props(layout).value).toBe("panes");
+    await ui.done();
+  } finally {
+    delete (globalThis as any).localStorage;
+  }
+});
+
+test("with the panes package off, Appearance offers no Layout", async () => {
+  unregister("panes");
+  try {
+    const ui = await renderSection(AppearanceSection);
+    expect(ui.find("select")).toEqual([]);
+    expect(ui.text()).not.toContain("Layout");
+    await ui.done();
+  } finally {
+    putBack(panes);
+  }
 });

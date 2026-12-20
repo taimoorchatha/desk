@@ -5,7 +5,7 @@ import { act, createElement } from "react";
 import { App } from "../../src/web/app.tsx";
 import { onKeyDown } from "../../src/web/keys.ts";
 import "../../src/web/packages/index.ts";
-import { attachShell } from "../../src/web/packages/panes/keys.ts";
+import { attachList, attachShell, paneCommands } from "../../src/web/packages/panes/keys.ts";
 import { activeThread, closeThread, collapsed, edgeAt, EMPTY_LAYOUT, itemKey, leaves, openBeside, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { parseLayout } from "../../src/web/packages/panes/saved.ts";
 import { createStore } from "../../src/web/store.ts";
@@ -30,6 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   attachShell(null);
+  attachList(null);
   delete (globalThis as any).location;
 });
 
@@ -178,4 +179,90 @@ test("a terminal asked for while no shell is on the page appears when the next s
   let again: Layout = EMPTY_LAYOUT;
   attachShell({ layout: () => again, change: (next) => void (again = next), close: (key) => void (again = closeThread(again, key)) });
   expect(again).toBe(EMPTY_LAYOUT);
+});
+
+// A browser of the given width with the Layout setting saved as mode, or unset.
+function browser(mode: string | null, narrow: boolean): Map<string, string> {
+  const saved = new Map<string, string>(mode ? [["desk.layout.mode", mode]] : []);
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: narrow }),
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) },
+    window: { dispatchEvent: () => true },
+  });
+  return saved;
+}
+function leaveBrowser() {
+  delete (globalThis as any).matchMedia;
+  delete (globalThis as any).localStorage;
+  delete (globalThis as any).window;
+}
+
+// The list layout as keys.ts sees it: which rows were folded and which one is maximized.
+function fakeList() {
+  const folded: string[] = [];
+  let maximized: string | null = null;
+  attachList({ fold: (key) => void folded.push(key), maximized: () => maximized, maximize: (key) => void (maximized = key) });
+  return { folded, maximized: () => maximized };
+}
+
+const runCommand = (id: string) => paneCommands.find((command) => command.id === id)!.run({} as any, "");
+
+test("in the List layout Ctrl+M folds the focused row and minimizes no pane", () => {
+  browser("list", false);
+  try {
+    const rows = fakeList();
+    const before = current;
+    expect(press("KeyM", { ctrlKey: true })).toBe(true);
+    expect(rows.folded).toEqual(["c"]);
+    expect(current).toBe(before);
+    // Before the list lends its rows, the panes behind it still stay as they are.
+    attachList(null);
+    press("KeyM", { ctrlKey: true });
+    expect(current).toBe(before);
+  } finally {
+    leaveBrowser();
+  }
+});
+
+test("Ctrl+M still minimizes the focused pane where panes show", () => {
+  browser("automatic", false);
+  try {
+    const rows = fakeList();
+    press("KeyM", { ctrlKey: true });
+    expect(rows.folded).toEqual([]);
+    expect(leaves(current.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === "c"))?.minimized).toBe(true);
+  } finally {
+    leaveBrowser();
+  }
+});
+
+test("Maximize or restore row maximizes the focused row, and run again goes back to the list", async () => {
+  expect(paneCommands.find((command) => command.id === "panes.maximize")?.title).toBe("Maximize or restore row");
+  const rows = fakeList();
+  await runCommand("panes.maximize");
+  expect(rows.maximized()).toBe("c");
+  await runCommand("panes.maximize");
+  expect(rows.maximized()).toBeNull();
+  // With no list on the page there is no row to maximize.
+  attachList(null);
+  await runCommand("panes.maximize");
+  expect(rows.maximized()).toBeNull();
+});
+
+test("Layout: list / panes flips what shows now and keeps it in this browser", async () => {
+  expect(paneCommands.find((command) => command.id === "panes.layout")?.title).toBe("Layout: list / panes");
+  try {
+    const wide = browser(null, false);
+    await runCommand("panes.layout");
+    expect(wide.get("desk.layout.mode")).toBe("list");
+    await runCommand("panes.layout");
+    expect(wide.get("desk.layout.mode")).toBe("panes");
+
+    // On a phone Automatic already shows the list, so the flip shows panes.
+    const phone = browser("automatic", true);
+    await runCommand("panes.layout");
+    expect(phone.get("desk.layout.mode")).toBe("panes");
+  } finally {
+    leaveBrowser();
+  }
 });
