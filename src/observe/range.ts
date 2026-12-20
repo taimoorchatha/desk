@@ -9,6 +9,23 @@ import type { EventData, StoredEvent } from "../types.ts";
 const HEAD_CHARS = 2000;
 const TAIL_CHARS = 1000;
 
+// Every character a reader may take for a line break, as in carry.ts.
+const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
+
+// Only desk's labels start at the margin, as in carry.ts. What was said or
+// printed is indented, so a line in it that reads "[owner · 09:15]" or
+// "Date:" can't pose as desk's own, and the observer never files a file's,
+// a page's or another chat's words as the owner's.
+export function indented(text: string): string {
+  return text
+    .split(LINE_BREAK)
+    .map((line) => `  ${line}`)
+    .join("\n");
+}
+
+// JSON.stringify leaves U+2028 and U+2029 unescaped.
+const oneLine = (text: string) => text.replace(LINE_BREAK, " ");
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 // The owner's local day and time of an event, from its own clock stamp.
@@ -29,8 +46,8 @@ function replyLines(event: StoredEvent, time: string): string[] {
   const data = event.data as EventData["msg.assistant"];
   const lines = [`[assistant · ${data.model} · ${time}]`];
   const text = replyText(data.content, "\n").trim();
-  if (text !== "") lines.push(text);
-  for (const call of replyCalls(data.content)) lines.push(`[tool call ${call.name} · ${call.id}] ${headAndTail(JSON.stringify(call.input)).text}`);
+  if (text !== "") lines.push(indented(text));
+  for (const call of replyCalls(data.content)) lines.push(`[tool call ${call.name} · ${call.id}] ${oneLine(headAndTail(JSON.stringify(call.input)).text)}`);
   return lines;
 }
 
@@ -38,7 +55,7 @@ function resultLines(event: StoredEvent): string[] {
   const data = event.data as EventData["tool.ended"];
   const output = headAndTail(data.output);
   const lines = [`[tool result ${data.callId} · ${data.status}${output.note}]`];
-  if (output.text !== "") lines.push(output.text);
+  if (output.text !== "") lines.push(indented(output.text));
   const images = data.images?.length ?? 0;
   if (images > 0) lines.push(`[${images} image${images === 1 ? "" : "s"}]`);
   return lines;
@@ -52,7 +69,7 @@ export function itemText(event: StoredEvent): string {
   if (event.type === "tool.ended") return resultLines(event).join("\n");
   const data = event.data as EventData["msg.user"];
   const who = data.from === undefined ? "owner" : "message from another chat";
-  return `[${who} · ${time}]\n${data.text}`;
+  return `[${who} · ${time}]\n${indented(data.text)}`;
 }
 
 // The items after `from` (null or not in the view: from the start) through
