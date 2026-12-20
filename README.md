@@ -8,24 +8,17 @@ An AI agent workspace you own and run yourself: you talk to it in a browser, and
 
 desk is one binary, installed to `~/.local/bin/desk` by `install.sh`, which checks the download against the release's checksums and never uses sudo. It then starts desk as your login service, so desk is running whenever you are signed in to the computer, and opens a browser tab that is already signed in (on Linux it prints the link instead, and starts no service until you have run `sudo loginctl enable-linger $USER`; see "On Linux" below). Pass `--no-service` to install the binary only; then run `desk` yourself.
 
-**While the repository is private,** download a release with the GitHub CLI and point `install.sh` at that folder:
-
 ```sh
-gh repo clone taimoorchatha/desk -- --depth 1
-mkdir -p ~/desk-release/download/v0.1.0
-gh release download v0.1.0 -R taimoorchatha/desk -D ~/desk-release/download/v0.1.0
-DESK_DOWNLOAD_BASE="file://$HOME/desk-release" DESK_VERSION=0.1.0 sh desk/install.sh
+curl -fsSL https://raw.githubusercontent.com/taimoorchatha/desk/main/install.sh | sh
 ```
 
-The release job attests each binary, and GitHub attests builds only in public repositories, so there may be no release yet. Until there is, build the binary for your machine from a checkout (see `CONTRIBUTING.md` for `bun install`), and install it by hand:
+To build from source instead, see `CONTRIBUTING.md` for `bun install`, then build the binary for your machine and install it by hand:
 
 ```sh
 bun run build darwin-arm64    # or darwin-x64, linux-x64, linux-arm64
 mkdir -p ~/.local/bin && cp dist/desk-0.1.0-darwin-arm64 ~/.local/bin/desk
 desk service install          # optional: run desk as your login service (on Linux, after enable-linger)
 ```
-
-**Once the repository is public:** `curl -fsSL https://raw.githubusercontent.com/taimoorchatha/desk/main/install.sh | sh`.
 
 **On Linux,** install bubblewrap (`apt install bubblewrap`). Without a sandbox, desk refuses to run commands. To get the sign-in window (see "Signing in"), also install `zenity` or `kdialog`. On Linux, `desk service install` (and so `install.sh`) sets up no service until you run `sudo loginctl enable-linger $USER` once. It says so, and `install.sh` then leaves desk installed but not running: run that line, then run `install.sh` again.
 
@@ -37,9 +30,8 @@ desk service install          # optional: run desk as your login service (on Lin
 
 - **`desk update`** installs the newest release in place of the binary you run. It downloads this computer's build, refuses it unless its hash matches the release's `SHASUMS256.txt` and it starts and names that release's version, keeps the binary it replaces as `desk.previous` beside it, and restarts the login service on the same port and folder. It prints the old and new version.
 - **`desk update --check`** only says whether a newer release exists. **`desk update --rollback`** puts `desk.previous` back; running it again undoes that. If the new `desk` won't start, run `~/.local/bin/desk.previous update --rollback` instead.
-- **While the repository is private,** it finds and downloads the release with the GitHub CLI, signed in with `gh auth login`. Once it is public, it needs nothing.
 - **From a source checkout** it changes nothing: run `git pull` there.
-- **desk never updates itself.** Once a day it asks GitHub for the newest version number and shows "Update available" at the top of the page. Turn that off in Settings with "Check for updates once a day". While the repo is private that check sees no release; `desk update --check` asks through `gh`.
+- **desk never updates itself.** Once a day it asks GitHub for the newest version number and shows "Update available" at the top of the page. Turn that off in Settings with "Check for updates once a day".
 
 ## Before the first run
 
