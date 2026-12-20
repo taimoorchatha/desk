@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { App } from "../../src/web/app.tsx";
 import { builtinPackages } from "../../src/web/packages/index.ts";
-import { sectionsOf } from "../../src/web/packages/settings/page.tsx";
+import { sectionsOf, showLink } from "../../src/web/packages/settings/page.tsx";
 import { SettingRow } from "../../src/web/packages/settings/row.tsx";
 import { definePackage, register, unregister } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
@@ -115,6 +115,19 @@ test("choosing another section scrolls back to the top, and choosing the same on
   await ui.goTo("#settings/guard-rails");
   expect(ui.scroller().scrollTop).toBe(0);
   await ui.done();
+});
+
+// A deep link to a late section: the list, which scrolls on its own, brings its
+// link into view, and nothing else moves (scrollIntoView would scroll the section too).
+test("the chosen link is centred in the list only when it is out of sight, and only the list moves", () => {
+  const list = { scrollTop: 0, clientHeight: 776 };
+  const link = { offsetTop: 900, offsetHeight: 30, closest: () => list, scrollIntoView: () => expect.unreachable() };
+  showLink(link as any);
+  expect(list.scrollTop).toBe(900 - 388);
+  // A link already in sight, as when the owner clicks one, leaves the list where it is.
+  link.offsetTop = 600;
+  showLink(link as any);
+  expect(list.scrollTop).toBe(512);
 });
 
 test("the filter narrows the list by section title and by row label, and Enter opens the first match", async () => {

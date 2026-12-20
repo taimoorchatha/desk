@@ -10,3 +10,12 @@ const ruleFor = (part: string, selector: string) => part.split("\n").find((line)
 test("a long path in a row's label wraps before the control instead of running under it", () => {
   expect(ruleFor(wide!, ".settings .setting-label")).toContain("overflow-wrap: anywhere;");
 });
+
+// The list is taller than a laptop's window: without its own scroll, its last
+// sections showed only at the very bottom of a long section.
+test("on a wide screen the section list scrolls on its own, no taller than the page", () => {
+  expect(ruleFor(wide!, "div.settings")).toContain("container-type: size;");
+  const nav = ruleFor(wide!, ".settings-nav");
+  expect(nav).toContain("max-height: 100cqh;");
+  expect(nav).toContain("overflow-y: auto;");
+});

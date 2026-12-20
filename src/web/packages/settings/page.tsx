@@ -76,10 +76,14 @@ function useRowLabels(): { labels: Labels; reporterFor: (id: string) => (label: 
   return { labels, reporterFor };
 }
 
-// On a narrow screen the list is one row scrolled sideways: keep the chosen
-// section's link in view there.
-function showLink(link: HTMLAnchorElement | null): void {
-  link?.scrollIntoView({ block: "nearest", inline: "nearest" });
+// The list scrolls on its own. A deep link to a late section centres its link
+// there, moving only the list: scrollIntoView would scroll the section too.
+export function showLink(link: HTMLAnchorElement | null): void {
+  const list = link?.closest(".settings-nav");
+  if (!link || !list) return;
+  const isAbove = link.offsetTop < list.scrollTop;
+  const isBelow = link.offsetTop + link.offsetHeight > list.scrollTop + list.clientHeight;
+  if (isAbove || isBelow) list.scrollTop = link.offsetTop - list.clientHeight / 2;
 }
 
 // The list and the sections share one scroller, so a newly chosen section
