@@ -1,7 +1,7 @@
 // /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
 // and 15): run under reply.ts's hold, on the real reply loop and the fake model.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summaryPrompt } from "../../src/compaction/prompt.ts";
@@ -322,4 +322,28 @@ test("Undo appends the owner's undo once, for a compaction in this chat only", a
   expect(answer).toEqual({ eventId: undone.id });
   expect(await statusAndBody(await undo(eventId))).toEqual([409, "This compaction is already undone."]);
   expect(await statusAndBody(await undo(ofType("msg.user")[0].id))).toEqual([404, "No such compaction in this chat"]);
+});
+
+// The live row shows every compaction, and its Stop sends this DELETE; an
+// automatic one runs inside the reply, so Stop stops the reply (decision 5).
+test("Stop during an automatic compaction stops the reply, with nothing written for it", async () => {
+  loopDesk();
+  const settings = join(config.home, "settings.json");
+  mkdirSync(config.home, { recursive: true });
+  writeFileSync(settings, JSON.stringify({ compaction: { windows: { fake: 1000 } } }));
+  try {
+    await say("one");
+    summaryGate = Promise.withResolvers();
+    const started = compactionStarted();
+    await desk.api("/api/threads/t1/messages", { text: "two", clientId: "two" });
+    await started;
+
+    expect(await statusAndBody(await stop())).toEqual([200, { stopped: true }]);
+
+    expect(replies.isRunning("t1")).toBe(false);
+    expect(ofType("context.compacted")).toHaveLength(0);
+    expect(ofType("execution.ended").at(-1).data).toMatchObject({ outcome: "stopped" });
+  } finally {
+    rmSync(settings, { force: true });
+  }
 });

@@ -50,6 +50,13 @@ export function createCompactionRoutes(deps: HttpDeps) {
   // Each thread's newest answer, so a client retrying after a dropped
   // response gets it again rather than starting a second compaction.
   const answered = new Map<string, { clientId: string; answer: Answer }>();
+  // Threads with a summary being written now, the owner's or desk's own.
+  const live = new Set<string>();
+  deps.bus.subscribe((frame) => {
+    if (frame.type !== "compaction.live") return;
+    if (frame.state === "running") live.add(frame.thread);
+    else live.delete(frame.thread);
+  });
 
   // A branch compacts its own view: its inherited history, then its own events.
   const viewOf = (thread: string) => branchView((id) => threadEvents(db, id), thread);
@@ -117,13 +124,20 @@ export function createCompactionRoutes(deps: HttpDeps) {
   }
 
   // Stop on the live row. Answers once the compaction has let go of the chat.
+  // An automatic compaction runs inside a reply and aborts with the reply's
+  // own signal, so Stop stops that reply, which ends it stopped.
   async function deleteCompact(req: Request & { params: { id: string } }): Promise<Response> {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
     const running = compacting.get(thread);
-    if (!running) return conflict("This chat isn't compacting.");
-    running.controller.abort();
-    await running.ended;
+    if (running) {
+      running.controller.abort();
+      await running.ended;
+      return Response.json({ stopped: true });
+    }
+    const isAutomatic = live.has(thread) && deps.replies.isRunning(thread);
+    if (!isAutomatic) return conflict("This chat isn't compacting.");
+    await deps.replies.stop(thread);
     return Response.json({ stopped: true });
   }
 
