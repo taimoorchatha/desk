@@ -277,24 +277,33 @@ test("a kept file is served as the type its record names, an SVG only as a downl
   await importNow("files.jsonl", 1, [{ type: "attachment", chat: "c0", message: "q0", name: "it's (a) \"logo\".svg", mime: "image/svg+xml", base64: svg }]);
   const { thread } = await byTitle("Chat 0");
   const page = (await (await desk.api(`/api/imports/records/${thread}/messages`)).json()) as Page;
-  const files = page.messages[0]!.data.files!;
+  const [question, answer] = page.messages;
+  const files = question!.data.files!;
   const sha = (name: string) => files.find((file) => file.name.endsWith(name))!.sha256!;
 
-  const png = await desk.api(`/api/imports/files/${sha(".png")}?thread=${thread}`);
+  const png = await desk.api(`/api/imports/files/${sha(".png")}?event=${question!.id}`);
   expect(png.status).toBe(200);
   expect(png.headers.get("content-type")).toBe("image/png");
   expect(png.headers.get("x-content-type-options")).toBe("nosniff");
   expect(png.headers.get("content-disposition")).toBeNull();
   expect(Buffer.from(await png.arrayBuffer()).toString("base64")).toBe(PNG);
 
-  const logo = await desk.api(`/api/imports/files/${sha(".svg")}?thread=${thread}`);
+  const logo = await desk.api(`/api/imports/files/${sha(".svg")}?event=${question!.id}`);
   expect(logo.headers.get("content-type")).toBe("image/svg+xml");
   expect(logo.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''it%27s%20%28a%29%20%22logo%22.svg");
 
   expect((await desk.api(`/api/imports/files/${sha(".png")}`)).status).toBe(400);
-  expect((await desk.api(`/api/imports/files/not-a-hash?thread=${thread}`)).status).toBe(400);
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?thread=${thread}`)).status).toBe(400);
+  expect((await desk.api(`/api/imports/files/not-a-hash?event=${question!.id}`)).status).toBe(400);
+  // Only the message that holds the file names it: not another of the
+  // record's messages, nor an event that isn't an imported message.
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?event=${answer!.id}`)).status).toBe(404);
+  const created = desk.db.query<{ id: string }, [string]>("SELECT id FROM events WHERE thread = ? AND type = 'thread.created'").get(thread)!;
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?event=${created.id}`)).status).toBe(404);
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?event=no-such-event`)).status).toBe(404);
   const plain = ((await (await desk.api("/api/threads", {})).json()) as { id: string }).id;
-  expect((await desk.api(`/api/imports/files/${sha(".png")}?thread=${plain}`)).status).toBe(404);
+  const inPlain = appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: plain, type: "import.message", data: { i: 0, role: "user", text: "hi", files: [files[0]!] } });
+  expect((await desk.api(`/api/imports/files/${sha(".png")}?event=${inPlain.id}`)).status).toBe(404);
 });
 
 test("a file is never served as a type desk doesn't keep, whatever its record says", async () => {
@@ -307,10 +316,10 @@ test("a file is never served as a type desk doesn't keep, whatever its record sa
   const created = { title: "Forged", model: "unknown", effort: "medium" as const, system: "", kind: "imported" as const, imported };
   appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "forged", type: "thread.created", data: created });
   const message = { i: 0, role: "user" as const, text: "hi", files: [{ name: "page.html", mime: "text/html", bytes: 100, sha256: stored }] };
-  appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "forged", type: "import.message", data: message });
+  const forged = appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: "forged", type: "import.message", data: message });
 
-  expect((await desk.api(`/api/imports/files/${stored}?thread=forged`)).status).toBe(404);
-  expect((await desk.api(`/api/imports/files/${stored}?thread=${thread}`)).status).toBe(200);
+  expect((await desk.api(`/api/imports/files/${stored}?event=${forged.id}`)).status).toBe(404);
+  expect((await desk.api(`/api/imports/files/${stored}?event=${page.messages[0]!.id}`)).status).toBe(200);
 });
 
 test("a kept file whose name was cut through an emoji still downloads", async () => {
@@ -320,9 +329,10 @@ test("a kept file whose name was cut through an emoji still downloads", async ()
   await importNow("cut.jsonl", 1, [{ type: "attachment", chat: "c0", message: "q0", name, mime: "application/pdf", base64: pdf }]);
   const { thread } = await byTitle("Chat 0");
   const page = (await (await desk.api(`/api/imports/records/${thread}/messages`)).json()) as Page;
-  const sha = page.messages[0]!.data.files!.find((file) => file.name.startsWith("aaa"))!.sha256!;
+  const question = page.messages[0]!;
+  const sha = question.data.files!.find((file) => file.name.startsWith("aaa"))!.sha256!;
 
-  const res = await desk.api(`/api/imports/files/${sha}?thread=${thread}`);
+  const res = await desk.api(`/api/imports/files/${sha}?event=${question.id}`);
   expect(res.status).toBe(200);
   expect(res.headers.get("content-disposition")).toEndWith("%EF%BF%BD");
 });

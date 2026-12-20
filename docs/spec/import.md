@@ -275,7 +275,7 @@ desk export [--chat ID]... [--all] [--out FILE]   # desk-import JSONL; read-only
 ```
 `<source>` is a reader id. A dry run prints the same line and preview as the screen; `--json` prints it as JSON for scripts.
 
-**Routes** (new `src/http/imports.ts`, every one behind the guard): `GET /api/imports/sources`; `POST /api/imports/check` and `/api/imports/start` `{source, path?, since?, flagSecrets?}`; `GET /api/imports/jobs/:id`; `POST /api/imports/jobs/:id/cancel`; `GET /api/imports/records`; `GET /api/imports/records/:thread/messages?after=&limit=`; `POST /api/imports/batches/:batch/hide` `{hidden}`; `POST /api/imports/records/:thread/continue` `{how, model, provider, text, clientId, workspace?}`; `GET /api/imports/files/:sha256`. A `path` the owner gives is read only by the reader named, and a path inside `DESK_HOME` is refused.
+**Routes** (new `src/http/imports.ts`, every one behind the guard): `GET /api/imports/sources`; `POST /api/imports/check` and `/api/imports/start` `{source, path?, since?, flagSecrets?}`; `GET /api/imports/jobs/:id`; `POST /api/imports/jobs/:id/cancel`; `GET /api/imports/records`; `GET /api/imports/records/:thread/messages?after=&limit=`; `POST /api/imports/batches/:batch/hide` `{hidden}`; `POST /api/imports/records/:thread/continue` `{how, model, provider, text, clientId, workspace?}`; `GET /api/imports/files/:sha256?event=`, where `event` is the id of the `import.message` that holds the file, so its type is read from that one row however large the record is. A `path` the owner gives is read only by the reader named, and a path inside `DESK_HOME` is refused.
 
 ### 10. The `desk-import` format, version 1
 

@@ -37,9 +37,10 @@ const pageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(PAGE).default(PAGE),
 });
 
-// thread: the record the file belongs to. Its type is looked up among that
-// record's messages only, so serving a file never scans every import.
-const fileQuery = z.object({ thread: z.string().min(1).max(200) });
+// event: the id of the import.message that holds the file. Its type is read
+// from that one row, by the unique index, so a file costs the same however
+// large its record is.
+const fileQuery = z.object({ event: z.string().min(1).max(200) });
 const SHA256 = /^[0-9a-f]{64}$/;
 // Shown in the page; every other kept type is a download. An SVG can carry
 // script, so it is never shown as an image (decision 8, invariant 6).
@@ -271,14 +272,14 @@ export function createImportRoutes(deps: HttpDeps) {
     if (!SHA256.test(sha256)) return badRequest("Not a file's sha256.");
     const query = fileQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
     if (!query.success) return badRequest(z.prettifyError(query.error));
-    const { thread } = query.data;
     const notFound = new Response("No such file in this chat", { status: 404 });
-    if (!isRecord(thread)) return notFound;
+    const sql = "SELECT thread, type, raw FROM events WHERE id = ?";
+    const row = deps.db.query<{ thread: string; type: string; raw: string }, [string]>(sql).get(query.data.event);
+    const isImportedMessage = row !== null && row.type === "import.message" && isRecord(row.thread);
+    if (!isImportedMessage) return notFound;
 
-    const sql = "SELECT raw FROM events WHERE type = 'import.message' AND thread = ? AND instr(raw, ?) > 0";
-    const rows = deps.db.query<{ raw: string }, [string, string]>(sql).all(thread, sha256);
-    const entries = rows.flatMap((row) => (JSON.parse(row.raw) as { data: EventData["import.message"] }).data.files ?? []);
-    const entry = entries.find((file) => file.sha256 === sha256);
+    const { files } = (JSON.parse(row.raw) as { data: EventData["import.message"] }).data;
+    const entry = files?.find((file) => file.sha256 === sha256);
     const type = KEPT_TYPES.find((kept) => kept === entry?.mime);
     const path = join(home, "imports", "files", sha256);
     if (!entry || !type || !existsSync(path)) return notFound;
