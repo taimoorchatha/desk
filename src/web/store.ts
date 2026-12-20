@@ -358,6 +358,12 @@ export function useRunning(store: Store, id: string): boolean {
   return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 
+// What kind of thread it is; undefined for a plain chat, or one this browser doesn't know yet.
+export function useThreadKind(store: Store, id: string): ThreadSummary["kind"] {
+  const snapshot = () => store.get().threads.get(id)?.kind;
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
+}
+
 // The folder a thread works in now. A string snapshot, so other threads'
 // events don't re-render the caller.
 export function useWorkspace(store: Store, id: string): string | undefined {

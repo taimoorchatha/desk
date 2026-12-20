@@ -10,7 +10,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { providerName, useModels, useProviders } from "../../models.ts";
 import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
-import { TabThreadContext, useLive, useRunning, useView, useWorkspace, type Store } from "../../store.ts";
+import { TabThreadContext, useLive, useRunning, useThreadKind, useView, useWorkspace, type Store } from "../../store.ts";
 import { useBranchLabel } from "../../branch-labels.ts";
 import "./chat.css";
 import { ConnectorsMenu } from "./connectors.tsx";
@@ -20,8 +20,20 @@ import { Composer } from "./composer.tsx";
 // same however long the thread is. The reader can ask for more.
 const WINDOW = 200;
 
+// An imported record takes no messages, so a package draws it as a panel of
+// kind "record" instead (docs/spec/import.md, decision 9).
+export function Chat(props: ChatPanelProps) {
+  const isRecord = useThreadKind(props.store, props.thread) === "imported";
+  if (isRecord) return <Slot name="panel" keyedBy="record" props={props} fallback={RecordOff} />;
+  return <ChatView {...props} />;
+}
+
+function RecordOff() {
+  return <p className="empty">This chat was imported. Turn the import package on in Settings to read it.</p>;
+}
+
 // A shell with several chats on screen says which one takes the caret when it appears.
-export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
+function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
   // For a branch, the parent's history up to the fork, then its own.
   const events = useView(store, thread);
   const running = useRunning(store, thread);

@@ -7,7 +7,7 @@ import type { EventData } from "../../../types.ts";
 import type { ThreadsFooterProps } from "../../slots.tsx";
 import { useStore, type ClientState, type Store } from "../../store.ts";
 import "./import.css";
-import { countText, dateText, getJson, readRecords, type ImportedRecordView, type SourceRow } from "./requests.ts";
+import { countText, dateText, readRecords, useSources, type ImportedRecordView, type SourceRow } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 // Finished, shown, unarchived records, read from the page's copy of the log:
@@ -61,13 +61,10 @@ export function ImportedPage() {
   const store = useStore();
   const count = useRecordCount(store);
   const [records, setRecords] = useState<ImportedRecordView[] | null>(null);
-  const [sources, setSources] = useState<SourceRow[]>([]);
+  const sources = useSources();
   const [source, setSource] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    getJson("/api/imports/sources").then((rows) => setSources(Array.isArray(rows) ? rows : []), () => {});
-  }, []);
   // Read again when the count changes: an import, an undo or a restore.
   useEffect(() => {
     readRecords().then(setRecords, (err) => setError(err instanceof Error ? err.message : String(err)));

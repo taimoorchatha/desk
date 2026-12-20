@@ -1,0 +1,204 @@
+// A record in its pane: the header line, its messages loaded by page and drawn
+// as text, a call's card holding its result, its files, redactions, and the
+// composer that continues it in a new chat, whole, recent or summarized.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import "../../src/web/packages/index.ts";
+import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
+import { packageDefinition, putBack, unregister } from "../../src/web/slots.tsx";
+import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
+import { created, event, find, findAll, reactProps } from "./children-kit.tsx";
+import { installDom } from "./dom.ts";
+
+const realFetch = globalThis.fetch;
+beforeEach(() => {
+  (globalThis as any).location = { hash: "" };
+});
+afterEach(() => {
+  delete (globalThis as any).location;
+  globalThis.fetch = realFetch;
+});
+
+const imported = { source: "codex", id: "c1", batch: "b1", createdAt: "2026-08-12T14:03:00Z", cwd: "/home/me/api", format: 1 };
+const record = (extra: object = {}) => created("r", "Fix the flaky test", { kind: "imported", provider: "imported", model: "unknown", imported, ...extra });
+const complete = (messages: number) => event("r", "import.complete", { messages, hash: "h" });
+const message = (i: number, data: object) => ({ ...event("r", "import.message", { i, text: "", ...data }), id: `m${i}`, cursor: 100 + i });
+
+const page = [
+  message(0, { role: "user", text: "Why is <b>this</b> flaky? [see](https://evil.example)" }),
+  message(1, { role: "assistant", text: "Let me run it.", thinking: "secret plan", model: "gpt-5.5-codex" }),
+  message(2, { role: "call", name: "shell", call: "call_7", text: '{"command":["npm","test"]}' }),
+  message(3, { role: "result", call: "call_7", status: "error", text: "1 failing" }),
+  message(4, { role: "system", text: "<environment_context>" }),
+];
+
+type Call = { method: string; url: string; body?: any };
+const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
+
+function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }[]; estimate?: object; file?: Response } = {}) {
+  const calls: Call[] = [];
+  let read = 0;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url === "/api/imports/sources") return Response.json([{ id: "codex", name: "Codex", confidence: "inferred" }]);
+    if (url.startsWith("/api/imports/records/r/messages")) return Response.json((answers.pages ?? [{ messages: page, next: null }])[read++]);
+    if (url.startsWith("/api/imports/records/r/continue") && method === "GET") return Response.json(answers.estimate ?? estimate);
+    if (url === "/api/imports/records/r/continue") return Response.json({ id: "new-chat" });
+    if (url.startsWith("/api/imports/files/")) return answers.file ?? new Response("no", { status: 404 });
+    if (url === "/api/models") return Response.json([{ id: "claude-sonnet-4-6", name: "Sonnet", contextWindow: 200000 }]);
+    return Response.json({});
+  }) as typeof fetch;
+  return calls;
+}
+
+function storeWith(events: ReturnType<typeof event>[]): Store {
+  const store = createStore();
+  for (const each of events) store.apply({ type: "event", event: each });
+  store.apply({ type: "synced", cursor: store.get().cursor });
+  return store;
+}
+
+async function open(store: Store) {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () =>
+    root.render(
+      <StoreContext.Provider value={store}>
+        <Chat store={store} thread="r" />
+      </StoreContext.Provider>,
+    ),
+  );
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  const button = (text: string) => find(dom.container, (node) => node.tagName === "button" && node.textContent.startsWith(text));
+  const click = async (text: string) => {
+    await act(async () => reactProps(button(text)).onClick({ preventDefault() {} }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  };
+  const type = (text: string) => act(async () => reactProps(find(dom.container, (node) => node.tagName === "textarea")).onChange({ target: { value: text } }));
+  const done = async () => {
+    await act(async () => root.unmount());
+    dom.uninstall();
+  };
+  return { dom, text: () => dom.container.textContent as string, button, click, type, done };
+}
+
+test("a record opens as a record: the header line, then its messages, drawn as text", async () => {
+  fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).toContain("Imported from Codex · Aug 12, 2026 · 5 messages");
+  expect(view.text()).toContain("Why is <b>this</b> flaky? [see](https://evil.example)");
+  expect(findAll(view.dom.container, (node) => node.tagName === "b")).toHaveLength(0);
+  expect(findAll(view.dom.container, (node) => node.tagName === "a" && String(node.attributes.href).includes("evil"))).toHaveLength(0);
+  expect(view.text()).not.toContain("secret plan");
+  await view.click("Show thinking");
+  expect(view.text()).toContain("secret plan");
+  // The result shows once, inside its call's folded card.
+  const card = find(view.dom.container, (node) => node.attributes?.class === "msg imported-call");
+  expect(card.textContent).toContain("shell");
+  expect(card.textContent).toContain('{"command":["npm","test"]}');
+  expect(card.textContent).toContain("1 failing");
+  expect(view.text().split("1 failing")).toHaveLength(2);
+  expect(find(view.dom.container, (node) => node.attributes?.class === "msg imported-note").textContent).toContain("<environment_context>");
+  await view.done();
+});
+
+test("messages load a page at a time, after the last cursor", async () => {
+  const calls = fakeDesk({ pages: [{ messages: page.slice(0, 2), next: 101 }, { messages: page.slice(2), next: null }] });
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).not.toContain("1 failing");
+  await view.click("Show more messages");
+  expect(calls.filter((call) => call.url.includes("/messages")).map((call) => call.url)).toEqual(["/api/imports/records/r/messages?after=0", "/api/imports/records/r/messages?after=101"]);
+  expect(view.text()).toContain("1 failing");
+  expect(view.button("Show more messages")).toBeUndefined();
+  await view.done();
+});
+
+test("a redaction blanks a loaded message", async () => {
+  fakeDesk();
+  const store = storeWith([record(), complete(5)]);
+  const view = await open(store);
+  await act(async () => store.apply({ type: "event", event: event("r", "event.redacted", { target: "m0", reason: "key" }) }));
+  expect(view.text()).not.toContain("flaky?");
+  await view.done();
+});
+
+test("a kept image shows inline from desk's route; another file is a download; one not kept says so", async () => {
+  const files = [
+    { name: "shot.png", mime: "image/png", bytes: 3, sha256: "a".repeat(64) },
+    { name: "logo.svg", mime: "image/svg+xml", bytes: 2048, sha256: "b".repeat(64) },
+    { name: "huge.mov", mime: "video/quicktime", bytes: 5e7 },
+  ];
+  const calls = fakeDesk({ pages: [{ messages: [message(0, { role: "user", text: "see", files })], next: null }], file: new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }) });
+  const view = await open(storeWith([record(), complete(1)]));
+  expect(calls.some((call) => call.url === `/api/imports/files/${"a".repeat(64)}?event=m0`)).toBe(true);
+  const img = find(view.dom.container, (node) => node.tagName === "img");
+  expect(img.attributes.src).toBe("data:image/png;base64,AQID");
+  expect(view.button("logo.svg")).toBeDefined();
+  expect(view.text()).toContain("huge.mov · 50.0 MB · not kept");
+  await view.done();
+});
+
+test("a record that fits continues whole: Send opens the new chat", async () => {
+  const calls = fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  await view.type("What did we decide?");
+  await view.click("Send");
+  const sent = calls.find((call) => call.method === "POST")!;
+  expect(sent.url).toBe("/api/imports/records/r/continue");
+  expect(sent.body).toMatchObject({ how: "whole", text: "What did we decide?", model: "claude-sonnet-4-6", provider: "anthropic" });
+  expect(typeof sent.body.clientId).toBe("string");
+  expect(sent.body.workspace).toBeUndefined();
+  expect(location.hash).toBe("#t-new-chat");
+  await view.done();
+});
+
+test("a long record shows two buttons: the recent part takes a message, summarize takes none", async () => {
+  const calls = fakeDesk({ estimate: { ...estimate, tokens: 200000, fits: false, summarizeTokens: 184000 } });
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(find(view.dom.container, (node) => node.tagName === "textarea")).toBeUndefined();
+  expect(view.text()).toContain("Summarize, then continue · about 184,000 tokens");
+  await view.click("Summarize, then continue");
+  expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({ how: "summarize" });
+  expect(calls.find((call) => call.method === "POST")?.body.text).toBeUndefined();
+  await view.click("Continue with the recent part");
+  await view.type("Carry on");
+  await view.click("Send");
+  expect(calls.filter((call) => call.method === "POST").at(-1)?.body).toMatchObject({ how: "recent", text: "Carry on" });
+  await view.done();
+});
+
+test("Work in the record's folder sends it as the workspace", async () => {
+  const calls = fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).toContain("Work in /home/me/api");
+  const box = find(view.dom.container, (node) => node.tagName === "input" && reactProps(node).type === "checkbox");
+  await act(async () => reactProps(box).onChange({ target: { checked: true } }));
+  await view.type("go");
+  await view.click("Send");
+  expect(calls.find((call) => call.method === "POST")?.body.workspace).toBe("/home/me/api");
+  await view.done();
+});
+
+test("an undone record has no composer and says how to restore it", async () => {
+  fakeDesk();
+  const view = await open(storeWith([record(), complete(5), event("r", "import.hidden", { batch: "b1", hidden: true })]));
+  expect(view.text()).toContain("This chat's import was undone.");
+  expect(find(view.dom.container, (node) => node.tagName === "textarea")).toBeUndefined();
+  await view.done();
+});
+
+test("with the import package off, a record says so instead of drawing as a chat", async () => {
+  fakeDesk();
+  const pkg = packageDefinition("import")!;
+  unregister("import");
+  try {
+    const view = await open(storeWith([record(), complete(5)]));
+    expect(view.text()).toContain("This chat was imported. Turn the import package on in Settings to read it.");
+    expect(find(view.dom.container, (node) => node.tagName === "textarea")).toBeUndefined();
+    await view.done();
+  } finally {
+    putBack(pkg);
+  }
+});

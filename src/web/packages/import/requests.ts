@@ -1,5 +1,6 @@
 // What the import package reads from desk (src/http/imports.ts), and the
 // words it shows for counts. Every request goes through deskFetch.
+import { useEffect, useState } from "react";
 import type { ImportedRecordView } from "../../../http/imports.ts";
 import type { JobProgress } from "../../../import/job.ts";
 import { deskFetch, postJson } from "../../api.ts";
@@ -57,4 +58,13 @@ export function dateText(iso: string | undefined): string {
 export function toImport(progress: JobProgress): number {
   const { chats } = progress;
   return chats.new + chats.grown + chats.unfinished + chats.changed;
+}
+
+// Read each time a view opens: a desk-import source no reader names shows as itself.
+export function useSources(): SourceRow[] {
+  const [rows, setRows] = useState<SourceRow[]>([]);
+  useEffect(() => {
+    getJson("/api/imports/sources").then((answer) => setRows(Array.isArray(answer) ? answer : []), () => {});
+  }, []);
+  return rows;
 }
