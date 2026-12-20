@@ -73,6 +73,8 @@ const GUARD_RAILS = [
   "src/tools/paths.ts",
   // Reads and writes trust.json, which decides what text reaches a system prompt (docs/spec/memory.md).
   "src/trust",
+  // Decides whether a chat's memory save skips the owner's card (docs/spec/memory.md, MMB).
+  "src/memory/consent.ts",
   "test/sandbox",
   // What a release is built and shipped from: `desk remote add` ships dist/ (A1-18).
   ".github",

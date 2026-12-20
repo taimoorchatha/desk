@@ -8,6 +8,7 @@ import { sandboxStatus } from "../sandbox/index.ts";
 import { readSettings } from "../settings/file.ts";
 import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
+import { loadMemorySwitch } from "./memory.ts";
 import { BUILTIN_RULES, type ConnectorSwitches, decide, loadBrowserPorts, loadConnectorSwitches, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
 import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
@@ -170,13 +171,25 @@ function peersRail(file: string, setting: { mode: PeerMode; workspaces: Record<s
   return { ...rail, state: "loosened", detail: `A chat uses its own rules for a message from its own workspace, in ${where}.`, source: `${file}, peers` };
 }
 
+// One row for each folder where chats save memories without asking
+// (docs/spec/memory.md, decision 7), or one row saying every save asks.
+function memoryRails(file: string): GuardRail[] {
+  const howToChange = `Settings → Memory, "Let chats here save memories without asking" on a folder (memory.saveWithoutAsking in permissions.json).`;
+  const rail = { id: "memory-saves", title: "Memories chats save", howToChange };
+  const { saveWithoutAsking, problem } = loadMemorySwitch(file);
+  if (problem) return [{ ...rail, state: "default", detail: `Every save asks you, because desk can't read the memory section: ${problem}`, source: BUILT_IN }];
+  if (saveWithoutAsking.length === 0) return [{ ...rail, state: "default", detail: "A memory a chat proposes waits for your answer on a card that shows its exact text.", source: BUILT_IN }];
+  const detail = "A memory a chat saves for this folder is kept with no card. It reaches new chats only through recall until you keep it, and a memory for every chat still asks.";
+  return saveWithoutAsking.map((folder): GuardRail => ({ id: `memory-saves:${folder}`, title: `Memories chats save in ${folder}`, state: "loosened", detail, source: `${file}, memory.saveWithoutAsking`, howToChange }));
+}
+
 // The rows permissions.json decides. A file desk can't read stops every tool
 // call (loadRules throws rather than drop a deny), so it gets one row that
 // says so, in place of rows that would only guess.
 function ownerFileRails(file: string): GuardRail[] {
   try {
     const rules = loadRules(file);
-    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), browserPortsRail(file, loadBrowserPorts(file)), ...connectorRails(file, loadConnectorSwitches(file))];
+    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), ...memoryRails(file), browserPortsRail(file, loadBrowserPorts(file)), ...connectorRails(file, loadConnectorSwitches(file))];
   } catch (err) {
     const problem = err instanceof Error ? err.message : String(err);
     const detail = `Tool calls fail until this is fixed: ${problem}`;

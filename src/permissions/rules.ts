@@ -38,6 +38,13 @@ export const BUILTIN_RULES: PermissionRule[] = [
   // The tool asks the owner itself, every time, never "Always". Without this
   // row the `*` row would put a generic card, with "Always", in front of it.
   { tool: "change_workspace", effect: "allow" },
+  // Memory across chats (docs/spec/memory.md, decision 7). recall only reads
+  // the memories in the chat's scope. remember and forget ask the owner
+  // themselves, as change_workspace does, with the note's exact text and no
+  // "Always"; only the owner's folder switch lets a save skip that card.
+  { tool: "recall", effect: "allow" },
+  { tool: "remember", effect: "allow" },
+  { tool: "forget", effect: "allow" },
   // Chats under chats (docs/spec/child-chats.md, decision 4). The owner chose
   // no card for a child in this chat's folder or inside it: the limits are
   // the brake. A folder outside asks in start_chat itself, once, never

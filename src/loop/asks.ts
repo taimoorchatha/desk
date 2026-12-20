@@ -13,14 +13,18 @@ import { sinceWorkspaceChange } from "../workspace/current.ts";
 const DENIED_BY_OWNER = "The owner denied this.";
 const DENIED_BY_RULE = "A permission rule refused this.";
 // The only calls that run unasked while working for another chat.
-// read_chat reads only the chats this one started.
-const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message", "desk_help", "read_chat"]);
+// read_chat reads only the chats this one started; recall, only the memories
+// in this chat's scope (docs/spec/memory.md, decision 8).
+const READS = new Set(["read_file", "list_files", "search", "skill", "list_chats", "read_message", "desk_help", "read_chat", "recall"]);
 // Calls only the owner's own message may cause, never another chat's, under
 // either peer-mode setting: a message can't send a chat elsewhere, nor make
 // it start chats that work on its behalf.
 const OWNER_ONLY = new Map([
   ["change_workspace", "Only the owner's own messages can move this chat to another folder."],
   ["start_chat", "Only the owner's own messages can start chats under this one."],
+  // A memory steers every later chat in its scope, so another chat's message never saves or removes one.
+  ["remember", "Only the owner's own messages can save or forget memories."],
+  ["forget", "Only the owner's own messages can save or forget memories."],
 ]);
 const ASKED_ABOVE = "The owner's rules ask about this path as seen from the folder of a chat above this one.";
 const UNREWINDABLE = "desk couldn't snapshot the folder before this step, so it couldn't be rewound.";

@@ -15,6 +15,7 @@ export type OwnerFile = {
   rules?: unknown[];
   peers?: { mode?: PeerMode; workspaces?: Record<string, PeerMode> };
   readEnvFiles?: Record<string, boolean>;
+  memory?: { saveWithoutAsking?: string[] };
   [other: string]: unknown;
 };
 
