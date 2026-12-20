@@ -14,7 +14,11 @@ test("a long path in a row's label wraps before the control instead of running u
 // The list is taller than a laptop's window: without its own scroll, its last
 // sections showed only at the very bottom of a long section.
 test("on a wide screen the section list scrolls on its own, no taller than the page", () => {
-  expect(ruleFor(wide!, "div.settings")).toContain("container-type: size;");
+  const page = ruleFor(wide!, "div.settings");
+  expect(page).toContain("container-type: size;");
+  // A size container has a fixed height, which its grid rows would otherwise
+  // stretch to fill: on a phone, a 100 px gap opened under the select.
+  expect(page).toContain("align-content: start;");
   const nav = ruleFor(wide!, ".settings-nav");
   expect(nav).toContain("max-height: 100cqh;");
   expect(nav).toContain("overflow-y: auto;");

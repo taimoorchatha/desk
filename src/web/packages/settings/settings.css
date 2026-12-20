@@ -1,6 +1,6 @@
 /* The Settings page (page.tsx): the section list on the left, the chosen section on the right.
    "div.settings" outranks styles.css's older one-column ".settings" rule. */
-div.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 640px); justify-content: center; align-items: start; gap: 48px; max-width: none; margin: 0; padding: 0 var(--gap); overflow-y: auto; container-type: size; }
+div.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 640px); justify-content: center; align-content: start; align-items: start; gap: 48px; max-width: none; margin: 0; padding: 0 var(--gap); overflow-y: auto; container-type: size; }
 /* The list is taller than a laptop's window, so it scrolls on its own, as tall as
    the page's scroller (100cqh, which is why div.settings has no vertical padding). */
 .settings-nav { position: sticky; top: 0; max-height: 100cqh; overflow-y: auto; padding: 32px 0 16px; }
