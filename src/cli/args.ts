@@ -7,7 +7,8 @@ export type ImportArgs =
   | { verb: "list" }
   | { verb: "run"; source: string; path?: string; dryRun?: boolean; flagSecrets?: boolean }
   | { verb: "undo" | "restore"; batch: string };
-export type ExportArgs = { chats: string[]; all?: boolean; out?: string };
+// memories: the saved memories too (docs/spec/memory.md, decision 12), which --all includes.
+export type ExportArgs = { chats: string[]; all?: boolean; memories?: boolean; out?: string };
 
 export type Command = {
   action: "serve" | "doctor" | "link" | "open" | "uninstall" | "service" | "remote" | "update" | "import" | "export" | "browser-host" | "help" | "version";
@@ -55,11 +56,12 @@ Commands:
                      bring in the chats of SOURCE, an id from that list, from PATH or where desk
                      found them, while desk is stopped (--dry-run: only show what would come in;
                      --flag-secrets: keep secrets as written and list them, instead of replacing them)
-  import undo BATCH  hide the chats one import brought in; nothing is deleted
+  import undo BATCH  hide the chats one import brought in, and forget its memories; nothing is deleted
   import restore BATCH
-                     show them again
+                     show them again, and bring its memories back
   export             write chats to a desk-import file, which another desk or tool can import; safe
-                     while desk runs (--all, or --chat ID for each chat; --out FILE, or to the screen)
+                     while desk runs (--all, or --chat ID for each chat; --memories: the saved memories,
+                     which --all includes; --out FILE, or to the screen)
 
 Options:
   --port N           serve on port N (default 4141, or DESK_PORT)
@@ -123,6 +125,12 @@ export function parseArgs(args: string[]): Command | string {
     if (arg === "--all") {
       if (!command.exporting) return "--all goes only with export";
       command.exporting.all = true;
+      continue;
+    }
+
+    if (arg === "--memories") {
+      if (!command.exporting) return "--memories goes only with export";
+      command.exporting.memories = true;
       continue;
     }
 
@@ -239,9 +247,9 @@ export function parseArgs(args: string[]): Command | string {
   if (command.update && command.action !== "update") return `--${command.update} goes only with update`;
   if (command.action === "update") command.update ??= "update";
   if (command.exporting) {
-    const { chats, all } = command.exporting;
+    const { chats, all, memories } = command.exporting;
     if (all && chats.length > 0) return "give --all or --chat, not both";
-    if (!all && chats.length === 0) return "export needs --all, or --chat ID for each chat";
+    if (!all && chats.length === 0 && !memories) return "export needs --all, --memories, or --chat ID for each chat";
   }
   return command;
 }

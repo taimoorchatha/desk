@@ -1,12 +1,14 @@
 // `desk export` (docs/spec/import.md, decision 10, "desk to desk"): each
 // chat's main line as desk-import v1 lines, which another desk, or any tool,
-// can import. Branches, checkpoints, permissions and usage don't travel. It
-// only reads desk.db, so it is safe while desk runs.
+// can import. Branches, checkpoints, permissions and usage don't travel. With
+// --memories or --all, the saved memories go too (docs/spec/memory.md,
+// decision 12). It only reads desk.db, so it is safe while desk runs.
 import { closeSync, existsSync, openSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import packageJson from "../../package.json";
 import type { ExportArgs } from "../cli/args.ts";
 import { replyCalls, replyText, replyThinking } from "../llm/content.ts";
+import { exportableMemories } from "../memory/transfer.ts";
 import { openDb } from "../store/db.ts";
 import { threadEvents } from "../store/events.ts";
 import type { EventData, StoredEvent } from "../types.ts";
@@ -162,7 +164,17 @@ export function runExport(args: ExportArgs, home: string, io: Io = consoleIo): n
         for (const line of lines) write(line);
         exported++;
       }
-      if (outPath !== undefined) io.out(`Exported ${exported} chat${exported === 1 ? "" : "s"} to ${outPath}`);
+      let memories = 0;
+      if (args.all === true || args.memories === true) {
+        for (const { id, text, scope, savedAt, by } of exportableMemories(db)) {
+          write({ type: "memory", id, text, scope, saved_at: isoOf(savedAt), by });
+          memories++;
+        }
+      }
+      const chatsText = `${exported} chat${exported === 1 ? "" : "s"}`;
+      const namesMemories = args.memories === true || memories > 0;
+      const memoriesText = namesMemories ? ` and ${memories} ${memories === 1 ? "memory" : "memories"}` : "";
+      if (outPath !== undefined) io.out(`Exported ${chatsText}${memoriesText} to ${outPath}`);
     } finally {
       if (out !== undefined) closeSync(out);
     }

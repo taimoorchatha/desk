@@ -7,6 +7,7 @@ import type { Database } from "bun:sqlite";
 import { realpathSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import { userHome } from "../config.ts";
+import { importMemories, type MemoryTally } from "../memory/transfer.ts";
 import { hiddenPaths } from "../sandbox/index.ts";
 import type { StoredEvent } from "../types.ts";
 import { existingRecords, keyOf, planFor, type ImportRecord, type Plan } from "./existing.ts";
@@ -32,6 +33,8 @@ export type JobProgress = {
   problems: { count: number; first: ReadProblem[] };
   // From the check, then from the write: what was copied, and why the rest wasn't.
   files: FileTally;
+  // Saved memories in a desk-import file (docs/spec/memory.md, decision 12), from the check.
+  memories: MemoryTally;
   error?: string;
 };
 export type SecretFound = { chat: string; message?: number; kind: string; mask: string; replaced: boolean };
@@ -107,6 +110,7 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     secrets: { count: 0, byKind: {}, byChat: [], first: [] },
     problems: { count: 0, first: [] },
     files: emptyTally(),
+    memories: { new: 0, same: 0 },
   };
   // A zip is unpacked once, for both passes, and removed when the job ends.
   let unzipped: Unzipped | undefined;
@@ -177,6 +181,9 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
       progress.problems.count = zipProblems + checked.problems;
       progress.files = checked.files;
     }
+    // Only a desk-import file holds memories; its reader checked their lines.
+    const hasMemories = options.reader === "desk-import";
+    if (hasMemories) progress.memories = await importMemories(deps.db, options.path, batch, { signal: controller.signal, onProblem: noteProblem });
     if (!options.write || controller.signal.aborted) return;
     const free = (deps.freeBytes ?? freeBytesOn)(deps.home);
     const needed = progress.bytes + progress.files.bytes;
@@ -186,6 +193,7 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     try {
       const written = await readAll(workerStart(join(deps.home, "imports", "files")), controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
       if (written !== undefined) progress.files = written.files;
+      if (hasMemories) await importMemories(deps.db, options.path, batch, { writer: deps, signal: controller.signal });
     } finally {
       // A big import leaves a big WAL; checkpointing hands the space back now.
       // Another program reading desk.db (Litestream, `desk export`) blocks it,

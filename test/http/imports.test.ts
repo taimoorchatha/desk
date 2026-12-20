@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { JobProgress } from "../../src/import/job.ts";
 import { claudeCodeReader } from "../../src/import/readers/claude-code.ts";
+import { listMemories } from "../../src/memory/store.ts";
 import { appendEvent } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
@@ -238,7 +239,7 @@ test("undo hides a batch from the list and search, and restore brings it back", 
   const walrus = async () => ((await (await desk.api("/api/search?q=walrus")).json()) as unknown[]).length;
   expect(await walrus()).toBe(2);
 
-  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2 });
+  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2, memories: 0 });
   expect((await records()).every((record) => record.hidden)).toBe(true);
   expect(await walrus()).toBe(0);
   const published = frames.flatMap((frame) => (frame.type === "event" && frame.event.type === "import.hidden" ? [frame.event.thread] : []));
@@ -255,6 +256,24 @@ test("undo hides a batch from the list and search, and restore brings it back", 
   await finished(running);
   expect((await desk.api(`/api/imports/batches/${running}/hide`, { hidden: true })).status).toBe(200);
   expect((await desk.api("/api/imports/batches/no-such-batch/hide", { hidden: true })).status).toBe(404);
+});
+
+test("a file of memories alone imports them unreviewed; undo forgets them, and the tabs hear it", async () => {
+  const lines = [{ desk_import: 1, source: "desk" }, { type: "memory", id: "mem-0c0ffe", text: "Tests run with bun test.", scope: "owner" }];
+  const path = join(fakeHome, "memories.jsonl");
+  writeFileSync(path, lines.map((line) => JSON.stringify(line)).join("\n"));
+  const check = await finished(await startJob("check", { source: "desk-import", path }));
+  expect(check.progress.memories).toEqual({ new: 1, same: 0 });
+  const batch = (await finished(await startJob("start", { source: "desk-import", path }))).id;
+  expect(listMemories(desk.db)).toMatchObject([{ id: "mem-0c0ffe", by: { import: batch }, reviewed: false, forgotten: false }]);
+
+  const hide = (hidden: boolean) => desk.api(`/api/imports/batches/${batch}/hide`, { hidden });
+  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 0, memories: 1 });
+  expect(listMemories(desk.db)[0]!.forgotten).toBe(true);
+  const memoryFrames = frames.flatMap((frame) => (frame.type === "event" && frame.event.thread === "memory" ? [frame.event.type] : []));
+  expect(memoryFrames).toEqual(["memory.saved", "memory.forgotten"]);
+  expect(await (await hide(false)).json()).toEqual({ batch, hidden: false, chats: 0, memories: 1 });
+  expect(listMemories(desk.db)[0]!.forgotten).toBe(false);
 });
 
 test("an undo and a restore sent together: the second is refused, and the batch ends in one state", async () => {

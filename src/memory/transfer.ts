@@ -1,0 +1,140 @@
+// Saved memories between desks (docs/spec/memory.md, decision 12, kept by
+// docs/spec/observational-memory.md, decision 9). `desk export --memories`
+// writes them as desk-import lines; importing such a file saves each one
+// unreviewed under its import batch, so it reaches chats only through
+// `recall` until the owner keeps it; an id already here is skipped, so
+// importing again adds nothing; undoing the batch forgets them.
+import type { Database } from "bun:sqlite";
+import type { Bus } from "../bus.ts";
+import { checkLine, headerLine, type ReadProblem, tidyFields } from "../import/form.ts";
+import { readLines } from "../import/lines.ts";
+import { appendEvent, eventsOfTypes } from "../store/events.ts";
+import { realish } from "../tools/paths.ts";
+import type { EventData, StoredEvent } from "../types.ts";
+import { MEMORY_THREAD, type MemoryEventData, type MemoryScope } from "./events.ts";
+import { listMemories, MAX_PER_SCOPE, type Memory, textProblem } from "./store.ts";
+
+type MemoryWriter = { node: string; clock: { tick(): string }; bus?: Bus };
+export type MemoryTally = { new: number; same: number };
+
+// Only a line that could be a memory line is parsed: the file is read once
+// more for these, and most of its lines are chats' messages.
+const MAYBE_MEMORY = /"type"\s*:\s*"memory"/;
+
+// Deleted for good: its first save was redacted. Its text is blank, and
+// nothing may carry it to another desk or bring it back.
+function purgedIds(db: Database): Set<string> {
+  const redacted = new Set(eventsOfTypes(db, ["event.redacted"], MEMORY_THREAD).map((event) => (event.data as EventData["event.redacted"]).target));
+  const saves = eventsOfTypes(db, ["memory.saved"], MEMORY_THREAD).filter((event) => redacted.has(event.id));
+  return new Set(saves.map((event) => (event.data as MemoryEventData["memory.saved"]).id));
+}
+
+// What `desk export --memories` writes: every memory that isn't forgotten or
+// deleted for good, reviewed or not.
+export function exportableMemories(db: Database): Memory[] {
+  const purged = purgedIds(db);
+  return listMemories(db).filter((memory) => !memory.forgotten && !purged.has(memory.id));
+}
+
+const scopeKey = (scope: MemoryScope) => (scope === "owner" ? "owner" : `folder:${scope.folder}`);
+
+// How many memories each scope keeps, against the store's cap.
+function keptPerScope(memories: Memory[]): Map<string, number> {
+  const kept = new Map<string, number>();
+  for (const memory of memories) if (!memory.forgotten) kept.set(scopeKey(memory.scope), (kept.get(scopeKey(memory.scope)) ?? 0) + 1);
+  return kept;
+}
+
+// The memory lines of a desk-import file, after a valid header, saved
+// unreviewed under `batch`. writer: absent in a check, which only counts.
+// A memory refused (a secret, too long, a full scope) is a problem on its
+// line; a line that fails its check is the reader's to report, not this.
+export async function importMemories(db: Database, path: string, batch: string, options: { writer?: MemoryWriter; signal?: AbortSignal; onProblem?: (problem: ReadProblem) => void } = {}): Promise<MemoryTally> {
+  const tally: MemoryTally = { new: 0, same: 0 };
+  const memories = listMemories(db);
+  const known = new Set(memories.map((memory) => memory.id));
+  const inScope = keptPerScope(memories);
+
+  let hasHeader = false;
+  try {
+    for await (const { n, text } of readLines(path, options.signal)) {
+      if (options.signal?.aborted) break;
+      if (text === undefined || text.trim() === "") continue;
+      if (!hasHeader) {
+        // The reader reports a file without one, and reads nothing from it.
+        hasHeader = headerLine.safeParse(JSON.parse(text)).success;
+        if (!hasHeader) break;
+        continue;
+      }
+      if (!MAYBE_MEMORY.test(text)) continue;
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      tidyFields(json);
+      const checked = checkLine(json);
+      const isMemory = "line" in checked && checked.line.type === "memory";
+      if (!isMemory) continue;
+      const line = checked.line as Extract<typeof checked.line, { type: "memory" }>;
+
+      // An id already here, or earlier in this file, is the same memory.
+      if (known.has(line.id)) {
+        tally.same++;
+        continue;
+      }
+      known.add(line.id);
+      // Matched by real path later, as the store keeps every folder scope.
+      const scope: MemoryScope = line.scope === "owner" ? "owner" : { folder: realish(line.scope.folder) };
+      const isFull = (inScope.get(scopeKey(scope)) ?? 0) >= MAX_PER_SCOPE;
+      const fullText = `${scope === "owner" ? "Every chat" : "This folder"} already has ${MAX_PER_SCOPE} memories.`;
+      const refusal = textProblem(line.text) ?? (isFull ? fullText : undefined);
+      if (refusal !== undefined) {
+        options.onProblem?.({ problem: `memory ${line.id} is left out: ${refusal}`, file: path, line: n });
+        continue;
+      }
+      tally.new++;
+      inScope.set(scopeKey(scope), (inScope.get(scopeKey(scope)) ?? 0) + 1);
+      if (!options.writer) continue;
+      const { node, clock, bus } = options.writer;
+      const data: MemoryEventData["memory.saved"] = { id: line.id, text: line.text, scope, by: { import: batch }, reviewed: false };
+      const event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.saved", data });
+      bus?.publish({ type: "event", event });
+    }
+  } catch {
+    // A file desk can't read or parse is the reader's problem to report, once.
+  }
+  return tally;
+}
+
+// Undo of an import batch forgets the memories it saved; restore brings back
+// those still forgotten, while their scope has room. Returns how many the
+// batch saved, and how many changed.
+export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number } {
+  const purged = purgedIds(db);
+  const memories = listMemories(db);
+  const fromBatch = memories.filter((memory) => {
+    const isFromBatch = "import" in memory.by && memory.by.import === batch;
+    return isFromBatch && !purged.has(memory.id);
+  });
+  const inScope = keptPerScope(memories);
+
+  const { node, clock, bus } = writer;
+  let changed = 0;
+  for (const memory of fromBatch) {
+    if (memory.forgotten === hidden) continue;
+    let event: StoredEvent;
+    if (hidden) {
+      event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.forgotten", data: { id: memory.id, by: "owner" } });
+    } else {
+      const key = scopeKey(memory.scope);
+      if ((inScope.get(key) ?? 0) >= MAX_PER_SCOPE) continue;
+      inScope.set(key, (inScope.get(key) ?? 0) + 1);
+      event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.restored", data: { id: memory.id } });
+    }
+    bus?.publish({ type: "event", event });
+    changed++;
+  }
+  return { total: fromBatch.length, changed };
+}

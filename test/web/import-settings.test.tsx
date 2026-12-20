@@ -30,6 +30,7 @@ function progress(extra: Partial<JobProgress> = {}): JobProgress {
     secrets: { count: 41, byKind: {}, byChat: [], first: [] },
     problems: { count: 1, first: [{ problem: "not JSON", file: "/s/a.jsonl", line: 7 }] },
     files: { kept: 3, bytes: 9_500_000, tooLarge: 2, otherType: 0, missing: 0, outside: 0 },
+    memories: { new: 0, same: 0 },
     ...extra,
   };
 }
@@ -108,6 +109,17 @@ test("the check's line counts what would come in, as the spec words it", () => {
   const line = checkLine(progress(), false);
   expect(line).toBe("212 new · 29 already here · 3 grew · 18,420 messages · 41 secrets will be replaced · 2 files too large · about 310 MB");
   expect(checkLine(progress({ secrets: { count: 1, byKind: {}, byChat: [], first: [] } }), true)).toContain("1 secret found, kept as written");
+});
+
+test("a file of saved memories alone can be imported, and says how many", async () => {
+  const memoriesOnly = progress({ chats: { new: 0, same: 0, grown: 0, unfinished: 0, changed: 0 }, messages: 0, memories: { new: 2, same: 1 } });
+  expect(checkLine(memoriesOnly, false)).toContain("0 messages · 2 memories new");
+  fakeDesk({ jobs: [memoriesOnly, memoriesOnly] });
+  const ui = await render();
+  await ui.click("Check");
+  await ui.click("Import 2 memories");
+  expect(ui.text()).toContain("Imported 2 memories.");
+  await ui.done();
 });
 
 test("Check posts the source and the typed path, then offers to import what is new", async () => {

@@ -115,6 +115,18 @@ const lineSchemas = {
       base64: z.string().min(1).optional(),
     })
     .refine((line) => line.path !== undefined || line.base64 !== undefined, "needs a path or base64"),
+  // A saved memory, which belongs to no chat (docs/spec/memory.md, decision
+  // 12). The id is desk's own form, so importing the file again finds it, and
+  // the text's own limits are the memory store's to check when it is saved.
+  memory: z.object({
+    type: z.literal("memory"),
+    id: z.string().regex(/^mem-[0-9a-f]{6}$/, "not a desk memory id (mem- and 6 hex digits)"),
+    text: z.string(),
+    scope: z.union([z.literal("owner"), z.object({ folder: z.string().min(1).max(4096).startsWith("/", "a folder must be an absolute path") })]),
+    saved_at: isoTime.optional(),
+    // Who saved it on the desk it came from. Read by nobody here: an import is its own `by`.
+    by: z.unknown().optional(),
+  }),
 };
 
 export type DeskImportLine = z.infer<(typeof lineSchemas)[keyof typeof lineSchemas]>;
@@ -137,7 +149,7 @@ export function checkLine(json: unknown): LineCheck {
   return type === "chat" ? { problem, chatRejected: true } : { problem };
 }
 
-const TIME_FIELDS = ["created_at", "updated_at", "at", "exported_at"];
+const TIME_FIELDS = ["created_at", "updated_at", "at", "exported_at", "saved_at"];
 const CUT_AT: Record<string, number> = { title: 500, model: 200, cwd: 4096, exporter: 200 };
 
 // The format sets no limit on titles and the like, and a time that is not ISO

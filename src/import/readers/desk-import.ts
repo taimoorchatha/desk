@@ -2,6 +2,7 @@
 // optionally gzipped, one chat after another. It streams, so memory holds one
 // line and one chat, and it opens only the file it is given: an attachment's
 // path is recorded, never opened (the files step copies it, inside the folder).
+// Memory lines are checked here and saved by src/memory/transfer.ts.
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { checkLine, describeIssue, headerLine, MAX_CHAT_CHARS, MAX_CHAT_ITEMS, tidyFields, type ChatReader, type DeskImportLine } from "../form.ts";
@@ -50,7 +51,7 @@ function newChat(source: string, line: Extract<DeskImportLine, { type: "chat" }>
   return { chat, messages: new Map(), chars: 0, full: false };
 }
 
-type BodyLine = Exclude<DeskImportLine, { type: "chat" }>;
+type BodyLine = Exclude<DeskImportLine, { type: "chat" | "memory" }>;
 
 function weigh(line: BodyLine, input: string): number {
   if (line.type === "message") return line.text.length + (line.thinking?.length ?? 0);
@@ -163,6 +164,8 @@ async function* readDeskImport(path: string, options: ReadOptions): AsyncGenerat
       }
 
       const line = checked.line;
+      // A memory belongs to no chat: checked above, so a bad one is a problem, and saved by transfer.ts.
+      if (line.type === "memory") continue;
       if (line.type === "chat") {
         if (open) yield open.chat;
         open = undefined;

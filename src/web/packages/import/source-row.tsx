@@ -20,17 +20,27 @@ export function checkLine(progress: JobProgress, flagOnly: boolean): string {
   if (chats.changed > 0) parts.push(`${numberText(chats.changed)} changed`);
   if (chats.unfinished > 0) parts.push(`${numberText(chats.unfinished)} unfinished`);
   parts.push(countText(progress.messages, "message"));
+  if (progress.memories.new > 0) parts.push(`${countText(progress.memories.new, "memory", "memories")} new`);
   if (secrets.count > 0) parts.push(`${countText(secrets.count, "secret")} ${flagOnly ? "found, kept as written" : "will be replaced"}`);
   if (files.tooLarge > 0) parts.push(`${countText(files.tooLarge, "file")} too large`);
   parts.push(megabytesText(progress.bytes + files.bytes));
   return parts.join(" · ");
 }
 
+// What Import brings in: chats, and the saved memories of a desk-import file.
+function importText(progress: JobProgress): string {
+  const chats = toImport(progress);
+  const memories = progress.memories.new;
+  if (memories === 0) return countText(chats, "chat");
+  const memoriesText = countText(memories, "memory", "memories");
+  return chats === 0 ? memoriesText : `${countText(chats, "chat")} and ${memoriesText}`;
+}
+
 function endLine(view: JobView): string {
   const { progress } = view;
   if (progress.status === "failed") return `The import failed: ${progress.error ?? "desk didn't say why"}.`;
   if (progress.status === "cancelled") return `Cancelled after ${countText(progress.written, "message")}. Finished chats stay; import again to finish the rest.`;
-  return `Imported ${countText(toImport(progress), "chat")}.`;
+  return `Imported ${importText(progress)}.`;
 }
 
 export function SourceItem({ source, onImported }: { source: SourceRow; onImported: () => void }) {
@@ -112,7 +122,7 @@ type CheckProps = { progress: JobProgress; flagOnly: boolean; onFlagOnly: (on: b
 
 // Problem texts, file names and chat labels come from the source: text only.
 function CheckResult({ progress, flagOnly, onFlagOnly, onImport }: CheckProps) {
-  const chats = toImport(progress);
+  const hasNew = toImport(progress) + progress.memories.new > 0;
   const { problems } = progress;
   return (
     <div className="import-check">
@@ -130,7 +140,7 @@ function CheckResult({ progress, flagOnly, onFlagOnly, onImport }: CheckProps) {
       <label className="import-switch">
         <input type="checkbox" checked={flagOnly} onChange={(e) => onFlagOnly(e.target.checked)} /> Flag secrets only: keep them as written and list them, to redact by hand
       </label>
-      {chats > 0 ? <button type="button" onClick={onImport}>Import {countText(chats, "chat")}</button> : <p className="notice">Nothing new to import.</p>}
+      {hasNew ? <button type="button" onClick={onImport}>Import {importText(progress)}</button> : <p className="notice">Nothing new to import.</p>}
     </div>
   );
 }

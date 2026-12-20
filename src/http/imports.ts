@@ -12,6 +12,7 @@ import { getContinueEstimate, postContinue } from "../import/continue.ts";
 import { FILE_LIMITS, type FileLimits, KEPT_TYPES } from "../import/files.ts";
 import { startJob, type Job } from "../import/job.ts";
 import { builtinReaders } from "../import/readers/index.ts";
+import { hideBatchMemories } from "../memory/transfer.ts";
 import { createSearchIndex } from "../search/index.ts";
 import { readSettings } from "../settings/file.ts";
 import { appendEvent } from "../store/events.ts";
@@ -253,7 +254,9 @@ export function createImportRoutes(deps: HttpDeps) {
       FROM threads t JOIN events e ON e.type = 'thread.created' AND e.thread = t.id
       WHERE t.kind = 'imported' AND json_extract(e.raw, '$.data.imported.batch') = ?`;
     const threads = deps.db.query<{ thread: string; hidden: number | null }, [string]>(sql).all(batch);
-    if (threads.length === 0) return new Response("No such import batch", { status: 404 });
+    // The memories a desk-import file brought in are forgotten with its chats (docs/spec/memory.md, decision 12).
+    const memories = deps.db.transaction(() => hideBatchMemories(deps.db, deps, batch, hidden)).immediate();
+    if (threads.length === 0 && memories.total === 0) return new Response("No such import batch", { status: 404 });
     const changing = threads.filter((row) => (row.hidden === 1) !== hidden);
     for (let start = 0; start < changing.length; start += HIDE_SLICE) {
       const slice = changing.slice(start, start + HIDE_SLICE);
@@ -263,7 +266,7 @@ export function createImportRoutes(deps: HttpDeps) {
       for (const event of writeSlice.immediate()) deps.bus.publish({ type: "event", event });
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return Response.json({ batch, hidden, chats: changing.length });
+    return Response.json({ batch, hidden, chats: changing.length, memories: memories.changed });
   }
 
   // Served only as a type the record itself names for this file, and only

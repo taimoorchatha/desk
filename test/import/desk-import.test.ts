@@ -96,6 +96,23 @@ test("lines that stray from their chat are left out with a problem", async () =>
   expect(chats[0]!.items).toEqual([]);
 });
 
+test("a memory line belongs to no chat: anywhere after the header it is checked, never a chat's item", async () => {
+  const path = writeLines("memories.jsonl", [
+    HEADER,
+    '{"type":"memory","id":"mem-0a1b2c","text":"Tests run with bun test.","scope":"owner"}',
+    '{"type":"chat","id":"a"}',
+    '{"type":"message","chat":"a","role":"user","text":"one"}',
+    '{"type":"memory","id":"mem-0a1b2d","text":"Deploys go through staging.","scope":{"folder":"/code/desk"},"saved_at":"2026-12-01T10:00:00.000Z","by":{"owner":true}}',
+    '{"type":"memory","id":"not-a-memory-id","text":"x","scope":"owner"}',
+    '{"type":"message","chat":"a","role":"assistant","text":"two"}',
+  ]);
+  const { chats, problems } = await readAll(path);
+  expect(problems).toEqual([{ problem: "id: not a desk memory id (mem- and 6 hex digits)", file: path, line: 6 }]);
+  expect(chats).toHaveLength(1);
+  expect(chats[0]!.items.map((item) => item.kind === "message" && item.text)).toEqual(["one", "two"]);
+  expect(chats[0]!.skipped).toEqual({});
+});
+
 test("an aborted read stops before yielding anything more", async () => {
   const controller = new AbortController();
   controller.abort();

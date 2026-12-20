@@ -83,7 +83,7 @@ async function chatsIn(path: string): Promise<ImportedChat[]> {
 test("export takes --all, or --chat for each chat, and --out", () => {
   expect(parseArgs(["export", "--all", "--out", "chats.jsonl"])).toEqual({ action: "export", exporting: { chats: [], all: true, out: "chats.jsonl" } });
   expect(parseArgs(["export", "--chat", "t1", "--chat", "t2"])).toEqual({ action: "export", exporting: { chats: ["t1", "t2"] } });
-  expect(parseArgs(["export"])).toBe("export needs --all, or --chat ID for each chat");
+  expect(parseArgs(["export"])).toBe("export needs --all, --memories, or --chat ID for each chat");
   expect(parseArgs(["export", "--all", "--chat", "t1"])).toBe("give --all or --chat, not both");
   expect(parseArgs(["export", "--chat"])).toBe("--chat needs a chat's id");
   expect(parseArgs(["--all"])).toBe("--all goes only with export");

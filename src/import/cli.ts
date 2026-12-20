@@ -13,6 +13,7 @@ import { userHome } from "../config.ts";
 import { guardMigrations } from "../http/guard.ts";
 import { holdLinkSocket } from "../http/busy-socket.ts";
 import { linkSocketPath } from "../http/link.ts";
+import { hideBatchMemories } from "../memory/transfer.ts";
 import { createClock } from "../node/clock.ts";
 import { nodeId } from "../node/identity.ts";
 import { adoptMachineKey } from "../node/key.ts";
@@ -130,6 +131,10 @@ function count(n: number, noun: string): string {
   return `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 }
 
+function memoriesText(n: number): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? "memory" : "memories"}`;
+}
+
 function listSources(json: boolean, io: Io): number {
   const home = userHome();
   const rows = builtinReaders.map((reader) => {
@@ -230,13 +235,15 @@ function plain(text: string): string {
 
 // The same line and preview the Import screen shows (decision 9).
 function report(progress: JobProgress, mode: { write: boolean; flagSecrets: boolean }): string[] {
-  const { chats, secrets, files, problems } = progress;
+  const { chats, secrets, files, problems, memories } = progress;
   const parts = [`${chats.new.toLocaleString("en-US")} new`];
   if (chats.same > 0) parts.push(`${chats.same.toLocaleString("en-US")} already here`);
   if (chats.grown > 0) parts.push(`${chats.grown.toLocaleString("en-US")} grew`);
   if (chats.changed > 0) parts.push(`${chats.changed.toLocaleString("en-US")} changed`);
   if (chats.unfinished > 0) parts.push(`${chats.unfinished.toLocaleString("en-US")} to finish`);
   parts.push(count(progress.messages, "message"));
+  if (memories.new > 0) parts.push(`${memoriesText(memories.new)} new`);
+  if (memories.same > 0) parts.push(`${memoriesText(memories.same)} already here`);
   const done = mode.flagSecrets ? "flagged" : "replaced";
   if (secrets.count > 0) parts.push(`${count(secrets.count, "secret")} ${mode.write ? done : `will be ${done}`}`);
   if (files.tooLarge > 0) parts.push(`${count(files.tooLarge, "file")} too large`);
@@ -267,21 +274,25 @@ function report(progress: JobProgress, mode: { write: boolean; flagSecrets: bool
 }
 
 function ending(progress: JobProgress, batch: string): string {
-  const { chats } = progress;
+  const { chats, memories } = progress;
   const made = chats.new + chats.changed;
   const added = chats.grown + chats.unfinished;
-  if (made + added === 0) return "Nothing new to import.";
+  if (made + added + memories.new === 0) return "Nothing new to import.";
   // Undo finds a batch by the records it made, so messages added to a record
   // already here go with that record's own batch.
-  if (made === 0) return `Added to ${count(added, "chat")} already here. Undoing the import that made a chat hides what this added to it too.`;
+  if (made + memories.new === 0) return `Added to ${count(added, "chat")} already here. Undoing the import that made a chat hides what this added to it too.`;
+  const what = [made > 0 ? count(made, "chat") : "", memories.new > 0 ? memoriesText(memories.new) : ""].filter(Boolean).join(" and ");
   const addedTo = added > 0 ? `, and added to ${count(added, "chat")} already here` : "";
-  return `Imported ${count(made, "chat")}${addedTo}. To undo: desk import undo ${batch}`;
+  // An imported memory is unreviewed: chats find it only through recall (docs/spec/memory.md, decision 12).
+  const unreviewed = memories.new > 0 ? " Chats see imported memories only through recall until you keep them in Settings → Memory." : "";
+  return `Imported ${what}${addedTo}. To undo: desk import undo ${batch}${unreviewed}`;
 }
 
 type BatchThread = { thread: string; hidden: number | null };
 
-// Undo writes import.hidden on each record the batch made (decision 5);
-// restore writes it back to false. Nothing is deleted.
+// Undo writes import.hidden on each record the batch made (decision 5), and
+// forgets the memories it saved; restore writes it back to false, and brings
+// them back. Nothing is deleted.
 async function hideBatch(batch: string, hidden: boolean, home: string, json: boolean, io: Io): Promise<number> {
   if (!existsSync(join(home, "desk.db"))) {
     io.err(`desk: no import batch ${batch} in ${home}`);
@@ -299,19 +310,30 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
       FROM threads t JOIN events e ON e.type = 'thread.created' AND e.thread = t.id
       WHERE t.kind = 'imported' AND json_extract(e.raw, '$.data.imported.batch') = ?`;
     const threads = db.query<BatchThread, [string]>(sql).all(batch);
-    if (threads.length === 0) {
-      io.err(`desk: no import batch ${batch} in ${home}`);
-      return 1;
-    }
     const changing = threads.filter((row) => (row.hidden === 1) !== hidden);
     const writeAll = db.transaction(() => {
       for (const { thread } of changing) appendEvent(db, node, clock, { thread, type: "import.hidden", data: { batch, hidden } });
+      return hideBatchMemories(db, { node, clock }, batch, hidden);
     });
-    writeAll.immediate();
-    if (json) io.out(JSON.stringify({ batch, hidden, chats: changing.length }));
-    else if (changing.length === 0) io.out(`The chats of batch ${batch} are already ${hidden ? "hidden" : "shown"}.`);
-    else if (hidden) io.out(`Hid ${count(changing.length, "chat")} of batch ${batch}. To show them again: desk import restore ${batch}`);
-    else io.out(`Showed ${count(changing.length, "chat")} of batch ${batch} again.`);
+    const memories = writeAll.immediate();
+    if (threads.length === 0 && memories.total === 0) {
+      io.err(`desk: no import batch ${batch} in ${home}`);
+      return 1;
+    }
+    if (json) {
+      io.out(JSON.stringify({ batch, hidden, chats: changing.length, memories: memories.changed }));
+      return 0;
+    }
+    if (threads.length > 0) {
+      if (changing.length === 0) io.out(`The chats of batch ${batch} are already ${hidden ? "hidden" : "shown"}.`);
+      else if (hidden) io.out(`Hid ${count(changing.length, "chat")} of batch ${batch}. To show them again: desk import restore ${batch}`);
+      else io.out(`Showed ${count(changing.length, "chat")} of batch ${batch} again.`);
+    }
+    if (memories.total > 0) {
+      if (memories.changed === 0) io.out(`The memories of batch ${batch} are already ${hidden ? "forgotten" : "back"}.`);
+      else if (hidden) io.out(`Forgot ${memoriesText(memories.changed)} of batch ${batch}. To bring them back: desk import restore ${batch}`);
+      else io.out(`Brought back ${memoriesText(memories.changed)} of batch ${batch}.`);
+    }
     return 0;
   } finally {
     db.close();
