@@ -11,7 +11,7 @@ import { EMPTY_LAYOUT, openAt, openBeside, openThread, type Layout } from "../..
 import { isPaletteOpen, setPaletteOpen } from "../../src/web/packages/palette/state.ts";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
-import { created, find, findAll, reactProps } from "./children-kit.tsx";
+import { answered, asked, childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
 
 const realFetch = globalThis.fetch;
@@ -194,6 +194,33 @@ test("below 700 px a list hidden on a wide screen still shows the bar; widening 
   expect(nav().attributes.class).toBe("sidebar collapsed");
   expect(link("t1")).toBeUndefined();
   expect(saved.get("desk.sidebar")).toBe("hidden");
+});
+
+// The strip's dot must never stay out of sight, and below 700 px the strip is the closed drawer.
+test("the closed drawer's Threads button says when a chat needs you or one under another finished", async () => {
+  saved.set("desk.sidebar", "hidden");
+  const store = storeWith("p");
+  store.apply({ type: "event", event: created("q", "Title q", childOf("p")) });
+  await mountSidebar(store);
+  const toggle = () => button("Threads");
+  const label = () => toggle().attributes["aria-label"];
+  const hasDot = () => findAll(toggle(), (node) => node.attributes?.class === "needs-you-dot").length === 1;
+  expect(label()).toBeUndefined();
+  expect(hasDot()).toBe(false);
+  await act(async () => store.apply({ type: "event", event: asked("q", "ask1") }));
+  expect(label()).toBe("Threads (a chat needs you)");
+  expect(hasDot()).toBe(true);
+  // Open, the drawer's rows carry the marks themselves.
+  await click(toggle());
+  expect(label()).toBeUndefined();
+  expect(hasDot()).toBe(false);
+  await click(toggle());
+  await act(async () => store.apply({ type: "event", event: answered("q", "ask1") }));
+  expect(label()).toBeUndefined();
+  const triaged = event("p", "child.triaged", { child: "q", task: "t1", by: "worker", choice: "notify" });
+  await act(async () => store.apply({ type: "event", event: triaged }));
+  expect(label()).toBe("Threads (a chat under another finished)");
+  expect(hasDot()).toBe(true);
 });
 
 // Nothing here lays out, so these check the rules a phone relies on.

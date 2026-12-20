@@ -68,15 +68,21 @@ export function HideControl() {
   );
 }
 
-// What stands in for the list: a slim strip with one button. A dot on it says
-// a chat is waiting on the owner or a chat under another finished, which must
-// never stay out of sight.
+// Why a list out of sight still wants a look: a chat is waiting on the owner,
+// or a chat under another finished. Neither must ever stay out of sight, so the
+// strip here and the phone's closed drawer (sidebar.tsx) both say it.
+export function outOfSightReasons(needsYou: boolean, finished: boolean): string[] {
+  return [needsYou && "a chat needs you", finished && "a chat under another finished"].filter((reason) => reason !== false);
+}
+
+// What stands in for the list: a slim strip with one button, with a dot for
+// any of the reasons above.
 export function CollapsedSidebar({ needsYou, finished }: { needsYou: boolean; finished: boolean }) {
   const show = () => {
     setSidebarHidden(false);
     focusControl(HIDE_LABEL);
   };
-  const reasons = [needsYou && "a chat needs you", finished && "a chat under another finished"].filter(Boolean);
+  const reasons = outOfSightReasons(needsYou, finished);
   const hasReason = reasons.length > 0;
   const label = hasReason ? `${SHOW_LABEL} (${reasons.join("; ")})` : SHOW_LABEL;
   return (

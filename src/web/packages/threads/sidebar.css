@@ -21,7 +21,7 @@
 .sidebar .drawer-toggle, .sidebar .commands-button { display: none; }
 @media (max-width: 699px) {
   .sidebar .brand { padding: 0; }
-  .sidebar .drawer-toggle { display: block; margin-left: auto; padding: 6px 10px; }
+  .sidebar .drawer-toggle { position: relative; display: block; margin-left: auto; padding: 6px 10px; }
   .sidebar .commands-button { display: block; padding: 6px 10px; }
   .sidebar .drawer-toggle, .sidebar .commands-button { min-height: 44px; }
   .sidebar .drawer-toggle[aria-expanded="true"] { background: var(--sunken); }

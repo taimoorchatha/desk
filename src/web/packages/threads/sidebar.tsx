@@ -17,7 +17,7 @@ import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
 import { SearchBox, SearchResults } from "./search.tsx";
-import { CollapsedSidebar, HideControl, setSidebarHidden, useSidebarHidden } from "./sidebar-hide.tsx";
+import { CollapsedSidebar, HideControl, outOfSightReasons, setSidebarHidden, useSidebarHidden } from "./sidebar-hide.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
@@ -156,11 +156,14 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     return [...rows, ...tree.under.get(thread.id)!.flatMap((child) => treeRows(child, level + 1))];
   }
 
+  // The rows carry their own marks; a list out of sight, hidden or in the
+  // phone's closed drawer, says them on the button that brings it back.
+  const isOutOfSight = isHidden || (isNarrow && !drawerOpen);
+  const needsYou = isOutOfSight && threads.some((thread) => !thread.archived && thread.kind !== "imported" && hasOpenAsk(store.get().events.get(thread.id)));
   // Hidden, the list stays mounted so it keeps remembering the chat you are in.
-  if (isHidden) {
-    const needsYou = threads.some((thread) => !thread.archived && thread.kind !== "imported" && hasOpenAsk(store.get().events.get(thread.id)));
-    return <CollapsedSidebar needsYou={needsYou} finished={anyFinished} />;
-  }
+  if (isHidden) return <CollapsedSidebar needsYou={needsYou} finished={anyFinished} />;
+  const drawerReasons = isOutOfSight ? outOfSightReasons(needsYou, anyFinished) : [];
+  const hasDrawerReason = drawerReasons.length > 0;
   return (
     <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">
       {/* The hide button sits beside the link, not in it: a button inside a link is
@@ -174,8 +177,9 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       </div>
       <NewThread defaultWorkspace={defaultWorkspace} under={under} />
       <SearchBox query={query} onQuery={setQuery} />
-      <button className="drawer-toggle" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
+      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-label={hasDrawerReason ? `Threads (${drawerReasons.join("; ")})` : undefined} onClick={() => setDrawerOpen(!drawerOpen)}>
         Threads
+        {hasDrawerReason && <span className="needs-you-dot" aria-hidden="true" />}
       </button>
       {openPalette && (
         <button className="commands-button" aria-haspopup="dialog" onClick={openCommands}>
