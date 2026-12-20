@@ -122,3 +122,19 @@ test("Review marks hidden characters and says chats read them", async () => {
   expect(find((node) => node.tagName === "mark")?.textContent).toBe("[U+202E]");
   expect(question().textContent).toContain("This text holds hidden characters, shown above as [U+…]. Chats that use this file read them too.");
 });
+
+// A file saved on Windows: CRLF line ends and a leading byte-order mark hide
+// nothing, so they show as plain line breaks with no note. A CR inside a line
+// and a BOM past the start still do.
+test("Review shows a CRLF file with a BOM plain, and still marks a lone CR", async () => {
+  fileText = "\uFEFF# Rules\r\nUse tabs.\r\nRun bun test before a commit.\r\n";
+  await click(button("New thread"));
+  await click(button("Review"));
+  expect(find((node) => node.tagName === "pre").textContent).toBe("# Rules\nUse tabs.\nRun bun test before a commit.\n");
+  expect(question().textContent).not.toContain("hidden characters");
+  await click(button("Review"));
+  fileText = "Use tabs.\rRun x\uFEFF\r\n";
+  await click(button("Review"));
+  expect(find((node) => node.tagName === "pre").textContent).toBe("Use tabs.[U+000D]Run x[U+FEFF]\n");
+  expect(question().textContent).toContain("Chats that use this file read them too.");
+});

@@ -6,7 +6,7 @@
 // only asks and posts.
 import { useState } from "react";
 import { deskFetch, postJson } from "../../api.ts";
-import { HiddenNote, Shown } from "../../hidden.tsx";
+import { asFile, HiddenNote, Shown } from "../../hidden.tsx";
 import "./instructions.css";
 
 type AskFile = { path: string; label: string; hash: string; state: "new" | "changed"; bytes: number };
@@ -97,8 +97,8 @@ export function InstructionsQuestion({ toAsk, onUse, onNotNow }: { toAsk: ToAsk;
       {reviewed?.map((file) => (
         <figure key={file.label} className="iq-file">
           <figcaption>{file.label}</figcaption>
-          <pre><Shown text={file.text} /></pre>
-          <HiddenNote texts={[file.text]} uses="Chats that use this file read them too." />
+          <pre><Shown text={asFile(file.text)} /></pre>
+          <HiddenNote texts={[asFile(file.text)]} uses="Chats that use this file read them too." />
         </figure>
       ))}
       {error && <p className="error">{error}</p>}

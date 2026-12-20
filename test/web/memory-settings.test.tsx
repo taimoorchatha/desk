@@ -264,6 +264,24 @@ test("an approved file's Review marks hidden characters and says chats read them
   await ui.done();
 });
 
+// A file saved on Windows: its CRLF line ends and leading BOM hide nothing.
+test("an approved CRLF file's Review shows it plain, with no hidden-character note", async () => {
+  const root = join(desk.deps.defaults.workspace, "approved-crlf");
+  mkdirSync(join(root, ".git"), { recursive: true });
+  const text = "\uFEFF# Rules\r\nUse tabs.\r\n";
+  writeFileSync(join(root, "AGENTS.md"), text);
+  const hash = createHash("sha256").update(text).digest("hex");
+  await desk.api("/api/instructions/approve", { workspace: root, path: join(root, "AGENTS.md"), hash });
+  const ui = await render();
+  const row = ui.rowOf(`${root} · AGENTS.md`);
+  await ui.settle(() => props(ui.labelled(`More for ${root}`)[0]).onClick());
+  await ui.settle(() => props(ui.inRow(row, "Review")).onClick());
+  const [pre] = ui.find((node) => node.tagName === "pre");
+  expect(pre.textContent).toBe("# Rules\nUse tabs.\n");
+  expect(ui.rowOf(`${root} · AGENTS.md`).textContent).not.toContain("hidden characters");
+  await ui.done();
+});
+
 test("the two switches write settings.json; with memory off the list is read-only", async () => {
   save("Read only note", "owner");
   const ui = await render();
