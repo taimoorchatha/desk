@@ -52,7 +52,8 @@ async function openSettings(hash: string) {
     await act(async () => root.unmount());
     dom.uninstall();
   };
-  return { text: () => dom.container.textContent as string, links, current, shown, goTo, filter, done };
+  const scroller = () => findAll(dom.container, (node) => node.attributes?.class === "settings")[0];
+  return { text: () => dom.container.textContent as string, links, current, shown, goTo, filter, scroller, done };
 }
 
 test("sections sort by group, keep their order inside one, and a section that names nothing shows under its package", () => {
@@ -101,6 +102,18 @@ test("#settings/<id> opens that section, and a new hash moves to another", async
   // An id no section has opens the first one rather than an empty page.
   await ui.goTo("#settings/nothing-here");
   expect(ui.current()).toEqual(["#settings/appearance"]);
+  await ui.done();
+});
+
+// The list and the sections share one scroller, so without this a section
+// opens as far down as the last one was read.
+test("choosing another section scrolls back to the top, and choosing the same one doesn't", async () => {
+  const ui = await openSettings("#settings/new-threads");
+  ui.scroller().scrollTop = 2318;
+  await ui.goTo("#settings/new-threads");
+  expect(ui.scroller().scrollTop).toBe(2318);
+  await ui.goTo("#settings/guard-rails");
+  expect(ui.scroller().scrollTop).toBe(0);
   await ui.done();
 });
 

@@ -2,7 +2,7 @@
 // filterable, and the chosen one on the right. #settings/<id> opens a section.
 // Every section stays mounted, hidden when not chosen, so each loads once as
 // before and the filter knows every row's label.
-import { type ComponentType, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentType, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Contained, contributorsOf, useRegistry } from "../../slots.tsx";
 import { RowLabels } from "./row.tsx";
 import "./settings.css";
@@ -82,6 +82,20 @@ function showLink(link: HTMLAnchorElement | null): void {
   link?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+// The list and the sections share one scroller, so a newly chosen section
+// would open as far down as the last one was read. The first section shown
+// keeps its place: a link that brought it into view has already scrolled.
+function useTopOnChange(current: string) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const shownBefore = useRef(current);
+  useLayoutEffect(() => {
+    if (shownBefore.current === current) return;
+    shownBefore.current = current;
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [current]);
+  return scroller;
+}
+
 function matches(section: Section, labels: Labels, query: string): boolean {
   if (query === "") return true;
   if (section.title.toLowerCase().includes(query)) return true;
@@ -97,6 +111,7 @@ export function SettingsPage() {
   const { labels, reporterFor } = useRowLabels();
 
   const current = sections.some((section) => section.id === chosen) ? chosen : (sections[0]?.id ?? "");
+  const scroller = useTopOnChange(current);
   const query = filter.trim().toLowerCase();
   const shown = sections.filter((section) => matches(section, labels, query));
   const groups = [...GROUPS, OTHER].map((group) => ({ group, items: shown.filter((section) => section.group === group) })).filter((each) => each.items.length > 0);
@@ -124,7 +139,7 @@ export function SettingsPage() {
   );
 
   return (
-    <div className="settings">
+    <div className="settings" ref={scroller}>
       <nav className="settings-nav" aria-label="Settings sections">
         <h1>Settings</h1>
         <input type="search" className="settings-filter" aria-label="Filter settings" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onFilterKey} />
