@@ -26,10 +26,10 @@
   .nt-panel { position: fixed; left: 8px; right: 8px; z-index: 20; max-width: 360px; max-height: 70dvh; overflow-y: auto; margin: 0; }
 }
 
-/* The panel's title when the chat starts under another, and its carry box. */
+/* The panel's title when the chat starts under another, its carry box and its compaction box. */
 .nt-panel .nt-title { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
-.nt-panel .nt-carry { display: flex; align-items: center; gap: 6px; }
-.nt-panel .nt-carry input { display: inline; width: auto; margin: 0; }
+.nt-panel .nt-carry, .nt-panel .nt-compact { display: flex; align-items: center; gap: 6px; }
+.nt-panel .nt-carry input, .nt-panel .nt-compact input { display: inline; width: auto; margin: 0; }
 
 /* The connectors ticked for the new chat (new-thread-connectors.tsx). */
 .nt-panel .nt-connectors { margin: 0 0 8px; padding: 0; border: 0; }

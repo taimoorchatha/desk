@@ -101,7 +101,7 @@ export function CompactAutomatically({ chosen, onChange }: NewChatProps) {
   if (fallback === null) return null;
   const checked = chosen ?? fallback;
   return (
-    <label className="nt-carry">
+    <label className="nt-compact">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked === fallback ? undefined : e.target.checked)} /> Compact automatically
     </label>
   );
