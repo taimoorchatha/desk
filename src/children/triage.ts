@@ -85,8 +85,10 @@ function cut(text: string, room: number): string {
   return `${text.slice(0, half)}\n[… ${text.length - 2 * half} characters left out …]\n${text.slice(text.length - half)}`;
 }
 
-// A marker inside the child's words could pose as the end of the data.
-const defang = (text: string) => text.replaceAll("<<<", "< <<").replaceAll(">>>", ">> >");
+// A marker inside the child's words could pose as the end of the data. Every
+// run is spaced out, not only its first three: "<<<<" would keep a "<<<".
+const spaced = (run: string) => run.split("").join(" ");
+const defang = (text: string) => text.replace(/<{3,}/g, spaced).replace(/>{3,}/g, spaced);
 
 const framed = (task: string, report: string) => `The task it was given:\n<<<TASK\n${task}\nTASK>>>\n\nIts report:\n<<<REPORT\n${report}\nREPORT>>>`;
 
