@@ -173,11 +173,17 @@ async function startDesk(shell: ShellKind): Promise<{ child: ReturnType<typeof B
   return { child, desks: JSON.parse(text.split("\n")[0]!) as Desks };
 }
 
-// The terminal page's lines, as they arrive.
-function startPage(mode: "flood" | "ctrlc", desks: Desks, floodBytes: number, floodSecs: number) {
-  const child = Bun.spawn([process.execPath, import.meta.path, "page", mode, JSON.stringify(desks.term), String(floodBytes), String(floodSecs)], { stdout: "pipe", stderr: "inherit" });
+// A page's lines, as they arrive. line() fails once the page has exited
+// without the line, however it died: a signal leaves exitCode null, so the
+// exit is read from `exited`, which settles for both.
+export function readLines(child: { stdout: ReadableStream<Uint8Array>; exited: Promise<number> }) {
   const lines: Line[] = [];
   const waiters: (() => void)[] = [];
+  let exitCode: number | undefined;
+  child.exited.then((code) => {
+    exitCode = code;
+    for (const wake of waiters.splice(0)) wake();
+  });
   (async () => {
     let buffered = "";
     for await (const chunk of child.stdout) {
@@ -193,14 +199,19 @@ function startPage(mode: "flood" | "ctrlc", desks: Desks, floodBytes: number, fl
     while (true) {
       const found = lines.find((candidate) => candidate.type === type);
       if (found) return found;
-      if (child.exitCode !== null && !lines.some((candidate) => candidate.type === type)) throw new Error(`the terminal page exited without a "${type}" line (code ${child.exitCode})`);
+      if (exitCode !== undefined) throw new Error(`the terminal page exited without a "${type}" line (code ${exitCode})`);
       await new Promise<void>((resolve) => {
         waiters.push(resolve);
         setTimeout(resolve, 200);
       });
     }
   }
-  return { child, line, isDone: () => lines.some((candidate) => candidate.type === "done") };
+  return { line };
+}
+
+function startPage(mode: "flood" | "ctrlc", desks: Desks, floodBytes: number, floodSecs: number) {
+  const child = Bun.spawn([process.execPath, import.meta.path, "page", mode, JSON.stringify(desks.term), String(floodBytes), String(floodSecs)], { stdout: "pipe", stderr: "inherit" });
+  return { child, line: readLines(child).line };
 }
 
 // The chat's page: one live socket, and replies one after another. Returns
@@ -256,7 +267,9 @@ function summarizeGaps(values: number[]): Gaps {
 // then until `ends` settles. The loop's delay is read the moment `ends`
 // settles, and only the gaps inside [from, to] count, so the reply that
 // straddles the end of a flood doesn't dilute it.
-async function measureChat(desks: Desks, minReplies: number, window?: { from: number; ends: Promise<{ at: number }> }): Promise<Phase> {
+export async function measureChat(desks: Desks, minReplies: number, window?: { from: number; ends: Promise<{ at: number }> }): Promise<Phase> {
+  // The page may die while the chat warms up; a rejection with no handler yet would be unhandled.
+  window?.ends.catch(() => {});
   const client = await chatClient(desks.chat);
   await client.reply();
   client.gaps.length = 0;
@@ -265,16 +278,25 @@ async function measureChat(desks: Desks, minReplies: number, window?: { from: nu
   await fetch(`${statsUrl}?reset`, { headers: desks.chat.headers });
   let isOver = window === undefined;
   let end: { at: number; loop: Summary } | undefined;
-  window?.ends.then(async ({ at }) => {
-    end = { at, loop: await readLoop() };
-    isOver = true;
-  });
+  // If the flood's page dies, the phase ends with its error instead of replying forever.
+  let failed: unknown;
+  window?.ends.then(
+    async ({ at }) => {
+      end = { at, loop: await readLoop() };
+      isOver = true;
+    },
+    (error) => {
+      failed = error;
+      isOver = true;
+    },
+  );
   let replies = 0;
   while (replies < minReplies || !isOver) {
     await client.reply();
     replies++;
   }
   client.stop();
+  if (failed) throw failed;
   const loop = end?.loop ?? (await readLoop());
   const kept = client.gaps.filter((gap) => gap.at >= (window?.from ?? 0) && gap.at <= (end?.at ?? Infinity));
   return { gap: summarizeGaps(kept.map((gap) => gap.ms)), loop, replies };
