@@ -13,6 +13,7 @@ import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
 import { chatFacts } from "./chat.ts";
 import { estimateTokens, repliesUnderWithdrawnCompactions } from "./cut.ts";
 import { builtinFlavours, type Flavour, findFlavour } from "./flavours.ts";
+import { createPrepared, type Standing } from "./prepare.ts";
 import { runCompaction } from "./run.ts";
 
 export type CompactionSettings = NonNullable<Settings["compaction"]>;
@@ -109,6 +110,28 @@ export function createCompactions(deps: AutoDeps) {
   const tallies = new WeakMap<object, Tally>();
   for (const flavour of flavours) flavour.start?.({ bus: deps.bus, llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf });
 
+  // Where the chat stands against its trigger, or undefined when automatic
+  // compaction doesn't run for it.
+  async function standing(thread: string): Promise<Standing | undefined> {
+    const settings = settingsOf();
+    const chat = chatFacts(deps.eventsOf(thread));
+    // A side question has at most a few steps and is never compacted.
+    if (chat.kind === "btw") return undefined;
+    if (!(chat.auto ?? settings.auto ?? true)) return undefined;
+    // After Undo, auto waits until the owner compacts again, or it would redo
+    // at once what was just undone.
+    const isPaused = (settings.pauseAfterUndo ?? true) && chat.undone;
+    if (isPaused) return undefined;
+
+    const window = settings.windows?.[chat.model] ?? (await windowOf(chat.provider, chat.model));
+    if (window <= 0) return undefined;
+    const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
+    return { settings, chat, trigger: triggerTokens(window, settings), estimate: sizeNow(chat.ordered), flavour };
+  }
+
+  // Summaries written in the background after a reply, applied here at the trigger (decision 16).
+  const prepared = createPrepared({ llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, standing });
+
   // Compacts the chat if it is due. A failed compaction is stored and the
   // step goes on uncompacted. Throws only on abort, with nothing written.
   async function beforeStep(thread: string, execution: { executionId: string }, signal: AbortSignal): Promise<BeforeStep> {
@@ -117,25 +140,20 @@ export function createCompactions(deps: AutoDeps) {
     // One failure is enough: trying again each step would bill each try.
     if (tally.failed) return NOTHING;
 
-    const settings = settingsOf();
-    const chat = chatFacts(deps.eventsOf(thread));
-    // A side question has at most a few steps and is never compacted.
-    if (chat.kind === "btw") return NOTHING;
-    if (!(chat.auto ?? settings.auto ?? true)) return NOTHING;
-    // After Undo, auto waits until the owner compacts again, or it would redo
-    // at once what was just undone.
-    const isPaused = (settings.pauseAfterUndo ?? true) && chat.undone;
-    if (isPaused) return NOTHING;
-
-    const window = settings.windows?.[chat.model] ?? (await windowOf(chat.provider, chat.model));
-    if (window <= 0) return NOTHING;
-    const estimate = sizeNow(chat.ordered);
-    const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
-    const isOver = estimate >= triggerTokens(window, settings);
+    const now = await standing(thread);
+    if (!now) return NOTHING;
+    const { settings, chat, estimate, flavour } = now;
+    const isOver = estimate >= now.trigger;
     const flavourWantsIt = flavour.due !== undefined && flavour.due(chat.ordered, estimate) !== false;
     if (!isOver && !flavourWantsIt) return NOTHING;
     if (tally.compactions >= AUTO_PER_EXECUTION) return { stored: false, error: THRASHING };
 
+    // No model call, so the chat doesn't pause at its trigger.
+    const applied = isOver && (await prepared.apply(thread, execution.executionId, estimate, signal));
+    if (applied) {
+      tally.compactions++;
+      return { stored: true };
+    }
     const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
     const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, signal };
     const result = await runCompaction(runDeps, run);
