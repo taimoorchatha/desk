@@ -52,7 +52,8 @@ export function SignIn({ url }: { url?: string }) {
       </a>
       <p className="notice">
         Until desk's per-origin sign-in lands, your browser also sends this laptop's desk cookie to the box. The box can't use it
-        on its own, but only open boxes you trust.
+        on its own, but only open boxes you trust. A box's page can also fill your browser with cookies until this desk stops
+        loading; if it does, clear 127.0.0.1's cookies and sign in again with desk link.
       </p>
     </div>
   );
