@@ -33,6 +33,28 @@ function isTyping(): boolean {
   return isTextBox && hasText;
 }
 
+// A connector's server reads every argument, so the card shows them all as
+// text; past this many characters the rest waits behind "Show all".
+const SHOWN_CHARS = 4000;
+
+function Arguments({ asked, events }: { asked: Asked; events: StoredEvent[] }) {
+  const [showAll, setShowAll] = useState(false);
+  const isLong = asked.summary.length > SHOWN_CHARS;
+  if (!isLong) return <pre><Shown text={asked.summary} /></pre>;
+  // The call's own input, never a copy cut short; an ask without one shows its summary.
+  const started = events.find((event) => event.type === "tool.started" && (event.data as EventData["tool.started"]).callId === asked.callId);
+  const full = started ? JSON.stringify((started.data as EventData["tool.started"]).input, null, 2) : asked.summary;
+  // Not through a half of a surrogate pair, which would show as a broken character.
+  const isSplitPair = /[\uD800-\uDBFF]/.test(asked.summary[SHOWN_CHARS - 1]!);
+  const first = asked.summary.slice(0, isSplitPair ? SHOWN_CHARS - 1 : SHOWN_CHARS);
+  return (
+    <>
+      <pre><Shown text={showAll ? full : first} /></pre>
+      {!showAll && <button type="button" className="link" onClick={() => setShowAll(true)}>Show all</button>}
+    </>
+  );
+}
+
 function ApprovalCard({ event, events }: MessageRendererProps) {
   const asked = event.data as Asked;
   // True from a click until the answer arrives, so a second click can't race the first.
@@ -43,6 +65,8 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   // message caused, which may not be allowed always. One card each.
   const isPeerAsk = asked.tool === "peer" || asked.tool === "list_chats" || asked.peer !== undefined;
   if (isPeerAsk) return null;
+  // A connector's tool is named <server>__<tool>; desk's own names never hold "__".
+  const isConnectorCall = asked.tool.includes("__");
   const decision = decisionFor(asked, events);
   const callEnded = events.some((each) => each.type === "tool.ended" && (each.data as EventData["tool.ended"]).callId === asked.callId);
   const isOpen = decision === undefined && !callEnded;
@@ -93,7 +117,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   return (
     <div className={isOpen ? "msg approval" : "msg approval closed"}>
       <div className="approval-why"><Shown text={asked.tool} /> needs your approval. <Shown text={asked.reason} /></div>
-      <pre><Shown text={asked.summary} /></pre>
+      {isConnectorCall ? <Arguments asked={asked} events={events} /> : <pre><Shown text={asked.summary} /></pre>}
       <HiddenNote texts={[asked.tool, asked.reason, asked.summary]} />
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowLabel}</button>

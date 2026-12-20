@@ -10,3 +10,8 @@
    These are the titles branches/actions.tsx gives its three buttons; chat.test.tsx keeps them in step. */
 .agent-chat .safety-action button[title$="This chat stays as it is."] { display: none; }
 .agent-line { margin: 0; padding: 2px 16px; font-size: 13px; }
+/* The connectors switch above the composer (connectors.tsx). */
+.chat-connectors { position: relative; padding: 0 16px; text-align: right; }
+.chat-connectors > button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.chat-connectors .menu { position: absolute; right: 16px; bottom: 100%; z-index: 10; display: flex; flex-direction: column; gap: 4px; min-width: 160px; padding: 6px 10px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.chat-connectors .menu p { margin: 0; max-width: 260px; }

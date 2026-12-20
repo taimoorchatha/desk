@@ -30,3 +30,9 @@
 .nt-panel .nt-title { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
 .nt-panel .nt-carry { display: flex; align-items: center; gap: 6px; }
 .nt-panel .nt-carry input { display: inline; width: auto; margin: 0; }
+
+/* The connectors ticked for the new chat (new-thread-connectors.tsx). */
+.nt-panel .nt-connectors { margin: 0 0 8px; padding: 0; border: 0; }
+.nt-panel .nt-connectors legend { padding: 0; color: var(--muted); font-size: 12px; }
+.nt-panel .nt-connectors label { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+.nt-panel .nt-connectors input { display: inline; width: auto; margin: 0; }

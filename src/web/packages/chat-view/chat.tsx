@@ -13,6 +13,7 @@ import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineInde
 import { TabThreadContext, useLive, useRunning, useView, useWorkspace, type Store } from "../../store.ts";
 import { useBranchLabel } from "../../branch-labels.ts";
 import "./chat.css";
+import { ConnectorsMenu } from "./connectors.tsx";
 import { Composer } from "./composer.tsx";
 
 // A long thread renders only its newest events, so each new event costs the
@@ -126,6 +127,7 @@ export function Chat({ store, thread, autoFocus = true }: ChatPanelProps) {
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
         <div ref={bottom} />
       </div>
+      {!agent && <ConnectorsMenu thread={thread} events={events} running={running} />}
       <ComposerOrNotice store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
     </TabThreadContext.Provider>
   );
