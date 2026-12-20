@@ -82,7 +82,7 @@ Comes after M2 and M3, built in two waves once P merges: **wave A** Q (M3), U, V
   - Cmd/Ctrl+1 to 9 focuses a pane.
   - Ctrl+Tab cycles the tabs in a pane.
 - **Saved layout.** The tree is saved in `localStorage`, so a reload restores it. Tabs of threads that no longer exist are dropped.
-- **Narrow screens.** Below 700 px the splits collapse into one pane of tabs. The saved tree is kept for wider windows.
+- **Narrow screens.** Below 700 px the open tabs show as one scrolling list of rows (`docs/spec/mobile.md`), unless Settings → Appearance → Layout is Panes, which keeps the splits collapsed into one pane of tabs. The saved tree is kept for wider windows either way.
 - **One socket for everything.** Every open thread is carried by the browser tab's one WebSocket, as the plan says: subscribe and unsubscribe per thread, and resume from the cursor. Check whether `src/web/socket.ts` and `src/http/live.ts` already do this. If not, add it here, and never open a socket per pane.
 - **It's a package.** The pane shell is a built-in package filling the core's single `shell` slot, so the owner can replace or remove it (docs/spec/ui-packages.md). With it removed, desk falls back to today's single chat view.
 - **Tests (component and store level, offline):**

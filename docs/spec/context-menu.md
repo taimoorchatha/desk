@@ -126,7 +126,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 - **The reference pane** is the pane that holds the right-clicked chat, if it's open; otherwise the focused pane.
 - **The new chat's folder** is the right-clicked chat's current folder; model and effort are Settings' defaults, as New thread does (open question 3). It is made at once, as New thread's main button does, and opens with its composer focused.
 - **`openAt`** is one new pure function in `layout.ts`: a new chat tab split off any edge of a given pane, or added to its tabs. It sits beside `openBeside`, which stays as it is: that one also moves a chat that is already open, and a new chat never is.
-- **Disabled:** Right, Left, Above and Below while the panes have collapsed into one (under 700 px): "The window is too narrow for panes side by side." Under this chat on an imported record: "Imported chats can't have chats under them." Too deep is not disabled here, because the limit is the owner's (`children.maxDepth`): the panel shows the route's own refusal on send, as the row's ⋯ does.
+- **Disabled:** Right, Left, Above and Below while the panes have collapsed into one (under 700 px, which includes the phone's list of rows): "The window is too narrow for panes side by side." Under this chat on an imported record: "Imported chats can't have chats under them." Too deep is not disabled here, because the limit is the owner's (`children.maxDepth`): the panel shows the route's own refusal on send, as the row's ⋯ does.
 - **Hidden:** Under this chat on an archived chat; Redact title when no rename is left to blank; New chat ▸ when the panes package is off. The row's ⋯ still offers New chat under this one then.
 
 **A pane's tab**
@@ -142,6 +142,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 
 - **Right-clicking a tab selects it first,** as a left click would (open question 5). Then a key shown beside an item does exactly what the item does, because desk's pane keys act on the focused pane's open tab.
 - Split is disabled on a pane's only tab: "This is the pane's only tab."
+- Split is disabled under 700 px too, with "The window is too narrow for panes side by side.", since a split would change panes that don't show. The phone's list of rows (`docs/spec/mobile.md`) gives each row header this tab mark (`data-menu="tab" data-tab data-leaf`), so a long-press on a row opens this menu, minus Minimize pane under 700 px. (With Layout: List on a wide window Split is enabled: mobile.md, open question 7.)
 
 **A pane's empty space, or the main area with nothing open**
 

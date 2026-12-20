@@ -1,6 +1,6 @@
 # Mobile: open panes as one scrolling list of rows
 
-Status: **approved, 2026-12-20, with the recommendations** (the owner: "sure looks good"). Nothing here is built yet. The owner, the same day: "I think we will need to make sure the UI is also good for mobile experience. I think I like the idea of each pane is just a list of rows that can be expanded, and we can scroll. And maybe we can only maximize one." This answers issue #33 and its open questions. Built as packages MBA to MBG. **No core file and no guard-rail file changes,** and no new dependency.
+Status: **built, 2026-12-20** (packages MBA to MBF are on main; MBG, this documentation, with them). **Approved the same day, with the recommendations** (the owner: "sure looks good"). "As built" below lists what differs from the decisions; one question, Split in the List layout on a wide window, is open for the owner (question 7). The owner, the same day: "I think we will need to make sure the UI is also good for mobile experience. I think I like the idea of each pane is just a list of rows that can be expanded, and we can scroll. And maybe we can only maximize one." This answers issue #33 and its open questions. Built as packages MBA to MBG. **No core file and no guard-rail file changes,** and no new dependency.
 
 **Read first:** `docs/principles.md` (1, 4), `CLAUDE.md` (invariants 5 and 6), `docs/spec/release-v0.1.md` (Z, panes and tabs), `docs/spec/isolation.md` ("The budget"), `docs/spec/context-menu.md` (decision 6, touch), `docs/spec/terminal.md` (TMN). On main: `src/web/packages/panes/{layout.ts,shell.tsx,minimized.tsx,keys.ts}`, `src/web/packages/threads/sidebar.css`, `src/web/hover-actions.css`, `src/web/styles.css`, `src/web/index.html`.
 
@@ -13,7 +13,7 @@ Status: **approved, 2026-12-20, with the recommendations** (the owner: "sure loo
 - **Rotate or widen the window and the panes come back** as you left them. The list is a view of the same layout, not a second one.
 - **A desktop can use it too:** Settings → Appearance → Layout.
 
-## What exists today (checked on main, 2026-12-20)
+## What existed before MBA to MBF (checked on main, 2026-12-20)
 
 - **The layout is a tree** (`layout.ts`): a leaf holds tabs, a split holds two panes. A tab is `{kind: "chat", thread}` or `{kind: "terminal", id, folder}`, found by `itemKey`. A leaf can be minimized to a bar, and the bar shows "!" when a chat in it needs the owner (`minimized.tsx`).
 - **Under 700 px the splits collapse** into one pane holding every tab (`collapsed()`, `useNarrow()` in `shell.tsx`). The other panes stay mounted but hidden, so drafts survive. The tree is saved untouched.
@@ -99,7 +99,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: one feature st
 
 ## Golden paths (G595 to G602)
 
-G580 to G594 are context-menu.md's, so this spec takes G595 to G602. Fresh `DESK_HOME`, `DESK_NO_OPEN=1`, the fake model, a port other than 4141. Chrome's device mode at 390 × 844 unless the flow names a phone; G598 and G599 also on a real iPhone and Android phone over Tailscale Serve.
+G580 to G594 are context-menu.md's, so this spec takes G595 to G602. **The corrected flows, as built, are in `docs/uat/golden-path.md`; this table is the spec as approved** (G595 had four one-line rows, G597 flicked a row the fourth expansion had folded, and G596 needs the real model for its approval). Fresh `DESK_HOME`, `DESK_NO_OPEN=1`, the fake model, a port other than 4141. Chrome's device mode at 390 × 844 unless the flow names a phone; G598 and G599 also on a real iPhone and Android phone over Tailscale Serve.
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
@@ -112,6 +112,27 @@ G580 to G594 are context-menu.md's, so this spec takes G595 to G602. Fresh `DESK
 | G601 | Drawer and Settings | At 680 px open the drawer and pick D. Open Settings at 375 px. | The drawer shows at 680 px; D's row opens expanded and in view. Settings' sections are a select; nothing overflows. |
 | G602 | Desktop opt-in | At 1400 px choose Layout: List. Ctrl+M on the focused row; run "Maximize or restore row" twice. | The list, 760 px wide. Ctrl+M folds; the command maximizes and restores. Choose Automatic: panes return. |
 
+## As built (MBA to MBF, merged 2026-12-20)
+
+Everything in "Decisions" is built except what follows. Where this list and a decision disagree, this list is what the code does, and `docs/uat/golden-path.md` (G595 to G602) is written from it. The tables above this section keep the spec as it was approved.
+
+**Not as decided**
+- **The first row is expanded.** The first time the list shows, the focused tab's row is expanded unless a saved list already expands some (`initialList`). A tab that becomes the focused one by any route (a tap, a sidebar pick, a new chat) expands and scrolls into view, not only a new chat (decision 2). So G595 has one expanded row, not four folded ones.
+- **No 12 px gutter** (decision 8). The list scrolls from a row's header, the 12 px margins at its sides and the 6 px gap between rows. The message box and a terminal's viewport keep `overscroll-behavior: contain`.
+- **The needs-you chip** says "! 1 needs you" or "! N need you" (the spec's singular was "need"). It floats over the list, and is not shown while a row is maximized: the maximized header says it instead.
+- **The maximized header** says "! 1 other needs you" or "! N others need you" (the spec: "! N other need you").
+- **The banners stay visible over a maximized row** (decision 9, "the rest of the page `inert`"). The core's banners (unsandboxed, guard rails loosened, the pool's strain) sit in the page's chat area above the list. Principle 6 says a loosened guard rail is never out of sight, so the area, not the row, is fixed to the visible viewport (`--vv-top`, `--vv-height`; `viewport.ts` sets the top as well as the height, which decision 10 didn't name), and the banners are the one thing on the page that is not made inert, so a banner's link still works. Everything else is inert while a row is maximized.
+- **Needs you also covers** a failed last reply (snippet "The reply failed") and an ask from a chat started under the row's chat, however deep (snippet "<title> asks: Allow run_command?"), because the row's chat draws that ask's card, and a folded row must not hide it. The ask's own snippet is "Allow <tool>?".
+- **A row's "new" ●** is recorded only after the row first shows, so opening the list marks no old reply new. The snippet is the first 80 characters of the reply's first line, as written: Markdown marks are not stripped.
+- **Maximize.** ⤢ shows on an expanded row only; a folded row maximizes through its ⋯. The ⋯ lists Maximize (Restore while maximized), Fold or Expand (not while maximized) and Close; Close on a running terminal asks "End? Yes, No" in place of the ⋯, as a tab's × does. A fourth expansion never folds the maximized row (`expand` skips it). A reload keeps a maximized row only in the browser tab whose history entry marks it. Closing the maximized row clears the mark in place, so Back never reopens it. A chat the branch switcher or /fork shows in the same tab stays maximized.
+- **Focus maximizes only from the composer.** On `pointer: coarse`, focusing an expanded row's message box maximizes it (decision 10); focusing anything else in the row, or any focus with a mouse, does not.
+- **The top bar and drawer.** The Commands button shows only while the `palette.open` command exists. Below 700 px Mod+B and its palette item open the drawer, and the closed drawer's Threads button carries a dot, and a label, when a chat needs you or one under another has finished (not in the spec). A drawer pick opens its row by activating the row's header, then scrolls it wholly into view once it has grown.
+- **Settings.** The Layout choice shows only while the panes package is on, since without it the choice would change nothing. Alt+M folds the focused row beside Ctrl+M, as it minimizes a pane. "Layout: list / panes" flips what shows now, so with Automatic it picks the one that isn't showing, and saves that as the mode.
+- **Not measured.** The page budget in "Performance" (3 expanded rows streaming; the list at 55 fps with 30 rows; input latency) has no standing bench; there is no list bench in `test/bench/`. The tests show that 200 `live.text` frames render a folded row 0 times and that a row's summary is worked out again only when its thread gains an event. No run of G595 to G602 is recorded in `docs/uat/runs.md` yet, and G598 and G599 still need a real iPhone and Android phone.
+
+**Open for the owner**
+- **Split in the List layout on a wide window** (question 7 below).
+
 ## Needs the owner
 
 **No core file and no guard rail.** No change to `src/types.ts`, the store, the server, or any file `tonight.md` lists as a guard rail. `index.html` changes only its viewport meta, not its CSP. No new dependency. The list is part of the `panes` package and goes when it does; Layout: Panes turns it off.
@@ -120,12 +141,14 @@ G580 to G594 are context-menu.md's, so this spec takes G595 to G602. Fresh `DESK
 
 | Spec | Change |
 |---|---|
-| release-v0.1.md (Z) | "Narrow screens" points here: under 700 px the list replaces the collapsed tabs unless Layout is Panes. |
-| context-menu.md | Row headers carry the tab mark; Split's disabled reason covers the list. |
-| docs/uat/golden-path.md | G595 to G602, in a new section "Mobile (packages MBA to MBG)". |
-| issue #33 | Closed by this spec's packages; its questions answered in the open questions below. |
+| release-v0.1.md (Z) | "Narrow screens" points here: under 700 px the list replaces the collapsed tabs unless Layout is Panes. **Done in MBG.** |
+| context-menu.md | Row headers carry the tab mark; Split's disabled reason covers the list. **Done in MBG.** |
+| docs/uat/golden-path.md | G595 to G602, in a new section "Mobile (packages MBA to MBG)", corrected to what was built; G32 and G274 now say what a phone shows. **Done in MBG.** |
+| issue #33 | Closed by this spec's packages; its questions answered in the open questions below. **Not done: MBG touches no GitHub; the owner or the orchestrator closes it.** |
 
 ## Open questions for the owner
+
+Questions 1 to 6: the recommendations were approved and built. Question 7 is new, from the build.
 
 1. **Which rows: only open tabs, or recent chats too?** (#33's first question.) Recommendation: **only open tabs and terminals.** The drawer is the place for every chat; mixing them makes the list long and its order unclear.
 2. **How many rows expanded at once?** Recommendation: **3,** the oldest folding. One (an accordion) is simpler but makes comparing two chats impossible; more costs memory on a phone.
@@ -133,6 +156,7 @@ G580 to G594 are context-menu.md's, so this spec takes G595 to G602. Fresh `DESK
 4. **Replace the narrow layout or be a toggle?** (#33's third question.) Recommendation: **replace it by default (Automatic), with Panes and List in Settings.** Today's single-pane tabs are what the owner found lacking on a phone.
 5. **The snippet.** Recommendation: **only for needs you and new,** as decision 5. The other choice, always the last message, is busier and changes as you scroll past.
 6. **Maximize for desktop panes too?** Recommendation: **later, as its own small spec.** In the List layout on a desktop it already works.
+7. **Split in the List layout on a wide window.** Split's disabled reason, and the four sides of New chat, follow the window's width alone (`shell.narrow()`, under 700 px). With Layout: List on a wide window, the panes are not shown but Split is enabled, and a split changes only the saved panes, so a pick appears to do nothing (a row's menu on a phone is disabled with "The window is too narrow for panes side by side"). With Layout: Panes on a narrow window the reason is true. Recommendation: **disable these items whenever the list shows,** whatever the width, with the reason "The list shows no panes side by side" for List and "too narrow" for a narrow window; it is one `narrow` check in `panes/keys.ts` and `menu.ts`, and the choice is the owner's because the other way, leaving Split enabled, lets a desktop user arrange panes for the day Layout goes back to Panes.
 
 ## Later
 
