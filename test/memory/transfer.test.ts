@@ -10,7 +10,7 @@ import { parseArgs } from "../../src/cli/args.ts";
 import { runImportCommand } from "../../src/import/cli.ts";
 import { runExport } from "../../src/import/export.ts";
 import { MEMORY_THREAD } from "../../src/memory/events.ts";
-import { forgetMemory, listMemories, saveMemory } from "../../src/memory/store.ts";
+import { forgetMemory, listMemories, reviewMemory, saveMemory } from "../../src/memory/store.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, eventsOfTypes } from "../../src/store/events.ts";
@@ -214,4 +214,36 @@ test("a file with no desk-import header saves no memory", async () => {
   const home = deskHome();
   await runImportCommand({ verb: "run", source: "desk-import", path }, home, true, capture().io);
   expect(memoriesIn(home)).toEqual([]);
+});
+
+const TWO = [
+  { desk_import: 1, source: "other-desk" },
+  { type: "memory", id: "mem-00aa01", text: "Deploys go through staging.", scope: "owner" },
+  { type: "memory", id: "mem-00aa02", text: "Tests run with bun test.", scope: "owner" },
+];
+
+async function importTwo(home: string): Promise<string> {
+  const imported = capture();
+  await runImportCommand({ verb: "run", source: "desk-import", path: writeFile(`two-${homes}.jsonl`, TWO) }, home, false, imported.io);
+  return imported.out.at(-1)!.match(/desk import undo (\S+)/)![1]!;
+}
+
+test("restore brings back only what undo forgot: a memory the owner kept and then forgot stays forgotten", async () => {
+  const home = deskHome();
+  const batch = await importTwo(home);
+  const { db, clock } = openHome(home);
+  reviewMemory(db, "node-a", clock, "mem-00aa01");
+  forgetMemory(db, "node-a", clock, "mem-00aa01", "owner");
+  db.close();
+
+  const undo = capture();
+  await runImportCommand({ verb: "undo", batch }, home, false, undo.io);
+  expect(undo.out).toEqual([`Forgot 1 memory of batch ${batch}. To bring them back: desk import restore ${batch}`]);
+  const restore = capture();
+  await runImportCommand({ verb: "restore", batch }, home, false, restore.io);
+  expect(restore.out).toEqual([`Brought back 1 memory of batch ${batch}.`]);
+  expect(memoriesIn(home).map(({ id, forgotten }) => ({ id, forgotten }))).toEqual([
+    { id: "mem-00aa01", forgotten: true },
+    { id: "mem-00aa02", forgotten: false },
+  ]);
 });

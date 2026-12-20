@@ -49,7 +49,7 @@ export function memoryChanges(events: StoredEvent[]): MemoryChange[] {
     if (event.type === "memory.edited") textOf.set(data.id, (event.data as MemoryEventData["memory.edited"]).text);
     if (event.type === "memory.forgotten") {
       const { by } = event.data as MemoryEventData["memory.forgotten"];
-      if (by !== "owner") who = { thread: by.thread };
+      if (typeof by === "object") who = "import" in by ? "an import" : { thread: by.thread };
     }
     changes.push({ id: data.id, verb, text: textOf.get(data.id) ?? "", who, at: event.at });
   }

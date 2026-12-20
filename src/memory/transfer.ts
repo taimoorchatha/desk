@@ -114,9 +114,21 @@ export async function importMemories(db: Database, path: string, batch: string, 
   return tally;
 }
 
+// The import batch whose undo is each memory's latest forget, if one is.
+function forgottenByUndo(db: Database): Map<string, string> {
+  const byUndo = new Map<string, string>();
+  for (const event of eventsOfTypes(db, ["memory.forgotten"], MEMORY_THREAD)) {
+    const { id, by } = event.data as MemoryEventData["memory.forgotten"];
+    if (typeof by === "object" && "import" in by) byUndo.set(id, by.import);
+    else byUndo.delete(id);
+  }
+  return byUndo;
+}
+
 // Undo of an import batch forgets the memories it saved; restore brings back
-// those still forgotten, while their scope has room. Returns how many the
-// batch saved, and how many changed.
+// only those that undo forgot and that are still forgotten, while their scope
+// has room. One the owner or a chat forgot stays forgotten. Returns how many
+// the batch saved, and how many changed.
 export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number } {
   const purged = purgedIds(db);
   const memories = listMemories(db);
@@ -125,6 +137,7 @@ export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: str
     return isFromBatch && !purged.has(memory.id);
   });
   const inScope = keptPerScope(memories);
+  const byUndo = forgottenByUndo(db);
 
   const { node, clock, bus } = writer;
   let changed = 0;
@@ -132,8 +145,9 @@ export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: str
     if (memory.forgotten === hidden) continue;
     let event: StoredEvent;
     if (hidden) {
-      event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.forgotten", data: { id: memory.id, by: "owner" } });
+      event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.forgotten", data: { id: memory.id, by: { import: batch } } });
     } else {
+      if (byUndo.get(memory.id) !== batch) continue;
       const key = scopeKey(memory.scope);
       if ((inScope.get(key) ?? 0) >= MAX_PER_SCOPE) continue;
       inScope.set(key, (inScope.get(key) ?? 0) + 1);

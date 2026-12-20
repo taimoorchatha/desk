@@ -24,7 +24,8 @@ export type MemoryEventData = {
   "memory.edited": { id: string; text: string };
   // The owner kept one a chat saved without asking.
   "memory.reviewed": { id: string };
-  "memory.forgotten": { id: string; by: "owner" | { thread: string; call: string } };
+  // by import: an import batch's undo, so its restore brings back only these.
+  "memory.forgotten": { id: string; by: "owner" | { thread: string; call: string } | { import: string } };
   // Undo of a forget.
   "memory.restored": { id: string };
 };

@@ -57,6 +57,12 @@ test("a memory deleted for good leaves the list, and an import and an unlinked c
   expect(renderToStaticMarkup(<MemorySection store={s} />)).toContain("an import");
 });
 
+test("a forget by an import's undo is named as the import's", () => {
+  const s = store(saved("mem-in", "imported note", { import: "batch1" }), memory("memory.forgotten", { id: "mem-in", by: { import: "batch1" } }, T0 + 1000));
+  const changes = memoryChanges(s.get().events.get("memory")!);
+  expect(changes[0]).toMatchObject({ verb: "forgotten", who: "an import" });
+});
+
 test("with no memory changes the section says so", () => {
   const s = store(created("t1"));
   expect(renderToStaticMarkup(<MemorySection store={s} />)).toContain("No memory has been saved or changed yet.");
