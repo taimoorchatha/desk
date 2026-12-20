@@ -7,8 +7,8 @@ description: Rebuild desk's visual docs page (specs, rules, golden paths, UAT ru
 
 The page is one HTML file built from the repo's own markdown and its GitHub issues. It is always published to the same private artifact, so the owner keeps one link.
 
-- Artifact: "Desk docs", slug `a7842a5c-2d09-4a86-8495-35af9a969894`
-- Link: https://claude.ai/artifact/MgmSLsr7iAWRv9Tr58QrJF
+- Artifact: "Desk docs", slug `ddf9488e-1f8f-4071-bf9c-a6792ac9d0d9`
+- Link: https://claude.ai/artifact/UQo8wcHVosvXKEVM7HSrde
 
 ## Steps
 
