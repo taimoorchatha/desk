@@ -9,9 +9,10 @@ import { threadProvider, threadSettings } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { FolderPicker } from "../../folder-picker.tsx";
+import { WithActions } from "../../hover-actions.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
-import type { ChatHeaderProps, MessageRendererProps } from "../../slots.tsx";
+import { type ChatHeaderProps, type MessageRendererProps, Slot } from "../../slots.tsx";
 import { type Store, useStore, useThread, useThreadLabel, useWorkspace } from "../../store.ts";
 import { formatTokens } from "../yolo/info.ts";
 import { costText, planCompact, stopCompact } from "./commands.ts";
@@ -47,15 +48,19 @@ export function ContinueHeader({ thread }: ChatHeaderProps) {
   const into = (newest?.data as EventData["context.summarised"] | undefined)?.continuedIn;
   const fromLabel = useThreadLabel(store, from ?? "");
   const intoLabel = useThreadLabel(store, into ?? "");
+  const lines = (
+    <div className="continue-header">
+      {from && <span>Continues <a href={`#t-${from}`}>{fromLabel ?? "an earlier chat"}</a></span>}
+      {into && <span>Continued in <a href={`#t-${into}`}>{intoLabel ?? "a new chat"}</a></span>}
+    </div>
+  );
+  // The summary has no row of its own in the old chat, so its actions (Redact)
+  // hang off the "Continued in" line.
+  const withActions = into ? <WithActions className="continue-lines" actions={<Slot name="event.action" props={{ event: newest, events }} />}>{lines}</WithActions> : lines;
   const hasLines = from !== undefined || into !== undefined;
   return (
     <>
-      {hasLines && (
-        <div className="continue-header">
-          {from && <span>Continues <a href={`#t-${from}`}>{fromLabel ?? "an earlier chat"}</a></span>}
-          {into && <span>Continued in <a href={`#t-${into}`}>{intoLabel ?? "a new chat"}</a></span>}
-        </div>
-      )}
+      {hasLines && withActions}
       {isOpen && <ContinuePanel thread={thread} />}
     </>
   );
@@ -148,16 +153,19 @@ function ContinuedNote({ event, events, store }: MessageRendererProps) {
   if (!from) return null;
   const firstNote = events.find((each) => each.type === "msg.system" && each.thread === event.thread);
   if (firstNote?.id !== event.id) return null;
-  return <NoteRow store={store} from={from} text={(event.data as EventData["msg.system"]).text} />;
+  return <NoteRow store={store} from={from} event={event} events={events} />;
 }
 
-function NoteRow({ store, from, text }: { store: Store; from: string; text: string }) {
+// Its actions offer Redact: the note goes out with every request of the new chat.
+function NoteRow({ store, from, event, events }: { store: Store; from: string; event: StoredEvent; events: StoredEvent[] }) {
   const label = useThreadLabel(store, from) ?? "an earlier chat";
   return (
-    <details className="msg notice continue-note">
-      <summary>Summary of {label}</summary>
-      <pre>{text}</pre>
-    </details>
+    <WithActions className="msg" actions={<Slot name="event.action" props={{ event, events }} />}>
+      <details className="notice continue-note">
+        <summary>Summary of {label}</summary>
+        <pre>{(event.data as EventData["msg.system"]).text}</pre>
+      </details>
+    </WithActions>
   );
 }
 

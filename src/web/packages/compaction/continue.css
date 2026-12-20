@@ -6,3 +6,4 @@
 .continue-panel .continue-actions { display: flex; gap: 8px; }
 .continue-note > summary { cursor: pointer; }
 .continue-note pre { margin: 6px 0; white-space: pre-wrap; font-style: normal; }
+.continue-lines.with-actions { margin-bottom: 22px; }

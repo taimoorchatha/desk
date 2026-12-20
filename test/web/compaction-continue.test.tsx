@@ -115,11 +115,24 @@ test("the new chat's note is one collapsed row, as plain text", () => {
   const note = event("msg.system", { text: "[desk] <b>summary</b>" }, "n1", "t2");
   const later = event("msg.system", { text: "a later note" }, "n2", "t2");
   const Row = continuedNoteRenderer.render;
-  const html = (each: typeof note) => renderToStaticMarkup(<Row event={each} events={[first, note, later]} store={store} />);
+  const html = (each: typeof note) => renderToStaticMarkup(<StoreContext.Provider value={store}><Row event={each} events={[first, note, later]} store={store} /></StoreContext.Provider>);
 
   expect(html(note)).toContain("<summary>Summary of T</summary>");
   expect(html(note)).toContain("&lt;b&gt;summary&lt;/b&gt;");
   expect(html(later)).toBe("");
   const plain = event("thread.created", { title: "P", model: "m", effort: "high", system: "s" }, "c3", "t3");
   expect(renderToStaticMarkup(<Row event={{ ...note, thread: "t3" }} events={[plain]} store={store} />)).toBe("");
+});
+
+test("the note row and the old chat's \"Continued in\" line each offer Redact", () => {
+  const store = chats();
+  const first = event("thread.created", { title: "N", model: "m", effort: "high", system: "s", continuesChat: { thread: "t1", summary: "s1" } }, "c1", "t2");
+  const note = event("msg.system", { text: "[desk] header\n\n[summary]\n  The key is sk-live-SECRET." }, "n1", "t2");
+  const Row = continuedNoteRenderer.render;
+  const row = renderToStaticMarkup(<StoreContext.Provider value={store}><Row event={note} events={[first, note]} store={store} /></StoreContext.Provider>);
+  expect(row).toContain("<button>Redact</button>");
+
+  store.apply({ type: "event", event: event("context.summarised", { through: "q3", model: "claude-sonnet-5-5", content: [], stopReason: "end_turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, continuedIn: "t2" }, "s1") });
+  expect(header(store, "t1")).toContain("<button>Redact</button>");
+  expect(header(store, "t2")).not.toContain("Redact");
 });
