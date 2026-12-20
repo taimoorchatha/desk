@@ -1,0 +1,15 @@
+/* The "Connectors" section (connectors.tsx and its two parts). */
+.connectors { list-style: none; margin: 0; padding: 0; }
+.connector { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.connector-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.connector-line .more { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+.connector-line button:not(.more), .connector-buttons button, .connector-add button, .connector-review button { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.connector-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.connector-tools ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.connector-tool { margin: 4px 0; }
+.connector-tool pre, .connector-review pre { max-height: 200px; overflow: auto; white-space: pre-wrap; }
+.connector-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.connector-add { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.connector-add input, .connector-add textarea, .connector-add select { max-width: 100%; }
+.connector-secret { display: flex; gap: 6px; }
+.connector-add-actions { display: flex; gap: 8px; }
