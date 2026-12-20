@@ -42,12 +42,16 @@ function commandOrInput(ctx: MenuContext): string {
   return commandOf(ctx) ?? JSON.stringify(startedOf(ctx)?.input ?? null, null, 2);
 }
 
+// A step that isn't in the tab's view has nothing to copy, so neither item applies.
+const isMissing = (ctx: MenuContext) => startedOf(ctx) === undefined;
+
 export const toolsMenuItems: MenuItem[] = [
   {
     on: "tool",
     id: "tool-timeline.copy-input",
     title: (ctx) => (commandOf(ctx) === null ? "Copy input" : "Copy command"),
     group: "copy",
+    hidden: isMissing,
     disabled: noClipboard,
     run: (ctx) => navigator.clipboard.writeText(commandOrInput(ctx)),
   },
@@ -56,6 +60,7 @@ export const toolsMenuItems: MenuItem[] = [
     id: "tool-timeline.copy-output",
     title: "Copy output",
     group: "copy",
+    hidden: isMissing,
     disabled: (ctx) => (endedOf(ctx) ? noClipboard() : "The step hasn't finished."),
     run: (ctx) => navigator.clipboard.writeText(outputText(endedOf(ctx)!)),
   },

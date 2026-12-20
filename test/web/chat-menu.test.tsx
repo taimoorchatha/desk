@@ -166,6 +166,10 @@ test("Copy output writes what the step's Copy button copies, and waits for a run
   expect(running.disabled).toBe("The step hasn't finished.");
 });
 
+test("a step that isn't in the tab's view offers nothing to copy", () => {
+  expect(rowsFor(tool(shellStart), [user, reply])).toEqual([]);
+});
+
 test("an older command event copies its stdout then stderr", () => {
   const display = { type: "command", command: "ls", stdout: "a.md\n", stderr: "ls: b: missing", exitCode: 1 };
   const ended = event("tool.ended", { executionId: "x1", callId: "a", status: "error", output: "x", ms: 1, display }, 4);
