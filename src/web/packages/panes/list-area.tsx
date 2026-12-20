@@ -3,7 +3,7 @@
 // a tab does, by selecting or closing; expanding and folding are the list's
 // own state. So widening the window brings back the same panes and splits.
 import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
-import type { Store } from "../../store.ts";
+import { OPEN_THREAD, type OpenThread, type Store } from "../../store.ts";
 import { activeKey, selectThread, type Layout } from "./layout.ts";
 import { dropGone, expand, fold, loadList, markSeen, maximize, rows, saveList, type ListState, type Row } from "./list.ts";
 import { ListRow, rowNeedsYou } from "./row.tsx";
@@ -127,10 +127,17 @@ export function ListArea({ ctx }: Props) {
   // The history entry follows the maximized row: pushed when one fills the
   // screen, replaced when another takes its place, and popped when the
   // owner goes back any other way than Back, so Back never lands on a dead entry.
+  // A row closed while maximized only has its mark cleared: the shell pushes
+  // the next chat's URL on top in the same commit, so going back would land
+  // on the closed chat's URL and reopen it. Closing leaves list.maximized
+  // naming the gone row until dropGone; going back sets it to null.
   useEffect(() => {
     const marked = historyMark();
     if (!maximizedRow) {
-      if (marked !== null) history.back();
+      if (marked === null) return;
+      const wasClosed = list.maximized !== null;
+      if (wasClosed) history.replaceState(null, "");
+      else history.back();
       return;
     }
     if (marked === maximizedRow.key) return;
@@ -142,6 +149,18 @@ export function ListArea({ ctx }: Props) {
     const onPop = () => setList((now) => maximize(now, historyMark()));
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // A chat's branch switcher, /fork or a subtask's Open shows another chat in
+  // the same tab (the shell's switchThread), so a maximized row stays
+  // maximized on the chat that took its place.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const { from, thread, beside } = (e as CustomEvent<OpenThread>).detail;
+      if (beside) return;
+      setList((now) => (now.maximized === from ? maximize(expand(fold(now, from), thread), thread) : now));
+    };
+    window.addEventListener(OPEN_THREAD, onOpen);
+    return () => window.removeEventListener(OPEN_THREAD, onOpen);
   }, []);
 
   // The row that fills the screen leaves the list's flow, so the list's scroll

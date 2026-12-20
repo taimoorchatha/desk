@@ -3,7 +3,7 @@ import { act } from "react";
 import { App } from "../../src/web/app.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { EMPTY_LAYOUT, openAt, openBeside, openThread, selectThread, type Layout } from "../../src/web/packages/panes/layout.ts";
-import { createStore, type Store } from "../../src/web/store.ts";
+import { createStore, openThreadFrom, type Store } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
 
@@ -13,23 +13,44 @@ function event(thread: string, type: string, data: unknown): StoredEvent {
   return { id: `e${cursor}`, origin: "n", originSeq: cursor, thread, type, v: 1, at: `${cursor}`, epoch: 0, data, cursor };
 }
 
-// A browser tab's history: entries, the one shown, and Back firing popstate after the call returns.
-let entries: { state: unknown; url?: string }[] = [];
+// A browser tab's history and location, as the shell and the list see them.
+// Back and Forward move later, as a browser's do, then fire popstate, and
+// hashchange too when the hash differs. Setting the hash pushes an entry and
+// fires hashchange, as the shell does when it follows the focused chat.
+let entries: { state: unknown; url: string }[] = [];
 let at = 0;
+const hashOf = (url: string) => (url.includes("#") ? url.slice(url.indexOf("#")) : "");
+function go(step: number) {
+  queueMicrotask(() => {
+    const before = hashOf(entries[at]!.url);
+    at += step;
+    window.dispatchEvent(new Event("popstate"));
+    if (hashOf(entries[at]!.url) !== before) window.dispatchEvent(new Event("hashchange"));
+  });
+}
 const fakeHistory = {
   get state() {
     return entries[at]!.state;
   },
   pushState(state: unknown, _title: string, url?: string) {
-    entries = [...entries.slice(0, at + 1), { state, url }];
+    entries = [...entries.slice(0, at + 1), { state, url: url ?? entries[at]!.url }];
     at += 1;
   },
   replaceState(state: unknown, _title: string, url?: string) {
-    entries[at] = { state, url };
+    entries[at] = { state, url: url ?? entries[at]!.url };
   },
-  back() {
-    at -= 1;
-    queueMicrotask(() => window.dispatchEvent(new Event("popstate")));
+  back: () => go(-1),
+  forward: () => go(1),
+};
+const fakeLocation = {
+  pathname: "/",
+  search: "",
+  get hash() {
+    return hashOf(entries[at]!.url);
+  },
+  set hash(value: string) {
+    fakeHistory.pushState(null, "", `/${value}`);
+    queueMicrotask(() => window.dispatchEvent(new Event("hashchange")));
   },
 };
 
@@ -43,11 +64,12 @@ beforeEach(() => {
     return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
   }) as unknown as typeof fetch;
   saved.clear();
-  entries = [{ state: null }];
+  // twoPanes() focuses t3, so the page is already at its chat.
+  entries = [{ state: null, url: "/#t-t3" }];
   at = 0;
   (globalThis as any).matchMedia = (query: string) => ({ matches: query === "(max-width: 699px)", addEventListener() {}, removeEventListener() {} });
   (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
-  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  (globalThis as any).location = fakeLocation;
   (globalThis as any).history = fakeHistory;
 });
 afterEach(() => {
@@ -158,16 +180,40 @@ test("maximizing moves the caret to the row's composer, and only one row is maxi
     await click(toggleOf(container, "t1"));
     await click(labelled(container, "Maximize Title t1"));
     expect(document.activeElement).toBe(find(row(container, "t1"), (node) => node.tagName === "textarea")[0]);
-    // The ⋯ menu's Maximize on another row replaces the maximized one, and the entry with it.
+    // The ⋯ menu's Maximize on another row replaces the maximized one, and the mark with it.
     await click(saying(row(container, "t2"), "Maximize"));
     expect(isMaximized(container, "t2")).toBe(true);
     expect(isMaximized(container, "t1")).toBe(false);
-    expect(entries).toHaveLength(2);
-    expect(entries[1]!.state).toEqual({ deskListMaximized: "t2" });
+    expect(entries.filter((entry) => entry.state !== null)).toEqual([{ state: { deskListMaximized: "t2" }, url: "/#t-t2" }]);
     expect(savedLayout()).toEqual(selectThread(layout, "t2"));
     await click(saying(row(container, "t2"), "Restore"));
     expect(isMaximized(container, "t2")).toBe(false);
-    expect(at).toBe(0);
+    expect(entries[at]!.state).toBeNull();
+  });
+});
+
+const tabsOf = (layout: Layout): string[] => JSON.stringify(layout.root).match(/"thread":"[^"]+"/g)!.map((each) => each.slice(10, -1));
+
+test("closing the maximized row closes it: its mark is cleared in place, not popped under the shell's next URL", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    await click(labelled(container, "Maximize Title t3"));
+    await click(saying(row(container, "t3"), "Close"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(tabsOf(savedLayout())).toEqual(["t1", "t2"]);
+    expect(row(container, "t3")).toBeUndefined();
+    expect(entries.every((entry) => entry.state === null)).toBe(true);
+    expect(fakeLocation.hash).toBe("#t-t2");
+  });
+});
+
+test("a chat shown in place in the maximized row's tab (/fork, the branch switcher) stays maximized, with no extra tab", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3", "t4"), async (container) => {
+    await click(labelled(container, "Maximize Title t3"));
+    await act(async () => openThreadFrom({ from: "t3", thread: "t4", beside: false }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(tabsOf(savedLayout())).toEqual(["t1", "t2", "t4"]);
+    expect(isMaximized(container, "t4")).toBe(true);
+    expect(entries[at]).toEqual({ state: { deskListMaximized: "t4" }, url: "/#t-t4" });
   });
 });
 
@@ -227,7 +273,7 @@ test("a reload keeps the maximized row only in the browser tab whose history mar
   await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
     expect(isMaximized(container, "t3")).toBe(false);
   });
-  entries = [{ state: null }, { state: { deskListMaximized: "t2" } }];
+  entries = [{ state: null, url: "/#t-t3" }, { state: { deskListMaximized: "t2" }, url: "/#t-t2" }];
   at = 1;
   await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
     expect(isMaximized(container, "t2")).toBe(true);
