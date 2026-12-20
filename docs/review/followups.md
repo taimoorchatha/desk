@@ -67,3 +67,15 @@ Open items the builders and reviewers raised that belong to a later package or n
 - **The terminal switch is polled once a second** (decision needed). The Settings route has no push hook, so `terminals.ts` rereads permissions.json while any terminal is open. A hook in `guard-rails.ts` would be immediate, at the cost of three small core edits.
 - **Flaky under full-suite load** (open): `test/http/chatgpt.test.ts` "no sign-in pending, a wrong or repeated state, or localhost changes nothing"; `test/tools/list_files.test.ts`'s 5 s hook on a busy Mac. Two leaks that broke whole later folders were fixed on 2026-12-19: the browser download test's timers, and the children's bare setTimeouts.
 - **Stale spec status lines** (open): terminal.md still says nothing is built; v0.1-plan.md has no rows for the CN, TM, AC or CC packages.
+
+## From the waves of 2026-12-19, evening (terminal TML/TMN, browser BR10, connectors CNF/CNL, import IMJ)
+
+- **Closing a terminal tab leaves its shell running** (open, panes). The tab's x, middle-click and Mod+W close the tab in `panes/shell.tsx` and `keys.ts`, which can't reach the terminal package. Fix: for a key starting `terminal:`, call `endTerminal(restartedAs(id))` from `terminal/socket.ts`, with the spec's inline "End? Yes, No" for a running one. Until then the status item still lists the shell and can reopen it.
+- **`panes/shell.tsx` is 486 lines** (open). Split it before the next change there, or the fix above pushes it past 500.
+- **Terminal font size isn't in Settings** (open, TML). terminal.md decision 9 puts it there; `theme.ts` hardcodes 13 px.
+- **No `{type: 'terminals'}` live frame** (open, TMF). The status item polls `GET /api/terminals` every 5 s instead. A frame from `terminals.ts` through `live.ts` would let it drop the poll.
+- **A chat continued from an imported record before a redaction keeps the redacted text** (open, privacy). `redact.ts`'s carrying-notes check follows child chats only, not chats linked by `continues`. Fix: treat `continues` the same way, so redacting an `import.message` also blanks a note that carried it.
+- **The continue estimate route isn't in import.md** (open, docs). IMJ added `GET /api/imports/records/:thread/continue` so the record view can show both buttons' cost before the owner types; the spec should name it.
+- **Browser panel is a chat header, not a pane** (open, docs). browser.md says a `panel` slot; panes only know chat and terminal kinds. G351 also says "Settings, Browser", which is now "Browser for agents" beside the signed-in "Browsers".
+- **Connector sign-in failures live in memory** (open, CNF). The connector store has no way to note a problem from outside, so `connectors.ts` keeps its own map; a restart forgets why a sign-in failed. Spec decision 7 wants it recorded.
+- **About ten page callers set `content-type: application/json` themselves** (tidy). `deskFetch` adds it now; the explicit headers can go in a cleanup.
