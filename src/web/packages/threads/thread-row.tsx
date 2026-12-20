@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { REDACTED } from "../../../store/redact.ts";
 import type { StoredEvent, ThreadSummary } from "../../../types.ts";
 import { postJson } from "../../api.ts";
+import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { Slot } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
 import { indentOf, NeedsYouMark } from "../children/line.tsx";
@@ -19,9 +20,11 @@ type RowProps = {
   needsYou?: boolean;
   onNewUnder?: (thread: ThreadSummary) => void;
   onThreadClick?: (thread: string, e: MouseEvent) => void;
+  // The thread a click on this row opens, which a drag carries too.
+  openIdOf?: (chat: string) => string;
 };
 
-export function ThreadRow({ store, thread, active, level = 0, needsYou = false, onNewUnder, onThreadClick }: RowProps) {
+export function ThreadRow({ store, thread, active, level = 0, needsYou = false, onNewUnder, onThreadClick, openIdOf }: RowProps) {
   const label = useThreadLabel(store, thread.id);
   const [draft, setDraft] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -105,9 +108,10 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
     void saveRename(draft!.trim());
   }
 
+  // A link is already draggable, so the row only says what a drag carries.
   const name =
     draft === null ? (
-      <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)} onDoubleClick={startRename}>
+      <a href={`#t-${thread.id}`} onClick={(e) => onThreadClick?.(thread.id, e)} onDoubleClick={startRename} onDragStart={(e) => e.dataTransfer.setData(THREAD_DRAG_TYPE, openIdOf?.(thread.id) ?? thread.id)}>
         {label}
         {thread.workspace && <span className="thread-folder" title={thread.workspace}>{folderName(thread.workspace)}</span>}
       </a>

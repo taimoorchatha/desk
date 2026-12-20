@@ -69,7 +69,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     pick(branch, e);
   };
   const row = (thread: ThreadSummary, level = 0, needsYou = false) => (
-    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} />
+    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={(chat) => lastBranchOf(store, chat)} />
   );
   // A chat, then the line that unfolds the chats under it, then those chats.
   function treeRows(thread: ThreadSummary, level: number): ReactNode[] {

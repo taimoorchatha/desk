@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
+import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { showingChats } from "../../socket.ts";
 import { useTabLabel } from "../../branch-labels.ts";
 import { OPEN_THREAD, useRunning, useSynced, type OpenThread, type Store } from "../../store.ts";
@@ -34,6 +35,7 @@ import {
   itemKey,
   minimizePane,
   moveThread,
+  openAt,
   openBeside,
   openThread,
   resize,
@@ -177,6 +179,17 @@ function PaneShell({ store, status, banner }: ShellProps) {
     setLayout((now) => (beside ? openBeside(now, thread) : openThread(now, thread)));
   }
 
+  // With no pane yet, a chat dropped anywhere on the page opens in the first one.
+  function acceptChatDrag(e: DragEvent) {
+    if (e.dataTransfer.types.includes(THREAD_DRAG_TYPE)) e.preventDefault();
+  }
+  function openDroppedChat(e: DragEvent) {
+    const thread = e.dataTransfer.getData(THREAD_DRAG_TYPE);
+    if (!thread) return;
+    e.preventDefault();
+    setLayout((now) => openThread(now, thread));
+  }
+
   const ctx: Ctx = { store, layout, setLayout };
   return (
     <div className="app">
@@ -185,7 +198,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
         keyedBy="threads"
         props={{ store, active: current, defaultWorkspace: status?.defaultWorkspace ?? "", version: status?.version ?? "", onThreadClick }}
       />
-      <main className="chat">
+      <main className="chat" onDragOver={layout.root ? undefined : acceptChatDrag} onDrop={layout.root ? undefined : openDroppedChat}>
         {banner}
         {layout.root ? <PaneArea ctx={ctx} narrow={narrow} /> : <p className="empty">Pick a thread or start a new one.</p>}
       </main>
@@ -277,6 +290,9 @@ function startResize(e: PointerEvent<HTMLElement>, split: Split, box: Box, setLa
 
 const DRAG_TYPE = "application/x-desk-tab";
 
+// A pane tab or a sidebar chat row is being dragged.
+const isOurDrag = (e: DragEvent) => e.dataTransfer.types.includes(DRAG_TYPE) || e.dataTransfer.types.includes(THREAD_DRAG_TYPE);
+
 type LeafProps = { leaf: Leaf; ctx: Ctx; style: CSSProperties; bar: "vertical" | "horizontal" | null; canMinimize: boolean };
 
 function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
@@ -287,7 +303,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
 
   // Over the tab bar a dragged tab joins the tabs; over the chat, the nearest edge decides.
   function onDragOver(e: DragEvent<HTMLElement>, edge: Edge) {
-    if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+    if (!isOurDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setDropEdge(edge);
@@ -298,10 +314,12 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   }
   function onDrop(e: DragEvent<HTMLElement>, edge: Edge) {
     const key = e.dataTransfer.getData(DRAG_TYPE);
+    const thread = e.dataTransfer.getData(THREAD_DRAG_TYPE);
     e.preventDefault();
     e.stopPropagation();
     setDropEdge(null);
-    if (key) setLayout((now) => moveThread(now, key, leaf.id, edge));
+    if (key) return setLayout((now) => moveThread(now, key, leaf.id, edge));
+    if (thread) setLayout((now) => openAt(now, thread, leaf.id, edge));
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 

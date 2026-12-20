@@ -223,6 +223,19 @@ export function moveThread(layout: Layout, key: string, target: string, edge: Ed
   return settle(replace(rest, target, (old) => splitOff(old, leaf, edge)), layout.main, leaf.id);
 }
 
+// A chat dragged in from the sidebar lands like a dragged tab: in a pane's tabs
+// ("middle") or in a new pane split off one of its edges. A chat that is already
+// open moves there instead, so it never has two tabs.
+export function openAt(layout: Layout, thread: string, target: string, edge: Edge): Layout {
+  if (leafWith(layout, thread)) return moveThread(layout, thread, target, edge);
+  const targetLeaf = leaves(layout.root).find((leaf) => leaf.id === target);
+  if (!targetLeaf) return openThread(layout, thread);
+  const item: Item = { kind: "chat", thread };
+  if (edge === "middle") return settle(replace(layout.root!, target, (leaf) => addTab(leaf as Leaf, item)), layout.main, target);
+  const leaf = newLeaf(item);
+  return settle(replace(layout.root!, target, (old) => splitOff(old, leaf, edge)), layout.main, leaf.id);
+}
+
 // A closed pane's place goes to the other side of its split. Of that side's
 // panes, the first one (top-left) or the last one (bottom-right) is at the
 // corner beside the closed pane, so it borders it.
