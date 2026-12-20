@@ -110,8 +110,9 @@ export function createTerminals(options: TerminalsOptions) {
         continue;
       }
       if (attached.sentTo < terminal.screen.start) {
-        if (!send(terminal, JSON.stringify({ type: "skipped", bytes: terminal.screen.start - attached.sentTo }))) return;
+        const skipped = terminal.screen.start - attached.sentTo;
         resync(terminal, attached);
+        if (!send(terminal, JSON.stringify({ type: "skipped", bytes: skipped, resync: attached.resync.length }))) return;
         continue;
       }
       const bytes = terminal.screen.read(attached.sentTo, room);
@@ -204,8 +205,11 @@ export function createTerminals(options: TerminalsOptions) {
       previous.socket.close(1000, "Opened in another tab");
     }
     const state = terminal.exit ? "exited" : "running";
-    send(terminal, JSON.stringify({ type: "ready", cols: terminal.cols, rows: terminal.rows, title: terminal.screen.title, state }));
+    // The replay's length goes with ready and skipped, so the page can tell old
+    // bytes from new: it drops its own keys, and the bells, clipboard questions
+    // and query answers in the replay, until that many are written (T-11, UI-3).
     resync(terminal, attached);
+    send(terminal, JSON.stringify({ type: "ready", cols: terminal.cols, rows: terminal.rows, title: terminal.screen.title, state, resync: attached.resync.length }));
     pump(terminal);
     if (terminal.screen.inAlternateScreen && !terminal.exit) nudge(terminal);
     return true;

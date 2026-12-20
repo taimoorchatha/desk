@@ -26,7 +26,7 @@ export type TerminalStatus =
 
 export type Notice = { kind: "skipped" | "dropped"; bytes: number };
 
-// resync: how many bytes of replay follow ready or skipped, if desk says.
+// resync: how many bytes of replay follow ready or skipped.
 type DeskFrame =
   | { type: "ready"; cols: number; rows: number; title: string; state: "running" | "exited"; resync?: number }
   | { type: "exited"; code: number | null; signal: string | null }

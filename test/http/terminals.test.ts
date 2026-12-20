@@ -173,7 +173,8 @@ test("the socket: ready and the screen, keys in, resize, ack; an unknown termina
   const { id } = await newTerminal(desk);
   const page = await openSocket(desk, id);
   await waitFor(() => page.output.includes("READY"), "the fake to start");
-  expect(page.texts[0]).toEqual({ type: "ready", cols: 80, rows: 24, title: "", state: "running" });
+  expect(page.texts[0]).toMatchObject({ type: "ready", cols: 80, rows: 24, title: "", state: "running" });
+  expect(page.texts[0].resync).toBeNumber();
 
   page.ws.send(new TextEncoder().encode("where\r"));
   await waitFor(() => page.output.includes("WHERE"), "where");

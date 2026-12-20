@@ -131,7 +131,7 @@ test("a second page takes the terminal: the first is told and closed, the second
   terminals.attach(id, second);
   expect(first.texts.at(-1)).toEqual({ type: "taken" });
   expect(first.closed).toBe(1000);
-  expect(second.texts[0]).toEqual({ type: "ready", cols: 80, rows: 24, title: "", state: "running" });
+  expect(second.texts[0]).toEqual({ type: "ready", cols: 80, rows: 24, title: "", state: "running", resync: second.bytesSent() });
   expect(second.output()).toStartWith("\x1bc");
   expect(second.output()).toContain("READY");
   terminals.endAll();
@@ -148,7 +148,7 @@ test("the attached page is told when the shell exits, and a page attaching later
   expect(socket.texts.at(-1)).toEqual({ type: "exited", code: null, signal: "SIGHUP" });
   const later = fakeSocket();
   terminals.attach(id, later);
-  expect(later.texts).toEqual([{ type: "ready", cols: 80, rows: 24, title: "", state: "exited" }, { type: "exited", code: null, signal: "SIGHUP" }]);
+  expect(later.texts).toEqual([{ type: "ready", cols: 80, rows: 24, title: "", state: "exited", resync: later.bytesSent() }, { type: "exited", code: null, signal: "SIGHUP" }]);
 });
 
 const KB = 1024;
@@ -210,6 +210,26 @@ test("a socket whose queue is full gets nothing more until Bun's drain", () => {
   expect(socket.bytesSent()).toBe(before + 10 * KB);
 });
 
+// The page drops its keys, and the replay's bells, clipboard questions and
+// query answers, until it has written this many bytes (T-11, audit 2 UI-3).
+test("ready says how many bytes of replay follow it, and live output comes after them", () => {
+  const { ptys, start } = standIn();
+  const timers = manualTimers();
+  const terminals = createTerminals({ setting: settingOf(), argv: () => FAKE, start, after: timers.after });
+  const { id } = terminals.create(fakeHome, 80, 24) as { id: string };
+  ptys[0]!.events.data(new TextEncoder().encode("old\x07\x1b]52;c;aGk=\x07"));
+  const socket = fakeSocket();
+  terminals.attach(id, socket);
+  const replay = socket.bytesSent();
+  expect(replay).toBeGreaterThan(0);
+  expect(socket.texts[0]).toMatchObject({ type: "ready", resync: replay });
+  expect(socket.output()).toContain("\x1b]52;c;aGk=");
+
+  ptys[0]!.events.data(new TextEncoder().encode("new"));
+  timers.runAll();
+  expect(socket.bytesSent()).toBe(replay + 3);
+});
+
 test("a page that fell further behind than the ring is told what it skipped and resynced", () => {
   const { ptys, start } = standIn();
   const terminals = createTerminals({ setting: settingOf({ scrollbackKB: 64 }), argv: () => FAKE, start });
@@ -223,11 +243,12 @@ test("a page that fell further behind than the ring is told what it skipped and 
   expect(socket.bytesSent()).toBe(256 * KB);
   expect(socket.texts.some((frame) => frame.type === "skipped")).toBe(false);
 
+  const beforeSkip = socket.bytesSent();
   terminals.ack(id, socket, 10_000 * KB);
   const sentTo = 256 * KB - resyncBytes;
   const ringStart = 384 * KB + 9 - 64 * KB;
   const skipped = ringStart - sentTo;
-  expect(socket.texts.at(-1)).toEqual({ type: "skipped", bytes: skipped });
+  expect(socket.texts.at(-1)).toEqual({ type: "skipped", bytes: skipped, resync: socket.bytesSent() - beforeSkip });
   expect(socket.output()).toEndWith("\x1bcthe end\x1b[?1000l\x1b[?1l\x1b[?25h\x1b[?1004l\x1b[?1006l\x1b[?2004l");
 });
 
