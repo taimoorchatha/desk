@@ -2,8 +2,9 @@
 // read (docs/spec/memory.md, decision 6), as machines are kept in `desk`: no
 // table to migrate, and the log stays the truth. Every write checks here what
 // a memory may hold, so the tools, the routes and the importer can't differ:
-// at most 500 characters, no secret, at most 200 in one scope.
+// at most 500 characters, no secret, no hidden character, at most 200 in one scope.
 import type { Database } from "bun:sqlite";
+import { escapeOf, INVISIBLE } from "../hidden-chars.ts";
 import { scanSecrets } from "../import/secrets.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { isInside, realish } from "../tools/paths.ts";
@@ -85,6 +86,14 @@ export function textProblem(text: string): string | undefined {
   if (length > MAX_MEMORY_CHARS) return `A memory is at most ${MAX_MEMORY_CHARS} characters; this is ${length}.`;
   const secret = scanSecrets(text, "flag").findings[0];
   if (secret) return `This looks like a secret (${secret.kind}). desk never saves secrets in memory.`;
+  // Refused, not stripped, as a secret is: a reviewed memory goes into new
+  // chats' system prompts, so what the owner reads must be all there is.
+  const hidden = new Set(Array.from(text.matchAll(INVISIBLE), (match) => escapeOf(match[0])));
+  if (hidden.size > 0) {
+    const named = [...hidden].slice(0, 3).join(" ");
+    const more = hidden.size > 3 ? " and more" : "";
+    return `This text holds hidden characters (${named}${more}), which draw as nothing or reorder text. desk never saves them in memory.`;
+  }
   return undefined;
 }
 

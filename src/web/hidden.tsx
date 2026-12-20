@@ -2,27 +2,12 @@
 // as nothing or reorders text shown as a visible escape such as [U+202E].
 // A direction override or a zero-width space could otherwise make a command
 // read differently from what runs. Display only: the ask and the rule it
-// makes keep the raw text.
+// makes keep the raw text. Which characters count is in src/hidden-chars.ts.
 import type { ReactNode } from "react";
+import { escapeOf, hasHidden, INVISIBLE } from "../hidden-chars.ts";
 import "./hidden.css";
 
-// Every code point that renders as nothing, as a blank, or reorders text:
-// controls and format characters (zero-width spaces, bidi overrides, Unicode
-// tags), every space and separator but the plain space, the characters Unicode
-// says draw nothing by default (variation selectors, Hangul fillers, the
-// combining grapheme joiner), and two blank glyphs, Braille blank and the
-// musical null notehead. A space other than U+0020 is escaped because it reads
-// exactly like one in a folder name. Newline and tab stay.
-export const INVISIBLE = /[^\P{C}\n\t]|[^\P{Z} ]|[\p{Default_Ignorable_Code_Point}⠀\u{1D159}]/gu;
-
-export function hasHidden(text: string): boolean {
-  return text.search(INVISIBLE) !== -1;
-}
-
-function escapeOf(char: string): string {
-  const hex = char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
-  return `[U+${hex}]`;
-}
+export { hasHidden, INVISIBLE };
 
 export function Shown({ text }: { text: string }) {
   const parts: ReactNode[] = [];

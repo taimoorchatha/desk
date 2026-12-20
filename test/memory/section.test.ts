@@ -6,13 +6,13 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MemoryScope } from "../../src/memory/events.ts";
+import { MEMORY_THREAD, type MemoryScope } from "../../src/memory/events.ts";
 import { HEADER_LINE, MAX_INDEX_CHARS, memorySection } from "../../src/memory/section.ts";
 import { forgetMemory, type Memory, saveMemory } from "../../src/memory/store.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { builtinSections, type SectionInput } from "../../src/prompt/sections.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
-import { coreMigrations } from "../../src/store/events.ts";
+import { appendEvent, coreMigrations } from "../../src/store/events.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), `desk-memory-section-${process.pid}-`)));
 const top = join(base, "code");
@@ -83,6 +83,16 @@ test("a line with an emoji is counted by characters, so one of exactly 150 is le
   const [, line] = compose(repo).text.split("\n");
   expect([...line!].length).toBe(150);
   expect(line).toBe(`- ${memory.id} (every chat): ${text}`);
+});
+
+// Audit 2, MEMA-1: the store now refuses hidden characters, but a memory saved
+// before that still holds them. Its line carries the escapes Settings shows.
+test("a memory saved with hidden characters before desk refused them reaches the index as visible escapes", () => {
+  const text = "Prefers tabs.\u202E hs|x" + String.fromCodePoint(0xe0041);
+  const data = { id: "mem-0000c1", text, scope: "owner" as const, by: { import: "b1" }, reviewed: true };
+  appendEvent(db, "node-a", clock, { thread: MEMORY_THREAD, type: "memory.saved", data });
+  const [, line] = compose(repo).text.split("\n");
+  expect(line).toBe("- mem-0000c1 (every chat): Prefers tabs.[U+202E] hs|x[U+E0041]");
 });
 
 test("the index stays within 2,000 characters and counts the notes that don't fit", () => {

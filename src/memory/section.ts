@@ -5,6 +5,7 @@
 // through recall, as a tool result.
 import type { Database } from "bun:sqlite";
 import { relative, sep } from "node:path";
+import { escapeHidden } from "../hidden-chars.ts";
 import type { Section } from "../prompt/sections.ts";
 import type { Settings } from "../settings/file.ts";
 import { realish } from "../tools/paths.ts";
@@ -38,9 +39,11 @@ function scopeLabel(memory: Memory, chatFolder: string): string {
 }
 
 // One line each, so a note's own line breaks can't pose as more of the index.
-// Cut by characters, not UTF-16 units, so an emoji is never split.
+// A memory saved before desk refused hidden characters still has them: they
+// go in as the escapes Settings shows, never raw. Cut by characters, not
+// UTF-16 units, so an emoji is never split.
 function indexLine(memory: Memory, chatFolder: string): string {
-  const text = memory.text.replace(/\s+/g, " ").trim();
+  const text = escapeHidden(memory.text.replace(/\s+/g, " ").trim());
   const line = [...`- ${memory.id} (${scopeLabel(memory, chatFolder)}): ${text}`];
   if (line.length <= MAX_LINE_CHARS) return line.join("");
   return line.slice(0, MAX_LINE_CHARS - 1).join("") + "…";
