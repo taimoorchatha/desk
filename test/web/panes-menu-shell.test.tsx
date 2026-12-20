@@ -1,0 +1,128 @@
+// The pane shell's side of desk's right-click menu: what it marks, the tab a
+// right-click selects, and Close tab on a running terminal asking as its × does.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import { App } from "../../src/web/app.tsx";
+import { buildMenu, type ItemRow } from "../../src/web/packages/context/build.ts";
+import { registryNow } from "../../src/web/packages/context/menu.tsx";
+import { commandById } from "../../src/web/keys.ts";
+import { attachedShell } from "../../src/web/packages/panes/keys.ts";
+import { activeKey, EMPTY_LAYOUT, itemKey, leaves, openTerminal, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { terminalCloser } from "../../src/web/packages/terminal/close.ts";
+import { refreshTerminals } from "../../src/web/packages/terminal/status.tsx";
+import { packageDefinition, putBack, register, registeredIds, unregister, type DeskPackage } from "../../src/web/slots.tsx";
+import { createStore, type Store } from "../../src/web/store.ts";
+import { created } from "./children-kit.tsx";
+import { installDom } from "./dom.ts";
+
+// The terminal package's panel is a stand-in, but its closer is the real one.
+const standIn = { id: "fake-terminal", slots: { panel: { kind: "terminal", render: () => <p>shell</p> }, "panes.tab-close": terminalCloser } };
+let realTerminal: DeskPackage | undefined;
+beforeAll(() => {
+  if (registeredIds().includes("terminal")) realTerminal = packageDefinition("terminal");
+  unregister("terminal");
+  register(standIn);
+});
+afterAll(() => {
+  unregister("fake-terminal");
+  if (realTerminal) putBack(realTerminal);
+});
+
+const saved = new Map<string, string>();
+const realFetch = globalThis.fetch;
+const deleted: string[] = [];
+beforeEach(async () => {
+  saved.clear();
+  deleted.length = 0;
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) };
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  (globalThis as any).history = { replaceState() {} };
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") deleted.push(url);
+    if (url === "/api/terminals" && !init?.method) return Response.json([{ id: "x1", folder: "/work/desk", title: "", state: "running" }]);
+    return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
+  }) as typeof fetch;
+  await refreshTerminals();
+});
+afterEach(() => {
+  for (const name of ["location", "history", "localStorage", "matchMedia"]) delete (globalThis as any)[name];
+  globalThis.fetch = realFetch;
+});
+
+function storeWith(...threads: string[]): Store {
+  const store = createStore();
+  for (const thread of threads) store.apply({ type: "event", event: created(thread, `Title ${thread}`) });
+  return store;
+}
+
+function findAll(node: any, match: (node: any) => boolean, found: any[] = []): any[] {
+  if (match(node)) found.push(node);
+  for (const child of node.childNodes ?? []) findAll(child, match, found);
+  return found;
+}
+const propsOf = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
+const marked = (page: any, kind: string) => findAll(page, (node) => node.attributes?.["data-menu"] === kind);
+
+async function mounted(layout: Layout | null, store: Store, check: (page: any) => Promise<void>) {
+  if (layout) saved.set("desk.panes", JSON.stringify(layout));
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  try {
+    await act(async () => root.render(<App store={store} />));
+    await check(dom.container);
+  } finally {
+    await act(async () => root.unmount());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    dom.uninstall();
+  }
+}
+
+test("every tab is marked with its key and pane, and every pane with its id", async () => {
+  const layout = openThread(openThread(EMPTY_LAYOUT, "a"), "b");
+  const leaf = layout.root!.id;
+  await mounted(layout, storeWith("a", "b"), async (page) => {
+    const tabs = marked(page, "tab").map((node) => [node.attributes["data-tab"], node.attributes["data-leaf"]]);
+    expect(tabs).toEqual([
+      ["a", leaf],
+      ["b", leaf],
+    ]);
+    const panes = marked(page, "pane").map((node) => [node.tagName.toLowerCase(), node.attributes["data-leaf"]]);
+    expect(panes).toEqual([["section", leaf]]);
+  });
+});
+
+test("with nothing open, the main area is a pane with no id", async () => {
+  await mounted(null, storeWith("a"), async (page) => {
+    const panes = marked(page, "pane").map((node) => [node.tagName.toLowerCase(), node.attributes["data-leaf"]]);
+    expect(panes).toEqual([["main", ""]]);
+  });
+});
+
+test("a right-click selects its tab before the menu reads the layout, so the keys shown act on it", async () => {
+  await mounted(openThread(openThread(EMPTY_LAYOUT, "a"), "b"), storeWith("a", "b"), async (page) => {
+    const tabA = marked(page, "tab")[0];
+    expect(activeKey(attachedShell()!.layout())).toBe("b");
+    // Outside act: the menu is built in this same event, before React renders.
+    propsOf(tabA).onContextMenu({});
+    expect(activeKey(attachedShell()!.layout())).toBe("a");
+    await act(async () => {});
+    expect(leaves(JSON.parse(saved.get("desk.panes")!).root)[0]!.active).toBe(0);
+  });
+});
+
+test("Close tab on a running terminal's tab asks as its × does, and ends nothing until Yes", async () => {
+  const layout = openTerminal(openThread(EMPTY_LAYOUT, "a"), "x1", "/work/desk");
+  await mounted(layout, storeWith("a"), async (page) => {
+    const tab = marked(page, "tab").find((node) => node.attributes["data-tab"] === "terminal:x1");
+    const target = { kind: "tab" as const, key: tab.attributes["data-tab"], leaf: tab.attributes["data-leaf"] };
+    const rows = buildMenu({ target, element: tab }, { store: storeWith("a"), thread: "a" }, registryNow());
+    const close = rows.find((row): row is ItemRow => row.kind === "item" && row.title === "Close tab")!;
+    await act(async () => void (await commandById(close.item.command!)!.run({ store: close.ctx.store, thread: close.ctx.thread }, "")));
+    expect(findAll(page, (node) => node.attributes?.["aria-label"] === "End terminal desk?").length).toBe(1);
+    expect(deleted).toEqual([]);
+    expect(leaves(attachedShell()!.layout().root).flatMap((leaf) => leaf.tabs.map(itemKey))).toContain("terminal:x1");
+  });
+});

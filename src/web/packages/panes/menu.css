@@ -1,0 +1,2 @@
+/* A pane is marked for desk's menu, and the callout it turns off would reach its messages too; their text keeps the phone's own long-press. */
+[data-menu="pane"] [data-menu="message"] { -webkit-touch-callout: default; }

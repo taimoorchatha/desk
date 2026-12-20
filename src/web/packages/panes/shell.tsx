@@ -48,11 +48,12 @@ import {
   type Split,
 } from "./layout.ts";
 import { ListArea } from "./list-area.tsx";
-import { newChatCommands } from "./menu.ts";
+import { newChatCommands, paneMenuItems } from "./menu.ts";
 import { MinimizedBar } from "./minimized.tsx";
 import { useListLayout } from "./mode.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
 import { TabLabel, TabMenu, TerminalOff, TerminalTabLabel } from "./tabs.tsx";
+import "./menu.css";
 import "./panes.css";
 import "./tab-close.css";
 
@@ -63,6 +64,7 @@ export type Ctx = Pick<ShellProps, "store"> & {
   asking: string | null;
   close: (key: string, confirmed?: boolean) => void;
   cancelClose: () => void;
+  selectTab: (key: string) => void;
 };
 
 function threadFromHash(): string | null {
@@ -135,6 +137,14 @@ function PaneShell({ store, status, banner }: ShellProps) {
     setAsking(null);
     change(closeThread(latest.current, key));
     closer?.end(item);
+  }
+
+  // A right-click selects its tab, as a left click would, so the keys the menu
+  // shows act on it. The ref moves at once: the menu reads the layout in this
+  // same event, before React renders.
+  function selectTab(key: string) {
+    latest.current = selectThread(latest.current, key);
+    setLayout(latest.current);
   }
 
   useEffect(() => {
@@ -221,7 +231,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
     setLayout((now) => openThread(now, thread));
   }
 
-  const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null) };
+  const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null), selectTab };
   return (
     <div className="app">
       <Slot
@@ -229,7 +239,13 @@ function PaneShell({ store, status, banner }: ShellProps) {
         keyedBy="threads"
         props={{ store, active: current, defaultWorkspace: status?.defaultWorkspace ?? "", version: status?.version ?? "", onThreadClick }}
       />
-      <main className="chat" onDragOver={layout.root ? undefined : acceptChatDrag} onDrop={layout.root ? undefined : openDroppedChat}>
+      <main
+        className="chat"
+        data-menu={layout.root ? undefined : "pane"}
+        data-leaf={layout.root ? undefined : ""}
+        onDragOver={layout.root ? undefined : acceptChatDrag}
+        onDrop={layout.root ? undefined : openDroppedChat}
+      >
         {banner}
         {!layout.root && <p className="empty">Pick a thread or start a new one.</p>}
         {layout.root && (showsList ? <ListArea ctx={ctx} /> : <PaneArea ctx={ctx} narrow={narrow} />)}
@@ -377,6 +393,8 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     <section
       data-pane={leaf.id}
       className={`pane${isFocused ? " focused" : ""}${bar ? " minimized" : ""}`}
+      data-menu="pane"
+      data-leaf={leaf.id}
       style={style}
       onMouseDown={() => setLayout((now) => focusPane(now, leaf.id))}
       onFocus={() => setLayout((now) => focusPane(now, leaf.id))}
@@ -397,6 +415,10 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
               className={index === leaf.active ? "tab active" : "tab"}
               draggable
               onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, key)}
+              data-menu="tab"
+              data-tab={key}
+              data-leaf={leaf.id}
+              onContextMenu={() => ctx.selectTab(key)}
               onAuxClick={(e) => onAuxClick(e, key)}
             >
               {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel id={item.id} folder={item.folder} {...label} {...ask} />}
@@ -427,5 +449,5 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
 export const panes = definePackage({
   id: "panes",
   defines: { "panes.tab-close": { kind: "many", keyedBy: "kind" } },
-  slots: { shell: { render: PaneShell }, command: [...paneCommands, ...newChatCommands], keybinding: paneKeys },
+  slots: { shell: { render: PaneShell }, command: [...paneCommands, ...newChatCommands], keybinding: paneKeys, "context.menu": paneMenuItems },
 });

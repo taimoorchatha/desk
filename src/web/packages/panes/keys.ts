@@ -137,8 +137,9 @@ function bind(keys: string, command: string, when: () => boolean): Keybinding {
 }
 
 export const paneKeys: Keybinding[] = [
-  bind("Mod+W", "panes.close", hasTab),
+  // Alt+W first: the right-click menu shows a command's first key, and a browser tab keeps Cmd+W.
   bind("Alt+W", "panes.close", hasTab),
+  bind("Mod+W", "panes.close", hasTab),
   bind("Mod+\\", "panes.split-right", hasTab),
   bind("Ctrl+\\", "panes.split-right", hasTab),
   bind("Ctrl+Tab", "panes.next-tab", shellIsOn),

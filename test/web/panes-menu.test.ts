@@ -1,7 +1,12 @@
 // Panes' New chat, placed by a pane: the palette's five commands, which make a
-// chat at once in the focused tab's folder and open it on that pane's side.
+// chat at once in the focused tab's folder and open it on that pane's side;
+// and panes' items in the right-click menu on a chat, a tab and a pane.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import "../../src/web/packages/index.ts";
+import { commandById } from "../../src/web/keys.ts";
+import { buildMenu, type ItemRow, type Row } from "../../src/web/packages/context/build.ts";
+import type { MenuTarget } from "../../src/web/packages/context/item.ts";
+import { registryNow } from "../../src/web/packages/context/menu.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { newChatCommands } from "../../src/web/packages/panes/menu.ts";
 import { activeThread, EMPTY_LAYOUT, itemKey, leaves, openBeside, openTerminal, openThread, type Layout, type Pane } from "../../src/web/packages/panes/layout.ts";
@@ -15,6 +20,7 @@ let current: Layout;
 let narrow: boolean;
 let store: Store;
 let made: number;
+let closed: string[];
 
 function shape(pane: Pane | null): string {
   if (!pane) return "empty";
@@ -25,6 +31,7 @@ function shape(pane: Pane | null): string {
 beforeEach(() => {
   posted = [];
   made = 0;
+  closed = [];
   narrow = false;
   (globalThis as any).location = { hash: "" };
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
@@ -36,7 +43,7 @@ beforeEach(() => {
   store.apply({ type: "event", event: created("a", "A", { workspace: "/work/a" }) });
   store.apply({ type: "event", event: created("b", "B", { workspace: "/work/b" }) });
   current = openBeside(openThread(EMPTY_LAYOUT, "a"), "b");
-  attachShell({ layout: () => current, change: (next) => void (current = next), close: () => {}, narrow: () => narrow });
+  attachShell({ layout: () => current, change: (next) => void (current = next), close: (key) => void closed.push(key), narrow: () => narrow });
 });
 
 afterEach(() => {
@@ -119,4 +126,155 @@ test("a refusal from desk is thrown with its words, and nothing opens", async ()
   const before = shape(current.root);
   await expect(run("panes.new-right")).rejects.toThrow("That folder doesn't exist.");
   expect(shape(current.root)).toBe(before);
+});
+
+// The menu's rows for a target, as the context package builds them from every
+// package's items, with the URL on chat a. Keys are written as on a Mac.
+function rowsFor(target: MenuTarget): Row[] {
+  return buildMenu({ target, element: {} as Element }, { store, thread: "a" }, registryNow(), true);
+}
+const itemRows = (rows: Row[]): ItemRow[] => rows.filter((row): row is ItemRow => row.kind === "item");
+// One level as titles, "-" for a separator.
+const drawn = (rows: Row[]) => rows.map((row) => (row.kind === "item" ? row.title : "-"));
+const rowOf = (rows: Row[], title: string, under?: string): ItemRow => {
+  const level = under ? rowOf(rows, under).children : rows;
+  return itemRows(level).find((row) => row.title === title)!;
+};
+// As the menu runs an item: its own run, or its command with the target's thread.
+async function choose(row: ItemRow): Promise<unknown> {
+  if (row.item.run) return row.item.run(row.ctx, "");
+  return commandById(row.item.command!)!.run({ store: row.ctx.store, thread: row.ctx.thread }, "");
+}
+const leafOf = (key: string) => leaves(current.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === key))!.id;
+const chat = (thread: string): MenuTarget => ({ kind: "chat", thread });
+const tab = (key: string): MenuTarget => ({ kind: "tab", key, leaf: leafOf(key) });
+const pane = (leaf: string): MenuTarget => ({ kind: "pane", leaf });
+
+test("a chat offers Open in a new pane and New chat, whose five places come before Under this chat", () => {
+  const rows = rowsFor(chat("a"));
+  expect(drawn(rows).slice(0, 3)).toEqual(["Open in a new pane", "-", "New chat"]);
+  expect(drawn(rowOf(rows, "New chat").children)).toEqual(["Right", "Left", "Above", "Below", "As a tab", "-", "Under this chat"]);
+});
+
+test("New chat on a chat starts in its folder, beside the pane that shows it", async () => {
+  current = openThread(current, "c");
+  await choose(rowOf(rowsFor(chat("a")), "Below", "New chat"));
+  expect(posted[0]!.body).toEqual({ workspace: "/work/a" });
+  expect(shape(current.root)).toBe("row(column(a,*c | *n1) | *b)");
+  expect(activeThread(current)).toBe("n1");
+});
+
+test("New chat on a chat with no tab goes by the focused pane", async () => {
+  store.apply({ type: "event", event: created("z", "Z", { workspace: "/work/z" }) });
+  await choose(rowOf(rowsFor(chat("z")), "As a tab", "New chat"));
+  expect(posted[0]!.body).toEqual({ workspace: "/work/z" });
+  expect(shape(current.root)).toBe("row(*a | b,*n1)");
+});
+
+test("Open in a new pane opens the chat as a Cmd-click on its row does", async () => {
+  store.apply({ type: "event", event: created("z", "Z") });
+  const expected = shape(openBeside(current, "z").root);
+  await choose(rowOf(rowsFor(chat("z")), "Open in a new pane"));
+  expect(shape(current.root)).toBe(expected);
+});
+
+test("too narrow for side-by-side panes, the four sides are disabled with the reason, and As a tab is not", () => {
+  narrow = true;
+  const places = rowOf(rowsFor(chat("a")), "New chat").children;
+  const reasons = itemRows(places).map((row) => [row.title, row.disabled]);
+  const reason = "The window is too narrow for panes side by side.";
+  expect(reasons.slice(0, 5)).toEqual([
+    ["Right", reason],
+    ["Left", reason],
+    ["Above", reason],
+    ["Below", reason],
+    ["As a tab", null],
+  ]);
+});
+
+test("a shown tab's layout items run the pane keys' commands and show their keys, Alt+W for Close tab", () => {
+  const rows = rowsFor(tab("b"));
+  expect(drawn(rows)).toEqual(["New chat", "-", "Rename…", "-", "Split", "Minimize pane", "Close tab"]);
+  expect(drawn(rowOf(rows, "Split").children)).toEqual(["Right", "Down", "Left", "Up"]);
+  const close = rowOf(rows, "Close tab");
+  expect([close.item.command, close.shortcut]).toEqual(["panes.close", { text: "⌥W", aria: "Alt+W" }]);
+  expect(rowOf(rows, "Right", "Split").item.command).toBe("panes.split-right");
+  expect(rowOf(rows, "Minimize pane").item.command).toBe("panes.minimize");
+});
+
+test("on a tab that isn't shown, the same items act on that tab and show no key, which would act on another", async () => {
+  current = openThread(current, "c");
+  const rows = rowsFor(tab("a"));
+  const close = rowOf(rows, "Close tab");
+  expect([close.item.command, close.shortcut]).toEqual([undefined, null]);
+  await choose(close);
+  expect(closed).toEqual(["a"]);
+  await choose(rowOf(rows, "Right", "Split"));
+  expect(shape(current.root)).toBe("row(row(*c | *a) | *b)");
+});
+
+test("Close tab on the shown tab closes it through the shell, which asks where its package says so", async () => {
+  await choose(rowOf(rowsFor(tab("b")), "Close tab"));
+  expect(closed).toEqual(["b"]);
+});
+
+test("Split moves the tab to that side of its pane, and is disabled on the only tab of the only pane", async () => {
+  current = openThread(openThread(EMPTY_LAYOUT, "a"), "b");
+  await choose(rowOf(rowsFor(tab("a")), "Down", "Split"));
+  expect(shape(current.root)).toBe("column(*b | *a)");
+  current = openThread(EMPTY_LAYOUT, "a");
+  expect(rowOf(rowsFor(tab("a")), "Split").disabled).toBe("This is the pane's only tab.");
+});
+
+test("Minimize pane minimizes the tab's pane, and is gone where the pane's – button is", async () => {
+  await choose(rowOf(rowsFor(tab("a")), "Minimize pane"));
+  expect(leaves(current.root).find((leaf) => leaf.id === leafOf("a"))!.minimized).toBe(true);
+  expect(rowOf(rowsFor(tab("b")), "Minimize pane")).toBeUndefined();
+  current = openBeside(openThread(EMPTY_LAYOUT, "a"), "b");
+  narrow = true;
+  expect(rowOf(rowsFor(tab("a")), "Minimize pane")).toBeUndefined();
+});
+
+test("a terminal's tab starts a new chat in the terminal's folder, by its pane, and has no chat items", async () => {
+  current = openTerminal(current, "x1", "/term/dir");
+  const rows = rowsFor(tab("terminal:x1"));
+  expect(drawn(rows)).toEqual(["New chat", "-", "Split", "Minimize pane", "Close tab"]);
+  await choose(rowOf(rows, "Right", "New chat"));
+  expect(posted[0]!.body).toEqual({ workspace: "/term/dir" });
+  expect(shape(current.root)).toBe("row(*a | column(*b | row(*terminal:x1 | *n1)))");
+});
+
+test("a pane's empty space offers New chat, Restore minimized panes and Minimize pane", async () => {
+  const rows = rowsFor(pane(current.focused));
+  expect(drawn(rows)).toEqual(["New chat", "-", "Restore minimized panes", "Minimize pane"]);
+  const restore = rowOf(rows, "Restore minimized panes");
+  expect([restore.disabled, restore.shortcut?.text]).toEqual(["No pane is minimized.", "⌥⇧M"]);
+  await choose(rowOf(rows, "Above", "New chat"));
+  expect(posted[0]!.body).toEqual({ workspace: "/work/b" });
+  expect(shape(current.root)).toBe("row(*a | column(*n1 | *b))");
+});
+
+test("Restore minimized panes restores them, and Minimize pane minimizes a pane that isn't focused", async () => {
+  const other = leafOf("a");
+  await choose(rowOf(rowsFor(pane(other)), "Minimize pane"));
+  expect(leaves(current.root).find((leaf) => leaf.id === other)!.minimized).toBe(true);
+  await choose(rowOf(rowsFor(pane(current.focused)), "Restore minimized panes"));
+  expect(leaves(current.root).some((leaf) => leaf.minimized)).toBe(false);
+});
+
+test("the main area with nothing open offers New chat in Settings' default folder, and Restore disabled", async () => {
+  current = EMPTY_LAYOUT;
+  const rows = rowsFor(pane(""));
+  expect(drawn(rows)).toEqual(["New chat", "-", "Restore minimized panes"]);
+  await choose(rowOf(rows, "Left", "New chat"));
+  expect(posted[0]!.body).toEqual({});
+  expect(shape(current.root)).toBe("*n1");
+});
+
+test("with no pane shell on the page, panes adds nothing to any menu", () => {
+  attachShell(null);
+  const onChat = drawn(rowsFor(chat("a")));
+  expect(onChat).not.toContain("Open in a new pane");
+  expect(onChat).not.toContain("New chat");
+  expect(drawn(rowsFor(pane("")))).toEqual([]);
 });
