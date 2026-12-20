@@ -6,6 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { type AgentBackends, createAgentTurns } from "../agents/turn.ts";
 import { createChildren } from "../children/report.ts";
+import { createCompactions } from "../compaction/auto.ts";
 import type { Bus } from "../bus.ts";
 import { nextRelease } from "../peers/release.ts";
 import { createClaims } from "../peers/claims.ts";
@@ -120,6 +121,8 @@ export function createReplies(deps: ReplyDeps) {
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
   // A chat on an agent program runs its reply there, through this file's writer and asks.
   const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint });
+  // Long chats: compacts before a step when the context nears the window (docs/spec/compaction.md, decision 6).
+  const compactions = createCompactions({ llm: deps.llm, bus: deps.bus, append, eventsOf: cache.viewOf, retryDelaysMs: deps.retryDelaysMs });
   const stepDeps: StepDeps = { llm: deps.llm, maxTokens: deps.maxTokens, stream, eventsOf: cache.viewOf, append, calls: { endCalls, runCall, checkpointStep }, asks, contexts, claims, isDraining: () => draining };
 
   // In one transaction, published only once it has committed.
@@ -175,6 +178,12 @@ export function createReplies(deps: ReplyDeps) {
         reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
         if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       }
+      // A drain doesn't wait for a summary: the execution stays open for resume.
+      const signal = AbortSignal.any([reply.controller.signal, drainStarted.signal]);
+      const refilling = await compactions.beforeStep(thread, reply, signal).catch((err) => {
+        throw draining ? new DrainedError() : err;
+      });
+      if (refilling) return { executionId, outcome: "done", error: refilling };
       const ended = await step(stepDeps, thread, reply, defs, ctx, steps, sideQuestion);
       // YOLO's cap and the disk, after every step, the reply's last included,
       // so YOLO never idles past its cap. Only this file ends the execution.

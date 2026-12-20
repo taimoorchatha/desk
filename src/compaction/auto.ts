@@ -1,0 +1,146 @@
+// Automatic compaction (docs/spec/compaction.md, decision 6): before each step
+// of a reply, if the chat has neared its model's window, compact it first, so
+// the step's request starts from the summary. It runs inside the execution
+// reply.ts started and tracks nothing about whether a thread is running: Stop
+// aborts it with the reply's own signal, and reply.ts ends the execution.
+import { join } from "node:path";
+import type { Bus } from "../bus.ts";
+import { config } from "../config.ts";
+import { listModelsQuickly } from "../http/thread-provider.ts";
+import { providerOf } from "../llm/providers.ts";
+import { threadOrder } from "../loop/order.ts";
+import { threadProvider, threadSettings } from "../loop/request.ts";
+import { readSettings, type Settings } from "../settings/file.ts";
+import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
+import { chatSettings } from "./chat.ts";
+import { estimateTokens } from "./cut.ts";
+import { builtinFlavours, type Flavour, findFlavour } from "./flavours.ts";
+import { runCompaction } from "./run.ts";
+
+export type CompactionSettings = NonNullable<Settings["compaction"]>;
+
+// The defaults of decision 13: 80% of the window, never above 400,000 tokens,
+// the ceiling Claude Code uses for 1M-token models.
+const AT = 0.8;
+const MAX_TOKENS = 400_000;
+const WINDOWS_READ_EVERY_MS = 10 * 60_000;
+// More than this many in one execution means one step adds more than a
+// compaction frees, and compacting again would only spend money.
+const AUTO_PER_EXECUTION = 3;
+
+export const THRASHING =
+  "This run keeps filling the context window: a single step adds more than a compaction frees. Compact with a focus, or continue in a new chat.";
+
+// settings: settings.json's compaction block, read at call time, so a change
+// applies from the next step. now: for the window list's age.
+export type AutoDeps = {
+  llm: Llm;
+  bus: Bus;
+  append: (...inputs: AppendInput[]) => void;
+  eventsOf: (thread: string) => StoredEvent[];
+  settings?: () => CompactionSettings;
+  flavours?: Flavour[];
+  retryDelaysMs?: number[];
+  now?: () => number;
+};
+
+// What one execution has done so far: compactions stored, and whether one failed.
+type Tally = { compactions: number; failed: boolean };
+
+export function triggerTokens(window: number, settings: CompactionSettings): number {
+  return Math.floor(Math.min((settings.at ?? AT) * window, settings.maxTokens ?? MAX_TOKENS));
+}
+
+// After Undo, auto waits until the owner compacts again, or it would redo at
+// once what was just undone. events: in thread order.
+function pausedByUndo(events: StoredEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { type } = events[i]!;
+    if (type === "context.compaction_undone") return true;
+    if (type === "context.compacted") return false;
+  }
+  return false;
+}
+
+// The chat's size now. Right after a compaction, before any reply, the newest
+// reply's usage still counts what was summarised, so the compaction's own
+// estimate of what is left stands in for it. Withdrawn (undone or redacted)
+// since, it doesn't. events: in thread order.
+function sizeNow(events: StoredEvent[]): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    const isWithdrawal = event.type === "context.compaction_undone" || event.type === "event.redacted";
+    if (event.type === "msg.assistant" || isWithdrawal) break;
+    if (event.type !== "context.compacted") continue;
+    const { tokens } = event.data as EventData["context.compacted"];
+    return tokens.after + estimateTokens(events.slice(i + 1));
+  }
+  return estimateTokens(events);
+}
+
+// Each model's window from the model list, kept in memory and read again at
+// most every 10 minutes. The window shapes no request bytes, only when a
+// compaction happens, so it needn't be pinned in the log. 0 means unknown.
+function createWindows(llm: Llm, now: () => number) {
+  let windows = new Map<string, number>();
+  let readAt = -Infinity;
+  return async function windowOf(provider: string, model: string): Promise<number> {
+    if (now() - readAt >= WINDOWS_READ_EVERY_MS) {
+      readAt = now();
+      const listed = await listModelsQuickly(() => llm.listModels());
+      if (listed) windows = new Map(listed.map((info) => [`${providerOf(info)}/${info.id}`, info.contextWindow]));
+    }
+    return windows.get(`${provider}/${model}`) ?? 0;
+  };
+}
+
+export function createCompactions(deps: AutoDeps) {
+  const settingsOf = deps.settings ?? (() => readSettings(join(config.home, "settings.json")).settings.compaction ?? {});
+  const flavours = deps.flavours ?? builtinFlavours;
+  const windowOf = createWindows(deps.llm, deps.now ?? Date.now);
+  // Keyed by the running reply itself, so a tally goes when its reply does.
+  const tallies = new WeakMap<object, Tally>();
+  for (const flavour of flavours) flavour.start?.({ bus: deps.bus, llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf });
+
+  // Compacts the chat if it is due. Returns the error the execution ends
+  // with when it keeps refilling the window, else nothing. A failed
+  // compaction is stored and the step goes on uncompacted. Throws only on
+  // abort, with nothing written.
+  async function beforeStep(thread: string, execution: { executionId: string }, signal: AbortSignal): Promise<string | undefined> {
+    const tally = tallies.get(execution) ?? { compactions: 0, failed: false };
+    tallies.set(execution, tally);
+    // One failure is enough: trying again each step would bill each try.
+    if (tally.failed) return undefined;
+
+    const settings = settingsOf();
+    const events = threadOrder(deps.eventsOf(thread));
+    const created = events.find((event) => event.type === "thread.created");
+    // A side question has at most a few steps and is never compacted.
+    if ((created?.data as EventData["thread.created"] | undefined)?.kind === "btw") return undefined;
+    const chat = chatSettings(events);
+    if (!(chat.auto ?? settings.auto ?? true)) return undefined;
+    const isPaused = (settings.pauseAfterUndo ?? true) && pausedByUndo(events);
+    if (isPaused) return undefined;
+
+    const { model } = threadSettings(events);
+    const window = settings.windows?.[model] ?? (await windowOf(threadProvider(events), model));
+    if (window <= 0) return undefined;
+    const estimate = sizeNow(events);
+    const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
+    const isOver = estimate >= triggerTokens(window, settings);
+    const flavourWantsIt = flavour.due !== undefined && flavour.due(events, estimate) !== false;
+    if (!isOver && !flavourWantsIt) return undefined;
+    if (tally.compactions >= AUTO_PER_EXECUTION) return THRASHING;
+
+    const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
+    const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, signal };
+    const result = await runCompaction(runDeps, run);
+    // Refused (nothing new since the last compaction): the step goes on as it is.
+    if ("refused" in result) return undefined;
+    if (result.outcome === "failed") tally.failed = true;
+    else tally.compactions++;
+    return undefined;
+  }
+
+  return { beforeStep };
+}
