@@ -4,10 +4,11 @@
 // nobody looks at costs the page nothing.
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
-import { TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
+import { leave, TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
 import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
 import { cleanTitle, outputOptions, setMarks, watchOutput, webLinksArgs, type OutputHooks } from "./osc.ts";
 import { followTheme, terminalOptions } from "./theme.ts";
+import { keyBytes, TouchKeys, useStickyCtrl, useTouchScreen, type TouchKey } from "./touch-keys.tsx";
 import "./view.css";
 import "./terminal.css";
 
@@ -54,6 +55,9 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const bellTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
+  const termRef = useRef<InstanceType<Xterm["Terminal"]>>(undefined);
+  const isTouchScreen = useTouchScreen();
+  const ctrl = useStickyCtrl();
   useLeaveGuard(status.kind === "running");
 
   useEffect(() => {
@@ -124,10 +128,11 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
         term.loadAddon(new xterm.Unicode11Addon());
         term.unicode.activeVersion = "11";
         term.open(box.current);
+        termRef.current = term;
         unwireKeys = wireTerminalKeys(term, box.current, setKeyBar);
         term.onData((data) => {
           setNotice(null);
-          attached?.input(data);
+          attached?.input(ctrl.apply(data));
         });
         // Mouse reports that aren't UTF-8 come as one character per byte.
         term.onBinary((data) => attached?.input(Uint8Array.from(data, (char) => char.charCodeAt(0) & 0xff)));
@@ -150,6 +155,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       setBelling(false);
       setCopyAsk(null);
       setLinkAddress(null);
+      termRef.current = undefined;
       term?.dispose();
     };
   }, [id, attempt]);
@@ -175,6 +181,12 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     }
   }
 
+  // Through the terminal's own input, so Ctrl armed on the row applies to these too.
+  function pressTouchKey(key: TouchKey): void {
+    const term = termRef.current;
+    if (term) term.input(keyBytes(key, term.modes.applicationCursorKeysMode));
+  }
+
   const isDimmed = status.kind !== "running" && status.kind !== "connecting";
   const className = ["terminal", isDimmed && "dimmed", isBelling && "belling"].filter(Boolean).join(" ");
   return (
@@ -183,6 +195,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       {copyAsk !== null && <CopyBar text={copyAsk} onDone={() => setCopyAsk(null)} />}
       <TerminalKeyBar bar={keyBar} />
       <div ref={box} className="terminal-screen" data-desk-terminal="" />
+      {isTouchScreen && <TouchKeys isCtrlArmed={ctrl.isArmed} onCtrl={ctrl.toggle} onKey={pressTouchKey} onDone={() => void leave()} />}
       {linkAddress !== null && <p className="terminal-link">{linkAddress}</p>}
     </div>
   );

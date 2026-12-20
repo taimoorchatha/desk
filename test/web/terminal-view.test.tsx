@@ -7,18 +7,12 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installDom } from "./dom.ts";
-import { FakeTerm } from "./terminal-kit.ts";
+import { FakeFit, FakeLinks, FakeTerm, fit } from "./terminal-kit.ts";
 
-// The grid the fit addon would measure in the box.
-let proposed: { cols: number; rows: number } | undefined = { cols: 100, rows: 30 };
 mock.module("@xterm/xterm", () => ({ Terminal: FakeTerm }));
-mock.module("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions = () => proposed } }));
+mock.module("@xterm/addon-fit", () => ({ FitAddon: FakeFit }));
 mock.module("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
-mock.module("@xterm/addon-web-links", () => ({
-  WebLinksAddon: class {
-    constructor(public open: unknown, public hooks: unknown) {}
-  },
-}));
+mock.module("@xterm/addon-web-links", () => ({ WebLinksAddon: FakeLinks }));
 
 const { TerminalBar, TerminalView } = await import("../../src/web/packages/terminal/view.tsx");
 const { terminal } = await import("../../src/web/packages/terminal/index.ts");
@@ -63,7 +57,7 @@ beforeEach(() => {
   stored.clear();
   requests = [];
   postAnswered = null;
-  proposed = { cols: 100, rows: 30 };
+  fit.proposed = { cols: 100, rows: 30 };
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -182,7 +176,7 @@ test("a new box size resizes the grid and tells desk; a hidden box detaches and 
     const term = FakeTerm.all[0]!;
     const first = FakeSocket.all[0]!;
     first.readyState = 1;
-    proposed = { cols: 120, rows: 40 };
+    fit.proposed = { cols: 120, rows: 40 };
     observers[0]!();
     await act(debounced);
     expect([term.cols, term.rows]).toEqual([120, 40]);
@@ -191,7 +185,7 @@ test("a new box size resizes the grid and tells desk; a hidden box detaches and 
     // A box too small for a grid, mid-drag, sends nothing. The real fit addon
     // never proposes under 2 columns or 1 row: it clamps a tiny box to them.
     for (const tiny of [{ cols: 2, rows: 30 }, { cols: 120, rows: 1 }, undefined]) {
-      proposed = tiny;
+      fit.proposed = tiny;
       observers[0]!();
       await act(debounced);
       expect(first.sent).toHaveLength(1);

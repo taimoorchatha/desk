@@ -22,7 +22,7 @@ const HINTED = "desk.terminal.hinted";
 
 // To the terminal pane's selected tab, else the sidebar. Plain Esc stays the
 // program's, since it interrupts Claude Code.
-async function leave(): Promise<void> {
+export async function leave(): Promise<void> {
   const focused = document.activeElement as HTMLElement | null;
   const tab = focused?.closest("[data-pane]")?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   const next = tab ?? document.querySelector<HTMLElement>("nav a, nav button");

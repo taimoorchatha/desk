@@ -1,0 +1,6 @@
+/* One row under the screen, as tall as a thumb. It sits outside .terminal-screen,
+   so the box xterm.js measures is simply shorter and the grid refits. */
+.terminal-touch-keys { flex: none; display: flex; gap: 4px; padding: 4px 6px; border-top: 1px solid var(--border); background: var(--sunken); }
+.terminal-touch-keys button { flex: 1; min-height: 40px; padding: 0 4px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font: 13px var(--mono); }
+.terminal-touch-keys button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.terminal-touch-keys .terminal-touch-done { flex: 1.4; color: var(--accent); }

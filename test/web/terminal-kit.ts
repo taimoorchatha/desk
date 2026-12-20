@@ -10,7 +10,7 @@ export class FakeTerm {
   focused = false;
   disposed = false;
   writes: number[] = [];
-  modes = { bracketedPasteMode: false };
+  modes = { bracketedPasteMode: false, applicationCursorKeysMode: false };
   keyHandler: ((event: unknown) => boolean) | null = null;
   // The screen box's listeners, which the fake DOM doesn't keep.
   boxListeners = new Map<string, (event: unknown) => void>();
@@ -52,6 +52,10 @@ export class FakeTerm {
   onData(handler: (data: string) => void) {
     this.onDataHandler = handler;
   }
+  // As xterm.js does, input reaches the program through onData too.
+  input(data: string) {
+    this.onDataHandler(data);
+  }
   onBinary() {}
   attachCustomKeyEventHandler(handler: (event: unknown) => boolean) {
     this.keyHandler = handler;
@@ -70,4 +74,16 @@ export class FakeTerm {
   dispose() {
     this.disposed = true;
   }
+}
+
+// The addons the view loads. mock.module is global to the test process and the
+// view loads xterm.js once, so every test file that mounts the view shares
+// these, or whichever file loads first would decide how the others behave.
+// The grid the fit addon would measure in the box.
+export const fit: { proposed: { cols: number; rows: number } | undefined } = { proposed: { cols: 100, rows: 30 } };
+export class FakeFit {
+  proposeDimensions = () => fit.proposed;
+}
+export class FakeLinks {
+  constructor(public open: unknown, public hooks: unknown) {}
 }
