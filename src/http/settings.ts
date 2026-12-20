@@ -8,6 +8,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSettings, restoreVersion, settingsSchema, writeSettings } from "../settings/file.ts";
 import { lastModelFile, readLastModel, withLastModel } from "../settings/last-model.ts";
+import { isMemoryOff } from "../memory/section.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { builtinTools, toolSources } from "../tools/registry.ts";
 import type { ToolDef } from "../types.ts";
@@ -33,7 +34,8 @@ export function newThreadDefaults(deps: HttpDeps): Defaults {
 // A chat's tools are fixed when it is made, so it gets the browser's only if
 // Chromium is installed by then (docs/spec/browser.md, "The tools"). A chat
 // started without saved memories, or made while memory is off, gets none of
-// memory's tools (docs/spec/memory.md, decision 1).
+// memory's tools (docs/spec/memory.md, decision 1). Off is decided as the
+// memory section decides it, so a chat that pins memory.off never has them.
 export function newThreadTools(deps: HttpDeps, chosen?: string[], options: { memory?: false } = {}): { tools: ToolDef[]; pinned: Record<string, unknown> } {
   const settings = readSettings(settingsFile(deps)).settings;
   let tools = enabledTools(settings, builtinTools);
@@ -41,8 +43,8 @@ export function newThreadTools(deps: HttpDeps, chosen?: string[], options: { mem
     const browser = new Set(browserTools.map((tool) => tool.name));
     tools = tools.filter((tool) => !browser.has(tool.name));
   }
-  const isMemoryOff = settings.memory === false || options.memory === false;
-  if (isMemoryOff) tools = tools.filter((tool) => !memoryTools.includes(tool));
+  const isOff = isMemoryOff(settings) || options.memory === false;
+  if (isOff) tools = tools.filter((tool) => !memoryTools.includes(tool));
   let pinned: Record<string, unknown> = {};
   for (const source of toolSources) {
     const forChat = source.forNewChat(chosen);

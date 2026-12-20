@@ -336,4 +336,7 @@ test("the three are built-ins that read or ask, and new chats with memory off ge
   // Off in settings.json.
   writeFileSync(settingsFile, JSON.stringify({ memory: false }));
   expect(names().filter((name) => memoryNames.includes(name))).toEqual([]);
+  // The memory package turned off, which the memory section pins as off too.
+  writeFileSync(settingsFile, JSON.stringify({ disabledPackages: ["memory"] }));
+  expect(names().filter((name) => memoryNames.includes(name))).toEqual([]);
 });
