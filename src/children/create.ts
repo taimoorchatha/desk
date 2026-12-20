@@ -10,6 +10,7 @@ import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
 import { listModelsQuickly } from "../http/thread-provider.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
+import { isPinnedIndexCurrent } from "../memory/section.ts";
 import { cleanTitle } from "../peers/seam.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { loadYoloSetting } from "../permissions/rules.ts";
@@ -163,8 +164,10 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const model = input.model ?? current.model;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so
-  // its first request reads the parent's cache.
-  const keepsSystem = isParentsModel && model === current.created.model && folder === current.created.workspace;
+  // its first request reads the parent's cache, unless a memory that prompt
+  // lists was forgotten or edited since.
+  const isParentsPlace = model === current.created.model && folder === current.created.workspace;
+  const keepsSystem = isParentsModel && isParentsPlace && isPinnedIndexCurrent(deps.db, current.created);
   // A carried transcript is capped by the child's model's window, so carry needs the list on the parent's model too.
   const needsList = !keepsSystem || input.carry === true;
   const listed = needsList ? await listModelsQuickly(() => deps.llm.listModels()) : undefined;

@@ -1,6 +1,8 @@
 // The memory index reaches the chats desk makes: the New thread route, a
 // continued import and a child composed for another folder. Each pins it at
 // thread.created, so a memory saved later leaves a running chat's prompt as it was.
+// A child that keeps its parent's prompt keeps it only while no memory that
+// prompt lists was forgotten or edited since.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +10,8 @@ import { createChild } from "../../src/children/create.ts";
 import { createdEvent, messageEvents } from "../../src/import/events.ts";
 import type { MemoryScope } from "../../src/memory/events.ts";
 import { HEADER_LINE } from "../../src/memory/section.ts";
-import { type Memory, saveMemory } from "../../src/memory/store.ts";
+import { editMemory, forgetMemory, type Memory, saveMemory } from "../../src/memory/store.ts";
+import { builtinSections, composeSystem } from "../../src/prompt/sections.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { EventData } from "../../src/types.ts";
 import { childDesk, tempFolders } from "../children/kit.ts";
@@ -87,4 +90,48 @@ test("a child composed for another folder gets that folder's index", async () =>
   const [child] = kids.events((started as { chat: string }).chat, "thread.created");
   expect(child.system).toContain(`- ${kept.id} (this folder): Elsewhere's note.`);
   expect(child.memory).toEqual({ ids: [kept.id], unreviewed: 0 });
+});
+
+// A parent in ws whose prompt lists one reviewed memory, as the New thread route makes it.
+function parentWithNote(kids: ReturnType<typeof childDesk>, text: string): Memory {
+  const kept = save(kids.deps.db, text, { folder: ws });
+  const facts = { label: "m", provider: "Anthropic", price: "price unknown", workspace: ws };
+  const options = { facts, settings: {}, workspace: ws, options: {}, ownerSystem: "Be brief.", isYoloOn: false, dataDir: "/nonexistent", db: kids.deps.db };
+  const parent = composeSystem(builtinSections, options);
+  kids.chat("a", ws, { system: parent.system, ...parent.pinned });
+  return kept;
+}
+
+async function childOf(kids: ReturnType<typeof childDesk>) {
+  const started = await createChild(kids.deps, { task: "Deploy." }, kids.ctx("a", ws));
+  const [child] = kids.events((started as { chat: string }).chat, "thread.created");
+  return child;
+}
+
+test("a child in its parent's folder and model keeps the parent's prompt while its memories hold", async () => {
+  const kids = childDesk();
+  parentWithNote(kids, "Deploy with care.");
+  const [parent] = kids.events("a", "thread.created");
+  const child = await childOf(kids);
+  expect(child.system).toBe(parent.system);
+  expect(child.memory).toEqual(parent.memory);
+});
+
+test("a child started after the owner forgot a memory never carries the forgotten note", async () => {
+  const kids = childDesk();
+  const kept = parentWithNote(kids, "FORGOTTEN-NOTE: deploy with --force.");
+  forgetMemory(kids.deps.db, "node-a", desk.deps.clock, kept.id, "owner");
+  const child = await childOf(kids);
+  expect(child.system).not.toContain("FORGOTTEN-NOTE");
+  expect(child.memory).toBeUndefined();
+});
+
+test("a child started after the owner edited a memory gets the note as it now is", async () => {
+  const kids = childDesk();
+  const kept = parentWithNote(kids, "Deploy with --force on Fridays.");
+  // A cut that leaves the old line starting with the new one must still count as an edit.
+  editMemory(kids.deps.db, "node-a", desk.deps.clock, kept.id, "Deploy with");
+  const child = await childOf(kids);
+  expect(child.system).not.toContain("Fridays");
+  expect(child.system).toContain(`- ${kept.id} (this folder): Deploy with`);
 });

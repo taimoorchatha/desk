@@ -3,10 +3,12 @@
 // pinned at thread.created so the prompt stays fixed for the chat's life.
 // Unreviewed memories are only counted: their text reaches a chat only
 // through recall, as a tool result.
+import type { Database } from "bun:sqlite";
 import { relative, sep } from "node:path";
 import type { Section } from "../prompt/sections.ts";
 import type { Settings } from "../settings/file.ts";
 import { realish } from "../tools/paths.ts";
+import type { EventData } from "../types.ts";
 import { type Memory, memoriesFor } from "./store.ts";
 
 export const HEADER_LINE =
@@ -83,6 +85,24 @@ export function composeIndex(memories: Memory[], folder: string): { text: string
   const hasAny = lines.length > 0 || closing.length > 0;
   const text = hasAny ? [HEADER_LINE, ...lines, ...closing].join("\n") : "";
   return { text, ids, unreviewed };
+}
+
+// Whether a chat's pinned index still shows each memory it lists as it now
+// is: none forgotten, none edited since. A child that keeps its parent's
+// prompt is a new chat, so it keeps it only while this holds; otherwise a
+// note the owner forgot or rewrote would reach a chat started after.
+export function isPinnedIndexCurrent(db: Database, created: EventData["thread.created"]): boolean {
+  const { memory: pinned, workspace } = created;
+  // Chats older than memory pinned no index, so nothing in them can be stale.
+  if (!pinned || "off" in pinned || !workspace) return true;
+  const chatFolder = realish(workspace);
+  const live = new Map(memoriesFor(db, workspace).map((memory) => [memory.id, memory]));
+  // Whole lines, so an edit that only cut the end of a note still differs.
+  const lines = new Set(created.system.split("\n"));
+  return pinned.ids.every((id) => {
+    const memory = live.get(id);
+    return memory !== undefined && lines.has(indexLine(memory, chatFolder));
+  });
 }
 
 export const memorySection: Section = {
