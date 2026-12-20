@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Store } from "../../store.ts";
 import { activeKey, selectThread, type Layout } from "./layout.ts";
-import { dropGone, expand, fold, loadList, markSeen, rows, saveList, type ListState } from "./list.ts";
+import { dropGone, expand, fold, loadList, markSeen, maximize, rows, saveList, type ListState, type Row } from "./list.ts";
 import { ListRow, rowNeedsYou } from "./row.tsx";
 import type { Ctx } from "./shell.tsx";
 import "./list.css";
@@ -14,12 +14,50 @@ import "./list.css";
 // (a terminal's shell, through panes.tab-close) exactly as a tab does.
 type Props = { ctx: Ctx };
 
-// The focused tab shows expanded when the list first opens, unless the saved list already expands some.
+// Maximizing pushes one history entry marked with the row's key, so the
+// phone's Back pops it and goes back to the list. Not Esc, which stops a reply.
+const MARK = "deskListMaximized";
+
+// Tests render without a browser, where there is no history.
+function historyMark(): string | null {
+  if (typeof history === "undefined") return null;
+  return history.state?.[MARK] ?? null;
+}
+
+// The entry keeps the chat's URL, so the shell, which follows the focused
+// chat in the URL, has no entry of its own to add on top of it.
+function urlOf(row: Row): string | undefined {
+  if (row.item.kind !== "chat") return undefined;
+  return `${location.pathname}${location.search}#t-${row.item.thread}`;
+}
+
+// The focused tab shows expanded when the list first opens, unless the saved
+// list already expands some. Whether a row fills the screen is this browser
+// tab's history entry, so a reload keeps it and a fresh page starts at the list.
 function initialList(layout: Layout): ListState {
-  const saved = dropGone(loadList(), layout);
+  const saved = maximize(dropGone(loadList(), layout), null);
+  const marked = historyMark();
+  const isMarkedOpen = marked !== null && rows(layout).some((row) => row.key === marked);
+  const restored = isMarkedOpen ? maximize(expand(saved, marked), marked) : saved;
   const active = activeKey(layout);
-  if (saved.expanded.length > 0 || !active) return saved;
-  return expand(saved, active);
+  if (restored.expanded.length > 0 || !active) return restored;
+  return expand(restored, active);
+}
+
+// Everything on the page but the maximized row is inert, so neither a screen
+// reader nor Tab wanders behind it. Elements already inert are left alone, so
+// putting the rest back never wakes something another part made inert.
+function inertAround(node: HTMLElement): () => void {
+  const made: HTMLElement[] = [];
+  for (let at: Node = node; at.parentNode && at !== document.body; at = at.parentNode) {
+    for (const sibling of at.parentNode.childNodes) {
+      const isOther = sibling !== at && sibling.nodeType === 1;
+      if (!isOther || (sibling as HTMLElement).inert) continue;
+      (sibling as HTMLElement).inert = true;
+      made.push(sibling as HTMLElement);
+    }
+  }
+  return () => made.forEach((each) => (each.inert = false));
 }
 
 // The chats that need the owner, in the list's order, as one string so
@@ -54,6 +92,11 @@ export function ListArea({ ctx }: Props) {
   const shownActive = useRef(active);
   // The row the owner just expanded, brought into view once it has drawn.
   const reveal = useRef<string | null>(null);
+  const maximizedRow = shown.find((row) => row.key === list.maximized);
+  const needing = needingKey === "" ? [] : needingKey.split("\n");
+  // Where the list was scrolled when a row filled the screen, and the row to show on coming back.
+  const listScroll = useRef(0);
+  const showOnReturn = useRef<string | null>(null);
 
   useEffect(() => {
     saveList(list);
@@ -79,9 +122,46 @@ export function ListArea({ ctx }: Props) {
     if (key) nodes.current.get(key)?.scrollIntoView({ block: "nearest" });
   }, [list.expanded]);
 
+  // The history entry follows the maximized row: pushed when one fills the
+  // screen, replaced when another takes its place, and popped when the
+  // owner goes back any other way than Back, so Back never lands on a dead entry.
+  useEffect(() => {
+    const marked = historyMark();
+    if (!maximizedRow) {
+      if (marked !== null) history.back();
+      return;
+    }
+    if (marked === maximizedRow.key) return;
+    const state = { [MARK]: maximizedRow.key };
+    if (marked === null) history.pushState(state, "", urlOf(maximizedRow));
+    else history.replaceState(state, "", urlOf(maximizedRow));
+  }, [maximizedRow?.key]);
+  useEffect(() => {
+    const onPop = () => setList((now) => maximize(now, historyMark()));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // The row that fills the screen leaves the list's flow, so the list's scroll
+  // is put back by hand when it returns.
+  const wasMaximized = useRef(maximizedRow !== undefined);
+  useEffect(() => {
+    const isMaximized = maximizedRow !== undefined;
+    if (wasMaximized.current === isMaximized) return;
+    wasMaximized.current = isMaximized;
+    if (isMaximized || !area.current) return;
+    area.current.scrollTop = listScroll.current;
+    const key = showOnReturn.current;
+    showOnReturn.current = null;
+    if (key) nodes.current.get(key)?.scrollIntoView({ block: "nearest" });
+  }, [maximizedRow?.key]);
+  useEffect(() => {
+    const node = maximizedRow && nodes.current.get(maximizedRow.key);
+    if (node) return inertAround(node);
+  }, [maximizedRow?.key]);
+
   // The chip counts only rows that need you and are scrolled out of sight.
   function measure() {
-    const needing = needingKey === "" ? [] : needingKey.split("\n");
     if (needing.length === 0 || !area.current) return setOffScreen((now) => (now.length === 0 ? now : []));
     const view = area.current.getBoundingClientRect();
     const hidden = needing.filter((key) => {
@@ -99,6 +179,20 @@ export function ListArea({ ctx }: Props) {
     setList((now) => expand(now, key));
     reveal.current = key;
   }
+  // Maximizing does what tapping the row's tab does, as tapping the row does.
+  function maximizeRow(key: string) {
+    if (!maximizedRow) listScroll.current = area.current?.scrollTop ?? 0;
+    setLayout((now) => selectThread(now, key));
+    setList((now) => maximize(expand(now, key), key));
+  }
+  function restore() {
+    setList((now) => maximize(now, null));
+  }
+  // "! N others need you" goes back to the list, scrolled to the first of them.
+  function showOthers(key: string) {
+    showOnReturn.current = needing.find((each) => each !== key) ?? null;
+    restore();
+  }
   // Typing in a row makes its tab the focused one, so the pane keys act on it.
   function focusRow(key: string) {
     setLayout((now) => (activeKey(now) === key ? now : selectThread(now, key)));
@@ -110,8 +204,8 @@ export function ListArea({ ctx }: Props) {
 
   // The chip floats over the list rather than in it, so its coming or going moves no row.
   return (
-    <div className="list-frame">
-      {offScreen.length > 0 && (
+    <div className={maximizedRow ? "list-frame maximized" : "list-frame"}>
+      {!maximizedRow && offScreen.length > 0 && (
         <button className="needs-chip" onClick={() => nodes.current.get(offScreen[0]!)?.scrollIntoView({ block: "nearest" })}>
           ! {offScreen.length} {offScreen.length === 1 ? "needs" : "need"} you
         </button>
@@ -124,8 +218,13 @@ export function ListArea({ ctx }: Props) {
               store={store}
               row={row}
               expanded={list.expanded.includes(row.key)}
+              maximized={row.key === maximizedRow?.key}
+              othersNeeding={needing.filter((each) => each !== row.key).length}
               seen={list.seen[row.key]}
               onToggle={() => toggle(row.key)}
+              onMaximize={() => maximizeRow(row.key)}
+              onRestore={restore}
+              onShowOthers={() => showOthers(row.key)}
               isAsking={asking === row.key}
               onClose={() => close(row.key)}
               onEnd={() => close(row.key, true)}

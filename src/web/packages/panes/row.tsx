@@ -3,6 +3,7 @@
 // and no terminal; it says only its title, its state and, when that helps, a
 // snippet: the ask that needs you, or the first line of a reply you haven't seen.
 import { useEffect, useRef, useSyncExternalStore, type Ref } from "react";
+import { postJson } from "../../api.ts";
 import { useTabLabel } from "../../branch-labels.ts";
 import { replyText } from "../../../llm/content.ts";
 import { Slot } from "../../slots.tsx";
@@ -108,9 +109,15 @@ type Props = {
   store: Store;
   row: Row;
   expanded: boolean;
+  maximized: boolean;
+  // How many other rows need the owner, said in the maximized header.
+  othersNeeding: number;
   seen: string | undefined;
   isAsking: boolean;
   onToggle: () => void;
+  onMaximize: () => void;
+  onRestore: () => void;
+  onShowOthers: () => void;
   onClose: () => void;
   onEnd: () => void;
   onKeep: () => void;
@@ -119,7 +126,8 @@ type Props = {
   nodeRef: Ref<HTMLElement>;
 };
 
-export function ListRow({ store, row, expanded, seen, isAsking, onToggle, onClose, onEnd, onKeep, onSeen, onFocus, nodeRef }: Props) {
+export function ListRow(props: Props) {
+  const { store, row, expanded, maximized, othersNeeding, seen, isAsking, onToggle, onMaximize, onRestore, onShowOthers, onClose, onEnd, onKeep, onSeen, onFocus, nodeRef } = props;
   const { key, item } = row;
   // A hook can't be skipped, so a terminal asks about no thread and ignores the answer.
   const thread = item.kind === "chat" ? item.thread : "";
@@ -141,25 +149,74 @@ export function ListRow({ store, row, expanded, seen, isAsking, onToggle, onClos
     if (synced && isChat && (isUnrecorded || isShowingNewer)) onSeen(summary.ended ?? "");
   }, [synced, expanded, seen, summary.ended]);
 
+  // Maximizing puts the caret in the composer; going back puts it on the header the owner left from.
+  const toggle = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const wasMaximized = useRef(maximized);
+  useEffect(() => {
+    if (wasMaximized.current === maximized) return;
+    wasMaximized.current = maximized;
+    if (maximized) box.current?.querySelector("textarea")?.focus();
+    else toggle.current?.focus();
+  }, [maximized]);
+
   const headId = `row-head-${key}`;
   const boxId = `row-box-${key}`;
+  const words = (
+    <>
+      <span className="row-glyph" aria-hidden="true">
+        {GLYPHS[state]}
+      </span>
+      <span className="row-title">
+        {item.kind === "chat" ? (chatLabel?.shown ?? "Loading…") : <Slot name="tab.label" keyedBy="terminal" props={{ id: item.id, folder: item.folder, name }} fallback={TerminalFolderName} />}
+      </span>
+      {WORDS[state] && <span className="row-words">, {WORDS[state]}</span>}
+      {snippet && <span className="row-snippet">{snippet}</span>}
+    </>
+  );
+  const others = othersNeeding === 1 ? "! 1 other needs you" : `! ${othersNeeding} others need you`;
+  const rowClass = `list-row ${state}${expanded ? " expanded" : ""}${maximized ? " maximized" : ""}`;
   return (
-    <section ref={nodeRef} className={`list-row ${state}${expanded ? " expanded" : ""}`} data-row={key}>
+    <section ref={nodeRef} className={rowClass} data-row={key}>
       <div className="row-head" data-menu="tab" data-tab={key} data-leaf={row.leaf}>
-        <button id={headId} className="row-toggle" aria-expanded={expanded} aria-controls={boxId} onClick={onToggle}>
-          <span className="row-glyph" aria-hidden="true">
-            {GLYPHS[state]}
-          </span>
-          <span className="row-title">
-            {item.kind === "chat" ? (chatLabel?.shown ?? "Loading…") : <Slot name="tab.label" keyedBy="terminal" props={{ id: item.id, folder: item.folder, name }} fallback={TerminalFolderName} />}
-          </span>
-          {WORDS[state] && <span className="row-words">, {WORDS[state]}</span>}
-          {snippet && <span className="row-snippet">{snippet}</span>}
-        </button>
-        {isAsking ? <EndPrompt name={name} onEnd={onEnd} onKeep={onKeep} /> : <RowMenu title={title} expanded={expanded} onToggle={onToggle} onClose={onClose} />}
+        {maximized && (
+          <button className="row-back" aria-label="Back to the list" onClick={onRestore}>
+            ‹ All
+          </button>
+        )}
+        {/* Maximized, the header is a heading: the row no longer folds. */}
+        {maximized ? (
+          <h2 id={headId} className="row-heading">
+            {words}
+          </h2>
+        ) : (
+          <button ref={toggle} id={headId} className="row-toggle" aria-expanded={expanded} aria-controls={boxId} onClick={onToggle}>
+            {words}
+          </button>
+        )}
+        {maximized && running && (
+          <button className="row-stop" onClick={() => stop(thread)}>
+            Stop
+          </button>
+        )}
+        {maximized && othersNeeding > 0 && (
+          <button className="row-others" onClick={onShowOthers}>
+            {others}
+          </button>
+        )}
+        {expanded && !maximized && (
+          <button className="row-maximize" aria-label={`Maximize ${title}`} title="Fill the screen with this row" onClick={onMaximize}>
+            ⤢
+          </button>
+        )}
+        {isAsking ? (
+          <EndPrompt name={name} onEnd={onEnd} onKeep={onKeep} />
+        ) : (
+          <RowMenu title={title} expanded={expanded} maximized={maximized} onToggle={onToggle} onMaximize={maximized ? onRestore : onMaximize} onClose={onClose} />
+        )}
       </div>
       {expanded && (
-        <div id={boxId} className="row-box" role="region" aria-labelledby={headId} onFocus={onFocus}>
+        <div ref={box} id={boxId} className="row-box" role="region" aria-labelledby={headId} onFocus={onFocus}>
           <Slot
             name="panel"
             keyedBy={item.kind}
@@ -172,10 +229,15 @@ export function ListRow({ store, row, expanded, seen, isAsking, onToggle, onClos
   );
 }
 
-type MenuProps = { title: string; expanded: boolean; onToggle: () => void; onClose: () => void };
+// The composer below keeps its own Stop, which says why a stop failed, so this one stays quiet.
+function stop(thread: string) {
+  postJson(`/api/threads/${thread}/stop`, {}).catch(() => {});
+}
+
+type MenuProps = { title: string; expanded: boolean; maximized: boolean; onToggle: () => void; onMaximize: () => void; onClose: () => void };
 
 // The touch route to a row's actions, beside the long-press the tab mark gives.
-function RowMenu({ title, expanded, onToggle, onClose }: MenuProps) {
+function RowMenu({ title, expanded, maximized, onToggle, onMaximize, onClose }: MenuProps) {
   const details = useRef<HTMLDetailsElement>(null);
   const pick = (action: () => void) => () => {
     details.current!.open = false;
@@ -185,7 +247,8 @@ function RowMenu({ title, expanded, onToggle, onClose }: MenuProps) {
     <details ref={details} className="row-menu">
       <summary aria-label={`Menu for ${title}`}>⋯</summary>
       <div className="menu">
-        <button onClick={pick(onToggle)}>{expanded ? "Fold" : "Expand"}</button>
+        <button onClick={pick(onMaximize)}>{maximized ? "Restore" : "Maximize"}</button>
+        {!maximized && <button onClick={pick(onToggle)}>{expanded ? "Fold" : "Expand"}</button>}
         <button onClick={pick(onClose)}>Close</button>
       </div>
     </details>

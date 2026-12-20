@@ -35,3 +35,14 @@
 .row-menu .menu button:hover { background: var(--sunken); }
 /* Floats at the top of the list while a row that needs you is scrolled out of sight. */
 .needs-chip { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 3; min-height: 36px; padding: 0 14px; border: 1px solid var(--danger); border-radius: 18px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+/* Maximized: one row fills the screen. The rest of the list stays mounted and
+   keeps its scroll, only hidden, so drafts survive and Back returns to the same place.
+   Above the page and the drawer, under the palette (20) and the context menu (30). */
+.list-frame.maximized .list-area { visibility: hidden; }
+.list-row.maximized { visibility: visible; position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+.list-row.maximized .row-box { flex: 1; height: auto; }
+.row-heading { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; margin: 0; padding: 0 4px; font: inherit; font-size: 14px; font-weight: 600; }
+.row-back, .row-maximize, .row-stop, .row-others { flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.row-maximize { color: var(--muted); }
+.row-stop { color: var(--danger); }
+.row-others { color: var(--danger); font-size: 13px; white-space: nowrap; }
