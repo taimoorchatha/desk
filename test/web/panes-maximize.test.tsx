@@ -234,3 +234,63 @@ test("a reload keeps the maximized row only in the browser tab whose history mar
     expect(entries).toHaveLength(2);
   });
 });
+
+test("on a touch screen, focusing an expanded row's composer maximizes it; with a mouse it doesn't", async () => {
+  let coarse = false;
+  (globalThis as any).matchMedia = (query: string) => {
+    const matches = query === "(max-width: 699px)" || (query === "(pointer: coarse)" && coarse);
+    return { matches, addEventListener() {}, removeEventListener() {} };
+  };
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    const box = find(row(container, "t3"), (node) => node.attributes?.role === "region")[0];
+    const composer = find(box, (node) => node.tagName === "textarea")[0];
+    await act(async () => propsOf(box).onFocus({ target: composer }));
+    expect(isMaximized(container, "t3")).toBe(false);
+    coarse = true;
+    // Focus that isn't typing, such as a message's ⋯, leaves the row where it is.
+    await act(async () => propsOf(box).onFocus({ target: document.createElement("button") }));
+    expect(isMaximized(container, "t3")).toBe(false);
+    await act(async () => propsOf(box).onFocus({ target: composer }));
+    expect(isMaximized(container, "t3")).toBe(true);
+    expect(entries).toHaveLength(2);
+  });
+});
+
+test("while a row is maximized the page knows the visible viewport's top and height, and forgets them after", async () => {
+  const listeners = new Map<string, () => void>();
+  const view = { offsetTop: 0, height: 800, addEventListener: (name: string, on: () => void) => listeners.set(name, on), removeEventListener: (name: string) => listeners.delete(name) };
+  (globalThis as any).visualViewport = view;
+  try {
+    await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+      const style = document.documentElement.style as any;
+      expect(style["--vv-height"]).toBeUndefined();
+      await click(labelled(container, "Maximize Title t3"));
+      expect([style["--vv-top"], style["--vv-height"]]).toEqual(["0px", "800px"]);
+      // The iOS keyboard opens: the visible part shrinks and scrolls.
+      view.offsetTop = 120;
+      view.height = 420;
+      listeners.get("resize")!();
+      expect([style["--vv-top"], style["--vv-height"]]).toEqual(["120px", "420px"]);
+      await back();
+      expect(style["--vv-height"]).toBeUndefined();
+      expect(listeners.size).toBe(0);
+    });
+  } finally {
+    delete (globalThis as any).visualViewport;
+  }
+});
+
+test("the page reports safe areas, the maximized row keeps clear of them and follows the visible viewport, and touch fields are 16 px", async () => {
+  const read = (path: string) => Bun.file(new URL(`../../src/web/${path}`, import.meta.url)).text();
+  const html = await read("index.html");
+  expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">');
+  const list = await read("packages/panes/list.css");
+  const maximized = list.match(/\.list-row\.maximized \{([^}]*)\}/)![1]!;
+  expect(maximized).toContain("top: var(--vv-top, 0px)");
+  expect(maximized).toContain("height: var(--vv-height, 100dvh)");
+  expect(list).toMatch(/\.list-row\.maximized \.row-head \{ padding-top: env\(safe-area-inset-top\); \}/);
+  expect(list).toMatch(/\.list-row\.maximized \.composer \{[^}]*env\(safe-area-inset-bottom\)/);
+  expect(list).toMatch(/\.list-row\.maximized \.terminal-touch-keys \{[^}]*env\(safe-area-inset-bottom\)/);
+  const styles = await read("styles.css");
+  expect(styles).toMatch(/@media \(pointer: coarse\) \{\s*input, textarea, select \{ font-size: 16px !important; \}\s*\}/);
+});

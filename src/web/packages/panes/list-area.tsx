@@ -2,12 +2,13 @@
 // list (docs/spec/mobile.md). It reads the pane layout and changes it only as
 // a tab does, by selecting or closing; expanding and folding are the list's
 // own state. So widening the window brings back the same panes and splits.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
 import type { Store } from "../../store.ts";
 import { activeKey, selectThread, type Layout } from "./layout.ts";
 import { dropGone, expand, fold, loadList, markSeen, maximize, rows, saveList, type ListState, type Row } from "./list.ts";
 import { ListRow, rowNeedsYou } from "./row.tsx";
 import type { Ctx } from "./shell.tsx";
+import { trackViewport } from "./viewport.ts";
 import "./list.css";
 
 // The shell's own close, so a row asks before ending what its tab holds
@@ -17,6 +18,7 @@ type Props = { ctx: Ctx };
 // Maximizing pushes one history entry marked with the row's key, so the
 // phone's Back pops it and goes back to the list. Not Esc, which stops a reply.
 const MARK = "deskListMaximized";
+const COARSE = "(pointer: coarse)";
 
 // Tests render without a browser, where there is no history.
 function historyMark(): string | null {
@@ -159,6 +161,8 @@ export function ListArea({ ctx }: Props) {
     const node = maximizedRow && nodes.current.get(maximizedRow.key);
     if (node) return inertAround(node);
   }, [maximizedRow?.key]);
+  const isMaximized = maximizedRow !== undefined;
+  useEffect(() => (isMaximized ? trackViewport() : undefined), [isMaximized]);
 
   // The chip counts only rows that need you and are scrolled out of sight.
   function measure() {
@@ -194,8 +198,13 @@ export function ListArea({ ctx }: Props) {
     restore();
   }
   // Typing in a row makes its tab the focused one, so the pane keys act on it.
-  function focusRow(key: string) {
+  // On a touch screen it also maximizes the row: with the keyboard up, an
+  // inline composer leaves about two lines of messages.
+  function focusRow(key: string, event: FocusEvent<HTMLElement>) {
     setLayout((now) => (activeKey(now) === key ? now : selectThread(now, key)));
+    const isTyping = event.target.nodeName === "TEXTAREA";
+    const isTouch = matchMedia(COARSE).matches;
+    if (isTyping && isTouch && maximizedRow?.key !== key) maximizeRow(key);
   }
   function keep(key: string, node: HTMLElement | null) {
     if (node) nodes.current.set(key, node);
@@ -230,7 +239,7 @@ export function ListArea({ ctx }: Props) {
               onEnd={() => close(row.key, true)}
               onKeep={cancelClose}
               onSeen={(ended) => setList((now) => markSeen(now, row.key, ended))}
-              onFocus={() => focusRow(row.key)}
+              onFocus={(event) => focusRow(row.key, event)}
               nodeRef={(node) => keep(row.key, node)}
             />
           ))}

@@ -3,7 +3,8 @@
 /* The frame holds the needs-you chip over the list, out of its flow. */
 .list-frame { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .list-area { flex: 1; min-height: 0; overflow-y: auto; }
-.list { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto; padding: 8px 12px 24px; }
+/* viewport-fit=cover lets the page run under a notch and the home bar, so the list keeps clear of them. */
+.list { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto; padding: 8px max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
 .list-row { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .row-head { display: flex; align-items: center; min-width: 0; }
 /* At least 44 px: the row is a touch target. */
@@ -39,7 +40,12 @@
    keeps its scroll, only hidden, so drafts survive and Back returns to the same place.
    Above the page and the drawer, under the palette (20) and the context menu (30). */
 .list-frame.maximized .list-area { visibility: hidden; }
-.list-row.maximized { visibility: visible; position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+/* Placed on the visible part of the page (viewport.ts), so with the keyboard up on iOS the composer sits right above it. */
+.list-row.maximized { visibility: visible; position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100dvh); z-index: 15; display: flex; flex-direction: column; box-sizing: border-box; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); border: 0; border-radius: 0; }
+/* Clear of the notch above and the home bar below. */
+.list-row.maximized .row-head { padding-top: env(safe-area-inset-top); }
+.list-row.maximized .composer { padding-bottom: calc(var(--gap) + env(safe-area-inset-bottom)); }
+.list-row.maximized .terminal-touch-keys { padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
 .list-row.maximized .row-box { flex: 1; height: auto; }
 .row-heading { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; margin: 0; padding: 0 4px; font: inherit; font-size: 14px; font-weight: 600; }
 .row-back, .row-maximize, .row-stop, .row-others { flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }

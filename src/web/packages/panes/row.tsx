@@ -2,7 +2,7 @@
 // and, when expanded, the same panel a pane shows. A folded row mounts no chat
 // and no terminal; it says only its title, its state and, when that helps, a
 // snippet: the ask that needs you, or the first line of a reply you haven't seen.
-import { useEffect, useRef, useSyncExternalStore, type Ref } from "react";
+import { useEffect, useRef, useSyncExternalStore, type FocusEvent, type Ref } from "react";
 import { postJson } from "../../api.ts";
 import { useTabLabel } from "../../branch-labels.ts";
 import { replyText } from "../../../llm/content.ts";
@@ -122,7 +122,7 @@ type Props = {
   onEnd: () => void;
   onKeep: () => void;
   onSeen: (ended: string) => void;
-  onFocus: () => void;
+  onFocus: (event: FocusEvent<HTMLElement>) => void;
   nodeRef: Ref<HTMLElement>;
 };
 

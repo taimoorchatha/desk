@@ -178,3 +178,9 @@ button.link:disabled { color: var(--muted); cursor: default; }
 .settings-section label { display: block; margin: 8px 0; font-size: 13px; font-family: var(--mono); }
 .settings-section select { margin-left: 8px; font: 13px var(--font); }
 .sidebar .settings-link { display: block; margin-top: var(--gap); color: var(--muted); font-size: 13px; }
+
+/* iOS zooms the page when a field under 16 px takes focus, so on touch screens no field is smaller.
+   !important because packages size their own fields (the composer, pickers, the terminal's hidden textarea). */
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px !important; }
+}
