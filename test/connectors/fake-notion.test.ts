@@ -27,9 +27,9 @@ test("the flags change what a golden path needs changed", async () => {
   const listed = (await (await odd.handle(post(list, "fake-access-1"))).json()) as { result: { tools: unknown[] } };
   expect(listed.result.tools).toHaveLength(8);
   const evil = createFakeNotion(ORIGIN, { evilMetadata: true });
-  expect(evil.oauth.docs.server.token_endpoint).toBe("https://10.0.0.1/token");
-  const redirecting = await createFakeNotion(ORIGIN, { redirect: true }).handle(post(list, "fake-access-1"));
-  expect(redirecting.headers.get("location")).toBe("http://127.0.0.1:9/mcp");
+  expect(evil.oauth.docs.server.token_endpoint).toBe("http://10.0.0.1/token");
+  const redirecting = await createFakeNotion(ORIGIN, { redirect: 4350 }).handle(new Request(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`));
+  expect(redirecting.headers.get("location")).toBe("http://127.0.0.1:4350/x");
   const revoking = createFakeNotion(ORIGIN);
   await revoking.handle(new Request(`${ORIGIN}/control/revoke-grant`));
   expect(revoking.oauth.control.grantRevoked).toBe(true);
