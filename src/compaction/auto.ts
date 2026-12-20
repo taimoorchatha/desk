@@ -13,7 +13,7 @@ import { threadProvider, threadSettings } from "../loop/request.ts";
 import { readSettings, type Settings } from "../settings/file.ts";
 import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
 import { chatSettings } from "./chat.ts";
-import { estimateTokens } from "./cut.ts";
+import { estimateTokens, repliesUnderWithdrawnCompactions } from "./cut.ts";
 import { builtinFlavours, type Flavour, findFlavour } from "./flavours.ts";
 import { runCompaction } from "./run.ts";
 
@@ -69,13 +69,15 @@ function pausedByUndo(events: StoredEvent[]): boolean {
 
 // The chat's size now. Right after a compaction, before any reply, the newest
 // reply's usage still counts what was summarised, so the compaction's own
-// estimate of what is left stands in for it. Withdrawn (undone or redacted)
-// since, it doesn't. events: in thread order.
+// estimate of what is left stands in for it. Right after a summary is
+// withdrawn (undone or redacted), the replies written under it counted only
+// the summary, so they are walked past, as wholeCut does. events: in thread order.
 function sizeNow(events: StoredEvent[]): number {
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!;
     const isWithdrawal = event.type === "context.compaction_undone" || event.type === "event.redacted";
-    if (event.type === "msg.assistant" || isWithdrawal) break;
+    if (isWithdrawal) return estimateTokens(events, repliesUnderWithdrawnCompactions(events));
+    if (event.type === "msg.assistant") break;
     if (event.type !== "context.compacted") continue;
     const { tokens } = event.data as EventData["context.compacted"];
     return tokens.after + estimateTokens(events.slice(i + 1));

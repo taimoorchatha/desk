@@ -187,3 +187,22 @@ test("a flavour that is due compacts before the trigger, and the chat's flavour 
   await beforeStep();
   expect(ofType("context.compacted")[0]!.data).toMatchObject({ flavour: "early", by: "auto" });
 });
+
+// A reply written under a withdrawn summary reports the compacted request's
+// size, but the next request sends the whole history again.
+test("after an Undo or a redacted summary, the size counts the history the summary stood in for", async () => {
+  for (const withdraw of ["undo", "redact"]) {
+    const { chat, beforeStep, ofType } = setup({ ...small, pauseAfterUndo: false });
+    chat.exchange("one", 400);
+    chat.exchange("two", 900);
+    await beforeStep();
+    const [compacted] = ofType("context.compacted");
+    chat.exchange("three", 150);
+    if (withdraw === "undo") chat.append("context.compaction_undone", { compaction: compacted!.id });
+    else chat.append("event.redacted", { target: compacted!.id });
+    chat.ask("four");
+
+    expect(await beforeStep({ executionId: "e2" })).toEqual({ stored: true });
+    expect(ofType("context.compacted")).toHaveLength(2);
+  }
+});
