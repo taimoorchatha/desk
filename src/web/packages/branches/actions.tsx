@@ -2,7 +2,7 @@
 // branch opens in this tab (Mod+click: in a pane beside), and the chat you
 // branched from stays as it is. When later steps changed files, a small form
 // first asks whether the branch keeps the files as they are or rewinds them.
-import { useContext, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { forkPoint } from "../../../branches/view.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { currentWorkspace } from "../../../workspace/current.ts";
@@ -10,7 +10,7 @@ import { deskFetch } from "../../api.ts";
 import type { EventActionProps } from "../../slots.tsx";
 import { openThreadFrom, TabThreadContext, useStore, type Store } from "../../store.ts";
 
-type How = "after" | "edit";
+export type How = "after" | "edit";
 // What the files form is asking about: the branch to make, the files
 // rewinding would change, and the choice. `stale` once the server said the list moved on.
 type Choice = { how: How; beside: boolean; files: string[]; rewind: boolean; stale: boolean };
@@ -37,6 +37,27 @@ function laterCheckpoint(store: Store, tab: string, at: string, how: How): Store
   });
 }
 
+// The server refuses a branch from a side question's own thread, not from a
+// branch that inherited its messages, so the tab decides, not the event's thread.
+// The side question's panel shows this message's other actions.
+export function branchKinds(store: Store, tab: string, event: StoredEvent): { isReply: boolean; isOwnersMessage: boolean } {
+  if (store.get().threads.get(tab)?.kind === "btw") return { isReply: false, isOwnersMessage: false };
+  const isReply = event.type === "msg.assistant";
+  const isOwnersMessage = event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+  return { isReply, isOwnersMessage };
+}
+
+// The context menu's items press a message's button through this signal, so
+// the files form and a refusal show where the button's own would. Only the
+// component inside `scope`, the element the menu was opened on, answers: the
+// same message can be open in two panes.
+const BRANCH_REQUEST = "desk:branch-request";
+type BranchRequest = { scope: Element; event: string; how: How };
+
+export function requestBranch(scope: Element, event: string, how: How): void {
+  window.dispatchEvent(new CustomEvent<BranchRequest>(BRANCH_REQUEST, { detail: { scope, event, how } }));
+}
+
 export function BranchActions({ event }: EventActionProps) {
   const store = useStore();
   const tab = useContext(TabThreadContext) ?? event.thread;
@@ -47,13 +68,20 @@ export function BranchActions({ event }: EventActionProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
-  const isReply = event.type === "msg.assistant";
-  const isOwnersMessage = event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
-  // The server refuses a branch from a side question's own thread, not from a
-  // branch that inherited its messages, so the tab decides, not the event's thread.
-  // The side question's panel shows this message's other actions.
-  const isSideQuestion = store.get().threads.get(tab)?.kind === "btw";
-  if (isSideQuestion || (!isReply && !isOwnersMessage)) return null;
+  const root = useRef<HTMLDivElement>(null);
+  const { isReply, isOwnersMessage } = branchKinds(store, tab, event);
+
+  // Attached on every render, so it always calls the latest `start`.
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      const { scope, event: wanted, how } = (e as CustomEvent<BranchRequest>).detail;
+      const isMine = wanted === event.id && root.current !== null && scope.contains(root.current);
+      if (isMine) void start(how, false);
+    };
+    window.addEventListener(BRANCH_REQUEST, onRequest);
+    return () => window.removeEventListener(BRANCH_REQUEST, onRequest);
+  });
+  if (!isReply && !isOwnersMessage) return null;
 
   // The server rewinds only if the files it would change are still the ones
   // shown; otherwise it answers 412 with the list as it is now.
@@ -86,9 +114,8 @@ export function BranchActions({ event }: EventActionProps) {
     setBusy(false);
   }
 
-  async function start(how: How, e: MouseEvent) {
+  async function start(how: How, beside: boolean) {
     if (busy) return;
-    const beside = e.metaKey || e.ctrlKey;
     const checkpoint = laterCheckpoint(store, tab, event.id, how);
     if (!checkpoint) return run(() => make(how, beside));
     await run(async () => {
@@ -111,10 +138,10 @@ export function BranchActions({ event }: EventActionProps) {
   }
 
   const button = (how: How, label: string, tip: string) => (
-    <button title={`${tip} This chat stays as it is.`} onClick={(e) => void start(how, e)}>{busy ? "Branching…" : label}</button>
+    <button title={`${tip} This chat stays as it is.`} onClick={(e) => void start(how, e.metaKey || e.ctrlKey)}>{busy ? "Branching…" : label}</button>
   );
   return (
-    <div className="msg safety-action">
+    <div className="msg safety-action" ref={root}>
       {isOwnersMessage && button("edit", "Edit in new branch", "Start a branch that keeps everything above this message and lets you rewrite it.")}
       {isOwnersMessage && button("after", "Retry in new branch", "Start a branch that answers this message again.")}
       {isReply && button("after", "Branch from here", "Start a branch that continues from this reply.")}
