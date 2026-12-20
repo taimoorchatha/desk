@@ -130,6 +130,25 @@ test("a branch credits the model that wrote the call, and keeps its chat's ask-a
   expect((await run(recallTool, { id: sinceRoot.id }, ctxFor("b1", repo))).output).toContain(", after this chat began.");
 });
 
+// start_chat composes a child afresh on another model, in another folder or
+// after a memory edit, and that pin has no askAlways of its own.
+test("a chat started under an ask-always chat asks too, as do the chats and branches under it", async () => {
+  switchOn(repo);
+  const under = (thread: string, depth = 1) => ({ thread, by: "model" as const, call: `call-${thread}`, depth, budget: 1000 });
+  chat("finder", repo, { memory: { ids: [], unreviewed: 0, askAlways: true } });
+  chat("child", repo, { memory: { ids: [], unreviewed: 0 }, parent: under("finder") });
+  chat("grandchild", repo, { parent: under("child", 2) });
+  chat("branch", repo, { branch: { chat: "child", from: "child", after: null, through: "x", how: "after" } });
+  for (const thread of ["child", "grandchild", "branch"]) await run(rememberTool, { text: `${TEXT} (${thread})` }, ctxFor(thread, repo));
+  expect(asked.map((ask) => ask.tool)).toEqual(["remember", "remember", "remember"]);
+
+  chat("plain", repo);
+  chat("plain-child", repo, { parent: under("plain") });
+  await run(rememberTool, { text: TEXT }, ctxFor("plain-child", repo));
+  expect(asked).toHaveLength(3);
+  expect(listMemories(db).map((memory) => memory.reviewed)).toEqual([true, true, true, false]);
+});
+
 test("a save the owner doesn't allow writes nothing", async () => {
   chat("t1", repo);
   answer = false;

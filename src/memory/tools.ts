@@ -9,12 +9,13 @@
 // chat's own folder; such a save is kept unreviewed, so it reaches no system
 // prompt until the owner keeps it. Another chat's message never runs either
 // of them: asks.ts refuses both (OWNER_ONLY).
+import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { eventsOfTypes, listThreads } from "../store/events.ts";
 import { isInside, swappedFolder } from "../tools/paths.ts";
-import type { EventData, ToolCtx, ToolDef, ToolResult } from "../types.ts";
+import type { EventData, StoredEvent, ToolCtx, ToolDef, ToolResult } from "../types.ts";
 import { savesWithoutAsking } from "./consent.ts";
 import type { MemoryBy, MemoryScope } from "./events.ts";
 import { forgetMemory, listMemories, type Memory, memoriesFor, saveMemory, textProblem } from "./store.ts";
@@ -41,20 +42,38 @@ function chatsIn(scope: MemoryScope): string {
 const NEWEST_REPLY_MODEL =
   "SELECT json_extract(raw, '$.data.model') AS model FROM events WHERE type = 'msg.assistant' AND thread = ? ORDER BY cursor DESC LIMIT 1";
 
+// A thread's thread.created, or for a branch its chat's: a branch keeps its
+// root's prompt, and its own thread.created pins no memory.
+function chatCreated(db: Database, thread: string): StoredEvent | undefined {
+  const created = eventsOfTypes(db, ["thread.created"], thread)[0];
+  const branch = (created?.data as EventData["thread.created"] | undefined)?.branch;
+  if (!branch) return created;
+  return eventsOfTypes(db, ["thread.created"], branch.chat)[0];
+}
+
+// Whether this chat or any chat above it is pinned with askAlways (a Find
+// memories chat reads untrusted text). A chat started under it is never
+// looser than its parent (docs/spec/memory.md, decision 8), and start_chat
+// may compose its pin afresh, without askAlways.
+function asksAlways(db: Database, thread: string): boolean {
+  let created = chatCreated(db, thread);
+  while (created) {
+    const data = created.data as EventData["thread.created"];
+    const pinned = data.memory;
+    if (pinned !== undefined && "askAlways" in pinned && pinned.askAlways === true) return true;
+    created = data.parent ? chatCreated(db, data.parent.thread) : undefined;
+  }
+  return false;
+}
+
 // What the calling chat runs on and pinned. The model saves are credited to
 // is the one that wrote this call, so the thread's newest reply's: that is
-// exact for a branch, a child and a mid-chat switch alike. Whether every save
-// asks (a chat pinned with askAlways reads untrusted text) and when it began,
-// which recall marks later memories by, come from the chat's root: a branch
-// keeps its root's prompt, and its own thread.created pins no memory.
+// exact for a branch, a child and a mid-chat switch alike. When the chat
+// began, which recall marks later memories by, comes from the chat's root.
 function chatOf(log: NonNullable<ToolCtx["log"]>, thread: string) {
   const reply = log.db.query<{ model: string }, [string]>(NEWEST_REPLY_MODEL).get(thread);
-  let created = eventsOfTypes(log.db, ["thread.created"], thread)[0];
-  const branch = (created?.data as EventData["thread.created"] | undefined)?.branch;
-  if (branch) created = eventsOfTypes(log.db, ["thread.created"], branch.chat)[0];
-  const pinned = (created?.data as EventData["thread.created"] | undefined)?.memory;
-  const askAlways = pinned !== undefined && "askAlways" in pinned && pinned.askAlways === true;
-  return { model: reply?.model ?? "", askAlways, startedAt: created?.at ?? "" };
+  const created = chatCreated(log.db, thread);
+  return { model: reply?.model ?? "", askAlways: asksAlways(log.db, thread), startedAt: created?.at ?? "" };
 }
 
 export const rememberTool: ToolDef<RememberInput> = {
