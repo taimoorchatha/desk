@@ -1,20 +1,30 @@
 // Settings, Connectors, through the browser (docs/spec/connectors.md, decision
 // 10, package CNK): list the servers, add and remove one, list its tools
 // again, turn tools on and off, accept a changed tool, and turn a connector
-// off or on in one chat. Every route passes the full guard, and no answer
-// holds a token, a secret or a client id. Servers live in settings.json and
-// change through its versioned writer; secrets go to credentials.json.
+// off or on in one chat; and Connect and Disconnect, the OAuth sign-in whose
+// browser comes back through oauth-callback.ts (decision 7, package CNF).
+// Every route passes the full guard, and no answer holds a token, a secret or
+// a client id. Servers live in settings.json and change through its versioned
+// writer; secrets go to credentials.json.
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { type Connectors, createConnectors, editServers, NOTION_URL, notionFake, toggledOff, useConnectors } from "../connectors/index.ts";
+import { createMcpClient } from "../connectors/mcp/client.ts";
+import { createHttpTransport, Unauthorized } from "../connectors/mcp/http.ts";
+import { type AuthContext, type AuthServer, authorizeUrl, ConnectorAuthError, discoverAuth, exchangeCode, newSecrets, registerClient } from "../connectors/oauth.ts";
+import { type ConnectorSwitches, loadConnectorSwitches } from "../permissions/rules.ts";
 import { type ConnectorServer, connectorId, readSettings } from "../settings/file.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import type { EventData } from "../types.ts";
+import { pendingSignIns } from "./oauth-callback.ts";
 import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
 
 type Server = { upgrade?: unknown };
 type IdRequest = Request & { params: { id: string } };
+// What a connector's sign-in keeps between Connect and the callback, in memory only.
+type Started = { auth: AuthServer; clientId: string; redirectUri: string; verifier: string; ctx: AuthContext };
 
 const name = z.string().trim().min(1).max(100);
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/, "a variable name");
@@ -68,9 +78,17 @@ export function createConnectorRoutes(deps: HttpDeps) {
   useConnectors(manager);
   manager.start();
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
+  const permissionsFile = join(dirname(file), "permissions.json");
+  const signIns = pendingSignIns(deps.guard);
+  // Why a server's last sign-in didn't finish, until its next Connect, Disconnect or Remove.
+  const signInProblems = new Map<string, string>();
+
+  function serverOf(id: string): ConnectorServer | undefined {
+    return (readSettings(file).settings.connectors?.servers ?? []).find((server) => server.id === id);
+  }
 
   function isAdded(id: string): boolean {
-    return (readSettings(file).settings.connectors?.servers ?? []).some((server) => server.id === id);
+    return serverOf(id) !== undefined;
   }
 
   // A broken settings.json is never written over; the owner fixes it first.
@@ -83,13 +101,18 @@ export function createConnectorRoutes(deps: HttpDeps) {
     }
   }
 
+  function withSignIn<T extends { id: string; error: string | null }>(status: T): T {
+    const problem = signInProblems.get(status.id);
+    return problem ? { ...status, error: problem } : status;
+  }
+
   function detail(id: string): Response {
     const found = manager.detail(id);
-    return found ? Response.json(found) : text("No such connector", 404);
+    return found ? Response.json(withSignIn(found)) : text("No such connector", 404);
   }
 
   function getList(): Response {
-    return Response.json({ servers: manager.list() });
+    return Response.json({ servers: manager.list().map(withSignIn) });
   }
 
   async function postAdd(req: Request): Promise<Response> {
@@ -113,6 +136,8 @@ export function createConnectorRoutes(deps: HttpDeps) {
     const { problem } = readSettings(file);
     if (problem) return text(`Fix settings.json first: ${problem}`, 409);
     const named = manager.detail(id)!.name;
+    signIns.cancel(`connector:${id}`);
+    signInProblems.delete(id);
     const { confirmed } = await manager.remove(id);
     const failed = edit((servers) => servers.filter((server) => server.id !== id));
     if (failed) return text(failed, 409);
@@ -197,6 +222,104 @@ export function createConnectorRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  // The name and network rules the manager gives its token store
+  // (connectors/index.ts, netFor): non-public addresses only with the owner's
+  // switch, or for the dev Notion fake. A broken permissions.json loosens nothing.
+  function contextOf(server: ConnectorServer): AuthContext {
+    let switches: ConnectorSwitches = {};
+    try {
+      switches = loadConnectorSwitches(permissionsFile)[server.id] ?? {};
+    } catch {}
+    const isNotionFake = server.id === "notion" && server.url !== undefined && server.url === notionFake(config.dev);
+    return { name: server.name, net: { localAddress: switches.localAddress === true || isNotionFake, deskPort: config.port } };
+  }
+
+  // Step 1: a request with no token. A 401's WWW-Authenticate says where to
+  // sign in; with none, discovery tries the well-known URLs [M5].
+  async function challengeOf(url: string, ctx: AuthContext): Promise<string | null> {
+    const client = createMcpClient(createHttpTransport({ url, net: ctx.net }));
+    try {
+      await client.connect();
+      return null;
+    } catch (error) {
+      return error instanceof Unauthorized ? error.challenge : null;
+    } finally {
+      void client.close().catch(() => {});
+    }
+  }
+
+  // Steps 1 to 5: where the server signs in, desk's client id there (saved
+  // before the browser leaves), and the authorize URL, which holds the state
+  // and the PKCE challenge, never the verifier. The page goes there in the same tab.
+  async function postConnect(req: IdRequest): Promise<Response> {
+    const id = req.params.id;
+    const server = serverOf(id);
+    if (!server) return text("No such connector", 404);
+    if (server.kind !== "remote") return text("A local server takes its secrets from its environment, not a sign-in.", 409);
+    const sessionHash = deps.guard.sessionOf(req)?.hash;
+    if (!sessionHash) return text("Unauthorized", 401);
+    // The guard let only 127.0.0.1:<desk's port> through, so this is desk's own address.
+    const redirectUri = `http://${req.headers.get("host")}/auth/callback`;
+    const ctx = contextOf(server);
+    signInProblems.delete(id);
+    try {
+      const challenge = await challengeOf(server.url!, ctx);
+      const auth = await discoverAuth(server.url!, challenge, ctx);
+      const clientId = manager.store.savedClientId(id, auth.issuer, redirectUri) ?? (await registerClient(auth, redirectUri, ctx));
+      manager.store.saveClient(id, { resource: auth.resource, issuer: auth.issuer, clientId, redirectUri, challenge });
+      const secrets = newSecrets();
+      const url = await authorizeUrl(auth, { clientId, redirectUri, secrets });
+      const started: Started = { auth, clientId, redirectUri, verifier: secrets.verifier, ctx };
+      // A new Connect replaces this server's old one, whose state stops working.
+      signIns.begin({ flow: `connector:${id}`, state: secrets.state, sessionHash, finish: (params) => finishConnect(id, params, started) });
+      return Response.json({ url });
+    } catch (error) {
+      const reason = error instanceof ConnectorAuthError ? error.message : `desk couldn't start the ${server.name} sign-in.`;
+      return Response.json({ error: reason }, { status: 502 });
+    }
+  }
+
+  // Step 6. Returns why it didn't work, or null once the tokens are saved. The
+  // code is redeemed only at the server this sign-in started with. No text
+  // from the server is shown: a ConnectorAuthError holds only desk's words.
+  async function signInProblem(id: string, params: URLSearchParams, started: Started): Promise<string | null> {
+    const { auth, ctx } = started;
+    // RFC 9207: a named issuer must be this one, and a server that says it names one must.
+    const issuers = params.getAll("iss");
+    if (issuers.some((iss) => iss !== auth.issuer)) return `${ctx.name}'s answer came from another sign-in server.`;
+    if (auth.issRequired && issuers.length === 0) return `${ctx.name}'s answer didn't say which sign-in server sent it.`;
+    if (params.has("error")) return "You didn't allow desk.";
+    const codes = params.getAll("code");
+    if (codes.length !== 1) return `${ctx.name} sent no sign-in code.`;
+    try {
+      const exchange = { code: codes[0]!, verifier: started.verifier, clientId: started.clientId, redirectUri: started.redirectUri };
+      manager.store.saveSignIn(id, await exchangeCode(auth, exchange, ctx, Date.now()));
+      return null;
+    } catch (error) {
+      return error instanceof ConnectorAuthError ? error.message : `desk couldn't finish the ${ctx.name} sign-in.`;
+    }
+  }
+
+  // Signed in, the server's tools are listed at once. Either way the browser
+  // goes back to Settings, which reads the outcome from this server's status.
+  async function finishConnect(id: string, params: URLSearchParams, started: Started): Promise<string> {
+    const problem = await signInProblem(id, params, started);
+    if (problem) signInProblems.set(id, problem);
+    else await manager.refresh(id);
+    return "/#settings/connectors";
+  }
+
+  // Revokes the sign-in and deletes its tokens; the client id stays for the
+  // next Connect. An unconfirmed revoke shows in the status's error.
+  async function postDisconnect(req: IdRequest): Promise<Response> {
+    const id = req.params.id;
+    if (!isAdded(id)) return text("No such connector", 404);
+    signIns.cancel(`connector:${id}`);
+    signInProblems.delete(id);
+    const { confirmed } = await manager.disconnect(id);
+    return Response.json({ ...manager.detail(id)!, confirmed });
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -204,10 +327,13 @@ export function createConnectorRoutes(deps: HttpDeps) {
   return {
     "/api/connectors": { GET: guarded(getList), POST: guarded(postAdd) },
     "/api/connectors/:id": { GET: guarded((req: IdRequest) => detail(req.params.id)), DELETE: guarded(deleteServer) },
+    "/api/connectors/:id/connect": { POST: guarded(postConnect) },
+    "/api/connectors/:id/disconnect": { POST: guarded(postDisconnect) },
     "/api/connectors/:id/refresh": { POST: guarded(postRefresh) },
     "/api/connectors/:id/tools": { POST: guarded(postTools) },
     "/api/connectors/:id/accept": { POST: guarded(postAccept) },
     "/api/connectors/:id/on": { POST: guarded(postOn) },
     "/api/threads/:id/connectors": { POST: guarded(postToggle) },
+    ...signIns.routes,
   };
 }
