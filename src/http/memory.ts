@@ -7,14 +7,15 @@
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
-import { MEMORY_THREAD } from "../memory/events.ts";
+import { MEMORY_THREAD, type MemoryEventData } from "../memory/events.ts";
 import { editMemory, forgetMemory, listMemories, type Memory, type MemoryResult, restoreMemory, reviewMemory, saveMemory } from "../memory/store.ts";
 import { writePermissions } from "../permissions/file.ts";
 import { loadMemorySwitch } from "../permissions/memory.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
-import { redact } from "../store/redact.ts";
+import { copiesOf, redact } from "../store/redact.ts";
 import { realish } from "../tools/paths.ts";
-import type { EventData } from "../types.ts";
+import type { EventData, StoredEvent } from "../types.ts";
+import { sharedBy } from "./branches.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
 
@@ -121,17 +122,72 @@ export function createMemoryRoutes(deps: HttpDeps) {
     return answer(editMemory(db, deps.node, deps.clock, id, body.text));
   }
 
-  // Delete for good: forgotten first, so no chat recalls it, then every one of
-  // its events redacted (M3's one exception to append-only history). Chats
-  // whose system prompt pinned it keep that line; the list names them.
-  // Every appended event is published: an open tab blanks its copy of the
-  // memory's text only when the event.redacted reaches it live.
-  function postPurge(id: string): Response {
-    if (!findMemory(id)!.forgotten) answer(forgetMemory(db, deps.node, deps.clock, id, "owner"));
-    // No copies: a memory's text reaches chats only as their pinned index.
-    for (const event of eventsOf(id)) {
-      for (const redaction of redact(db, deps.node, deps.clock, event, PURGE_REASON, [])) deps.bus.publish({ type: "event", event: redaction });
+  // Read only by Delete for good, so a scan of these event types is fine.
+  const memoryCalls = db.query<{ cursor: number; raw: string }, []>(
+    "SELECT cursor, raw FROM events WHERE type = 'tool.started' AND json_extract(raw, '$.data.name') IN ('remember', 'forget', 'recall') ORDER BY cursor",
+  );
+  const resultsHolding = db.query<{ cursor: number; raw: string }, [string]>(
+    "SELECT cursor, raw FROM events WHERE type = 'tool.ended' AND instr(json_extract(raw, '$.data.output'), ?) > 0 ORDER BY cursor",
+  );
+  const eventById = db.query<{ cursor: number; raw: string }, [string]>("SELECT cursor, raw FROM events WHERE id = ?");
+  const stored = (row: { cursor: number; raw: string }): StoredEvent => ({ ...JSON.parse(row.raw), cursor: row.cursor });
+  const redactionOf = db.query<{ id: string }, [string]>("SELECT id FROM events WHERE type = 'event.redacted' AND json_extract(raw, '$.data.target') = ?");
+
+  // The chat events that hold a memory's text (Audit 2, MEMA-2): each
+  // remember call with any text it has had (redacting its tool.started blanks
+  // the input, the tool_use and the card too), each forget of it (its card
+  // shows the text), each recall result that showed it (recall prints the id
+  // as "<id>, for …" above the text), and the observer pass a kept line came
+  // from, unless an earlier redaction already took it.
+  function chatCopies(id: string): StoredEvent[] {
+    const own = eventsOf(id);
+    const texts = new Set(own.map((event) => (event.data as { text?: string }).text).filter((text) => text !== undefined));
+    const calls = memoryCalls.all().map(stored);
+    const recalls = new Set<string>();
+    const found: StoredEvent[] = [];
+    for (const call of calls) {
+      const { name, input, callId } = call.data as EventData["tool.started"];
+      const args = input as { text?: unknown; id?: unknown };
+      const isItsRemember = name === "remember" && typeof args.text === "string" && texts.has(args.text);
+      const isItsForget = name === "forget" && args.id === id;
+      if (isItsRemember || isItsForget) found.push(call);
+      if (name === "recall") recalls.add(`${call.thread} ${callId}`);
     }
+    for (const result of resultsHolding.all(`${id}, for `).map(stored)) {
+      const isRecall = recalls.has(`${result.thread} ${(result.data as EventData["tool.ended"]).callId}`);
+      if (isRecall) found.push(result);
+    }
+    const by = (own[0]?.data as MemoryEventData["memory.saved"] | undefined)?.by;
+    const pass = by && "observed" in by ? eventById.get(by.observed) : null;
+    if (pass) found.push(stored(pass));
+    return found.filter((event) => redactionOf.get(event.id) === null);
+  }
+
+  // Delete for good: forgotten first, so no chat recalls it, then every one of
+  // its events redacted (M3's one exception to append-only history), and every
+  // chat event that holds its text, with the copies a redaction there takes
+  // (a /btw that quoted it, a carried note). Chats whose system prompt pinned
+  // it keep that line; the list names them. Only while none of those chats
+  // runs, as the redact route asks: a reply now was asked with the old text.
+  // Every appended event is published: an open tab blanks its copy of the
+  // text only when the event.redacted reaches it live.
+  function postPurge(id: string): Response {
+    // A copy two of them share (one carried note) is redacted once.
+    const taken = new Set<string>();
+    const inChats = chatCopies(id).map((event) => {
+      const copies = copiesOf(db, event).filter((copy) => !taken.has(copy.id));
+      for (const each of [event, ...copies]) taken.add(each.id);
+      return { event, copies };
+    });
+    const holders = inChats.flatMap(({ event, copies }) => [event, ...copies].flatMap((each) => sharedBy(db, each.thread, each.id)));
+    const isAnyBusy = holders.some((holder) => isBusy(holder.id));
+    if (isAnyBusy) return new Response("Wait for the replies in the chats that used this memory to end.", { status: 409 });
+    if (!findMemory(id)!.forgotten) answer(forgetMemory(db, deps.node, deps.clock, id, "owner"));
+    const publish = (redactions: StoredEvent[]) => {
+      for (const redaction of redactions) deps.bus.publish({ type: "event", event: redaction });
+    };
+    for (const event of eventsOf(id)) publish(redact(db, deps.node, deps.clock, event, PURGE_REASON, []));
+    for (const { event, copies } of inChats) publish(redact(db, deps.node, deps.clock, event, PURGE_REASON, copies));
     return Response.json({ ok: true });
   }
 

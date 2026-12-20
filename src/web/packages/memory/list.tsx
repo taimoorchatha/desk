@@ -168,7 +168,7 @@ function MemoryRow({ memory, readOnly, run, onForget }: RowProps) {
       )}
       {confirmDelete && (
         <span className="memory-note memory-confirm" role="alert">
-          Delete this note for good? desk blanks its text in the log, and it can't be undone.
+          Delete this note for good? desk blanks its text in the log, and in every chat's remember, forget and recall that held it, and it can't be undone.
           {memory.chats.length > 0 && (
             <>
               {/* A thread.created event can't be redacted, and Tell them answers 404 once the id is purged. */}

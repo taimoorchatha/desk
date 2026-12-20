@@ -248,6 +248,68 @@ test("Delete for good redacts each of the memory's events, and it is gone from t
   }
 });
 
+// One model call in a chat, stored as the loop stores it: the tool_use in the
+// reply, tool.started, the card when asked, and the result.
+function chatCall(thread: string, name: string, input: Record<string, unknown>, output: string, card?: string) {
+  const append = (type: string, data: unknown, parent?: string) => appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread, type, data, parent });
+  const executionId = `e-${crypto.randomUUID()}`;
+  const callId = `call-${crypto.randomUUID()}`;
+  const asked = append("msg.user", { text: `please ${name}`, clientId: callId });
+  append("execution.started", { executionId });
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const content = [{ type: "tool_use", id: callId, name, input, caller: { type: "direct" } }];
+  append("msg.assistant", { executionId, model: "fake", content, stopReason: "tool_use", usage }, asked.id);
+  append("tool.started", { executionId, callId, name, input, title: name, kind: "other" });
+  if (card) append("perm.asked", { executionId, callId, askId: `ask-${callId}`, tool: name, reason: "Save this memory?", summary: card, asks: [], once: true });
+  append("tool.ended", { executionId, callId, status: "completed", output, ms: 1 });
+  append("execution.ended", { executionId, outcome: "done" });
+  return callId;
+}
+
+// Audit 2, MEMA-2: the text also sits in the chats that saved, forgot or recalled it.
+test("Delete for good also redacts the remember call that saved it, a forget's card and every recall that showed it", async () => {
+  const text = "Staging admin login is ops / Hunter-two-blue-whale";
+  const saver = chatPinning("t-purge-saver", []);
+  const callId = chatCall(saver, "remember", { text }, "Saved.", text);
+  const saved = saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text, scope: "owner", by: { thread: saver, call: callId, model: "fake", asked: "card" }, reviewed: true });
+  if ("refused" in saved) throw new Error(saved.refused);
+  const id = saved.memory.id;
+  const reader = chatPinning("t-purge-reader", []);
+  chatCall(reader, "recall", { query: "staging" }, `Memories matching "staging":\n\n${id}, for every chat, saved 2026-12-20 10:00 UTC.\nSaved by the owner.\n  ${text}`);
+  chatCall(reader, "forget", { id }, "The owner didn't forget this.", text);
+  const other = chatCall(reader, "recall", { query: "deploys" }, "No memory for this chat matches \"deploys\".");
+  const rawOf = (thread: string) => threadEvents(desk.db, thread).map((event) => JSON.stringify(event.data)).join("\n");
+
+  desk.running.add(reader);
+  expect((await json(`/api/memory/${id}/purge`, {})).status).toBe(409);
+  expect(await listed(id)).toBeDefined();
+  desk.running.delete(reader);
+
+  expect((await json(`/api/memory/${id}/purge`, {})).body).toEqual({ ok: true });
+  for (const thread of [saver, reader]) expect(rawOf(thread)).not.toContain("Hunter-two");
+  const raw = desk.db.query<{ raw: string }, []>("SELECT raw FROM events").all().map((row) => row.raw).join("\n");
+  expect(raw).not.toContain("Hunter-two");
+  // Only the calls that held it: an unrelated recall keeps its result.
+  const untouched = threadEvents(desk.db, reader).find((event) => event.type === "tool.ended" && (event.data as EventData["tool.ended"]).callId === other);
+  expect((untouched!.data as EventData["tool.ended"]).output).toContain("deploys");
+  const redactions = () => eventsOfTypes(desk.db, ["event.redacted"], reader).length + eventsOfTypes(desk.db, ["event.redacted"], saver).length;
+  expect(redactions()).toBe(3);
+});
+
+test("Delete for good also redacts the observer pass a kept line came from", async () => {
+  const text = "Always tag releases with the orange-kite word.";
+  const chat = chatPinning("t-purge-observed", []);
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const content = [{ type: "text", text: `- (10:00) [high] ${text} (lasting, owner)`, citations: null }];
+  const pass = appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: chat, type: "om.observed", data: { from: null, through: "x", model: "fake", content, usage, tokens: 1 } });
+  const saved = saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text, scope: "owner", by: { thread: chat, observed: pass.id, line: 1, asked: "suggested" }, reviewed: true });
+  if ("refused" in saved) throw new Error(saved.refused);
+
+  expect((await json(`/api/memory/${saved.memory.id}/purge`, {})).body).toEqual({ ok: true });
+  expect(eventsOfTypes(desk.db, ["event.redacted"], chat).map((event) => (event.data as EventData["event.redacted"]).target)).toEqual([pass.id]);
+  expect(JSON.stringify(threadEvents(desk.db, chat))).not.toContain("orange-kite");
+});
+
 // An open tab, as a page load makes one: the log replayed from the start, then every live frame.
 async function openTab() {
   const store = createStore();
