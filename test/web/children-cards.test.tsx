@@ -1,18 +1,24 @@
 // The parent's start_chat and read_chat cards, and the ask of a chat it waits on.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { EventData, StoredEvent } from "../../src/types.ts";
 import { ReadChatCard, StartChatCard, WaitingAsk } from "../../src/web/packages/children/cards.tsx";
 import { peers } from "../../src/web/packages/peers/package.ts";
 import { approvals } from "../../src/web/packages/safety/approvals.tsx";
-import { registerPackages } from "../../src/web/slots.tsx";
+import { registeredIds, registerPackages, unregister } from "../../src/web/slots.tsx";
 import { createStore, StoreContext, TabThreadContext } from "../../src/web/store.ts";
 import { answered, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
 
-// The cards that draw an ask in a chat's own timeline; one already registered is left as it is.
-registerPackages([approvals, peers]);
+// The cards that draw an ask in a chat's own timeline. Registering one twice
+// would leave an error in failedPackages for later files, so only the missing
+// ones are added, and taken away again at the end.
+const added = [approvals, peers].filter((each) => !registeredIds().includes(each.id));
+registerPackages(added);
+afterAll(() => {
+  for (const each of added) unregister(each.id);
+});
 
 function storeWith(events: StoredEvent[]) {
   const store = createStore();
