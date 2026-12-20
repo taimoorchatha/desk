@@ -39,6 +39,6 @@ unregisterTurnedOff();
 // leave first, so the edited ones can register under the same ids.
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    for (const pkg of builtinPackages) unregister(pkg.id);
+    for (const pkg of builtinPackages) if (pkg) unregister(pkg.id);
   });
 }
