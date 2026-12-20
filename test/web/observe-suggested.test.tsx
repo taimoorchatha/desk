@@ -85,6 +85,22 @@ test("the owner changes the words before keeping them", async () => {
   expect(posts()[0]!.body).toMatchObject({ line: 3, text: "Run bun test before every commit." });
 });
 
+test("Escape puts the words back, so Keep saves them as suggested", async () => {
+  listingSays(LISTING);
+  const { page, done } = await mount(storeWith([]), <SuggestedSection />);
+  await settle();
+  await click(page, "Always run bun test before committing.");
+  const box = propsOf(page, (node) => node.tagName === "textarea");
+  await act(async () => box.onChange({ target: { value: "Never run tests." } }));
+  await act(async () => propsOf(page, (node) => node.tagName === "textarea").onKeyDown({ key: "Escape", preventDefault() {} }));
+  const shown = page.textContent;
+  await click(page, "Keep for this folder");
+  await done();
+
+  expect(shown).toContain("Always run bun test before committing.");
+  expect(posts()[0]!.body).toMatchObject({ line: 3, text: "Always run bun test before committing." });
+});
+
 test("turning suggestions off writes promote into the observational block, keeping its other fields", async () => {
   answerWith((request) => {
     if (request.url === "/api/memory/suggested") return Response.json(LISTING);

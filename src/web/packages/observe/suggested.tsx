@@ -27,18 +27,25 @@ function keepLine(line: { observed: string; line: number }, scope: Scope, text: 
   return postJson("/api/memory/suggested/keep", { observed: line.observed, line: line.line, scope, text });
 }
 
-// The words to keep, editable in place: Enter keeps them as they are, Escape puts them back.
+// The words to keep, editable in place: Enter keeps them as they are, Escape
+// puts back the words from before this edit. The row's text follows each key
+// press, so a Keep clicked mid-edit saves what is typed.
 function NoteText({ text, setText }: { text: string; setText: (text: string) => void }) {
-  const [editing, setEditing] = useState(false);
+  // The words as this edit began; null while not editing.
+  const [before, setBefore] = useState<string | null>(null);
+  const isEditing = before !== null;
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Escape") return setEditing(false);
+    if (event.key === "Escape") {
+      setText(before ?? text);
+      return setBefore(null);
+    }
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
-    setEditing(false);
+    setBefore(null);
   }
-  if (!editing) {
+  if (!isEditing) {
     return (
-      <button type="button" className="suggested-text" title="Change the words" onClick={() => setEditing(true)}>
+      <button type="button" className="suggested-text" title="Change the words" onClick={() => setBefore(text)}>
         {text}
       </button>
     );
