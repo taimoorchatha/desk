@@ -4,6 +4,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { isBefore, threadOrder } from "../../src/loop/order.ts";
 import { buildRequest, conversationOrder } from "../../src/loop/request.ts";
+import { type ObservationLog, observationLog } from "../../src/observe/log.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { redact } from "../../src/store/redact.ts";
 import type { StoredEvent } from "../../src/types.ts";
@@ -100,4 +101,27 @@ test("a branch after a compaction stays compacted, but never inherits a prepared
   const ids = viewOf(c, branch, parent).map((event) => event.id);
   expect(ids).toEqual(expect.arrayContaining([compacted.id, failed.id, undone.id, chatSet.id]));
   expect(ids).not.toContain(prepared.id);
+});
+
+test("a branch inherits the chat's observations, and its log folds only the passes of what it kept", async () => {
+  const c = await buildCorpus();
+  const add = (type: string, data: unknown) => appendEvent(c.db, "node-a", c.clock, { thread: "t1", type, data });
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const notes = (text: string) => [{ type: "text", text: `Date: 2026-12-20\n- (12:00) [medium] ${text}`, citations: null }];
+  const user = (text: string) => c.log.find((event) => event.type === "msg.user" && (event.data as { text: string }).text === text)!;
+  const next = user("next");
+  const later = user("after all that");
+  const early = add("om.observed", { from: null, through: next.id, model: "m", content: notes("early"), usage, tokens: 9 });
+  const late = add("om.observed", { from: next.id, through: later.id, model: "m", content: notes("late"), usage, tokens: 9 });
+  const reflected = add("om.reflected", { through: early.id, model: "m", content: notes("tidied"), usage });
+  const dismissed = add("om.suggestion_dismissed", { observed: early.id, line: 1 });
+
+  const parent = threadEvents(c.db, "t1");
+  const branch = fork(c, { after: next.id, through: dismissed.id });
+  const view = viewOf(c, branch, parent);
+  expect(view.map((event) => event.id)).toEqual(expect.arrayContaining([early.id, late.id, reflected.id, dismissed.id]));
+
+  const ids = (log: ObservationLog) => [log.reflection?.id, ...log.passes.map((pass) => pass.id)];
+  expect(ids(observationLog(parent))).toEqual([reflected.id, late.id]);
+  expect(ids(observationLog(view))).toEqual([reflected.id]);
 });

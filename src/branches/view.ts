@@ -23,6 +23,9 @@ export const INHERITED = [
   // Long chats: a branch stays compacted, and keeps the chat's compaction settings. A
   // context.prepared is left out on purpose, so a branch never applies its parent's.
   "context.compacted", "context.compaction_failed", "context.compaction_undone", "compaction.chat_set",
+  // Observational memory: the log folds only passes whose end the branch kept, and
+  // a branch keeps the owner's dismissals of what it inherited.
+  "om.observed", "om.reflected", "om.suggestion_dismissed",
 ];
 
 // The fields forkPrefix reads, across the types it looks into.

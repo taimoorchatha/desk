@@ -5,7 +5,7 @@ import { createClock } from "../../src/node/clock.ts";
 import { alwaysRule } from "../../src/permissions/rules.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, eventsAfter, threadEvents } from "../../src/store/events.ts";
-import { redact } from "../../src/store/redact.ts";
+import { redact, redactableTypes } from "../../src/store/redact.ts";
 import type { StoredEvent } from "../../src/types.ts";
 
 const clock = createClock();
@@ -190,5 +190,19 @@ test("redacting an applied compaction blanks the prepared summary it copied, and
     expect(dataOf(prepared).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
     expect(dataOf(compacted).content).toEqual([{ type: "text", text: "[redacted]", citations: null }]);
   }
+  expect(secretInLog()).toBe(false);
+});
+
+test("an observer pass and a reflection lose their notes and keep their range, model and usage", () => {
+  const notes = [{ type: "text", text: `Date: 2026-12-20\n- (12:00) [medium] The key is ${SECRET}.`, citations: null }];
+  const pass = append("om.observed", { from: null, through: "x", model: "claude-haiku-5-5", content: notes, usage, tokens: 6000 });
+  const reflection = append("om.reflected", { through: pass.id, model: "claude-haiku-5-5", content: notes, usage });
+
+  for (const event of [pass, reflection]) redact(db, "node-a", clock, event, "leaked key");
+
+  const blank = [{ type: "text", text: "[redacted]", citations: null }];
+  expect(dataOf(pass)).toEqual({ from: null, through: "x", model: "claude-haiku-5-5", content: blank, usage, tokens: 6000 });
+  expect(dataOf(reflection)).toEqual({ through: pass.id, model: "claude-haiku-5-5", content: blank, usage });
+  expect(redactableTypes).toEqual(expect.arrayContaining(["om.observed", "om.reflected"]));
   expect(secretInLog()).toBe(false);
 });

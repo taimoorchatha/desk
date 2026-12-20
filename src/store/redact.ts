@@ -21,6 +21,9 @@ export const redactFields: Record<string, string[]> = {
   "context.prepared": ["content"],
   // The summary a continued chat started from; the new chat's note is its own event.
   "context.summarised": ["content", "instructions"],
+  // Observational memory's notes may quote what the chat said.
+  "om.observed": ["content"],
+  "om.reflected": ["content"],
 };
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 

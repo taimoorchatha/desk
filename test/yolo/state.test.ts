@@ -116,3 +116,22 @@ test("a failed compaction counts toward the cap when it was billed", () => {
   append("context.compaction_failed", failed);
   expect(both().spent).toBe(110);
 });
+
+// A tightening (docs/spec/observational-memory.md, OMG): the observer and
+// reflector run beside the chat, so their tokens spend from its cap too.
+test("observer passes, reflections and billed observer failures count toward the cap, only while on", () => {
+  const usage = { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 };
+  const content = [{ type: "text", text: "- (12:00) [medium] a note", citations: null }];
+  append("om.observed", { from: null, through: "x", model: "claude-haiku-5-5", content, usage, tokens: 6000 });
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+
+  append("om.observed", { from: "x", through: "y", model: "claude-haiku-5-5", content, usage, tokens: 6000 });
+  expect(both().spent).toBe(110);
+  append("om.reflected", { through: "p1", model: "claude-haiku-5-5", content, usage });
+  expect(both().spent).toBe(220);
+  append("om.failed", { what: "observe", reason: "no dated line", model: "claude-haiku-5-5", usage });
+  expect(both().spent).toBe(330);
+  append("om.failed", { what: "observe", reason: "timed out" });
+  append("om.suggestion_dismissed", { observed: "p1", line: 2 });
+  expect(both().spent).toBe(330);
+});
