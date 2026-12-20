@@ -33,6 +33,11 @@ test("a listed folder saves without asking, and only that folder", () => {
   expect(savesWithoutAsking(file, { scope: folder("/code/desk-two") })).toBe(false);
 });
 
+test("a file broken outside the memory section saves nothing without asking", () => {
+  write({ rules: [], yolo: { riskChek: false }, memory: { saveWithoutAsking: ["/code/desk"] } });
+  expect(savesWithoutAsking(file, { scope: folder("/code/desk") })).toBe(false);
+});
+
 test("a memory for every chat, or a save that must ask, asks whatever the switch says", () => {
   write({ rules: [], memory: { saveWithoutAsking: ["/code/desk"] } });
   expect(savesWithoutAsking(file, { scope: "owner" })).toBe(false);

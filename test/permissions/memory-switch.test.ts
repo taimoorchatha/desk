@@ -62,6 +62,22 @@ test("a misspelt key, a path that isn't absolute or a broken file lists no folde
   expect(loadMemorySwitch(file).problem).toContain("is not valid JSON");
 });
 
+// Settings can't save over a file the rest of desk refuses, so a folder left
+// listed there could not be turned off: it reads off, as the terminal does.
+test("a file broken outside the memory section lists no folder and says why", () => {
+  const broken = [
+    { rules: [], yolo: { riskChek: false }, memory: { saveWithoutAsking: ["/code/desk"] } },
+    { rules: [{ tool: "bash" }], memory: { saveWithoutAsking: ["/code/desk"] } },
+    { memory: { saveWithoutAsking: ["/code/desk"] } },
+  ];
+  for (const content of broken) {
+    write(content);
+    const loaded = loadMemorySwitch(file);
+    expect(loaded.saveWithoutAsking).toEqual([]);
+    expect(loaded.problem).toBeTruthy();
+  }
+});
+
 test("the owner's writer keeps the memory section, and keeps it as a version", () => {
   writePermissions(file, (owner) => ({ ...owner, memory: { saveWithoutAsking: ["/code/desk"] } }));
   writePermissions(file, (owner) => ({ ...owner, readEnvFiles: { "/code/desk": true } }));

@@ -4,6 +4,7 @@
 // through the owner's writer in file.ts; src/memory/consent.ts reads it here.
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import { loadRules } from "./rules.ts";
 
 // Strict, so a misspelt key is reported instead of silently doing nothing.
 const memorySection = z.strictObject({ saveWithoutAsking: z.array(z.string().startsWith("/")).optional() });
@@ -15,6 +16,14 @@ const memoryOwnerFile = z.object({ memory: memorySection.optional() });
 // folder, so every save asks, and says why.
 export function loadMemorySwitch(file: string): { saveWithoutAsking: string[]; problem?: string } {
   if (!existsSync(file)) return { saveWithoutAsking: [] };
+  // Settings won't save over a file the rest of desk refuses, so a folder left
+  // listed there could not be turned off: it reads off until the whole file is
+  // readable again, as the terminal does.
+  try {
+    loadRules(file);
+  } catch (err) {
+    return { saveWithoutAsking: [], problem: err instanceof Error ? err.message : String(err) };
+  }
   let json: unknown;
   try {
     json = JSON.parse(readFileSync(file, "utf8"));
