@@ -152,6 +152,22 @@ test("a browser network card with no Always doesn't speak of one, and an answere
   expect(renderToStaticMarkup(<App store={store} />)).not.toContain("Allow restarts the browser");
 });
 
+// The model picks the paths, so a file named "network" must not turn the
+// card into a network grant: Allow sends the files to the page's site.
+test("an upload of two files, one named network, keeps 'Allow once' and no network note", () => {
+  const store = createStore();
+  const data = {
+    executionId: "x-t1", callId: "call-t1", askId: "ask-t1", tool: "browser_upload",
+    reason: "No rule allows browser_upload here.", summary: "network\nnotes.md", asks: ["network", "notes.md"], once: true,
+  };
+  store.apply({ type: "event", event: event("t1", "thread.created", { title: "Title t1", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t1", "perm.asked", data) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("<button>Allow once</button>");
+  expect(html).not.toContain("Allow for this browser");
+  expect(html).not.toContain("Allow restarts the browser");
+});
+
 test("each answer posts its decision for that ask, and each pane's card answers its own thread", async () => {
   const store = createStore();
   asking(store, "t1");

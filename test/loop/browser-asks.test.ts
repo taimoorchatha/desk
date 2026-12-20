@@ -83,6 +83,19 @@ test("an upload asks once, about each file, and Always is refused: a rule can't 
   expect(d.events("a", "perm.rule")).toEqual([]);
 });
 
+// Only a page opens the network: an upload's card must not read as a network grant.
+test("an upload of two files, one named network, asks with the ordinary reason", async () => {
+  const d = desk();
+  d.script("a", { text: "", toolCalls: [{ name: "browser_upload", input: { ref: "e1", paths: ["notes.md", "network"] } }] }, { text: "done" });
+  d.say("a", "go");
+  await d.until(() => d.events("a", "perm.asked").length === 1);
+  const [ask] = d.events("a", "perm.asked");
+  expect(ask).toMatchObject({ tool: "browser_upload", summary: "network\nnotes.md", asks: ["network", "notes.md"], once: true });
+  expect(ask.reason).toBe("No rule allows browser_upload here.");
+  d.replies().answer("a", ask.askId, "allow_once");
+  await d.allIdle("a");
+});
+
 // A path named "network" is a path: Always writes that tool's own rule on it,
 // never the chat-wide network allow a page's card writes.
 test.each([

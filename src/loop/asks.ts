@@ -31,11 +31,14 @@ const BROWSER_WANTS_NETWORK = "The browser needs the network to open this page."
 
 // What an ask for "network" is. A browser call that opens a web page needs the
 // network the chat's commands ask for, so its card and its "Always" are the
-// command's. A workspace path named "network" is a path: the call's summary
-// is then "network" too, and a page's summary is its origin.
+// command's. Only the tools that open pages ask for it (opensPage in
+// src/permissions/browser.ts): an upload or a download names paths, and one
+// path may be called "network". A file: page named "network" is a path too:
+// its summary is then "network", and a web page's summary is its origin.
 function isNetworkAsk(tool: string, resource: string, summary: string): boolean {
   if (resource !== "network") return false;
-  return tool === "run_command" || (tool.startsWith("browser_") && summary !== "network");
+  const opensPage = tool === "browser_navigate" || tool === "browser_tabs";
+  return tool === "run_command" || (opensPage && summary !== "network");
 }
 
 type Asked = EventData["perm.asked"];

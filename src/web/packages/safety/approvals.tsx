@@ -77,10 +77,11 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   // "Always" on a network ask allows network for every later command in the
   // chat, not only the one on the card, so the button says so. A command asks
   // for network, and so does a browser call opening a web page, whose summary
-  // is the page's origin (src/loop/asks.ts, isNetworkAsk); another tool's ask
-  // can name a file "network". The card reads the log, so an ask written
-  // without `asks` still draws.
-  const opensWebPage = asked.tool.startsWith("browser_") && asked.summary !== "network";
+  // is the page's origin (src/loop/asks.ts, isNetworkAsk); another tool's ask,
+  // an upload's among them, can name a file "network". The card reads the
+  // log, so an ask written without `asks` still draws.
+  const opensPage = asked.tool === "browser_navigate" || asked.tool === "browser_tabs";
+  const opensWebPage = opensPage && asked.summary !== "network";
   const isNetworkTool = asked.tool === "run_command" || opensWebPage;
   const asksNetwork = isNetworkTool && asked.asks?.includes("network") === true;
   const always = asksNetwork ? "Always allow network in this chat" : "Always for this thread";
