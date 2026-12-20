@@ -8,10 +8,18 @@ import { postJson } from "../../api.ts";
 import type { Command } from "../../slots.tsx";
 import type { Store } from "../../store.ts";
 import type { MenuContext, MenuItem, MenuTarget } from "../context/item.ts";
-import { attachedShell } from "./keys.ts";
+import { attachedShell, listShows } from "./keys.ts";
 import { activeItem, activeKey, EMPTY_LAYOUT, itemKey, leaves, minimizePane, moveThread, openAt, openBeside, type Edge, type Item, type Layout } from "./layout.ts";
 
 const TOO_NARROW = "The window is too narrow for panes side by side.";
+const IN_LIST = "The list shows one row per tab. Choose Layout: Panes in Settings to split.";
+
+// Why the splits can't show: below 700 px they collapse into one pane, and
+// Layout: List shows rows at any width.
+function noSplitsReason(): string | null {
+  if (attachedShell()?.narrow?.()) return TOO_NARROW;
+  return listShows() ? IN_LIST : null;
+}
 
 type Place = { name: string; title: string; command: string; edge: Edge };
 
@@ -31,10 +39,10 @@ function folderOf(store: Store, item: Item | null | undefined): string | undefin
   return store.get().threads.get(item.thread)?.workspace;
 }
 
-// Below 700 px the splits collapse into one pane, so a side has no meaning there.
-function tooNarrow(edge: Edge): string | null {
+// Where the splits don't show, a side has no meaning.
+function sideRefusal(edge: Edge): string | null {
   const isSide = edge !== "middle";
-  return isSide && attachedShell()?.narrow?.() ? TOO_NARROW : null;
+  return isSide ? noSplitsReason() : null;
 }
 
 // The layout is read after the chat is made, so a change made meanwhile is kept.
@@ -53,7 +61,7 @@ export const newChatCommands: Command[] = PLACES.map((place) => ({
   id: `panes.new-${place.name}`,
   title: place.command,
   run: async ({ store }) => {
-    const refusal = tooNarrow(place.edge);
+    const refusal = sideRefusal(place.edge);
     if (refusal) return refusal;
     const layout = attachedShell()?.layout() ?? EMPTY_LAYOUT;
     await newChatAt(folderOf(store, activeItem(layout)), layout.focused, place.edge);
@@ -90,7 +98,7 @@ function newChatItems(on: MenuItem["on"], submenu: string, where: (ctx: MenuCont
       title: place.title,
       group: "new",
       under: submenu,
-      disabled: () => tooNarrow(place.edge),
+      disabled: () => sideRefusal(place.edge),
       run: (ctx) => {
         const { folder, leaf } = where(ctx, layoutNow());
         return newChatAt(folder, leaf, place.edge);
@@ -137,17 +145,18 @@ const paneIsFocused = (ctx: MenuContext) => layoutNow().focused === paneOf(ctx).
 
 // As the pane's – button: only where the splits show, and never the last open pane.
 function cannotMinimize(leaf: string): boolean {
-  if (attachedShell()?.narrow?.()) return true;
+  if (noSplitsReason()) return true;
   const open = leaves(layoutNow().root).filter((each) => !each.minimized);
   const isOpen = open.some((each) => each.id === leaf);
   return !isOpen || open.length === 1;
 }
 
 // Split takes a tab out of its pane (context-menu.md, decision 4), so a pane's
-// only tab can't be split off. Under 700 px, the list a phone shows included,
+// only tab can't be split off. Where the list or a phone's one pane shows,
 // the panes a split makes don't show.
 function cannotSplit(ctx: MenuContext): string | null {
-  if (attachedShell()?.narrow?.()) return TOO_NARROW;
+  const reason = noSplitsReason();
+  if (reason) return reason;
   const key = tabOf(ctx).key;
   const holder = leaves(layoutNow().root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === key));
   const isOnlyTab = holder?.tabs.length === 1;

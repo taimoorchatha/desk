@@ -235,6 +235,19 @@ test("too narrow for side-by-side panes, as in a phone's list, Split is disabled
   expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe("The window is too narrow for panes side by side.");
 });
 
+test("with Layout: List on a wide window, Split and the four sides are disabled, saying why", async () => {
+  current = openAt(current, "c", leafOf("b"), "middle");
+  (globalThis as any).localStorage = { getItem: (key: string) => (key === "desk.layout.mode" ? "list" : null) };
+  try {
+    const reason = "The list shows one row per tab. Choose Layout: Panes in Settings to split.";
+    expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe(reason);
+    expect(await run("panes.new-right")).toBe(reason);
+    expect(await run("panes.new-tab")).not.toBe(reason);
+  } finally {
+    delete (globalThis as any).localStorage;
+  }
+});
+
 test("Split is disabled on a pane's only tab beside another pane, as on the only pane's", () => {
   // row(*a | *b): each pane holds one tab.
   expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe("This is the pane's only tab.");

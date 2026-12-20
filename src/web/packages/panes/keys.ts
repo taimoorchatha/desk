@@ -77,7 +77,7 @@ function previousTab(layout: Layout): Layout {
 // The same query as mode.ts: below 700 px, Automatic shows the list.
 const NARROW = "(max-width: 699px)";
 
-function listShows(): boolean {
+export function listShows(): boolean {
   const narrow = typeof matchMedia !== "undefined" && matchMedia(NARROW).matches;
   return showsList(loadMode(), narrow);
 }
