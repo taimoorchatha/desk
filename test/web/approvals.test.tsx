@@ -121,6 +121,35 @@ test("a browser network card says Always allows network in the chat", () => {
   const html = renderToStaticMarkup(<App store={store} />);
   expect(html).toContain("<button>Always allow network in this chat</button>");
   expect(html).not.toContain("<button>Always for this thread</button>");
+  // BR10b: the card says what Allow and Always give the browser, and what a page can reach.
+  expect(html).toContain("<button>Allow for this browser</button>");
+  expect(html).toContain("It keeps the network until it closes");
+  expect(html).toContain("the next page it opens asks again");
+  expect(html).toContain("Always turns on the network for this chat&#x27;s commands and its browser.");
+  expect(html).toContain("a page can reach devices on your own network, as a command can");
+});
+
+test("a command's network card says Always opens the network to the browser too", () => {
+  const store = createStore();
+  asking(store, "t1");
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("Always turns on the network for this chat&#x27;s commands and its browser.");
+  expect(html).not.toContain("Allow restarts the browser");
+});
+
+test("a browser network card with no Always doesn't speak of one, and an answered card drops the note", () => {
+  const store = createStore();
+  const data = {
+    executionId: "x-t1", callId: "call-t1", askId: "ask-t1", tool: "browser_navigate",
+    reason: "The browser needs the network to open this page.", summary: "https://example.com", asks: ["network"], once: true,
+  };
+  store.apply({ type: "event", event: event("t1", "thread.created", { title: "Title t1", model: "m", effort: "medium", system: "s" }) });
+  store.apply({ type: "event", event: event("t1", "perm.asked", data) });
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain("Allow restarts the browser with the network");
+  expect(html).not.toContain("Always");
+  store.apply({ type: "event", event: event("t1", "perm.answered", { askId: "ask-t1", decision: "allow_once" }) });
+  expect(renderToStaticMarkup(<App store={store} />)).not.toContain("Allow restarts the browser");
 });
 
 test("each answer posts its decision for that ask, and each pane's card answers its own thread", async () => {
@@ -195,7 +224,7 @@ test("the chat shows a badge while an 'always' network rule holds, and only that
   const store = createStore();
   asking(store, "t1");
   asking(store, "t2");
-  const badge = "Network is allowed for every command in this chat";
+  const badge = "Network is allowed for every command and the browser in this chat";
   expect(renderToStaticMarkup(<App store={store} />)).not.toContain(badge);
   const command = { tool: "run_command", match: "curl -sI https://example.com/t1", effect: "allow" };
   store.apply({ type: "event", event: event("t1", "perm.rule", { rule: command }) });

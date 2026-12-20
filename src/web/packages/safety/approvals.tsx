@@ -84,6 +84,8 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   const isNetworkTool = asked.tool === "run_command" || opensWebPage;
   const asksNetwork = isNetworkTool && asked.asks?.includes("network") === true;
   const always = asksNetwork ? "Always allow network in this chat" : "Always for this thread";
+  const browserNetwork = opensWebPage && asksNetwork;
+  const allowLabel = browserNetwork ? "Allow for this browser" : allowOnce;
   let outcome: string | null = null;
   if (decision) outcome = OUTCOMES[decision];
   else if (callEnded) outcome = "Its call ended before an answer";
@@ -93,12 +95,28 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
       <pre><Shown text={asked.summary} /></pre>
       <HiddenNote texts={[asked.tool, asked.reason, asked.summary]} />
       <div className="approval-answers">
-        <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowOnce}</button>
+        <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowLabel}</button>
         {!asked.once && <button disabled={disabled} onClick={() => void answer("allow_always")}>{always}</button>}
         <button ref={deny} disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
       </div>
+      {asksNetwork && isOpen && <NetworkNote browser={browserNetwork} hasAlways={!asked.once} />}
       {outcome && <div className="notice">{outcome}</div>}
       {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+// What each answer on a network card gives (docs/spec/browser.md, "The chat's
+// switch"): the sandbox can't take the network back from a running browser,
+// and "Always" opens it to the chat's commands and its browser alike.
+function NetworkNote({ browser, hasAlways }: { browser: boolean; hasAlways: boolean }) {
+  const always = "Always turns on the network for this chat's commands and its browser.";
+  if (!browser) return hasAlways ? <div className="notice">{always}</div> : null;
+  return (
+    <div className="notice">
+      Allow restarts the browser with the network and opens this page. It keeps the network until it closes: pages it reaches by
+      clicking links aren't asked about, and the next page it opens asks again. {hasAlways && always} With the network on, a page can
+      reach devices on your own network, as a command can.
     </div>
   );
 }
@@ -114,7 +132,7 @@ function allowsNetwork(event: StoredEvent): boolean {
 export function NetworkBadge({ thread }: ChatHeaderProps) {
   const events = useThread(useStore(), thread);
   if (!sinceWorkspaceChange(events).some(allowsNetwork)) return null;
-  return <div className="banner">Network is allowed for every command in this chat: you chose "Always allow network in this chat".</div>;
+  return <div className="banner">Network is allowed for every command and the browser in this chat: you chose "Always allow network in this chat".</div>;
 }
 
 export const approvals = definePackage({
