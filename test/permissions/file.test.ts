@@ -167,7 +167,8 @@ test("the .env and peers switches in Settings each keep a version the owner can 
 // A tool that could write the file, or restore an older one, could loosen a
 // guard rail for the model. Only these files, all owner routes, may.
 test("nothing but the owner's routes writes or restores permissions.json", async () => {
-  const allowed = ["src/permissions/file.ts", "src/http/env-files.ts", "src/http/peers.ts", "src/http/guard-rails.ts"];
+  // src/http/memory.ts: the owner's without-asking switch (docs/spec/memory.md, MME).
+  const allowed = ["src/permissions/file.ts", "src/http/env-files.ts", "src/http/peers.ts", "src/http/guard-rails.ts", "src/http/memory.ts"];
   const callers: string[] = [];
   for await (const path of new Glob("src/**/*.{ts,tsx}").scan(".")) {
     const source = await Bun.file(path).text();
