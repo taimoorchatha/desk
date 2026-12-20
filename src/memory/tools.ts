@@ -54,8 +54,9 @@ function chatCreated(db: Database, thread: string): StoredEvent | undefined {
 // Whether this chat or any chat above it is pinned with askAlways (a Find
 // memories chat reads untrusted text). A chat started under it is never
 // looser than its parent (docs/spec/memory.md, decision 8), and start_chat
-// may compose its pin afresh, without askAlways.
-function asksAlways(db: Database, thread: string): boolean {
+// may compose its pin afresh, without askAlways. Continue in a new chat
+// copies the pin (src/compaction/continue.ts).
+export function asksAlways(db: Database, thread: string): boolean {
   let created = chatCreated(db, thread);
   while (created) {
     const data = created.data as EventData["thread.created"];

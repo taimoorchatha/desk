@@ -18,6 +18,7 @@ import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { summaryText } from "../loop/compacted.ts";
 import { threadOrder } from "../loop/order.ts";
 import { buildRequest, threadProvider, threadSettings } from "../loop/request.ts";
+import { asksAlways } from "../memory/tools.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
@@ -90,8 +91,10 @@ function lastReplyText(events: StoredEvent[]): string {
 }
 
 // The new chat as New thread would make it, on the picked model and folder:
-// desk's usual system prompt and tools, pinned for its life.
-function newChat(deps: HttpDeps, start: { model: string; provider?: string }, listed: Awaited<ReturnType<typeof listModelsQuickly>>, workspace: string, title: string): EventData["thread.created"] {
+// desk's usual system prompt and tools, pinned for its life. askAlways: the
+// old chat reads untrusted text (Find memories, or a chat under one), and the
+// summary carries that text on, so every save the new chat proposes asks too.
+function newChat(deps: HttpDeps, start: { model: string; provider?: string }, listed: Awaited<ReturnType<typeof listModelsQuickly>>, workspace: string, title: string, askAlways: boolean): EventData["thread.created"] {
   const defaults = newThreadDefaults(deps);
   const settings = readSettings(settingsFile(deps)).settings;
   const info = listed?.find((each) => each.id === start.model && providerOf(each) === (start.provider ?? ANTHROPIC));
@@ -111,6 +114,10 @@ function newChat(deps: HttpDeps, start: { model: string; provider?: string }, li
     ...composed.pinned,
   };
   if (start.provider) data.provider = start.provider;
+  // Given no database, composeSystem lists no memories and pins none (only
+  // { off: true } when memory is off), so the pin is made here; remember and
+  // the observer both read it.
+  if (askAlways && data.memory === undefined) data.memory = { ids: [], unreviewed: 0, askAlways: true };
   return data;
 }
 
@@ -157,7 +164,7 @@ export async function continueChat(deps: HttpDeps, llm: Llm, view: StoredEvent[]
     ...(hasInstructions ? { instructions: run.instructions } : {}),
     continuedIn: chat,
   };
-  const created = newChat(deps, start, listed, checked.folder, run.title ?? `${row.title} (continued)`);
+  const created = newChat(deps, start, listed, checked.folder, run.title ?? `${row.title} (continued)`, asksAlways(deps.db, run.thread));
   const note = continuationNote(summaryText(written.content), lastReplyText(events));
   const store = deps.db.transaction(() => {
     const summary = appendEvent(deps.db, deps.node, deps.clock, { thread: run.thread, type: "context.summarised", data: summarised });
