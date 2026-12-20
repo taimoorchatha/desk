@@ -10,10 +10,6 @@ import { postJson } from "../../api.ts";
 import { threadLabel } from "../../store.ts";
 import type { MenuContext, MenuItem } from "../context/item.ts";
 
-// The routes refuse a deeper chat in their own words; this only says so
-// before the menu is used. children.maxDepth in permissions.json is the limit.
-const CHAT_DEPTH_LIMIT = 3;
-
 // The ids of panes' "New chat" submenus, one per target since item ids are
 // unique. They are named, never imported, so these items survive panes being
 // off (they are then hidden, as the spec says).
@@ -58,10 +54,11 @@ async function rename(ctx: MenuContext, answer: string): Promise<void> {
   await postJson(`/api/threads/${chat.id}/rename`, { title });
 }
 
+// Depth is the route's to refuse, in the panel on send: children.maxDepth is
+// the owner's to change, so a fixed limit here would be wrong when it is raised.
 function underDisabled(ctx: MenuContext): string | null {
   const chat = chatOf(ctx)!;
   if (chat.kind === "imported") return "Imported chats can't have chats under them.";
-  if ((chat.depth ?? 0) >= CHAT_DEPTH_LIMIT) return `Chats nest at most ${CHAT_DEPTH_LIMIT} deep.`;
   return null;
 }
 

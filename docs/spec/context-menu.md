@@ -126,7 +126,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 - **The reference pane** is the pane that holds the right-clicked chat, if it's open; otherwise the focused pane.
 - **The new chat's folder** is the right-clicked chat's current folder; model and effort are Settings' defaults, as New thread does (open question 3). It is made at once, as New thread's main button does, and opens with its composer focused.
 - **`openAt`** is one new pure function in `layout.ts`: a new chat tab split off any edge of a given pane, or added to its tabs. It sits beside `openBeside`, which stays as it is: that one also moves a chat that is already open, and a new chat never is.
-- **Disabled:** Right, Left, Above and Below while the panes have collapsed into one (under 700 px): "The window is too narrow for panes side by side." Under this chat on an imported record: "Imported chats can't have chats under them." At depth 3: "Chats nest at most 3 deep." (the route's own words).
+- **Disabled:** Right, Left, Above and Below while the panes have collapsed into one (under 700 px): "The window is too narrow for panes side by side." Under this chat on an imported record: "Imported chats can't have chats under them." Too deep is not disabled here, because the limit is the owner's (`children.maxDepth`): the panel shows the route's own refusal on send, as the row's ⋯ does.
 - **Hidden:** Under this chat on an archived chat; Redact title when no rename is left to blank; New chat ▸ when the panes package is off. The row's ⋯ still offers New chat under this one then.
 
 **A pane's tab**

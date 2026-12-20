@@ -7,6 +7,7 @@ import { act } from "react";
 import { buildMenu, type ItemRow, type Row } from "../../src/web/packages/context/build.ts";
 import type { MenuItem, MenuTarget, Picked } from "../../src/web/packages/context/item.ts";
 import { menuItems } from "../../src/web/packages/threads/menu.ts";
+import { setSidebarHidden } from "../../src/web/packages/threads/sidebar-hide.tsx";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { childOf, created, event, find, reactProps } from "./children-kit.tsx";
@@ -118,6 +119,18 @@ test("Redact title… opens the row's own confirm, and only its Redact for good 
   expect(posted).toEqual([{ path: "/api/threads/a/redact", body: { eventId: renamed.id, reason: "" } }]);
 });
 
+test("the second click of a double-click on Redact for good redacts nothing", async () => {
+  const renamed = event("a", "thread.renamed", { title: "key sk-1" });
+  await apply(renamed);
+  await run(rowOf(rowsFor(chat("a")), "threads.redact-title"));
+  await act(async () => reactProps(button("Redact for good")).onClick({ detail: 2 }));
+  expect(posted).toEqual([]);
+  expect(button("Redact for good")).toBeDefined();
+
+  await act(async () => reactProps(button("Redact for good")).onClick({ detail: 1 }));
+  expect(posted).toEqual([{ path: "/api/threads/a/redact", body: { eventId: renamed.id, reason: "" } }]);
+});
+
 test("a redact request for another chat leaves this row's confirm closed", async () => {
   await apply(created("b", "Other"));
   await apply(event("a", "thread.renamed", { title: "x" }));
@@ -139,12 +152,23 @@ test("Under this chat opens the New chat panel under that chat, from its row or 
   expect(panel().attributes["aria-label"]).toBe('New chat under "Other"');
 });
 
+test("Under this chat on a tab shows a hidden sidebar and opens the panel at once", async () => {
+  const saved = new Map<string, string>();
+  (globalThis as any).localStorage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) };
+  await act(async () => setSidebarHidden(true));
+  expect(link("a")).toBeUndefined();
+  await run(rowOf(rowsFor(tab("a")), "threads.under-tab"));
+  const panel = find(dom.container, (node) => node.attributes?.role === "dialog");
+  expect(panel.attributes["aria-label"]).toBe('New chat under "Plan the trip"');
+});
+
 test("Under this chat is hidden on an archived chat and without panes' New chat, and disabled with the route's words", async () => {
   expect(titles(rowsFor(chat("a"), false))).not.toContain("Under this chat");
 
   await apply(created("deep", "Deep", childOf("a")));
   await apply(created("deeper", "Deeper", { parent: { thread: "deep", by: "owner", depth: 3 } }));
-  expect(rowOf(rowsFor(chat("deeper")), "threads.under").disabled).toBe("Chats nest at most 3 deep.");
+  // The owner can raise children.maxDepth, so the route refuses on send, not the menu.
+  expect(rowOf(rowsFor(chat("deeper")), "threads.under").disabled).toBeNull();
   expect(rowOf(rowsFor(chat("deep")), "threads.under").disabled).toBeNull();
 
   await apply(created("imp", "Imported", { kind: "imported" }));

@@ -96,6 +96,14 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
     }
   }
 
+  // From the right-click menu, this button appears under the pointer, so the
+  // second click of a double-click on "Redact title…" would land on it.
+  function redactOnSingleClick(e: MouseEvent) {
+    const isSecondClickOfDouble = e.detail > 1;
+    if (isSecondClickOfDouble) return;
+    void redactTitle(newestRename!);
+  }
+
   function startChildHere() {
     setMenuOpen(false);
     onNewUnder?.(thread);
@@ -139,7 +147,7 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
   const menu = confirmingRedact ? (
     <div className="row-menu" role="menu">
       <span>Blank this title and the ones before it, for good?</span>
-      <button role="menuitem" onClick={() => redactTitle(newestRename!)}>Redact for good</button>
+      <button role="menuitem" onClick={redactOnSingleClick}>Redact for good</button>
       <button role="menuitem" onClick={() => setConfirmingRedact(false)}>Cancel</button>
     </div>
   ) : (
