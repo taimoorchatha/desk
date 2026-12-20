@@ -28,6 +28,12 @@ type Rule = {
 // URL-encoded byte (%3D) end a word: transcripts store tool input as JSON text.
 const NOT_AFTER_WORD = "(?:(?<![A-Za-z0-9_-])|(?<=\\\\[nrt])|(?<=%[0-9A-Fa-f]{2}))";
 
+// A secret's name, then = or :, then its value. The name tail is capped at 40 so a long
+// run of keywords scans in linear time. A quoted value is taken whole (it may hold
+// spaces) before falling back to one word.
+const ASSIGNMENT =
+  "(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z_]{0,40}[\"']?\\s*[=:]\\s*(?!\\[redacted)(\"[^\"\\n]{6,}\"|'[^'\\n]{6,}'|\\S{8,})";
+
 // Order matters: when two rules match overlapping text, the earlier rule wins.
 // A rule with a capture group replaces only that group (the value, not its name).
 const RULES: Rule[] = [
@@ -75,13 +81,19 @@ const RULES: Rule[] = [
   {
     // The "[redacted" lookahead keeps a second pass over already-replaced text from matching again.
     kind: "secret assignment",
-    // Any letter case: memory notes are prose ("staging password: …", "db_password = …").
-    // The name tail is capped at 40 so a long run of keywords scans in linear time.
-    // A quoted value is taken whole (it may hold spaces) before falling back to one word.
-    pattern:
-      /(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z_]{0,40}["']?\s*[=:]\s*(?!\[redacted)("[^"\n]{6,}"|'[^'\n]{6,}'|\S{8,})/gi,
+    pattern: new RegExp(ASSIGNMENT, "g"),
     shownChars: 0,
   },
+];
+
+// Memory notes and observer lines are prose ("staging password: …", "db_password = …",
+// "the password is …"), so where desk refuses a save or scrubs an observation, names
+// match in any letter case and "<name> is <value>" counts. Not for import's replace
+// mode: there lowercase names are code (tokenizer = …, const token = z.string()), and
+// replacing them would overwrite a transcript desk may hold the only copy of, and
+// change the hash a re-import compares, so every such chat would be copied again.
+const PROSE_RULES: Rule[] = [
+  { kind: "secret assignment", pattern: new RegExp(ASSIGNMENT, "gi"), shownChars: 0 },
   {
     // "The staging password is Hunter2Hunter2!". Only a value with both letters and digits,
     // so "the token is regenerated weekly" stays a note.
@@ -114,7 +126,7 @@ function looksRandom(s: string): boolean {
   return mixesCases && entropyBitsPerChar(s) >= LONG_STRING_MIN_ENTROPY;
 }
 
-function collectRanges(text: string): Range[] {
+function collectRanges(text: string, rules: Rule[]): Range[] {
   const found: Range[] = [];
   // One byte per character, so an overlap check costs the match length, not the findings so far.
   const covered = new Uint8Array(text.length);
@@ -123,7 +135,7 @@ function collectRanges(text: string): Range[] {
     covered.fill(1, range.start, range.end);
     found.push(range);
   };
-  for (const rule of RULES) {
+  for (const rule of rules) {
     for (const m of text.matchAll(new RegExp(rule.pattern.source, rule.pattern.flags + "d"))) {
       const [start, end] = m.indices![1] ?? m.indices![0]!;
       if (overlapsAny(start, end)) continue;
@@ -142,10 +154,10 @@ function collectRanges(text: string): Range[] {
 /**
  * "replace" swaps each known secret for `[redacted: <kind>]`; "flag" leaves the
  * text as it was. Long random strings are only ever flagged. The count to store on
- * the event is the number of findings with `replaced: true`.
+ * the event is the number of findings with `replaced: true`. "prose" adds PROSE_RULES.
  */
-export function scanSecrets(text: string, mode: SecretMode): { text: string; findings: SecretFinding[] } {
-  const ranges = collectRanges(text);
+export function scanSecrets(text: string, mode: SecretMode, reach: "code" | "prose" = "code"): { text: string; findings: SecretFinding[] } {
+  const ranges = collectRanges(text, reach === "prose" ? [...RULES, ...PROSE_RULES] : RULES);
   const findings: SecretFinding[] = [];
   let out = "";
   let copiedUpTo = 0;

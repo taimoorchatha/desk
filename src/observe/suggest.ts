@@ -64,7 +64,7 @@ function dealtWith(db: Database): { kept: Set<string>; dismissed: Set<string> } 
   return { kept, dismissed };
 }
 
-const hasSecret = (text: string) => scanSecrets(text, "flag").findings.length > 0;
+const hasSecret = (text: string) => scanSecrets(text, "flag", "prose").findings.length > 0;
 
 // The chat's root thread.created: a branch keeps its root's prompt and pins nothing of its own.
 function rootCreated(db: Database, thread: string): EventData["thread.created"] | undefined {

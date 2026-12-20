@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { createdEvent, importHash, messageEvents, type ChatItem, type ChatToImport } from "../../src/import/events.ts";
 import { existingRecords, keyOf, planFor } from "../../src/import/existing.ts";
+import { scanSecrets } from "../../src/import/secrets.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations } from "../../src/store/events.ts";
@@ -44,6 +45,18 @@ test("a record's key tells the same chat, a grown one and a changed one apart", 
   const today = new Date().toISOString().slice(0, 10);
   expect(planOf(db, ["a", "rewritten", "c"])).toEqual({ kind: "changed", since: today });
   expect(planOf(db, ["a"])).toEqual({ kind: "changed", since: today });
+});
+
+// A record imported before is hashed over the text as the scanner then left
+// it; code with a lowercase "token" name was never replaced, so it must still
+// hash the same, or every such chat would be copied whole as "changed".
+test("a chat of ordinary code imported before still plans grown", () => {
+  const db = freshDb();
+  const first = ["Load the tokenizer.", "Done: tokenizer = AutoTokenizer.from_pretrained(model_name)"];
+  append(db, [createdEvent(chatOf(first), "r1", "batch-1"), ...messageEvents(chatOf(first), "r1")]);
+  const grown = [...first, "Thanks, now count the tokens."];
+  const scrubbed = grown.map((text) => scanSecrets(text, "replace").text);
+  expect(planOf(db, scrubbed)).toEqual({ kind: "grown", thread: "r1", from: 2 });
 });
 
 test("a record cut off mid-chat is unfinished, from its last item on", () => {

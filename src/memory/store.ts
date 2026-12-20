@@ -84,7 +84,7 @@ export function textProblem(text: string): string | undefined {
   // Characters, not UTF-16 units, so an emoji counts once.
   const length = [...text].length;
   if (length > MAX_MEMORY_CHARS) return `A memory is at most ${MAX_MEMORY_CHARS} characters; this is ${length}.`;
-  const secret = scanSecrets(text, "flag").findings[0];
+  const secret = scanSecrets(text, "flag", "prose").findings[0];
   if (secret) return `This looks like a secret (${secret.kind}). desk never saves secrets in memory.`;
   // Refused, not stripped, as a secret is: a reviewed memory goes into new
   // chats' system prompts, so what the owner reads must be all there is.

@@ -121,7 +121,7 @@ export function logText(log: ObservationLog): string {
 // A secret a pass copied stays in that pass's own content, the record of the
 // call, until a redaction removes it; it never reaches a request or a page.
 export function scrubSecrets(text: string): string {
-  const { findings } = scanSecrets(text, "replace");
+  const { findings } = scanSecrets(text, "replace", "prose");
   let scrubbed = "";
   let copiedUpTo = 0;
   for (const found of findings) {

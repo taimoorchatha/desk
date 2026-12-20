@@ -126,7 +126,7 @@ test("findings come back in text order with offsets into the original text", () 
 test("a long run of keyword-like text scans in linear time", () => {
   for (const unit of ["TOKEN", "SECRET_", "PASSWORD"]) {
     const started = performance.now();
-    scanSecrets(unit.repeat(Math.ceil(32_000 / unit.length)), "replace");
+    scanSecrets(unit.repeat(Math.ceil(32_000 / unit.length)), "replace", "prose");
     expect(performance.now() - started).toBeLessThan(250);
   }
 });
@@ -221,11 +221,11 @@ test("most random 32-character tokens are flagged", () => {
 
 // Audit 2, MEMA-3: memory notes are prose, so key names come in any case and
 // credentials come inside URLs.
-test("lowercase and prose key names are found", () => {
+test("lowercase and prose key names are found in prose", () => {
   const value = "Hunter2" + "Hunter2!";
   const prose = [`The staging db password is ${value}`, `staging password: ${value}`, `db_password = ${value}`, `Api_Key: ${value}`];
   for (const sample of prose) {
-    const { text, findings } = scanSecrets(sample, "replace");
+    const { text, findings } = scanSecrets(sample, "replace", "prose");
     expect(text).not.toContain(value);
     expect(findings.map((f) => f.kind)).toEqual(["secret assignment"]);
   }
@@ -248,13 +248,29 @@ test("prose that only mentions a secret is left alone", () => {
     "email me at someone@example.com",
     "ssh://git@github.com/owner/repo.git",
   ];
-  for (const sample of notes) expect(scanSecrets(sample, "replace").findings).toEqual([]);
+  for (const sample of notes) expect(scanSecrets(sample, "replace", "prose").findings).toEqual([]);
+});
+
+// Import's replace mode writes over the only copy desk may keep, and hashes the
+// result: lowercase names there are code, never a secret's name.
+test("ordinary code passes import's replace mode unchanged", () => {
+  const code = [
+    "const token = z.string().min(1).max(20_000);",
+    "tokenizer = AutoTokenizer.from_pretrained(model_name)",
+    "input_tokens: usage.input_tokens,",
+    "password_hash = bcrypt.hashpw(password, salt)",
+    "const tokensSchema = z.array(tokenSchema);",
+    "secretsManager = boto3.client('secretsmanager')",
+    "the password is Hunter2Hunter2!",
+  ];
+  for (const sample of code) expect(scanSecrets(sample, "replace")).toEqual({ text: sample, findings: [] });
+  expect(scanSecrets("DB_PASSWORD=" + filler(12), "replace").text).toBe("DB_PASSWORD=[redacted: secret assignment]");
 });
 
 test("long lowercase runs and many URL schemes scan in linear time", () => {
   for (const unit of ["token", "password is ", "a://b:", "x://"]) {
     const started = performance.now();
-    scanSecrets(unit.repeat(Math.ceil(32_000 / unit.length)), "replace");
+    scanSecrets(unit.repeat(Math.ceil(32_000 / unit.length)), "replace", "prose");
     expect(performance.now() - started).toBeLessThan(250);
   }
 });
