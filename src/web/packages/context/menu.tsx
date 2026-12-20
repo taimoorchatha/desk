@@ -2,7 +2,7 @@
 // it draws. It knows nothing about chats, panes or messages; every item comes
 // from the context.menu slot (see item.ts), so turning the package off brings
 // the browser's menu back everywhere.
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { commandById, isTextField, threadInUrl } from "../../keys.ts";
 import { contributionsOf, type Command, type CommandContext, type Keybinding, type StatusItemProps } from "../../slots.tsx";
 import type { Store } from "../../store.ts";
@@ -318,8 +318,14 @@ function MenuList({ rows, anchor, shared, takeFocus, close, foot, menuRef }: Lis
   }
 
   // The pointer moves the focus too, so the keys go on from the item under it;
-  // not while the owner types into the ask line.
-  function onPointerEnter(row: ItemRow, button: HTMLButtonElement) {
+  // not while the owner types into the ask line. Only a pointer that really
+  // moved: Chrome fires pointerenter, and a pointermove with no movement, on
+  // an element that appears under a resting pointer, as a menu opened with
+  // Shift+F10 often does, and Enter would then run that item, not the first.
+  function onPointerMove(e: ReactPointerEvent<HTMLButtonElement>, row: ItemRow) {
+    const hasMoved = e.movementX !== 0 || e.movementY !== 0;
+    if (!hasMoved) return;
+    const button = e.currentTarget;
     if (!isTextField(document.activeElement)) button.focus();
     if (row.item.submenu) openChild(row, button, false);
     else setChild(null);
@@ -391,7 +397,7 @@ function MenuList({ rows, anchor, shared, takeFocus, close, foot, menuRef }: Lis
               aria-haspopup={isSubmenu ? "menu" : undefined}
               aria-expanded={isSubmenu ? isOpen : undefined}
               onFocus={() => setActive(order)}
-              onPointerEnter={(e) => onPointerEnter(row, e.currentTarget)}
+              onPointerMove={(e) => onPointerMove(e, row)}
               onClick={(e) => (isSubmenu ? openChild(row, e.currentTarget, false) : shared.choose(row))}
             >
               <span className="context-title">{row.title}</span>

@@ -318,6 +318,28 @@ test("Right or Enter opens a submenu at its first item; Left and Esc close only 
   await view.unmount();
 });
 
+test("a menu opened under a resting pointer keeps its first item focused until the pointer moves", async () => {
+  const view = await mount();
+  await view.pageKey(chatRow(), "F10", true);
+  // Chrome fires these on an element that appears under a pointer that hasn't moved.
+  const still = { movementX: 0, movementY: 0 };
+  for (const title of ["Archive", "New chat"]) {
+    const props = propsOf(view.item(title));
+    await act(async () => props.onPointerEnter?.({ ...still, currentTarget: view.item(title) }));
+    await act(async () => props.onPointerMove?.({ ...still, currentTarget: view.item(title) }));
+  }
+  expect(titleOf(focused())).toBe("Open in a new pane");
+  expect(view.menus().length).toBe(1);
+  const moved = { movementX: 2, movementY: 0, currentTarget: view.item("New chat") };
+  await act(async () => propsOf(view.item("New chat")).onPointerMove(moved));
+  expect(titleOf(focused())).toBe("New chat");
+  expect(view.menus().length).toBe(2);
+  await act(async () => propsOf(view.item("Archive")).onPointerMove({ ...moved, currentTarget: view.item("Archive") }));
+  expect(titleOf(focused())).toBe("Archive");
+  expect(view.menus().length).toBe(1);
+  await view.unmount();
+});
+
 test("Enter and Space run an item, in a submenu too", async () => {
   const view = await mount();
   await view.pageKey(chatRow(), "F10", true);
