@@ -213,3 +213,27 @@ test("a terminal dragged to another pane's edge keeps its screen, its socket and
   expect(FakeTerm.all[0]!.disposed).toBe(true);
   expect(FakeSocket.all[0]!.closedWith).toEqual([1000, "Hidden"]);
 });
+
+// The question stays until the owner answers it, wherever the tab goes; an answered one doesn't come back.
+test("a clipboard question the owner hasn't answered is still asked after the terminal moves", async () => {
+  await mounted(async (container) => {
+    const term = FakeTerm.all[0]!;
+    const socket = FakeSocket.all[0]!;
+    await act(async () => socket.onmessage!({ data: JSON.stringify({ type: "ready", cols: 80, rows: 24, title: "", state: "running" }) }));
+    await act(async () => term.oscHandlers.get(52)!(`c;${btoa("copy-me-please")}`));
+    const asks = "The program wants to copy 14 characters.";
+    expect(container.textContent).toContain(asks);
+
+    await act(async () => paneShowing(container, false).onDrop(tabDrag("terminal:a1", 10, 200)));
+    expect(shape()).toBe("row(terminal:a1 | t1)");
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(container.textContent).toContain(asks);
+
+    const ignore = walk(container).find((node) => node.tagName === "button" && node.textContent === "Ignore");
+    await act(async () => propsOf(ignore).onClick());
+    expect(container.textContent).not.toContain(asks);
+    await act(async () => paneShowing(container, false).onDrop(tabDrag("terminal:a1", 390, 200)));
+    expect(shape()).toBe("row(t1 | terminal:a1)");
+    expect(container.textContent).not.toContain(asks);
+  });
+});

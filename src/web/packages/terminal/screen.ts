@@ -3,8 +3,8 @@
 // A terminal tab dragged to another pane is drawn by a new view, because React
 // mounts the panel afresh under its new pane. Were the screen closed with the
 // old view, the new one would open another socket and replay the ring, which
-// flashes the screen, drops keys during the replay and can leave a full-screen
-// program blank or draw Ink's last frame twice (docs/spec/terminal.md, risk 3).
+// flashes the screen, asks answered clipboard questions again and can leave a
+// full-screen program blank or draw Ink's last frame twice (docs/spec/terminal.md, risk 3).
 import type { Dispatch, SetStateAction } from "react";
 import { wireTerminalKeys, type KeyBar } from "./keys.tsx";
 import { attachTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
@@ -49,15 +49,17 @@ export type ScreenView = {
   typed(data: string): string;
 };
 
-export type Screen = { id: string; term: InstanceType<Xterm["Terminal"]>; show(view: ScreenView): void; close(): void };
+// copyAnswered: the owner chose Copy or Ignore, so a later view doesn't ask again.
+export type Screen = { id: string; term: InstanceType<Xterm["Terminal"]>; show(view: ScreenView): void; copyAnswered(): void; close(): void };
 
 export function openScreen(xterm: Xterm, tab: string, id: string, first: ScreenView): Screen {
   let view = first;
   let attached: Attached | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // Told again to the next view, which starts out "connecting" with no notice.
+  // Told again to the next view, which starts out "connecting" with no notice or question.
   let status: TerminalStatus = { kind: "connecting" };
   let notice: Notice | null = null;
+  let copyAsk: string | null = null;
   const handlers = {
     status: (next: TerminalStatus) => {
       status = next;
@@ -79,7 +81,9 @@ export function openScreen(xterm: Xterm, tab: string, id: string, first: ScreenV
       if (!attached?.isReplaying()) view.bell();
     },
     copyRequest: (text) => {
-      if (!attached?.isReplaying()) view.copyRequest(text);
+      if (attached?.isReplaying()) return;
+      copyAsk = text;
+      view.copyRequest(text);
     },
     linkHover: (address) => view.linkHover(address),
   };
@@ -141,6 +145,7 @@ export function openScreen(xterm: Xterm, tab: string, id: string, first: ScreenV
     observer.observe(next.box);
     next.status(status);
     next.notice(notice);
+    if (copyAsk !== null) next.copyRequest(copyAsk);
     if (next.autoFocus) term.focus();
     follow();
   }
@@ -154,7 +159,11 @@ export function openScreen(xterm: Xterm, tab: string, id: string, first: ScreenV
     term.dispose();
   }
 
-  return { id, term, show, close };
+  function copyAnswered(): void {
+    copyAsk = null;
+  }
+
+  return { id, term, show, copyAnswered, close };
 }
 
 // A view going away parks its screen under its tab. React runs every effect

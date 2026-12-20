@@ -32,7 +32,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const bellTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
-  const termRef = useRef<Screen["term"]>(undefined);
+  const screenRef = useRef<Screen>(undefined);
   // Who parked a screen: screen.ts hands it only to another view, the moved tab's new one.
   const owner = useRef({});
   const isTouchScreen = useTouchScreen();
@@ -64,13 +64,13 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     if (moved) {
       moved.show(view);
       screen = moved;
-      termRef.current = moved.term;
+      screenRef.current = moved;
     } else {
       loadXterm().then(
         (xterm) => {
           if (isGone || !box.current) return;
           screen = openScreen(xterm, tab, id, view);
-          termRef.current = screen.term;
+          screenRef.current = screen;
         },
         (err: unknown) => setStatus({ kind: "unloaded", text: `The terminal couldn't load: ${String(err)}` }),
       );
@@ -83,7 +83,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
       setBelling(false);
       setCopyAsk(null);
       setLinkAddress(null);
-      termRef.current = undefined;
+      screenRef.current = undefined;
       if (screen) parkScreen(tab, owner.current, screen);
     };
   }, [id, attempt]);
@@ -109,9 +109,14 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
     }
   }
 
+  function answerCopy(): void {
+    setCopyAsk(null);
+    screenRef.current?.copyAnswered();
+  }
+
   // Through the terminal's own input, so Ctrl armed on the row applies to these too.
   function pressTouchKey(key: TouchKey): void {
-    const term = termRef.current;
+    const term = screenRef.current?.term;
     if (term) term.input(keyBytes(key, term.modes.applicationCursorKeysMode));
   }
 
@@ -120,7 +125,7 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   return (
     <div className={className}>
       <TerminalBar status={status} notice={notice} restarting={restarting} onRestart={() => void restart()} onTakeBack={() => setAttempt((n) => n + 1)} />
-      {copyAsk !== null && <CopyBar text={copyAsk} onDone={() => setCopyAsk(null)} />}
+      {copyAsk !== null && <CopyBar text={copyAsk} onDone={answerCopy} />}
       <TerminalKeyBar bar={keyBar} />
       <div ref={box} className="terminal-screen" data-desk-terminal="" />
       {isTouchScreen && <TouchKeys isCtrlArmed={ctrl.isArmed} onCtrl={ctrl.toggle} onKey={pressTouchKey} onDone={() => void leave()} />}
