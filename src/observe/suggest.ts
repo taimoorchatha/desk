@@ -77,16 +77,25 @@ function asksAlways(db: Database, thread: string): boolean {
   return isModelChild || isPinnedAsking;
 }
 
+// Executions another chat started, read from the log of every chat whose
+// items the view holds. Not from the view: a branch forked inside a peer
+// execution inherits its steps but not its execution.started.
+function peerRunsOf(db: Database, view: StoredEvent[]): Set<string> {
+  const peerRuns = new Set<string>();
+  for (const thread of new Set(view.map((event) => event.thread))) {
+    for (const event of eventsOfTypes(db, ["execution.started"], thread)) {
+      const started = event.data as EventData["execution.started"];
+      if (started.peer) peerRuns.add(started.executionId);
+    }
+  }
+  return peerRuns;
+}
+
 // The peer rule: a pass whose range holds any of an execution another chat
 // started, or the line desk writes for that chat's message, may have copied
 // that chat's words, so none of its lines is suggested.
-function holdsPeerWork(view: StoredEvent[], pass: StoredEvent): boolean {
-  const peerRuns = new Set<string>();
-  for (const event of view) {
-    if (event.type !== "execution.started") continue;
-    const started = event.data as EventData["execution.started"];
-    if (started.peer) peerRuns.add(started.executionId);
-  }
+function holdsPeerWork(db: Database, view: StoredEvent[], pass: StoredEvent): boolean {
+  const peerRuns = peerRunsOf(db, view);
   const { from, through } = pass.data as Observed;
   return rangeItems(view, from, through).some((item) => {
     const data = item.data as { executionId?: string; from?: { peer?: string } };
@@ -97,9 +106,9 @@ function holdsPeerWork(view: StoredEvent[], pass: StoredEvent): boolean {
 }
 
 // A pass's lines as they stand: none from a redacted pass or from peer work.
-function usableLines(view: StoredEvent[], pass: StoredEvent): LastingLine[] {
+function usableLines(db: Database, view: StoredEvent[], pass: StoredEvent): LastingLine[] {
   const isRedacted = view.some((event) => event.type === "event.redacted" && (event.data as EventData["event.redacted"]).target === pass.id);
-  if (isRedacted || holdsPeerWork(view, pass)) return [];
+  if (isRedacted || holdsPeerWork(db, view, pass)) return [];
   return lastingLines(pass);
 }
 
@@ -117,7 +126,7 @@ export function listSuggestions(db: Database, threads?: string[]): Suggestion[] 
       views.set(pass.thread, viewOf(db, pass.thread));
       asking.set(pass.thread, asksAlways(db, pass.thread));
     }
-    for (const line of usableLines(views.get(pass.thread)!, pass)) {
+    for (const line of usableLines(db, views.get(pass.thread)!, pass)) {
       const isTaken = kept.has(keyOf(line)) || dismissed.has(keyOf(line));
       if (isTaken || hasSecret(line.text)) continue;
       const askAlways = asking.get(pass.thread) ? { askAlways: true as const } : {};
@@ -132,7 +141,7 @@ export function listSuggestions(db: Database, threads?: string[]): Suggestion[] 
 // Observations panel is the owner choosing, not desk suggesting.
 export function keepableLines(db: Database, view: StoredEvent[]): (LastingLine & { dismissed: boolean })[] {
   const { kept, dismissed } = dealtWith(db);
-  const lines = view.filter((event) => event.type === "om.observed").flatMap((pass) => usableLines(view, pass));
+  const lines = view.filter((event) => event.type === "om.observed").flatMap((pass) => usableLines(db, view, pass));
   return lines.filter((line) => !kept.has(keyOf(line)) && !hasSecret(line.text)).map((line) => ({ ...line, dismissed: dismissed.has(keyOf(line)) }));
 }
 
@@ -141,8 +150,8 @@ function findLine(db: Database, pick: Pick): { pass: StoredEvent; line: LastingL
   const pass = eventsOfTypes(db, ["om.observed"]).find((event) => event.id === pick.observed);
   if (!pass) return { refused: `No observation pass has the id ${pick.observed}.` };
   const view = viewOf(db, pass.thread);
-  if (holdsPeerWork(view, pass)) return { refused: "This line may quote another chat's message, so desk won't keep it. Add it yourself in Settings → Memory if you want it." };
-  const line = usableLines(view, pass).find((each) => each.line === pick.line);
+  if (holdsPeerWork(db, view, pass)) return { refused: "This line may quote another chat's message, so desk won't keep it. Add it yourself in Settings → Memory if you want it." };
+  const line = usableLines(db, view, pass).find((each) => each.line === pick.line);
   if (!line) return { refused: `Line ${pick.line} of that pass isn't a lasting observation.` };
   if (dealtWith(db).kept.has(keyOf(pick))) return { refused: "This line is already kept." };
   return { pass, line };
@@ -179,7 +188,7 @@ export function saveUnasked(db: Database, node: string, clock: Clock, permission
   if (!savesWithoutAsking(permissionsFile, { scope: { folder }, askAlways })) return [];
   const { kept, dismissed } = dealtWith(db);
   const saved: StoredEvent[] = [];
-  for (const line of usableLines(viewOf(db, pass.thread), pass)) {
+  for (const line of usableLines(db, viewOf(db, pass.thread), pass)) {
     const isTaken = kept.has(keyOf(line)) || dismissed.has(keyOf(line));
     if (isTaken || hasSecret(line.text)) continue;
     const by = { thread: pass.thread, observed: pass.id, line: line.line, asked: "rule" as const };
