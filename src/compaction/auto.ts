@@ -46,8 +46,9 @@ export type AutoDeps = {
   now?: () => number;
 };
 
-// What one execution has done so far: compactions stored at the trigger, and whether one failed.
-type Tally = { compactions: number; failed: boolean };
+// What one execution has done so far: compactions stored at the trigger,
+// whether one failed, and whether an early condense failed.
+type Tally = { compactions: number; failed: boolean; earlyFailed: boolean };
 
 // stored: a compaction or its failure was written, which may have billed
 // tokens. error: what the execution ends with when it keeps refilling the window.
@@ -137,7 +138,7 @@ export function createCompactions(deps: AutoDeps) {
   // Compacts the chat if it is due. A failed compaction is stored and the
   // step goes on uncompacted. Throws only on abort, with nothing written.
   async function beforeStep(thread: string, execution: { executionId: string }, signal: AbortSignal): Promise<BeforeStep> {
-    const tally = tallies.get(execution) ?? { compactions: 0, failed: false };
+    const tally = tallies.get(execution) ?? { compactions: 0, failed: false, earlyFailed: false };
     tallies.set(execution, tally);
     // One failure is enough: trying again each step would bill each try.
     if (tally.failed) return NOTHING;
@@ -146,8 +147,10 @@ export function createCompactions(deps: AutoDeps) {
     if (!now) return NOTHING;
     const { settings, chat, estimate, flavour } = now;
     const isOver = estimate >= now.trigger;
-    const due = flavour.due?.(chat.ordered, estimate) ?? false;
+    const due = flavour.due?.(chat.ordered, estimate, deps.llm) ?? false;
     if (!isOver && due === false) return NOTHING;
+    // A failed early condense isn't tried again in this execution, but the trigger still is.
+    if (!isOver && tally.earlyFailed) return NOTHING;
     const isThrashing = isOver && tally.compactions >= AUTO_PER_EXECUTION;
     if (isThrashing) return { stored: false, error: THRASHING };
 
@@ -160,14 +163,16 @@ export function createCompactions(deps: AutoDeps) {
     const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
     // At the trigger the chat must get under it, so only an early condense takes the flavour's cut.
     const proposed = !isOver && due !== false ? due.through : undefined;
-    const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, through: proposed, signal };
+    const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, through: proposed, early: !isOver, signal };
     const compacting = runCompaction(runDeps, run);
     prepared.holdWhile(thread, compacting);
     const result = await compacting;
     // Refused (nothing new since the last compaction): the step goes on as it is.
     if ("refused" in result) return NOTHING;
-    if (result.outcome === "failed") tally.failed = true;
-    else if (isOver) tally.compactions++;
+    const failed = result.outcome === "failed";
+    if (failed && isOver) tally.failed = true;
+    if (failed && !isOver) tally.earlyFailed = true;
+    if (!failed && isOver) tally.compactions++;
     return { stored: true };
   }
 

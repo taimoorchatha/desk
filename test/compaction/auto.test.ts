@@ -215,6 +215,27 @@ test("early condenses never count toward the thrashing guard; only the trigger d
   expect(await beforeStep()).toEqual({ stored: false, error: THRASHING });
 });
 
+test("a failed early condense isn't tried again in that execution, but the trigger still compacts", async () => {
+  let writes = 0;
+  const early: Flavour = { id: "early", label: "Early", due: (_view: StoredEvent[], estimate: number) => estimate > 100 && {}, write: async () => (writes++, { failed: "no notes" }) };
+  const { chat, beforeStep, ofType, summaries } = setup({ ...small, flavour: "early" }, {}, { flavours: [summaryFlavour, early] });
+  chat.exchange("one", 200);
+  expect(await beforeStep()).toEqual({ stored: true });
+  expect(ofType("context.compaction_failed")).toHaveLength(1);
+  expect(summaries()).toBe(0);
+
+  chat.exchange("two", 300);
+  expect(await beforeStep()).toEqual({ stored: false });
+  expect(writes).toBe(1);
+
+  // At the trigger the flavour is tried once more, then the summary stands in.
+  chat.exchange("three", 900);
+  expect(await beforeStep()).toEqual({ stored: true });
+  expect(ofType("context.compaction_failed")).toHaveLength(2);
+  expect(ofType("context.compacted")).toHaveLength(1);
+  expect(summaries()).toBe(1);
+});
+
 test("a failed automatic compaction is stored, and not tried again in that execution", async () => {
   let calls = 0;
   const llm = createFakeLlm(() => (calls++, { text: "" }));

@@ -28,14 +28,16 @@ export type FlavourRun = {
 };
 export type Written = { how: CompactionHow; model: string; provider?: string; content: ReplyContent; stopReason: string | null; usage: Usage };
 // failed: the reason in plain words. usage: set when the call was billed.
-export type Failed = { failed: string; usage?: Usage };
+// unavailable: the flavour can't run for this chat at all (its background
+// use is refused), not a failed try, so whoever compacts gets the summary.
+export type Failed = { failed: string; usage?: Usage; unavailable?: true };
 
 export type Flavour = {
   id: string;
   label: string; // shown in Settings → Long chats
   write(run: FlavourRun): Promise<Written | Failed>;
   // Condense before the window's trigger, maybe at a cut it proposes; absent = the trigger only.
-  due?(view: StoredEvent[], estimate: number): false | { through?: string };
+  due?(view: StoredEvent[], estimate: number, llm: Llm): false | { through?: string };
   // Does its own background work, so desk prepares no summaries for it (decision 16).
   ownsBackground?: true;
   // Starts that work; called once by the automatic check.

@@ -64,6 +64,12 @@ export function observerModel(view: StoredEvent[], listed: ModelInfo[] | undefin
   return { provider, model, info: find(provider, model) };
 }
 
+// Why the observer may not run for this chat, such as a ChatGPT plan with
+// background use off; null when it may. Its provider is observerModel's.
+export function observerRefusal(llm: Llm, view: StoredEvent[], chosen?: { provider: string; model: string }): string | null {
+  return llm.backgroundRefusal?.(chosen?.provider ?? threadProvider(view), "peer") ?? null;
+}
+
 // Why background passes are paused: the newest reason, after three failed
 // passes in a row since the last pass or condense point.
 export function observerFailing(view: StoredEvent[]): string | undefined {
@@ -168,7 +174,7 @@ async function observeOnce(deps: ObserveDeps, run: ObserveRun, model: Model, fro
 // for one, each ending at a request end. Stops at the first failure.
 export async function observe(deps: ObserveDeps, run: ObserveRun): Promise<Observed> {
   const model = observerModel(run.view, await listModelsQuickly(() => deps.llm.listModels()), run.chosen);
-  const refusal = deps.llm.backgroundRefusal?.(model.provider, "peer");
+  const refusal = observerRefusal(deps.llm, run.view, run.chosen);
   if (refusal) return { failed: refusal };
 
   let notes = run.from === null ? "" : logText(observationLog(run.view, run.from));

@@ -28,6 +28,7 @@ export type RunDeps = {
 // percent: /compact N%, absent for the whole cut. flavour: the chat's, by id.
 // keep: the owner's "What summaries should keep" setting. through: the
 // flavour's proposed cut for an early condense, checked by proposedCut.
+// early: an automatic condense before the window's trigger.
 export type CompactionRun = {
   thread: string;
   by: "owner" | "auto";
@@ -37,6 +38,7 @@ export type CompactionRun = {
   percent?: number;
   flavour?: string;
   through?: string;
+  early?: boolean;
   signal: AbortSignal;
 };
 
@@ -130,9 +132,14 @@ export async function runCompaction(deps: RunDeps, run: CompactionRun): Promise<
     const events: AppendInput[] = [];
     // At the window's trigger a chat must not fail because its flavour did,
     // so the summary gets one try. Both outcomes are stored: both were billed.
-    const mayFallBack = run.by === "auto" && flavour !== summaryFlavour;
+    // An early condense has room to spare: its failure is only stored. A
+    // flavour that can't run for this chat at all always gives way, and
+    // tried nothing, so nothing of it is stored.
+    const atTrigger = run.by === "auto" && run.early !== true;
+    const isUnavailable = "failed" in written && written.unavailable === true;
+    const mayFallBack = flavour !== summaryFlavour && (atTrigger || isUnavailable);
     if ("failed" in written && mayFallBack) {
-      events.push(failedEvent(run, request, written));
+      if (!isUnavailable) events.push(failedEvent(run, request, written));
       flavour = summaryFlavour;
       written = await writeWithRetries(deps, flavour, flavourRun);
     }

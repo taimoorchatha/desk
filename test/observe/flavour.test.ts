@@ -68,24 +68,24 @@ function wholeRun(chat: ReturnType<typeof createChat>, llm: Llm): FlavourRun {
 }
 
 test("due once the word-for-word part reaches condenseAt, proposing the newest pass that keeps 20% of it", () => {
-  const { chat, flavour } = setup();
+  const { chat, flavour, llm } = setup();
   const ends = observedChat(chat);
 
-  expect(flavour.due!(chat.view(), 19_000)).toBe(false);
+  expect(flavour.due!(chat.view(), 19_000, llm)).toBe(false);
   // 21,010 less the pinned 4: the fifth pass leaves 6,010 word for word, the sixth only 3,010.
-  expect(flavour.due!(chat.view(), 21_010)).toEqual({ through: ends[4] });
+  expect(flavour.due!(chat.view(), 21_010, llm)).toEqual({ through: ends[4] });
 });
 
 test("with no pass, or passes a whole condense behind, no proposal: the runner cuts it all", () => {
-  const { chat, flavour } = setup();
+  const { chat, flavour, llm } = setup();
   chat.exchange("one", 21_000);
-  expect(flavour.due!(chat.view(), 21_010)).toEqual({});
+  expect(flavour.due!(chat.view(), 21_010, llm)).toEqual({});
 
   const behind = setup();
   const first = behind.chat.exchange("one", 3000);
   pass(behind.chat, null, first.parent!);
   behind.chat.exchange("two", 30_000);
-  expect(behind.flavour.due!(behind.chat.view(), 30_010)).toEqual({});
+  expect(behind.flavour.due!(behind.chat.view(), 30_010, behind.llm)).toEqual({});
 });
 
 test("write renders the log up to the cut with no model call when the passes reach it", async () => {
@@ -135,6 +135,52 @@ test("a failing observer at the window's trigger falls back to the summary, and 
   expect(result).toEqual({ outcome: "compacted" });
   const types = chat.view().map((event) => event.type).filter((type) => type.startsWith("context.") || type.startsWith("om."));
   expect(types).toEqual(["om.failed", "context.compaction_failed", "context.compacted"]);
+  expect(chat.view().at(-1)!.data).not.toHaveProperty("flavour");
+});
+
+test("an early condense whose observer fails stores its failure, and no summary is written in its place", async () => {
+  const failing = (llm: Llm): Llm => ({
+    listModels: llm.listModels,
+    stream: (req, onEvent, signal) => (req.system.startsWith("desk observer") ? Promise.reject(new Error("observer down")) : llm.stream(req, onEvent, signal)),
+  });
+  const { chat, llm, seen, flavour, append } = setup(failing);
+  chat.exchange("one", 3000);
+  chat.exchange("two", 6000);
+  const deps = { llm, bus: createBus(), append, eventsOf: () => chat.view(), flavours: [summaryFlavour, flavour], retryDelaysMs: [] };
+
+  const result = await runCompaction(deps, { thread: "t1", by: "auto", early: true, flavour: "observational", signal: new AbortController().signal });
+
+  expect(result).toEqual({ outcome: "failed" });
+  const types = chat.view().map((event) => event.type).filter((type) => type.startsWith("context.") || type.startsWith("om."));
+  expect(types).toEqual(["om.failed", "context.compaction_failed"]);
+  expect(seen.filter((req) => !req.system.startsWith("desk observer"))).toHaveLength(0);
+});
+
+const refused = (llm: Llm): Llm => ({ ...llm, backgroundRefusal: () => "background use is off" });
+
+test("never due while the observer may not run, or is paused after three failures", () => {
+  const off = setup(refused);
+  off.chat.exchange("one", 21_000);
+  expect(off.flavour.due!(off.chat.view(), 21_010, off.llm)).toBe(false);
+
+  const { chat, flavour, llm, append } = setup();
+  chat.exchange("one", 21_000);
+  expect(flavour.due!(chat.view(), 21_010, llm)).toEqual({});
+  for (let k = 0; k < 3; k++) append({ thread: "t1", type: "om.failed", data: { what: "observe", reason: "observer down", model: "fake" } });
+  expect(flavour.due!(chat.view(), 21_010, llm)).toBe(false);
+});
+
+test("the owner's /compact on a chat whose observer may not run condenses with the summary", async () => {
+  const { chat, llm, flavour, append } = setup(refused);
+  chat.exchange("one", 3000);
+  chat.exchange("two", 6000);
+  const deps = { llm, bus: createBus(), append, eventsOf: () => chat.view(), flavours: [summaryFlavour, flavour], retryDelaysMs: [] };
+
+  const result = await runCompaction(deps, { thread: "t1", by: "owner", flavour: "observational", signal: new AbortController().signal });
+
+  expect(result).toEqual({ outcome: "compacted" });
+  const types = chat.view().map((event) => event.type).filter((type) => type.startsWith("context.") || type.startsWith("om."));
+  expect(types).toEqual(["context.compacted"]);
   expect(chat.view().at(-1)!.data).not.toHaveProperty("flavour");
 });
 

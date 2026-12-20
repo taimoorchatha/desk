@@ -13,7 +13,7 @@ import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
 import { type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
 import type { ObserveEventData } from "./events.ts";
 import { type ObservationLog, observationLog, renderLog } from "./log.ts";
-import { observe } from "./observe.ts";
+import { observe, observerFailing, observerRefusal } from "./observe.ts";
 
 const CONDENSE_AT = 60_000;
 const KEEP_RAW = 0.2;
@@ -54,9 +54,14 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
   // condenseAt word for word after it, else the newest pass's. None when no
   // pass is since the active compaction, or the passes are so far behind
   // that their cut would leave a whole condense's worth: then the runner
-  // cuts it all and write() observes the gap.
-  function due(view: StoredEvent[], estimate: number): false | { through?: string } {
+  // cuts it all and write() observes the gap. Never while the observer may
+  // not run or is paused after failing: the chat then condenses at the
+  // window's trigger, as a Summary chat does, and only there falls back.
+  function due(view: StoredEvent[], estimate: number, llm: Llm): false | { through?: string } {
     const settings = settingsOf().observational ?? {};
+    const isRefused = observerRefusal(llm, view, settings.model) !== null;
+    const isPaused = observerFailing(view) !== undefined;
+    if (isRefused || isPaused) return false;
     const condenseAt = settings.condenseAt ?? CONDENSE_AT;
     const keep = (settings.keepRaw ?? KEEP_RAW) * condenseAt;
     const stretch = rawStretch(view);
@@ -80,6 +85,8 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     let log = observationLog(run.view, run.through);
     const reached = reachedBy(log, run.view);
     if (reached !== run.through) {
+      const refusal = observerRefusal(run.llm, run.view, settingsOf().observational?.model);
+      if (refusal) return { failed: refusal, unavailable: true };
       const observeDeps = { llm: run.llm, append: wiring.append, eventsOf: wiring.eventsOf };
       const gap = { thread: run.thread, view: run.view, from: reached ?? null, through: run.through, chosen: settingsOf().observational?.model, signal: run.signal };
       const observed = await observe(observeDeps, gap);
