@@ -202,6 +202,21 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 - **Touch.** A long-press of 500 ms on a chat row, a tab, a tool step or a pane's empty space opens the menu; moving more than 8 px, lifting or scrolling cancels it. Those targets get `-webkit-touch-callout: none`. **On message text a long-press stays the browser's,** because that is how text is selected on a phone; the message's existing ⋯ is the touch route. Chrome on Android fires `contextmenu` on long-press by itself, so the listener remembers the last `pointerdown`'s `pointerType` to apply the same rule. iOS Safari fires none, which is why the timer exists. Both are checked on real devices in CMB.
 - **Never off-screen.** The menu opens at the pointer and flips left or up when it would cross the window's edge, with 8 px to spare. Taller than the window, it is clamped and scrolls. A submenu opens to the right of its item, or to the left when there is no room. One pure function, `place(anchor, size, window)`, does this, and is tested.
 
+**What the browsers do (checked in CMB, 2026-12-20).** Run in headless Chrome 159 on macOS, driven through the DevTools protocol with its own throwaway profile; the protocol's key and touch events go through Chrome's own input path, so its contextmenu rules apply to them.
+
+| Press | Chrome 159, macOS | What desk does |
+|---|---|---|
+| Shift+F10, keydown not prevented | keydown, keyup; **no contextmenu** | `context.open` opens the menu wherever `when` says yes; elsewhere the browser shows nothing |
+| Shift+F10, keydown prevented | keydown, keyup | the same |
+| Menu key, keydown not prevented | keydown, **contextmenu on keydown** (`button` −1), keyup | desk's listener sees it like a right-click: desk's menu on a marked target, the browser's elsewhere |
+| Menu key, keydown prevented | keydown, keyup; no contextmenu | `context.open` took the press, so only desk's menu shows |
+| Touch long-press (a 1 s tap gesture, touch emulated) | pointerdown (touch), **contextmenu as the press is held** (`pointerType` touch), pointerup; no click | Chrome's own contextmenu: the `pointerType` rule applies it to rows, tabs, steps and panes only |
+
+- **Not run, read in Chromium's source:** on Windows and Linux, Chrome also turns Shift+F10 into a contextmenu on keydown, which `context.open`'s prevented keydown stops; on Windows it fires the menu key's on **keyup**, which a prevented keydown doesn't stop, so it arrives after `context.open` opened the menu. That is why a contextmenu is taken and ignored while the menu is open. Check both on a PC in G591.
+- **Not checked:** Firefox and Safari on the desktop (no driver here without a new dependency or the owner's Safari settings), and real phones: iOS Safari's long-press (no contextmenu is expected, so the 500 ms timer opens the menu) and Chrome on Android's. Whether iOS still starts a text selection on a chat row's title under the menu is open too; `-webkit-touch-callout: none` removes only the callout. These stay for G591 and G593 on the owner's devices.
+- **Scrolling cancels a long-press** only when the owner scrolls: a finger moving more than 8 px, or the browser taking the touch over to scroll (`pointercancel`). A scroll the page makes itself, such as a streaming chat's, doesn't, as for closing the menu.
+- **After a long-press opens the menu,** that finger's own touchmoves don't close it, and the click it may fire as it lifts is stopped, so the row under it doesn't open its chat.
+
 ### 7. Look: minimal and clean
 
 - **The same look as the ⋯ menus today:** `--surface`, a 1 px `--border`, 6 px radius, 4 px padding, items `4px 8px` at 13 px, hover and focus `--sunken`. Keys and reasons in `--muted`, right-aligned keys, reasons on a second line at 12 px. Width 180 to 320 px.
