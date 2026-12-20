@@ -3,7 +3,7 @@
 // the session that started it, and a connector's Connect and Disconnect
 // through it, on the real HTTP stack. Fakes only; no real server is contacted.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { useConnectors } from "../../src/connectors/index.ts";
 import { createCredentialRoutes } from "../../src/http/credentials.ts";
@@ -146,6 +146,20 @@ describe("a connector's sign-in", () => {
   const connect = async (): Promise<string> => (await (await send("/api/connectors/wiki/connect")).json()).url;
   const wiki = async () => (await desk.api("/api/connectors/wiki")).json();
   const saved = () => JSON.parse(readFileSync(join(dirname(desk.deps.settingsFile!), "credentials.json"), "utf8")).connectors.wiki;
+  const savedOrNone = () => {
+    const file = join(dirname(desk.deps.settingsFile!), "credentials.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).connectors?.wiki : undefined;
+  };
+  const putSettings = (settings: unknown) =>
+    fetch(`http://${desk.host}/api/settings`, { method: "PUT", headers: { ...desk.headers, "content-type": "application/json" }, body: JSON.stringify({ settings }) });
+  // Holds one fake route until the returned release is called.
+  const hold = (route: string) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const original = oauth.routes[route]!;
+    oauth.routes[route] = async (fields, at) => (await held, original(fields, at));
+    return release;
+  };
   const count = (path: string, grant?: string) => oauth.log.filter((entry) => entry.path === path && (grant === undefined || entry.fields.grant_type === grant)).length;
   const query = (returnTo: string) => new URL(returnTo).search.slice(1);
 
@@ -256,5 +270,55 @@ describe("a connector's sign-in", () => {
     expect(removed.status).toBe(200);
     expect((await back(query(waiting))).status).toBe(400);
     expect(count("/token")).toBe(0);
+  });
+
+  test("a restore or a settings write that takes the server out while its sign-in waits leaves nothing to exchange or save", async () => {
+    await putSettings({});
+    await addWiki();
+    const waiting = oauth.approve(await connect(), "allow");
+    const versions: string[] = (await (await desk.api("/api/settings")).json()).versions;
+    expect((await send("/api/settings/restore", { stamp: versions[0] })).status).toBe(200);
+    expect((await back(query(waiting))).headers.get("location")).toBe("/#settings/connectors");
+
+    await addWiki();
+    const again = oauth.approve(await connect(), "allow");
+    expect((await putSettings({ connectors: { servers: [] } })).status).toBe(200);
+    expect((await back(query(again))).status).toBe(303);
+    expect(count("/token")).toBe(0);
+    expect(savedOrNone()?.tokens).toBeUndefined();
+  });
+
+  test("Remove while Connect is discovering: Connect answers 404 and saves nothing for the server", async () => {
+    await addWiki();
+    const release = hold("GET /.well-known/oauth-authorization-server");
+    const connecting = send("/api/connectors/wiki/connect");
+    while (count("/.well-known/oauth-authorization-server") === 0) await Bun.sleep(5);
+    const removed = await fetch(`http://${desk.host}/api/connectors/wiki`, { method: "DELETE", headers: { ...desk.headers, "content-type": "application/json" }, body: "{}" });
+    expect(removed.status).toBe(200);
+    release();
+    expect((await connecting).status).toBe(404);
+    expect(savedOrNone()).toBeUndefined();
+    expect(count("/token")).toBe(0);
+  });
+
+  test("a server taken out while its code is exchanged keeps no tokens", async () => {
+    await addWiki();
+    const waiting = oauth.approve(await connect(), "allow");
+    const release = hold("POST /token");
+    const returning = back(query(waiting));
+    while (count("/token") === 0) await Bun.sleep(5);
+    expect((await putSettings({ connectors: { servers: [] } })).status).toBe(200);
+    release();
+    expect((await returning).status).toBe(303);
+    expect(savedOrNone()?.tokens).toBeUndefined();
+  });
+
+  test("the owner turning the local-address switch off between Connect and the callback stops the exchange", async () => {
+    await addWiki();
+    const waiting = oauth.approve(await connect(), "allow");
+    writeFileSync(join(dirname(desk.deps.settingsFile!), "permissions.json"), JSON.stringify({ rules: [] }));
+    expect((await back(query(waiting))).status).toBe(303);
+    expect(count("/token")).toBe(0);
+    expect(await wiki()).toMatchObject({ connected: false, error: expect.stringContaining("Allow local addresses for this server in Guard rails.") });
   });
 });

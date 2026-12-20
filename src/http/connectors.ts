@@ -23,8 +23,10 @@ import { settingsFile } from "./settings.ts";
 
 type Server = { upgrade?: unknown };
 type IdRequest = Request & { params: { id: string } };
-// What a connector's sign-in keeps between Connect and the callback, in memory only.
-type Started = { auth: AuthServer; clientId: string; redirectUri: string; verifier: string; ctx: AuthContext };
+// What a connector's sign-in keeps between Connect and the callback, in memory
+// only. The url names the server it started for; its name and network rules are
+// read again at the callback, so a change in between counts.
+type Started = { url: string; auth: AuthServer; clientId: string; redirectUri: string; verifier: string };
 
 const name = z.string().trim().min(1).max(100);
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/, "a variable name");
@@ -89,6 +91,14 @@ export function createConnectorRoutes(deps: HttpDeps) {
 
   function isAdded(id: string): boolean {
     return serverOf(id) !== undefined;
+  }
+
+  // The server a sign-in started for, if settings.json still holds it unchanged.
+  // Remove, a settings write or a restore can take it out at any await.
+  function sameServer(id: string, url: string): ConnectorServer | undefined {
+    const server = serverOf(id);
+    const isSame = server?.kind === "remote" && server.url === url;
+    return isSame ? server : undefined;
   }
 
   // A broken settings.json is never written over; the owner fixes it first.
@@ -266,10 +276,12 @@ export function createConnectorRoutes(deps: HttpDeps) {
       const challenge = await challengeOf(server.url!, ctx);
       const auth = await discoverAuth(server.url!, challenge, ctx);
       const clientId = manager.store.savedClientId(id, auth.issuer, redirectUri) ?? (await registerClient(auth, redirectUri, ctx));
-      manager.store.saveClient(id, { resource: auth.resource, issuer: auth.issuer, clientId, redirectUri, challenge });
       const secrets = newSecrets();
       const url = await authorizeUrl(auth, { clientId, redirectUri, secrets });
-      const started: Started = { auth, clientId, redirectUri, verifier: secrets.verifier, ctx };
+      // No await from here on, so nothing is saved for a server taken out meanwhile.
+      if (!sameServer(id, server.url!)) return text("No such connector", 404);
+      manager.store.saveClient(id, { resource: auth.resource, issuer: auth.issuer, clientId, redirectUri, challenge });
+      const started: Started = { url: server.url!, auth, clientId, redirectUri, verifier: secrets.verifier };
       // A new Connect replaces this server's old one, whose state stops working.
       signIns.begin({ flow: `connector:${id}`, state: secrets.state, sessionHash, finish: (params) => finishConnect(id, params, started) });
       return Response.json({ url });
@@ -280,10 +292,11 @@ export function createConnectorRoutes(deps: HttpDeps) {
   }
 
   // Step 6. Returns why it didn't work, or null once the tokens are saved. The
-  // code is redeemed only at the server this sign-in started with. No text
-  // from the server is shown: a ConnectorAuthError holds only desk's words.
-  async function signInProblem(id: string, params: URLSearchParams, started: Started): Promise<string | null> {
-    const { auth, ctx } = started;
+  // code is redeemed only at the server this sign-in started with, under the
+  // owner's switches as they are now. No text from the server is shown: a
+  // ConnectorAuthError holds only desk's words.
+  async function signInProblem(id: string, params: URLSearchParams, started: Started, ctx: AuthContext): Promise<string | null> {
+    const { auth } = started;
     // RFC 9207: a named issuer must be this one, and a server that says it names one must.
     const issuers = params.getAll("iss");
     if (issuers.some((iss) => iss !== auth.issuer)) return `${ctx.name}'s answer came from another sign-in server.`;
@@ -293,7 +306,9 @@ export function createConnectorRoutes(deps: HttpDeps) {
     if (codes.length !== 1) return `${ctx.name} sent no sign-in code.`;
     try {
       const exchange = { code: codes[0]!, verifier: started.verifier, clientId: started.clientId, redirectUri: started.redirectUri };
-      manager.store.saveSignIn(id, await exchangeCode(auth, exchange, ctx, Date.now()));
+      const tokens = await exchangeCode(auth, exchange, ctx, Date.now());
+      // The server can leave settings.json while the code is exchanged.
+      if (sameServer(id, started.url)) manager.store.saveSignIn(id, tokens);
       return null;
     } catch (error) {
       return error instanceof ConnectorAuthError ? error.message : `desk couldn't finish the ${ctx.name} sign-in.`;
@@ -302,8 +317,11 @@ export function createConnectorRoutes(deps: HttpDeps) {
 
   // Signed in, the server's tools are listed at once. Either way the browser
   // goes back to Settings, which reads the outcome from this server's status.
+  // A server taken out or moved since Connect gets nothing: its code isn't sent.
   async function finishConnect(id: string, params: URLSearchParams, started: Started): Promise<string> {
-    const problem = await signInProblem(id, params, started);
+    const server = sameServer(id, started.url);
+    if (!server) return "/#settings/connectors";
+    const problem = await signInProblem(id, params, started, contextOf(server));
     if (problem) signInProblems.set(id, problem);
     else await manager.refresh(id);
     return "/#settings/connectors";
