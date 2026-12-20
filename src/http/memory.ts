@@ -168,7 +168,7 @@ export function createMemoryRoutes(deps: HttpDeps) {
   }
 
   // "Let chats here save memories without asking": the owner's guard-rail
-  // switch for one folder, by real path, as consent.ts compares it. Written
+  // switch for one folder, by the real path consent.ts compares. Written
   // through the owner's permissions.json writer, which keeps a version first.
   async function postWithoutAsking(req: Request): Promise<Response> {
     const body = await readBody(req, switchBody);
@@ -177,9 +177,14 @@ export function createMemoryRoutes(deps: HttpDeps) {
     // turn on folders the owner never saw listed.
     const now = loadMemorySwitch(permissionsFile());
     if (now.problem) return new Response(`Fix permissions.json first: ${now.problem}`, { status: 409 });
-    const folder = realish(body.folder);
-    const others = now.saveWithoutAsking.filter((listed) => listed !== folder);
-    const saveWithoutAsking = body.on ? [...others, folder] : others;
+    // Never through a link: a chat can swap a folder for one, and following it
+    // would turn the switch on for a folder the owner never named.
+    const real = realish(body.folder);
+    const isLink = real !== body.folder;
+    if (body.on && isLink) return new Response(`${body.folder} is now a link to ${real}; desk won't follow it.`, { status: 409 });
+    // Off removes the path the owner named, as listed, and where it leads now.
+    const others = now.saveWithoutAsking.filter((listed) => listed !== body.folder && listed !== real);
+    const saveWithoutAsking = body.on ? [...others, body.folder] : others;
     try {
       writePermissions(permissionsFile(), (owner) => ({ ...owner, memory: { ...owner.memory, saveWithoutAsking } }));
     } catch (err) {
