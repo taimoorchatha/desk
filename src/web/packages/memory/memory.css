@@ -12,3 +12,9 @@
 @media (hover: none) { .memory-actions { opacity: 1; } }
 .memory-actions .more { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
 .memory-menu { display: flex; flex-wrap: wrap; gap: 12px; width: 100%; }
+.memory-group h3 { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.memory-tell, .memory-confirm { width: 100%; }
+.memory-folder { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.memory-review { width: 100%; }
+.memory-review pre { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+.memory-approved { list-style: none; margin: 4px 0 0; padding: 0; }

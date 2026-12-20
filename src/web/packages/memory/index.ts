@@ -5,5 +5,5 @@ import { MemorySection } from "./settings.tsx";
 
 export const memory = definePackage({
   id: "memory",
-  slots: { "settings.section": { id: "memory", title: "Memory", group: "Chats", render: MemorySection } },
+  slots: { "settings.section": { id: "memory", title: "Memory", group: "Chats", guardRail: true, render: MemorySection } },
 });

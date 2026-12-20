@@ -2,11 +2,14 @@
 // quiet list, "Every chat" first, then one group per folder, newest first.
 // Click a note to edit it in place; Forget and "⋯" show on hover or focus.
 // What needs the owner stays in sight: a note a chat saved without asking
-// carries a dot and Keep. Every change goes to src/http/memory.ts, and the
-// list is read again after it, so the page shows only what desk holds.
+// carries a dot and Keep, and a folder's "save without asking" switch, a
+// guard rail, shows with its warning. Every change goes to
+// src/http/memory.ts, and the list is read again after it, so the page shows
+// only what desk holds.
 import { type KeyboardEvent, useContext, useEffect, useState } from "react";
-import { deskFetch, postJson } from "../../api.ts";
+import { announceGuardRailsChanged, deskFetch, postJson } from "../../api.ts";
 import { StoreContext, threadLabel } from "../../store.ts";
+import { SettingRow } from "../settings/row.tsx";
 
 export type MemoryScope = "owner" | { folder: string };
 type MemoryBy = { owner: true } | { thread: string; asked: string } | { import: string };
@@ -25,14 +28,18 @@ export type Listing = { memories: Memory[]; saveWithoutAsking: string[]; problem
 
 type Group = { key: string; title: string; scope: MemoryScope; memories: Memory[] };
 
+const SWITCH_WARNING =
+  "On, a memory a chat here saves is kept with no card. It reaches new chats only through recall until you press Keep, and a memory for every chat still asks.";
+
 // A memory forgotten in this visit stays, dimmed, with Undo; one forgotten
-// before it is gone from the list.
+// before it is gone from the list. A folder whose switch is on has a group
+// even with no memories, so a loosened switch is never out of sight.
 export function groupsOf(listing: Listing, forgottenHere: Set<string>): Group[] {
   const shown = listing.memories.filter((memory) => !memory.forgotten || forgottenHere.has(memory.id));
   const newestFirst = (a: Memory, b: Memory) => b.savedAt.localeCompare(a.savedAt);
   const everyChat = shown.filter((memory) => memory.scope === "owner").sort(newestFirst);
   const folderOf = (memory: Memory) => (memory.scope === "owner" ? null : memory.scope.folder);
-  const folders = new Set(shown.map(folderOf).filter((folder) => folder !== null));
+  const folders = new Set([...shown.map(folderOf).filter((folder) => folder !== null), ...listing.saveWithoutAsking]);
   const groups: Group[] = [{ key: "owner", title: "Every chat", scope: "owner", memories: everyChat }];
   for (const folder of [...folders].sort()) {
     const memories = shown.filter((memory) => folderOf(memory) === folder).sort(newestFirst);
@@ -57,25 +64,56 @@ function SavedBy({ by }: { by: MemoryBy }) {
   return <a href={`#t-${by.thread}`}>{name}</a>;
 }
 
-type RowProps = { memory: Memory; run: (path: string, body?: unknown) => Promise<boolean>; onForget: () => void; onUndo: () => void };
+type Run = (path: string, body?: unknown) => Promise<boolean>;
+type RowProps = { memory: Memory; readOnly: boolean; run: Run; onForget: () => void };
 
-function MemoryRow({ memory, run, onForget, onUndo }: RowProps) {
+function ChatLinks({ chats }: { chats: Memory["chats"] }) {
+  return (
+    <>
+      {chats.map((chat, at) => (
+        <span key={chat.id}>
+          {at > 0 && ", "}
+          <a href={`#t-${chat.id}`}>{chat.title}</a>
+        </span>
+      ))}
+    </>
+  );
+}
+
+// Forgotten in this visit: Undo, and the chats that started with it can be
+// told, since their system prompt still holds its line.
+function ForgottenRow({ memory, run }: { memory: Memory; run: Run }) {
+  const [told, setTold] = useState(false);
+  const count = memory.chats.length;
+  const base = `/api/memory/${memory.id}`;
+  async function tell() {
+    if (await run(`${base}/tell`)) setTold(true);
+  }
+  return (
+    <li className="memory-row forgotten">
+      <span className="memory-text">{memory.text}</span>
+      <span className="memory-note">
+        Forgotten. <button type="button" className="link" onClick={() => void run(`${base}/restore`)}>Undo</button>
+      </span>
+      {count > 0 && (
+        <span className="memory-note memory-tell">
+          {count} {count === 1 ? "chat" : "chats"} started with this note.{" "}
+          {told ? "Told." : <button type="button" className="link" onClick={() => void tell()}>Tell them</button>}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function MemoryRow({ memory, readOnly, run, onForget }: RowProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [whoSaved, setWhoSaved] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const base = `/api/memory/${memory.id}`;
 
   // Only one forgotten in this visit is listed (groupsOf).
-  if (memory.forgotten) {
-    return (
-      <li className="memory-row forgotten">
-        <span className="memory-text">{memory.text}</span>
-        <span className="memory-note">
-          Forgotten. <button type="button" className="link" onClick={onUndo}>Undo</button>
-        </span>
-      </li>
-    );
-  }
+  if (memory.forgotten) return <ForgottenRow memory={memory} run={run} />;
 
   // Enter saves; Shift+Enter is a new line; Escape leaves the note as it was.
   async function onEditKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -88,6 +126,14 @@ function MemoryRow({ memory, run, onForget, onUndo }: RowProps) {
   }
 
   const isUnreviewed = !memory.reviewed;
+  if (readOnly) {
+    return (
+      <li className="memory-row">
+        {isUnreviewed && <span className="memory-dot" aria-label="Not reviewed" />}
+        <span className="memory-text">{memory.text}</span>
+      </li>
+    );
+  }
   return (
     <li className="memory-row">
       {isUnreviewed && <span className="memory-dot" aria-label="Not reviewed" />}
@@ -110,6 +156,7 @@ function MemoryRow({ memory, run, onForget, onUndo }: RowProps) {
       {menu && (
         <span className="memory-menu">
           <button type="button" className="link" onClick={() => setWhoSaved(!whoSaved)}>Who saved this</button>
+          <button type="button" className="link" onClick={() => setConfirmDelete(true)}>Delete for good</button>
           {whoSaved && (
             <span className="memory-note">
               Saved by <SavedBy by={memory.by} />.
@@ -117,11 +164,35 @@ function MemoryRow({ memory, run, onForget, onUndo }: RowProps) {
           )}
         </span>
       )}
+      {confirmDelete && (
+        <span className="memory-note memory-confirm" role="alert">
+          Delete this note for good? desk blanks its text in the log, and it can't be undone.
+          {memory.chats.length > 0 && (
+            <>
+              {" "}These chats started with it and keep its line until you redact it there: <ChatLinks chats={memory.chats} />.
+            </>
+          )}{" "}
+          <button type="button" className="link" onClick={() => void run(`${base}/purge`)}>Delete</button> · <button type="button" className="link" onClick={() => setConfirmDelete(false)}>Cancel</button>
+        </span>
+      )}
     </li>
   );
 }
 
-function AddMemory({ scope, run }: { scope: MemoryScope; run: (path: string, body?: unknown) => Promise<boolean> }) {
+// "Let chats here save memories without asking": a guard rail, so its
+// warning is always shown, and Guard rails' badge reads the rails again.
+function FolderSwitch({ folder, isOn, problem, run }: { folder: string; isOn: boolean; problem?: string; run: Run }) {
+  async function change(on: boolean) {
+    if (await run("/api/memory/without-asking", { folder, on })) announceGuardRailsChanged();
+  }
+  return (
+    <SettingRow label="Let chats here save memories without asking" warning={SWITCH_WARNING} help={problem ? `desk can't read the memory section of permissions.json, so every save asks: ${problem}` : undefined}>
+      <input type="checkbox" checked={isOn} disabled={problem !== undefined} onChange={(e) => void change(e.target.checked)} />
+    </SettingRow>
+  );
+}
+
+function AddMemory({ scope, run }: { scope: MemoryScope; run: Run }) {
   const [text, setText] = useState("");
   const where = scope === "owner" ? "every chat" : "this folder";
   async function onKey(event: KeyboardEvent<HTMLInputElement>) {
@@ -131,7 +202,30 @@ function AddMemory({ scope, run }: { scope: MemoryScope; run: (path: string, bod
   return <input type="text" className="memory-add" aria-label={`Add a memory for ${where}`} placeholder={`Add a memory for ${where}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => void onKey(e)} />;
 }
 
-export function MemoryList() {
+type GroupProps = { group: Group; listing: Listing; readOnly: boolean; run: Run; onForget: (id: string) => void };
+
+function MemoryGroup({ group, listing, readOnly, run, onForget }: GroupProps) {
+  const folder = group.scope === "owner" ? null : group.scope.folder;
+  const isLoosened = folder !== null && listing.saveWithoutAsking.includes(folder);
+  return (
+    <div className="memory-group">
+      <h3>
+        {group.title}
+        {isLoosened && <span className="settings-rail-mark">guard rail loosened</span>}
+      </h3>
+      {folder !== null && <FolderSwitch folder={folder} isOn={isLoosened} problem={listing.problem} run={run} />}
+      {!readOnly && <AddMemory scope={group.scope} run={run} />}
+      <ul>
+        {group.memories.map((memory) => (
+          <MemoryRow key={memory.id} memory={memory} readOnly={readOnly} run={run} onForget={() => onForget(memory.id)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// readOnly: the owner turned memory off, so nothing here changes a note.
+export function MemoryList({ readOnly }: { readOnly: boolean }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forgottenHere, setForgottenHere] = useState<Set<string>>(new Set());
@@ -161,13 +255,10 @@ export function MemoryList() {
     }
   }
 
+  // Marked first, so the list read after the forget keeps the row in sight.
   async function forget(id: string) {
-    if (!(await run(`/api/memory/${id}/forget`))) return;
     setForgottenHere(new Set([...forgottenHere, id]));
-  }
-  async function undo(id: string) {
-    if (!(await run(`/api/memory/${id}/restore`))) return;
-    setForgottenHere(new Set([...forgottenHere].filter((each) => each !== id)));
+    await run(`/api/memory/${id}/forget`);
   }
 
   if (!listing) return error ? <p className="error">{error}</p> : null;
@@ -175,15 +266,7 @@ export function MemoryList() {
     <div className="memory-list">
       {error && <p className="error">{error}</p>}
       {groupsOf(listing, forgottenHere).map((group) => (
-        <div key={group.key} className="memory-group">
-          <h3>{group.title}</h3>
-          <AddMemory scope={group.scope} run={run} />
-          <ul>
-            {group.memories.map((memory) => (
-              <MemoryRow key={memory.id} memory={memory} run={run} onForget={() => void forget(memory.id)} onUndo={() => void undo(memory.id)} />
-            ))}
-          </ul>
-        </div>
+        <MemoryGroup key={group.key} group={group} listing={listing} readOnly={readOnly} run={run} onForget={(id) => void forget(id)} />
       ))}
     </div>
   );
