@@ -6,5 +6,5 @@ import { MachinesSection } from "./list.tsx";
 
 export const machines = definePackage({
   id: "machines",
-  slots: { "settings.section": { render: MachinesSection } },
+  slots: { "settings.section": { id: "machines", title: "Machines", group: "Tools and safety", render: MachinesSection } },
 });

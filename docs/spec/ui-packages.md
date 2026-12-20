@@ -35,7 +35,7 @@ A slot is a named, typed place where packages contribute UI. A slot's definition
 | `composer.action` | many | `{ thread }` | buttons beside the message box |
 | `command` | many | `{}` | entries in the command palette |
 | `keybinding` | many | `{}` | a key mapped to a command |
-| `settings.section` | many | `{}` | a section in Settings |
+| `settings.section` | many | `{}` | a section in Settings; the contribution names `id` (for `#settings/<id>`), `title`, `group` (General, Models, Chats, Tools and safety, Data or Packages) and `guardRail: true` when it changes what a guard rail allows. Rows use `SettingRow` from `packages/settings/row.tsx` |
 | `theme` | many | `{}` | a set of CSS tokens |
 | `status` | many | `{}` | items in the status bar |
 

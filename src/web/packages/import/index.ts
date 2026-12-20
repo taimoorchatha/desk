@@ -14,7 +14,7 @@ import { ImportSection } from "./settings.tsx";
 export const importChats = definePackage({
   id: "import",
   slots: {
-    "settings.section": { render: ImportSection },
+    "settings.section": { id: "import", title: "Import", group: "Data", render: ImportSection },
     "threads.footer": { render: ImportedRow },
     page: { path: "imported", render: ImportedPage },
     panel: { kind: "record", render: RecordPanel },

@@ -28,7 +28,7 @@ export function LoosenedBadge({ page }: StatusItemProps) {
   const titles = loosened.map((rail) => rail.title).join("; ");
   return (
     <div className="banner" title={titles}>
-      Guard rails loosened: {loosened.length}. <a href="#settings" onClick={showGuardRailsSection}>See which, and how to change each</a>
+      Guard rails loosened: {loosened.length}. <a href="#settings/guard-rails" onClick={showGuardRailsSection}>See which, and how to change each</a>
     </div>
   );
 }

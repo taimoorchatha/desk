@@ -61,7 +61,7 @@ async function renderSection() {
 }
 
 test("Settings lists Browsers signed in", () => {
-  expect(settings.slots?.["settings.section"]).toContainEqual({ render: BrowsersSection });
+  expect(settings.slots?.["settings.section"]).toContainEqual({ id: "browsers", title: "Browsers signed in", group: "General", render: BrowsersSection });
 });
 
 test("each browser shows its name, how it signed in, and when it ends", async () => {

@@ -54,7 +54,7 @@ test("while the switch is off the palette says how to turn it on, and running it
   expect(newTerminal!.title).toBe("New terminal: The terminal is off. Turn it on in Settings, Terminal.")
   expect(newTerminal!.title.toLowerCase()).toContain("new terminal");
   await newTerminal!.run({ store: storeWith(), thread: "t1" }, "");
-  expect((globalThis as any).location.hash).toBe("#settings");
+  expect((globalThis as any).location.hash).toBe("#settings/terminal");
   expect(desk.sent.filter((sent) => sent.method === "POST")).toEqual([]);
 });
 

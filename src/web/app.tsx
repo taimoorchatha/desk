@@ -118,10 +118,11 @@ function threadFromHash(hash: string): string | null {
   return match ? match[1]! : null;
 }
 
-// Any other "#<path>" names a page a package contributes.
+// Any other "#<path>" names a page a package contributes. "#<path>/<part>"
+// is the same page, which reads the part itself, such as #settings/connectors.
 function pageFromHash(hash: string): string | null {
   if (threadFromHash(hash)) return null;
-  const match = hash.match(/^#([a-z][a-z0-9-]*)$/);
+  const match = hash.match(/^#([a-z][a-z0-9-]*)(\/[a-z0-9-]+)?$/);
   return match ? match[1]! : null;
 }
 

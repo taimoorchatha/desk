@@ -19,7 +19,7 @@ export const terminal = definePackage({
     keybinding: [...terminalKeys, ...openingKeys],
     "panes.tab-close": terminalCloser,
     status: { render: TerminalsStatus },
-    "settings.section": { render: TerminalSection },
+    "settings.section": { id: "terminal", title: "Terminal", group: "Tools and safety", guardRail: true, render: TerminalSection },
     "threads.new": { render: NewTerminalEntry },
   },
 });

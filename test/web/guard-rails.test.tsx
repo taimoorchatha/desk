@@ -18,6 +18,7 @@ import { guardRails } from "../../src/web/packages/guard-rails/index.ts";
 import { GuardRailsSection } from "../../src/web/packages/guard-rails/section.tsx";
 import { reloadGuardRails } from "../../src/web/packages/guard-rails/state.ts";
 import { builtinPackages } from "../../src/web/packages/index.ts";
+import { peers } from "../../src/web/packages/peers/package.ts";
 import { PeerSetting } from "../../src/web/packages/peers/settings.tsx";
 import { register, unregister } from "../../src/web/slots.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
@@ -307,24 +308,20 @@ test("a Restore that turns .env reading back on shows in the chat's mark and the
   await reloadEnvSwitches();
 });
 
-test("the .env and peers rows link to those sections, found by the headings they really draw", async () => {
+test("the .env and peers rows link to those sections, by the ids those packages give them", async () => {
   serve({ rails: railsFor(), versions: [] });
   const ui = await render(<GuardRailsSection />);
-  const scrolled: string[] = [];
-  const heading = (text: string) => ({ textContent: text, scrollIntoView: () => scrolled.push(text) });
-  const asked: string[] = [];
-  (document as any).querySelectorAll = (selector: string) => {
-    asked.push(selector);
-    return [heading("Packages"), heading(".env files"), heading("Work requested by another chat")];
-  };
-  const links = ui.all("button").filter((button) => button.textContent.startsWith("Go to "));
-  expect(links.map((link) => link.textContent)).toEqual(["Go to .env files", "Go to Work requested by another chat"]);
-  for (const link of links) await act(async () => props(link).onClick());
-  expect(scrolled).toEqual([".env files", "Work requested by another chat"]);
-  expect(asked[0]).toBe(".settings-section h2");
+  const links = ui.all("a").filter((link) => link.textContent.startsWith("Go to "));
+  expect(links.map((link) => `${link.textContent} -> ${link.attributes.href}`)).toEqual([
+    "Go to .env files -> #settings/env-files",
+    "Go to Work requested by another chat -> #settings/peers",
+  ]);
   await ui.done();
+  // A renamed section id in either package fails here, not silently in the page.
+  const idOf = (pkg: typeof envFiles) => (pkg.slots?.["settings.section"] as { id: string }).id;
+  expect([idOf(envFiles), idOf(peers)]).toEqual(["env-files", "peers"]);
 
-  // A renamed heading in either package fails here, not silently in the page.
+  // The links' words are the headings those sections draw.
   const inStore = (node: ReactNode) => <StoreContext.Provider value={createStore()}>{node}</StoreContext.Provider>;
   expect(renderToStaticMarkup(inStore(<EnvFilesSetting />))).toContain("<h2>.env files</h2>");
   expect(renderToStaticMarkup(inStore(<PeerSetting />))).toContain("<h2>Work requested by another chat</h2>");
@@ -419,7 +416,7 @@ test("the badge's link lands on the Guard rails section, at once or as Settings 
   serve({ rails: railsFor({ rules: [networkAllow] }), versions: [] });
   const ui = await render(badge(null));
   const link = () => ui.all("a")[0];
-  expect(link().attributes.href).toBe("#settings");
+  expect(link().attributes.href).toBe("#settings/guard-rails");
   const scrolled: string[] = [];
   const element = Object.getPrototypeOf(link());
   const realScroll = element.scrollIntoView;

@@ -22,6 +22,6 @@ export const compaction = definePackage({
     "composer.action": [{ render: CompactingRow }, { render: ContextMeter }],
     "message.renderer": [...dividerRenderers, overflowRenderer, continuedNoteRenderer],
     "event.action": condensedMark,
-    "settings.section": { render: LongChatsSection },
+    "settings.section": { id: "long-chats", title: "Long chats", group: "Chats", render: LongChatsSection },
   },
 });

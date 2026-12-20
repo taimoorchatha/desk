@@ -23,7 +23,7 @@ export const children = definePackage({
       { name: "read_chat", render: ReadChatCard },
     ],
     "thread.mark": { render: FinishedMark },
-    "settings.section": { render: NotifySwitch },
+    "settings.section": { id: "children", title: "Chats under chats", group: "Chats", render: NotifySwitch },
     status: { render: FinishNotifier },
   },
 });

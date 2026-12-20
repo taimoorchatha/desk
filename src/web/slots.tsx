@@ -179,6 +179,12 @@ export function contributionsOf(name: string): Contribution[] {
   return (contributions.get(name) ?? []).map(({ contribution }) => contribution);
 }
 
+// The same, with the package each came from, for code that renders them one
+// at a time inside its own Contained, such as Settings showing one section.
+export function contributorsOf(name: string): { packageId: string; contribution: Contribution }[] {
+  return [...(contributions.get(name) ?? [])];
+}
+
 // The registry answers what is on, so Settings never infers it from failures:
 // a copy that failed on its id says nothing about the copy that runs.
 export function registeredIds(): string[] {
@@ -255,7 +261,7 @@ export function Slot({ name, props = {}, keyedBy, fallback }: SlotProps) {
 // breaks only its own spot and the rest of desk keeps working.
 type ContainedProps = { packageId: string; children: ReactNode };
 
-class Contained extends Component<ContainedProps, { error: Error | null }> {
+export class Contained extends Component<ContainedProps, { error: Error | null }> {
   override state = { error: null as Error | null };
 
   static getDerivedStateFromError(error: unknown) {

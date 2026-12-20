@@ -13,16 +13,11 @@ import "./guard-rails.css";
 const STATE_LABELS: Record<GuardRailState, string> = { default: "as shipped", loosened: "loosened", tightened: "tightened", fixed: "fixed" };
 
 // Rows whose switch is another section of this page: the package that draws
-// it, and its heading. Those sections carry no id, so the heading finds them.
-const OTHER_SECTIONS: Record<string, { packageId: string; heading: string }> = {
-  "env-files": { packageId: "env-files", heading: ".env files" },
-  "peer-work": { packageId: "peers", heading: "Work requested by another chat" },
+// it, the section's id in #settings/<id>, and its heading.
+const OTHER_SECTIONS: Record<string, { packageId: string; section: string; heading: string }> = {
+  "env-files": { packageId: "env-files", section: "env-files", heading: ".env files" },
+  "peer-work": { packageId: "peers", section: "peers", heading: "Work requested by another chat" },
 };
-
-function scrollToSection(heading: string): void {
-  const headings = [...document.querySelectorAll(".settings-section h2")];
-  headings.find((each) => each.textContent === heading)?.scrollIntoView();
-}
 
 function Rail({ rail }: { rail: GuardRail }) {
   const other = OTHER_SECTIONS[rail.id];
@@ -36,7 +31,7 @@ function Rail({ rail }: { rail: GuardRail }) {
       {rail.state !== "fixed" && (
         <p className="notice">
           Set by {rail.source}. To change it: {rail.howToChange}{" "}
-          {isOtherShown && <button className="link" onClick={() => scrollToSection(other.heading)}>Go to {other.heading}</button>}
+          {isOtherShown && <a href={`#settings/${other.section}`}>Go to {other.heading}</a>}
         </p>
       )}
     </li>

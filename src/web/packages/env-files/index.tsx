@@ -56,7 +56,7 @@ export function EnvFilesMark({ thread }: ThreadMarkProps) {
 
 export function EnvFilesBanner({ thread }: ChatHeaderProps) {
   if (!useIsOn(thread)) return null;
-  return <div className="banner">This chat can read its workspace's .env files: you turned that on in <a href="#settings">Settings</a>.</div>;
+  return <div className="banner">This chat can read its workspace's .env files: you turned that on in <a href="#settings/env-files">Settings</a>.</div>;
 }
 
 export function EnvFilesSetting() {
@@ -106,6 +106,6 @@ export const envFiles = definePackage({
   slots: {
     "thread.mark": { render: EnvFilesMark },
     "chat.header": { render: EnvFilesBanner },
-    "settings.section": { render: EnvFilesSetting },
+    "settings.section": { id: "env-files", title: ".env files", group: "Tools and safety", guardRail: true, render: EnvFilesSetting },
   },
 });

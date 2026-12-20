@@ -22,7 +22,7 @@ export const peers = definePackage({
     ],
     "thread.mark": { render: ThreadMark },
     "chat.header": [{ render: PeerHeader }, { render: ClaimMarks }],
-    "settings.section": { render: PeerSetting },
+    "settings.section": { id: "peers", title: "Work requested by another chat", group: "Chats", guardRail: true, render: PeerSetting },
     "composer.action": { render: ChainStop },
   },
 });

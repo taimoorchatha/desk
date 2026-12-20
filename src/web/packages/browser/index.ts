@@ -13,6 +13,6 @@ export const browser = definePackage({
   slots: {
     "tool.renderer": { name: "browser_screenshot", render: ScreenshotStep },
     "chat.header": { render: BrowserPanel },
-    "settings.section": { render: BrowserSettings },
+    "settings.section": { id: "browser", title: "Browser for agents", group: "Tools and safety", render: BrowserSettings },
   },
 });

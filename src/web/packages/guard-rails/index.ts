@@ -7,5 +7,5 @@ import { GuardRailsSection } from "./section.tsx";
 
 export const guardRails = definePackage({
   id: "guard-rails",
-  slots: { "settings.section": { render: GuardRailsSection }, status: { render: LoosenedBadge } },
+  slots: { "settings.section": { id: "guard-rails", title: "Guard rails", group: "Tools and safety", guardRail: true, render: GuardRailsSection }, status: { render: LoosenedBadge } },
 });

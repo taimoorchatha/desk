@@ -9,6 +9,6 @@ export const updates = definePackage({
   id: "updates",
   slots: {
     status: { render: UpdateAvailable },
-    "settings.section": { render: UpdateCheckSwitch },
+    "settings.section": { id: "updates", title: "Updates", group: "General", render: UpdateCheckSwitch },
   },
 });

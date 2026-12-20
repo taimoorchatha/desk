@@ -36,7 +36,7 @@ const newTerminal: Command = {
   },
   run: async (ctx) => {
     if (!terminalIsOn()) {
-      location.hash = "#settings";
+      location.hash = "#settings/terminal";
       return;
     }
     await openTerminal(folderOf(ctx));

@@ -1,0 +1,53 @@
+/* The Settings page (page.tsx): the section list on the left, the chosen section on the right.
+   "div.settings" outranks styles.css's older one-column ".settings" rule. */
+div.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 640px); justify-content: center; align-items: start; gap: 48px; max-width: none; margin: 0; padding: 32px var(--gap) 64px; overflow-y: auto; }
+.settings-nav { position: sticky; top: 0; }
+.settings-nav h1 { margin: 0 0 12px; font-size: 20px; font-weight: 600; }
+.settings-filter { width: 100%; margin: 0 0 16px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; font: 13px var(--font); }
+.settings-group { margin-bottom: 16px; }
+.settings-group-title { margin: 0 0 4px; padding: 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.settings-group ul { list-style: none; margin: 0; padding: 0; }
+.settings-group a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border-radius: 6px; color: var(--text); font-size: 14px; text-decoration: none; }
+.settings-group a:hover { background: var(--sunken); }
+.settings-group a[aria-current="page"] { background: var(--sunken); font-weight: 600; }
+.settings-rail-mark { flex: none; padding: 0 6px; border-radius: 6px; background: var(--warn-bg); color: var(--text); font-size: 11px; font-weight: normal; }
+
+/* A section's own text. Notices read as plain muted help here, not italics. */
+.settings-content .settings-section { margin: 0; }
+.settings-content .settings-section > h2 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }
+.settings-content .settings-section h3 { margin: 28px 0 6px; font-size: 14px; font-weight: 600; }
+.settings-content .settings-section p { margin: 8px 0; }
+.settings-content .notice { font-style: normal; }
+.settings .settings-section label { font-family: var(--font); }
+:where(.settings-content) :where(input:not([type=checkbox]):not([type=radio]), textarea, select) { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font: 13px var(--font); }
+:where(.settings-content button:not(.link)) { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: 13px var(--font); cursor: pointer; }
+:where(.settings-content button:disabled) { opacity: 0.6; cursor: default; }
+
+/* One row (row.tsx): the label and its help on the left, the control on the right. */
+.settings .setting-row { padding: 12px 0; border-top: 1px solid var(--border); }
+.settings .setting-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; font: 14px/1.4 var(--font); }
+.settings .setting-label { flex: 1; min-width: 0; }
+.settings .setting-row.wide .setting-main { flex-direction: column; align-items: stretch; gap: 6px; }
+.settings .setting-row.wide input, .settings .setting-row.wide textarea { width: 100%; margin: 0; }
+.settings .setting-main textarea { min-height: 6em; font-family: var(--mono); }
+.settings .setting-main select { max-width: 50%; margin: 0; }
+.settings .setting-help { margin: 4px 0 0; max-width: 60ch; color: var(--muted); font-size: 13px; }
+.settings .setting-warning { margin: 6px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--text); font-size: 13px; }
+
+/* A checkbox in a row is drawn as a switch: --muted off, --accent on. */
+.settings .setting-main input[type="checkbox"] { appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--muted); cursor: pointer; transition: background 0.15s; }
+.settings .setting-main input[type="checkbox"]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); transition: transform 0.15s; }
+.settings .setting-main input[type="checkbox"]:checked { background: var(--accent); }
+.settings .setting-main input[type="checkbox"]:checked::before { transform: translateX(14px); }
+.settings .setting-main input:disabled { opacity: 0.5; cursor: default; }
+
+/* Narrow screens: the list becomes one row above the section, scrolled sideways. */
+@media (max-width: 760px) {
+  div.settings { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 16px; }
+  .settings-nav { position: static; }
+  .settings-groups { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+  .settings-group, .settings-group ul { display: contents; }
+  .settings-group-title { display: none; }
+  .settings-group li { flex: none; }
+  .settings-group a { white-space: nowrap; border: 1px solid var(--border); }
+}
