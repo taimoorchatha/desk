@@ -1,18 +1,38 @@
 // The right-click menu's side-question items: about a message, and about the
 // words selected in one, with the agent chat's refusal and none inside a side question.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { buildMenu, type ItemRow, type Row } from "../../src/web/packages/context/build.ts";
 import type { MenuItem, Picked } from "../../src/web/packages/context/item.ts";
 import { panelKeys, panelCommands } from "../../src/web/packages/tangents/keys.ts";
 import { tangentMenuItems } from "../../src/web/packages/tangents/menu.ts";
+import { noteSelection } from "../../src/web/packages/tangents/selection.ts";
 import { closePanel, panelOf } from "../../src/web/packages/tangents/state.ts";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { created, event, feed, mainChat, topicStarted } from "./tangents-kit.tsx";
 
-afterEach(() => closePanel("t1"));
+// The page's selection, started in one message (as tangents-selection.test.tsx fakes it).
+// Answers the menu's mark around that message.
+function selectInAMessage(): Element {
+  const node: any = { nodeType: 3, data: "Rex is a fine name" };
+  const root: any = { childNodes: [node], contains: (other: unknown) => other === node || other === root };
+  const mark = { dataset: { btwEvent: "a1", btwTab: "t1" } };
+  const withActions: any = { querySelector: (selector: string) => (selector.includes("data-btw-event") ? mark : root) };
+  node.parentElement = { closest: () => withActions };
+  const range = { startContainer: node, startOffset: 0, endContainer: node, endOffset: 3, cloneRange: () => ({ getBoundingClientRect: () => ({}) }) };
+  (globalThis as any).document = { createRange: () => ({ setStart() {}, setEnd() {}, toString: () => "" }) };
+  noteSelection({ isCollapsed: false, rangeCount: 1, getRangeAt: () => range, toString: () => "Rex" } as any, null);
+  return { contains: (inside: unknown) => inside === withActions } as Element;
+}
+
+let element: Element;
+beforeEach(() => void (element = selectInAMessage()));
+afterEach(() => {
+  closePanel("t1");
+  noteSelection(null, null);
+  delete (globalThis as any).document;
+});
 
 const registry = { items: tangentMenuItems as MenuItem[], commands: new Set(panelCommands.map((command) => command.id)), bindings: panelKeys };
-const element = {} as Element;
 const message = (event: string, thread = "t1"): Picked => ({ target: { kind: "message", thread, event }, element });
 const selection = (within: Picked | undefined): Picked => ({ target: { kind: "selection", text: "Rex" }, element, within });
 const rowsOf = (store: Store, picked: Picked, thread = "t1"): Row[] => buildMenu(picked, { store, thread }, registry);
@@ -81,4 +101,14 @@ test("a selection inside a message the chat doesn't hold, or one with no words, 
   expect(rowsOf(store, selection(message("missing")))).toEqual([]);
   feed(store, [event("t1", "msg.user", { text: "from a peer", clientId: "c7", from: { peer: "t9" } }, "peer1")]);
   expect(rowsOf(store, selection(message("peer1")))).toEqual([]);
+});
+
+test("a selection that started in another message is not offered, whatever message the menu is on", () => {
+  const store = createStore();
+  mainChat(store);
+  const elsewhere = { contains: () => false } as unknown as Element;
+  const titlesOf = (picked: Picked) => itemsOf(rowsOf(store, picked)).map((row) => row.title);
+  expect(titlesOf(selection({ ...message("q1"), element: elsewhere }))).toEqual(["Ask on the side about this"]);
+  noteSelection(null, null);
+  expect(titlesOf(selection(message("q1")))).toEqual(["Ask on the side about this"]);
 });

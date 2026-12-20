@@ -7,6 +7,7 @@ import { replyText } from "../../../llm/content.ts";
 import type { MenuContext, MenuItem } from "../context/item.ts";
 import { agentChatRefusal } from "./agent-chat.ts";
 import { QUOTE_MAX } from "./quote.ts";
+import { rememberedPick } from "./selection.ts";
 import { showPanel } from "./state.ts";
 
 const isSideQuestion = (ctx: MenuContext) => ctx.store.get().threads.get(ctx.thread)?.kind === "btw";
@@ -37,8 +38,10 @@ const aboutMessage: MenuItem = {
   },
 };
 
-// Only a selection inside a message can be asked about; the command reads it
-// back from the page, so its key shows beside the item.
+// Only a selection that starts in the message under the pointer can be asked
+// about. The command reads the selection back from the page and quotes the
+// message where it starts, so a selection running on from another message
+// would quote that one instead of the one the menu shows. Its key shows beside the item.
 const aboutSelection: MenuItem = {
   on: "selection",
   id: "tangents.ask-about-selection",
@@ -49,7 +52,9 @@ const aboutSelection: MenuItem = {
     const { within } = ctx.picked;
     if (within?.target.kind !== "message" || isSideQuestion(ctx)) return true;
     // The server refuses a quote of a message it doesn't hold, as the item above does.
-    return !quotableText({ ...ctx, picked: within })?.trim();
+    if (!quotableText({ ...ctx, picked: within })?.trim()) return true;
+    const startedIn = rememberedPick()?.message;
+    return !startedIn || !within.element.contains(startedIn);
   },
   disabled: (ctx) => agentChatRefusal(ctx.store, ctx.thread) ?? null,
 };
