@@ -1,0 +1,232 @@
+// Background observer passes (docs/spec/observational-memory.md, decision 6).
+// After each stored reply in a chat on observational memory, once enough of
+// it is unobserved, one pass reads that stretch and appends om.observed. It
+// never blocks a step: it reads only items before a stored reply's request
+// end, which never change, appends only om.* events, which no request reads,
+// and takes no hold. One pass per chat at a time, two across desk; the rest wait.
+import { agentProfiles } from "../agents/index.ts";
+import type { Bus } from "../bus.ts";
+import { CHAT_SET, type ChatSet } from "../compaction/chat.ts";
+import { repliesUnderWithdrawnCompactions, requestTokens } from "../compaction/cut.ts";
+import { SUMMARY_HEADER, summaryText } from "../loop/compacted.ts";
+import { compareEvents, threadOrder } from "../loop/order.ts";
+import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
+import type { ObserveEventData } from "./events.ts";
+import { observe, observerFailing } from "./observe.ts";
+
+export const OBSERVATIONAL = "observational";
+
+// settings.json's observational block (decision 11); a field left out takes the spec's default.
+export type ObservationalSettings = {
+  observeEvery?: number;
+  condenseAt?: number;
+  keepRaw?: number;
+  reflectAt?: number;
+  model?: { provider: string; model: string };
+  promote?: "ask" | "never";
+};
+
+// flavour: every chat's default, settings.json's compaction.flavour.
+export type BackgroundSettings = { flavour?: string; observational?: ObservationalSettings };
+
+const OBSERVE_EVERY = 6000;
+const AT_ONCE = 2;
+const CHARS_PER_TOKEN = 3.5;
+
+// The word-for-word part of a chat: everything after the active compaction's
+// `through` (start), or the whole chat with none. base: the tokens every
+// request sends that aren't word for word, the pinned system prompt and tools
+// and the compaction's turn. passes: the usable passes inside it, oldest
+// first. ends: each request end inside it and the reply that answered it.
+export type Stretch = {
+  start: string | null;
+  base: number;
+  passes: StoredEvent[];
+  newestEnd?: string;
+  sizeAt(end: string | null): number | undefined;
+};
+
+// The newest compaction not undone or redacted, walking back only as far as it.
+function activeIndex(ordered: StoredEvent[]): number {
+  const withdrawn = new Set<string>();
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const event = ordered[i]!;
+    if (event.type === "context.compaction_undone") withdrawn.add((event.data as EventData["context.compaction_undone"]).compaction);
+    if (event.type === "event.redacted") withdrawn.add((event.data as EventData["event.redacted"]).target);
+    if (event.type === "context.compacted" && !withdrawn.has(event.id)) return i;
+  }
+  return -1;
+}
+
+function pinnedTokens(ordered: StoredEvent[]): number {
+  const created = ordered.find((event) => event.type === "thread.created");
+  if (!created) return 0;
+  const { system, tools } = created.data as EventData["thread.created"];
+  return Math.ceil((system.length + JSON.stringify(tools ?? []).length) / CHARS_PER_TOKEN);
+}
+
+// What the compaction's turn adds to every later request: a signed block's
+// size is what writing it output; desk's text is counted by its characters.
+function turnTokens(compaction: StoredEvent): number {
+  const data = compaction.data as EventData["context.compacted"];
+  if (data.how === "anthropic") return data.usage.output;
+  return Math.ceil((SUMMARY_HEADER.length + 2 + summaryText(data.content).length) / CHARS_PER_TOKEN);
+}
+
+// Sizes come from usage, so they are exact at request ends: within one chain
+// of requests, the tokens between two ends are the difference of the requests
+// that ended there. A reply before the active compaction sent the old chain,
+// which held everything up to `start`; one after it sends the new chain, base
+// and all. Walks back only to `start` (invariant 5): a bounded stretch.
+// ordered: the chat's view in thread order.
+export function rawStretch(ordered: StoredEvent[]): Stretch {
+  const compactedAt = activeIndex(ordered);
+  const compaction = compactedAt === -1 ? undefined : ordered[compactedAt]!;
+  const start = compaction ? (compaction.data as EventData["context.compacted"]).through : null;
+  let from = 0;
+  for (let i = compactedAt - 1; i >= 0 && start !== null; i--) {
+    if (ordered[i]!.id !== start) continue;
+    from = i;
+    break;
+  }
+  const stretch = ordered.slice(from);
+  const pinned = pinnedTokens(ordered);
+  const base = pinned + (compaction ? turnTokens(compaction) : 0);
+
+  const typeOf = new Map(stretch.map((event) => [event.id, event.type]));
+  const unsized = repliesUnderWithdrawnCompactions(stretch);
+  const redacted = new Set(stretch.filter((event) => event.type === "event.redacted").map((event) => (event.data as EventData["event.redacted"]).target));
+  const ends = new Map<string, StoredEvent>();
+  let newestEnd: string | undefined;
+  for (const event of stretch) {
+    if (event.type !== "msg.assistant" || event.parent === undefined) continue;
+    const startsTurn = typeOf.has(event.parent) && typeOf.get(event.parent) !== "msg.assistant";
+    const isSized = requestTokens(event) > 0 && !unsized.has(event.id);
+    if (!startsTurn || !isSized || ends.has(event.parent)) continue;
+    ends.set(event.parent, event);
+    newestEnd = event.parent;
+  }
+  const passes = stretch.filter((event) => {
+    if (event.type !== "om.observed" || redacted.has(event.id)) return false;
+    const { through } = event.data as ObserveEventData["om.observed"];
+    return through !== start && ends.has(through);
+  });
+
+  function sizeAt(end: string | null): number | undefined {
+    if (end === null || end === start) return 0;
+    const reply = ends.get(end);
+    if (!reply) return undefined;
+    const isNewChain = compaction !== undefined && compareEvents(reply, compaction) > 0;
+    if (isNewChain) return requestTokens(reply) - base;
+    if (!compaction) return requestTokens(reply) - pinned;
+    const atStart = ends.get(start!);
+    return atStart ? requestTokens(reply) - requestTokens(atStart) : undefined;
+  }
+
+  return { start, base, passes, newestEnd, sizeAt };
+}
+
+// Chats nobody observes: side questions, records, agent chats and Ultracode's
+// workflow agents. Background use of a ChatGPT plan is checked by observe().
+function isNeverObserved(ordered: StoredEvent[]): boolean {
+  const created = ordered.find((event) => event.type === "thread.created");
+  const data = created?.data as EventData["thread.created"] | undefined;
+  if (!data) return true;
+  const isSideQuestion = data.kind === "btw";
+  const isRecord = data.kind === "imported" || data.imported !== undefined;
+  const isAgentChat = agentProfiles.some((profile) => profile.id === data.provider);
+  const isWorkflowAgent = data.parent?.by === "workflow";
+  return isSideQuestion || isRecord || isAgentChat || isWorkflowAgent;
+}
+
+// The chat's own choice, else every chat's default.
+function flavourOf(ordered: StoredEvent[], fallback: string | undefined): string | undefined {
+  const set = ordered.findLast((event) => event.type === CHAT_SET && (event.data as ChatSet).flavour !== undefined);
+  return (set?.data as ChatSet | undefined)?.flavour ?? fallback;
+}
+
+// The stretch a pass should read now, or nothing: from the newest pass's
+// `through` (or the active compaction's, or the start) to the newest request
+// end, once it holds at least observeEvery tokens.
+export function unobserved(ordered: StoredEvent[], observeEvery: number): { from: string | null; through: string } | undefined {
+  const stretch = rawStretch(ordered);
+  const newest = stretch.passes.at(-1)?.data as ObserveEventData["om.observed"] | undefined;
+  const from = newest?.through ?? stretch.start;
+  const through = stretch.newestEnd;
+  if (through === undefined || through === from) return undefined;
+  const tokens = (stretch.sizeAt(through) ?? 0) - (stretch.sizeAt(from) ?? 0);
+  return tokens >= observeEvery ? { from, through } : undefined;
+}
+
+// settings: read at call time, so a change applies from the next reply.
+// observeMs and retryDelaysMs: tests set them short.
+export type BackgroundDeps = {
+  bus: Bus;
+  llm: Llm;
+  append: (...inputs: AppendInput[]) => void;
+  eventsOf: (thread: string) => StoredEvent[];
+  settings: () => BackgroundSettings;
+  observeMs?: number;
+  retryDelaysMs?: number[];
+};
+
+// idle: settles once no pass runs, waits or is about to be queued, for tests.
+export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> } {
+  const running = new Set<string>();
+  const waiting: string[] = [];
+  // A reply stored while its chat's pass ran: that chat is looked at again after.
+  const again = new Set<string>();
+  let scheduled = 0;
+
+  deps.bus.subscribe((frame) => {
+    if (frame.type !== "event" || frame.event.type !== "msg.assistant") return;
+    const { thread } = frame.event;
+    // Later, so the step that stored the reply goes on first.
+    scheduled++;
+    setTimeout(() => {
+      scheduled--;
+      queue(thread);
+    }, 0);
+  });
+
+  function queue(thread: string) {
+    if (running.has(thread)) return void again.add(thread);
+    if (waiting.includes(thread)) return;
+    waiting.push(thread);
+    next();
+  }
+
+  function next() {
+    while (running.size < AT_ONCE && waiting.length > 0) {
+      const thread = waiting.shift()!;
+      running.add(thread);
+      void passFor(thread)
+        .catch((err) => console.error("desk: an observer pass failed", err))
+        .finally(() => {
+          running.delete(thread);
+          if (again.delete(thread)) waiting.push(thread);
+          next();
+        });
+    }
+  }
+
+  // Every check reads the chat as it is when its turn comes, not as it was queued.
+  async function passFor(thread: string) {
+    const settings = deps.settings();
+    const ordered = threadOrder(deps.eventsOf(thread));
+    if (flavourOf(ordered, settings.flavour) !== OBSERVATIONAL) return;
+    if (isNeverObserved(ordered)) return;
+    // Three failures in a row pause passes until the next condense point.
+    if (observerFailing(ordered) !== undefined) return;
+    const range = unobserved(ordered, settings.observational?.observeEvery ?? OBSERVE_EVERY);
+    if (!range) return;
+    const observeDeps = { llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf, observeMs: deps.observeMs, retryDelaysMs: deps.retryDelaysMs };
+    await observe(observeDeps, { thread, view: ordered, ...range, chosen: settings.observational?.model });
+  }
+
+  async function idle() {
+    while (scheduled > 0 || running.size > 0 || waiting.length > 0) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+
+  return { idle };
+}
