@@ -1,7 +1,7 @@
 // Linux only: the bwrap rules that have no macOS twin. The shared escape
 // tests in spawn.test.ts run under bwrap on Linux as well.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { BWRAP, bwrapArgs } from "../../src/sandbox/bwrap.ts";
@@ -100,6 +100,15 @@ describe.skipIf(noBwrap)("bwrap", () => {
     expect(Number(await run("echo $$"))).toBeLessThan(5);
   });
 
+  // System V shared memory is per IPC namespace (audit SBX-3): sharing desk's
+  // would let a command attach to the owner's desktop apps' segments.
+  test("commands run in their own IPC namespace", async () => {
+    const outside = readlinkSync("/proc/self/ns/ipc");
+    const inside = (await run("readlink /proc/self/ns/ipc")).trim();
+    expect(inside).toMatch(/^ipc:\[\d+\]$/);
+    expect(inside).not.toBe(outside);
+  });
+
   // An activated venv or a relative entry puts a workspace folder on desk's PATH.
   test("a bwrap planted on PATH inside the workspace never runs", async () => {
     const planted = join(base, "planted");
@@ -120,6 +129,13 @@ test("bwrap is run by an absolute path, never looked up on the command's PATH", 
   const command = bwrapArgs(["true"], policy, [], ws)[0]!;
   expect(command).toBe(BWRAP);
   expect(isAbsolute(command)).toBe(true);
+});
+
+test("the IPC namespace is unshared with the network on and off", () => {
+  for (const network of [false, true]) {
+    const policy = { workspace: ws, writable: [], readable: [], hidden: [], protected: [], network };
+    expect(bwrapArgs(["true"], policy, [], ws)).toContain("--unshare-ipc");
+  }
 });
 
 // The command line is built the same way on any platform, so this runs everywhere.

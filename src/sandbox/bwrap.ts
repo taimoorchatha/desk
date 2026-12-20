@@ -155,7 +155,10 @@ export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[]
   // read-only, as on macOS, so a write outside the workspace fails instead of
   // landing in a tmpfs that is thrown away. Mounts under them stay writable.
   for (const folder of covers) args.push("--remount-ro", folder);
-  args.push("--unshare-pid", "--die-with-parent", "--new-session");
+  // --unshare-ipc: System V shared memory, semaphores and queues belong to the
+  // IPC namespace, not the mount one, so without it a command running as the
+  // owner could attach to their desktop apps' segments (audit SBX-3).
+  args.push("--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session");
   if (!policy.network) args.push("--unshare-net");
   return [...args, "--chdir", cwd, "--", ...argv];
 }
