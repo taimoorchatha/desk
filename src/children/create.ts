@@ -31,7 +31,7 @@ export type ChildrenDeps = {
   append: (...inputs: AppendInput[]) => void;
   viewOf: (thread: string) => StoredEvent[];
   limits: () => Limits;
-  replies: { start(thread: string): void; stop(thread: string): Promise<boolean>; isRunning(thread: string): boolean };
+  replies: { start(thread: string): void; stop(thread: string): Promise<boolean>; isRunning(thread: string): boolean; untilReleased(thread: string): Promise<void> };
 };
 
 export type Started = { chat: string; title: string; line: string } | { refused: string };

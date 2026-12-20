@@ -204,10 +204,14 @@ export function createTriage(deps: TriageDeps) {
     const needsList = mode === "worker" || mode === "continue";
     const listed = needsList ? await listModelsQuickly(() => deps.llm.listModels()) : undefined;
     const decided: Decided = mode === "worker" ? await askWorker(done, parentView, listed, settings) : { choice: mode, by: "setting" };
-    // Read again after the awaits: the log is the truth on whether this task was triaged.
+    // As POST /messages does: while a rewind, a folder move or /compact holds
+    // the parent, no reply may start there, and the record goes after theirs.
+    await deps.replies.untilReleased(parent);
+    // From here to the start, no await. Read again after the awaits: the log
+    // is the truth on whether this task was triaged.
     if (isTriaged(parent, done.task.id)) return;
     const triaged: Triaged = { child: chat, task: done.task.id, ...decided };
-    const refusal = triaged.choice === "continue" ? continueRefusal(parent, parentView, listed) : undefined;
+    const refusal = triaged.choice === "continue" ? continueRefusal(parent, deps.viewOf(parent), listed) : undefined;
     if (refusal) Object.assign(triaged, { choice: "notify", downgraded: refusal });
 
     // The record and its effect in one transaction. A notice to the owner is

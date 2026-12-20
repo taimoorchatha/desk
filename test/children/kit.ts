@@ -40,6 +40,7 @@ export function childDesk() {
   const running = new Set<string>(); // what isRunning says
   const started: string[] = [];
   const stopped: string[] = [];
+  const holds = new Map<string, { released: Promise<void>; release: () => void }>(); // what reply.ts's hold takes
   const limits: Limits = { ...DEFAULT_LIMITS, children: { ...DEFAULT_LIMITS.children } };
   const listed: ModelInfo[] = [{ id: "fake", name: "Fake", contextWindow: 1000, efforts: ["low", "high"] }, { id: "gpt", name: "GPT", provider: "chatgpt", contextWindow: 1000, efforts: [] }];
   const backgroundRefusal = (provider: string) => (provider === "chatgpt" ? "off" : null);
@@ -52,7 +53,14 @@ export function childDesk() {
     start: (thread: string) => void (started.push(thread), running.add(thread)),
     stop: async (thread: string) => (stopped.push(thread), running.delete(thread)),
     isRunning: (thread: string) => running.has(thread),
+    untilReleased: async (thread: string) => await holds.get(thread)?.released,
   };
+  function hold(thread: string) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    holds.set(thread, { released, release });
+    return () => (holds.delete(thread), release());
+  }
   const deps: ChildrenDeps = { db, bus, llm, append, viewOf: (thread) => branchView((id) => threadEvents(db, id), thread), limits: () => limits, replies };
 
   // A chat with an execution running, as when its model calls a tool.
@@ -64,5 +72,5 @@ export function childDesk() {
     return { thread, workspace, signal: new AbortController().signal, seen: new Map(), call: "call-1", ask: async () => true, ...extra };
   }
   const events = (id: string, type: string): any[] => threadEvents(db, id).filter((event) => event.type === type).map((event) => event.data);
-  return { db, deps, append, running, started, stopped, limits, chat, ctx, events };
+  return { db, deps, append, running, started, stopped, limits, chat, ctx, events, hold };
 }

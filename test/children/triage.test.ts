@@ -105,6 +105,21 @@ test("continue: a queued desk line from the child wakes the parent once; the chi
   expect(desk.started.filter((id) => id === "a")).toEqual(["a"]);
 });
 
+test("a continue waits while a rewind, a folder move or /compact holds the parent, and its line comes after theirs", async () => {
+  const { desk, start, end, triaged } = triageDesk(async () => '{"choice": "continue", "reason": "go"}');
+  const chat = await start();
+  const release = desk.hold("a");
+  end(chat);
+  await Bun.sleep(20);
+  expect([triaged(), desk.events("a", "msg.user"), desk.started.includes("a")]).toEqual([[], [], false]);
+  desk.append({ thread: "a", type: "msg.system", data: { text: "rewound", shown: true } });
+  release();
+  await until(() => triaged().length === 1);
+  const order = desk.db.query<{ type: string }, []>("SELECT type FROM events WHERE thread = 'a' AND type IN ('msg.system', 'child.triaged', 'msg.user') ORDER BY cursor").all();
+  expect(order.map((row) => row.type)).toEqual(["msg.system", "child.triaged", "msg.user"]);
+  expect(desk.started.filter((id) => id === "a")).toEqual(["a"]);
+});
+
 test("notify: the record and the note; the owner's notice is the page's, from the record", async () => {
   const { desk, start, end, triaged } = triageDesk(async () => '{"choice": "notify", "reason": "tests fail"}');
   const chat = await start();
