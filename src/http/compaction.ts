@@ -1,13 +1,15 @@
-// /compact, its Stop and its Undo (docs/spec/compaction.md, decisions 5, 10
-// and 15) as owner routes behind the guard. /compact and Undo run under
-// reply.ts's hold, so no reply starts and the owner's new messages wait until
-// it is stored; reply.ts stays the one owner of reply state. A chat's own
-// settings (decision 17) take no hold, since they change when desk compacts,
-// never a request. Every refusal is a 409 that says why in words the page can
-// show as they are.
+// /compact, its Stop and its Undo, and Continue in a new chat with a summary
+// (docs/spec/compaction.md, decisions 5, 10, 11 and 15), as owner routes
+// behind the guard. /compact, Undo and Continue run under reply.ts's hold, so
+// no reply starts and the owner's new messages wait until it is stored;
+// reply.ts stays the one owner of reply state. A chat's own settings
+// (decision 17) take no hold, since they change when desk compacts, never a
+// request. Every refusal is a 409 that says why in words the page can show as
+// they are.
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { CHAT_SET } from "../compaction/chat.ts";
+import { continueChat } from "../compaction/continue.ts";
 import { summaryPrompt } from "../compaction/prompt.ts";
 import { runCompaction } from "../compaction/run.ts";
 import { readSettings } from "../settings/file.ts";
@@ -41,6 +43,17 @@ const chatSetBody = z
 
 const undoBody = z.object({ compaction: z.string().min(1).max(200) });
 
+// desk writes a continuation's summary itself, so Anthropic's cap on
+// instructions doesn't apply; the same focus limit keeps one rule for both.
+const continueBody = z.strictObject({
+  model: z.string().min(1).max(200).optional(),
+  provider: z.string().min(1).max(50).optional(),
+  workspace: z.string().min(1).optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  instructions: z.string().max(MAX_FOCUS_CHARS, `Keep the focus to ${MAX_FOCUS_CHARS} characters.`).optional(),
+  clientId: z.string().min(1).max(200),
+});
+
 const COMPACTING = "This chat is compacting. Try again when it ends.";
 // reply.ts refuses a hold, without saying why, while another hold (a rewind,
 // a folder move) is taken or desk is draining for a restart.
@@ -59,6 +72,8 @@ export function createCompactionRoutes(deps: HttpDeps) {
   // Each thread's newest answer, so a client retrying after a dropped
   // response gets it again rather than starting a second compaction.
   const answered = new Map<string, { clientId: string; answer: Answer }>();
+  // The same for Continue in a new chat: the chat each thread's newest one made.
+  const continued = new Map<string, { clientId: string; answer: unknown }>();
   // Threads with a summary being written now, the owner's or desk's own.
   const live = new Set<string>();
   deps.bus.subscribe((frame) => {
@@ -185,6 +200,40 @@ export function createCompactionRoutes(deps: HttpDeps) {
     return Response.json({ eventId: set!.id });
   }
 
+  // Holds the old chat while its summary is written, as /compact does, so
+  // the summary covers all of it; Stop on /compact stops this too.
+  async function postContinue(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, continueBody);
+    if (typeof body === "string") return badRequest(body);
+    const earlier = continued.get(thread);
+    if (earlier?.clientId === body.clientId) return Response.json(earlier.answer);
+    const llm = deps.llm ?? deps.replies.llm;
+    if (!llm) return new Response("This desk has no model connection for its routes, so it can't write a summary.", { status: 503 });
+    const keep = readSettings(settingsFile(deps)).settings.compaction?.instructions;
+    const refused = holdRefusal(thread, "This chat is replying. Continue it when the reply ends.");
+    if (refused) return refused;
+
+    const controller = new AbortController();
+    const ended = Promise.withResolvers<void>();
+    compacting.set(thread, { controller, ended: ended.promise });
+    try {
+      const { clientId, ...wanted } = body;
+      const res = await continueChat(deps, llm, viewOf(thread), { ...wanted, thread, keep, signal: controller.signal });
+      if (res.ok) continued.set(thread, { clientId, answer: await res.clone().json() });
+      return res;
+    } catch (err) {
+      if (controller.signal.aborted) return Response.json({ outcome: "stopped" });
+      throw err;
+    } finally {
+      compacting.delete(thread);
+      deps.replies.release(thread);
+      deps.replies.wake(thread);
+      ended.resolve();
+    }
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -193,5 +242,6 @@ export function createCompactionRoutes(deps: HttpDeps) {
     "/api/threads/:id/compact": { POST: guarded(postCompact), DELETE: guarded(deleteCompact) },
     "/api/threads/:id/compact/undo": { POST: guarded(postUndo) },
     "/api/threads/:id/compaction": { POST: guarded(postChatSet) },
+    "/api/threads/:id/continue": { POST: guarded(postContinue) },
   };
 }

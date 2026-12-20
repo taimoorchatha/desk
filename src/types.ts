@@ -1,7 +1,7 @@
 // Shared contracts for M1. Every module imports these; change them only by
 // agreement, because parallel work depends on them staying put.
 import type Anthropic from "@anthropic-ai/sdk";
-import type { ContextEventData } from "./context-types.ts";
+import type { ContextEventData, ContinuesChat } from "./context-types.ts";
 import type { ModelFacts, ReplyContent } from "./model-types.ts";
 
 // ---------- Events (the log) ----------
@@ -71,6 +71,7 @@ export type EventData = ContextEventData & {
     // A new chat that carries an imported record as text (import.md, decision
     // 4). through: the last import.message it carries; summary: a summary chat.
     continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string };
+    continuesChat?: ContinuesChat; // continued from another chat with a summary (compaction.md, decision 11)
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.
     provider?: string;
@@ -474,7 +475,7 @@ export type SandboxPolicy = {
 // ---------- Models (src/model-types.ts) ----------
 
 export type { ToolSupport, ModelInfo, ModelFacts, EffortMessage, ResponsesItem, ReplyContent, AssistantTurn, LlmRequest, LlmEvent, LlmResult, CompactResult, BackgroundCause, Llm } from "./model-types.ts";
-export type { CompactionHow } from "./context-types.ts";
+export type { CompactionHow, ContinuesChat } from "./context-types.ts";
 
 // ---------- Live wire protocol (WebSocket /api/live) ----------
 

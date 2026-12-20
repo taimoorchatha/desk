@@ -8,6 +8,10 @@ import type { Usage } from "./types.ts";
 // own summary call on the chat's model.
 export type CompactionHow = "anthropic" | "desk";
 
+// On a chat continued from another with a summary (decision 11): that chat,
+// and the id of the context.summarised event that holds the summary.
+export type ContinuesChat = { thread: string; summary: string };
+
 export type ContextEventData = {
   // A summary replaced the conversation up to `through`, from the next request
   // on. content is exactly as the API returned it (invariant 2): the block for
@@ -47,4 +51,18 @@ export type ContextEventData = {
   "context.compaction_failed": { by: "owner" | "auto"; executionId?: string; model: string; provider?: string; reason: string; usage?: Usage };
   // The owner's Undo: the builder ignores that compaction (its event id) from here on.
   "context.compaction_undone": { compaction: string };
+  // Continue in a new chat (decision 11): a summary of this chat up to
+  // `through`, written by desk's own call on this chat's model, for the new
+  // chat `continuedIn`, which carries it as text. content is exactly as the
+  // API returned it. The builder never reads it; this chat is unchanged.
+  "context.summarised": {
+    through: string;
+    model: string;
+    provider?: string;
+    content: ReplyContent;
+    stopReason: string | null;
+    usage: Usage;
+    instructions?: string;
+    continuedIn: string;
+  };
 };

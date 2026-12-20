@@ -81,7 +81,8 @@ function notASummary(result: LlmResult): string | undefined {
 // desk's own summary, on the chat's own model. A tool call is never run:
 // the reply is no summary. Without tools it can't call one, so it tries once
 // more with none, though that misses the prompt cache and costs more.
-async function deskSummary(run: FlavourRun, prompt: string): Promise<Written | Failed> {
+// Continue in a new chat (continue.ts) calls it too, since its summary goes as text.
+export async function deskSummary(run: FlavourRun, prompt: string): Promise<Written | Failed> {
   const ignoreDeltas = () => {};
   let result = await run.llm.stream(withPrompt(run.request, prompt), ignoreDeltas, run.signal);
   let usage = result.usage;
