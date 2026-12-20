@@ -1,7 +1,8 @@
 // Suggested memories (docs/spec/observational-memory.md, decision 10): only
 // lasting lines, never from peer work, a redacted pass or with a secret; Keep
 // through the store's checks; Dismiss hides a line; the folder switch saves a
-// new pass's lines unreviewed, never for a model-started child.
+// new pass's lines unreviewed, never for a model-started child or a chat
+// started without memories.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -189,7 +190,7 @@ test("the folder switch saves a new pass's lines for that folder, unreviewed, as
   expect(saveUnasked(db, "node-test", clock, permissionsFile, pass)).toEqual([]);
 });
 
-test("the switch never saves for another folder, a model-started child, a chat pinned to ask, or a folder swapped for a link", () => {
+test("the switch never saves for another folder, a model-started child, a chat pinned to ask, a chat without memories, or a folder swapped for a link", () => {
   writeFileSync(permissionsFile, JSON.stringify({ rules: [], memory: { saveWithoutAsking: [repo] } }));
   const elsewhere = chat("t1", {}, other);
   const elsewherePass = elsewhere.observe(null, elsewhere.exchange("one").id, NOTES);
@@ -197,13 +198,15 @@ test("the switch never saves for another folder, a model-started child, a chat p
   const childPass = child.observe(null, child.exchange("one").id, NOTES);
   const asking = chat("t3", { memory: { ids: [], unreviewed: 0, askAlways: true } });
   const askingPass = asking.observe(null, asking.exchange("one").id, NOTES);
+  const off = chat("t5", { memory: { off: true } });
+  const offPass = off.observe(null, off.exchange("one").id, NOTES);
   const link = join(base, "repo-link");
   symlinkSync(repo, link);
   writeFileSync(permissionsFile, JSON.stringify({ rules: [], memory: { saveWithoutAsking: [repo, link] } }));
   const linked = chat("t4", {}, link);
   const linkedPass = linked.observe(null, linked.exchange("one").id, NOTES);
 
-  for (const pass of [elsewherePass, childPass, askingPass, linkedPass]) expect(saveUnasked(db, "node-test", clock, permissionsFile, pass)).toEqual([]);
+  for (const pass of [elsewherePass, childPass, askingPass, offPass, linkedPass]) expect(saveUnasked(db, "node-test", clock, permissionsFile, pass)).toEqual([]);
   expect(listMemories(db)).toEqual([]);
   expect(listSuggestions(db, ["t2"]).every((each) => each.askAlways === true)).toBe(true);
   expect(listSuggestions(db, ["t1"]).some((each) => each.askAlways)).toBe(false);

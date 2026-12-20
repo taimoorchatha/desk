@@ -66,11 +66,15 @@ function dealtWith(db: Database): { kept: Set<string>; dismissed: Set<string> } 
 const hasSecret = (text: string) => scanSecrets(text, "flag").findings.length > 0;
 
 // The chat's root thread.created: a branch keeps its root's prompt and pins nothing of its own.
-function asksAlways(db: Database, thread: string): boolean {
+function rootCreated(db: Database, thread: string): EventData["thread.created"] | undefined {
   let created = eventsOfTypes(db, ["thread.created"], thread)[0];
   const branch = (created?.data as EventData["thread.created"] | undefined)?.branch;
   if (branch) created = eventsOfTypes(db, ["thread.created"], branch.chat)[0];
-  const data = created?.data as EventData["thread.created"] | undefined;
+  return created?.data as EventData["thread.created"] | undefined;
+}
+
+function asksAlways(db: Database, thread: string): boolean {
+  const data = rootCreated(db, thread);
   const isModelChild = data?.parent?.by === "model";
   const pinned = data?.memory;
   const isPinnedAsking = pinned !== undefined && "askAlways" in pinned && pinned.askAlways === true;
@@ -198,8 +202,14 @@ export function dismissSuggestion(db: Database, node: string, clock: Clock, pick
 // A new pass in a folder whose switch is on: each of its lasting lines is
 // saved at once for that folder, unreviewed, and asked "rule". Never for
 // every chat, never from peer work, a model-started child or Find memories,
-// and never through a folder swapped for a link. consent.ts decides.
+// and never through a folder swapped for a link. consent.ts decides. Never
+// for a chat started without memories either (docs/spec/memory.md, decision
+// 1): it can't save one itself, and a chat continued from Find memories while
+// memory was off pins { off: true }, not askAlways.
 export function saveUnasked(db: Database, node: string, clock: Clock, permissionsFile: string, pass: StoredEvent): StoredEvent[] {
+  const pinned = rootCreated(db, pass.thread)?.memory;
+  const isMemoryOff = pinned !== undefined && "off" in pinned;
+  if (isMemoryOff) return [];
   const folder = threadWorkspace(db, pass.thread);
   if (folder === undefined || swappedFolder(folder) !== undefined) return [];
   const askAlways = asksAlways(db, pass.thread);
