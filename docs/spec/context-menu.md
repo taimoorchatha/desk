@@ -245,7 +245,7 @@ CMA to CMG are on main; CMH is this documentation. Everything in "The first item
 - **More hidden or disabled cases than the tables list.** Rename… and Under this chat are hidden on a terminal tab and inside a side question's thread, and a tab of a branch acts on its chat. Redact title… is also hidden once the title is blanked. Redact message… is hidden when no redaction card is drawn for the message. Redact command… and Redact output… are disabled "The step hasn't finished." while running and "Open the steps to redact it." while the step's line is closed, as their buttons are drawn only then; both are hidden once redacted. Minimize pane is hidden under 700 px and on the only open pane. Split is also disabled under 700 px with the panes' narrow reason.
 - **Ask on the side about the selection** shows only when the selection began inside the right-clicked message (the command reads the selection back and quotes the message where it starts) and that message has text the server accepts a quote of. Its key shows because the item names the command `tangents.selection`.
 - **Copy.** Copy reads the message's `[data-copy]` element's `innerText` with the code blocks' language-and-Copy bars hidden for the read. Copy command is a shell step's `command`; Copy input is any other step's input, as indented JSON. A selection counts only if it was already there when the right button went down: some browsers select the word under the pointer on a right-click, and that is no selection.
-- **Links.** Only an absolute http or https `href` is a link target. desk's own `#t-` and relative links are not, so a chat link in a reply gives the chat's items only.
+- **Links.** Only an absolute http or https `href` is a link target. desk's own `#t-` links, such as a chat row's name, and relative links are not link targets, so the row gives only the chat's items (and a `#t-` in a reply is plain text).
 - **Palette.** The five commands are titled "New chat on the right", "…on the left", "…above", "…below" and "New chat as a tab", ids `panes.new-right`, `-left`, `-above`, `-below`, `-tab`, with no key.
 - **Touch.** `context.css` removes iOS's callout on chats, tabs, steps and panes; `panes/menu.css` puts it back on a message inside a pane, so a long-press there still selects text.
 - **CMB's findings** are recorded in decision 6 ("What the browsers do"), with what was read in Chromium's source and what is not checked: Firefox, Safari, a PC keyboard, iOS and Android.
@@ -322,7 +322,7 @@ Made in CMH (2026-12-20).
 | ui-packages.md | List `context.menu` as a package-defined slot, with its item type. |
 | child-chats.md | Decision 2 gains a second way in: New chat › Under this chat. |
 | terminal.md | Right-click on a terminal's screen stays the terminal's; desk's menu stops at `data-desk-terminal`. A terminal tab gets the tab menu. |
-| docs/uat/golden-path.md | G580 to G594, in a new section "Context menu (packages CMA to CMH)". |
+| docs/uat/golden-path.md | G580 to G594, in the new section "v0.1 desk's own right-click menu (packages CMA to CMH)". |
 
 ## Owner's decisions (2026-12-19)
 
