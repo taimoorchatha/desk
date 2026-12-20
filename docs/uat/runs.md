@@ -207,3 +207,9 @@ terminal.md decision 9. A scratch page bundled `@xterm/xterm` 6.0.0 with fit, we
 | 2026-12-18 | b947b3c | TMA check, Safari | not run | Safari has no headless mode, and agents don't drive the owner's Safari. Left for the owner, as UAT-1. |
 
 **Outcome:** the policy gains `style-src-elem 'self' 'unsafe-inline'` (the owner's choice (a), open question 1), with a comment naming #4445 so it is reverted when a release fixes it. Style attributes stay refused, as the owner decided, so the DOM renderer drops 24-bit colours and `minimumContrastRatio`'s adjustments. That is the owner's call before TMI (see TMA's report).
+
+## TMM: the terminal's flood bench (2026-12-20)
+
+| Date | Commit | Flow | Result | Note |
+|---|---|---|---|---|
+| 2026-12-20 | 79da2234 | TMM flood bench (G477), `bun test/terminal/flood.bench.ts` | partial | Linux (EC2, 200 MB x 15 in 20 s, 149 MB/s): loop delay p99 4.8 ms, live.text gap p95 22.9 ms, Ctrl+C 7 ms, all within decision 10's targets (20, 50, 300 ms). **macOS missed two of the three, on a loaded machine (load average 160 to 640), so not yet run on a quiet Mac.** The builder's run: loop p99 41 ms, gap p95 64 ms. The reviewer's `--small`: loop p99 74.9 ms (4.1 ms with no flood), gap p95 97.1 ms (22.1 ms), exit 1; a 2 x 50 MB run: 42.0 ms and 71.1 ms, MISS; Ctrl+C 11.2 ms and 6.7 ms, ok. A PTY on macOS gives about 4 to 5 MB/s, so a 200 MB flood takes about 40 s there. The bench never reads memory; by hand, desk's RSS was at most 96 MB during a 2 x 50 MB flood. To do: run it again on a quiet Mac. |
