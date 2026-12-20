@@ -44,17 +44,19 @@ function headAndTail(text: string): { text: string; note: string } {
 
 function replyLines(event: StoredEvent, time: string): string[] {
   const data = event.data as EventData["msg.assistant"];
-  const lines = [`[assistant · ${data.model} · ${time}]`];
+  // The model, a tool call's name and its id come from the model's side, so a
+  // line break in one could start a fake "[owner · 09:15]" at the margin.
+  const lines = [`[assistant · ${oneLine(data.model)} · ${time}]`];
   const text = replyText(data.content, "\n").trim();
   if (text !== "") lines.push(indented(text));
-  for (const call of replyCalls(data.content)) lines.push(`[tool call ${call.name} · ${call.id}] ${oneLine(headAndTail(JSON.stringify(call.input)).text)}`);
+  for (const call of replyCalls(data.content)) lines.push(`[tool call ${oneLine(call.name)} · ${oneLine(call.id)}] ${oneLine(headAndTail(JSON.stringify(call.input)).text)}`);
   return lines;
 }
 
 function resultLines(event: StoredEvent): string[] {
   const data = event.data as EventData["tool.ended"];
   const output = headAndTail(data.output);
-  const lines = [`[tool result ${data.callId} · ${data.status}${output.note}]`];
+  const lines = [`[tool result ${oneLine(data.callId)} · ${data.status}${output.note}]`];
   if (output.text !== "") lines.push(indented(output.text));
   const images = data.images?.length ?? 0;
   if (images > 0) lines.push(`[${images} image${images === 1 ? "" : "s"}]`);
