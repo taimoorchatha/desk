@@ -2,13 +2,17 @@
 // thread list with how many records there are, and the list page at
 // #imported, newest first by the chats' own dates, with a source filter and
 // a search box. Records never mix into the main list.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { EventData } from "../../../types.ts";
 import type { ThreadsFooterProps } from "../../slots.tsx";
 import { useStore, type ClientState, type Store } from "../../store.ts";
 import "./import.css";
 import { countText, dateText, readRecords, type ImportedRecordView } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
+
+// An import changes the count once per chat it finishes, and each read of
+// the list is work on desk's one thread, so the page reads it at most this often.
+const REREAD_MS = 2_000;
 
 // Finished, shown, unarchived records, read from the page's copy of the log:
 // thread.created, import.complete and import.hidden reach it live.
@@ -64,9 +68,21 @@ export function ImportedPage() {
   const [source, setSource] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Read again when the count changes: an import, an undo or a restore.
+  const lastRead = useRef(0);
+  // Read again when the count changes: an import, an undo or a restore. While
+  // it keeps changing, one read waits for the window and takes in them all.
   useEffect(() => {
-    readRecords().then(setRecords, (err) => setError(err instanceof Error ? err.message : String(err)));
+    const read = () => {
+      lastRead.current = Date.now();
+      readRecords().then(setRecords, (err) => setError(err instanceof Error ? err.message : String(err)));
+    };
+    const wait = lastRead.current + REREAD_MS - Date.now();
+    if (wait <= 0) {
+      read();
+      return;
+    }
+    const timer = setTimeout(read, wait);
+    return () => clearTimeout(timer);
   }, [count]);
 
   const shown = useMemo(() => {

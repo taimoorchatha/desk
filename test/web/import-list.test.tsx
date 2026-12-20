@@ -1,7 +1,7 @@
 // Imported: records stay out of the main thread list, one row at its foot
 // counts them live, and the #imported page lists them with a source filter
 // and a search box, titles drawn as text.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import "../../src/web/packages/index.ts";
 import { countRecords, ImportedPage } from "../../src/web/packages/import/imported.tsx";
@@ -98,4 +98,35 @@ test("the list page shows records newest first, filters them, and draws titles a
   expect(text()).toContain("Billing retries");
   expect(text()).not.toContain("flaky");
   await done();
+});
+
+test("while an import finishes chats, the list page reads the list at most every few seconds, then once more", async () => {
+  let reads = 0;
+  globalThis.fetch = (async (url: string) => {
+    if (url !== "/api/imports/records") return new Response("no", { status: 404 });
+    reads++;
+    return Response.json({ records: [view("r1", "Chat " + reads)] });
+  }) as any;
+  jest.useFakeTimers();
+  try {
+    const store = storeWith([]);
+    const { dom, done } = await mount(store, <ImportedPage />);
+    expect(reads).toBe(1);
+    // 100 chats finish, one live frame apart.
+    for (let n = 0; n < 100; n++) {
+      await act(async () => {
+        store.apply({ type: "event", event: record(`n${n}`, `New ${n}`) });
+        store.apply({ type: "event", event: complete(`n${n}`) });
+      });
+    }
+    expect(reads).toBe(1);
+    await act(async () => jest.advanceTimersByTime(2_000));
+    expect(reads).toBe(2);
+    await act(async () => jest.advanceTimersByTime(10_000));
+    expect(reads).toBe(2);
+    expect(dom.container.textContent).toContain("Chat 2");
+    await done();
+  } finally {
+    jest.useRealTimers();
+  }
 });
