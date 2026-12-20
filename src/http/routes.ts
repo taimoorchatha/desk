@@ -29,6 +29,7 @@ import { createInstructionsRoutes } from "./instructions.ts";
 import { createActivityRoutes } from "./activity.ts";
 import { createMemoryRoutes } from "./memory.ts";
 import { createMetricsRoutes } from "./metrics.ts";
+import { createObserveRoutes } from "./observe.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
 import { createSettingsRoutes, settingsFile } from "./settings.ts";
@@ -338,6 +339,7 @@ export function createRoutes(deps: HttpDeps) {
     ...createBranchRoutes(deps),
     ...createChildrenRoutes(deps),
     ...createCompactionRoutes(deps),
+    ...createObserveRoutes(deps),
     // Last of the workspace-change work on purpose: served only now that the
     // loop, checkpoints, permissions and peers all read where a chat works.
     ...createWorkspaceRoutes(deps),

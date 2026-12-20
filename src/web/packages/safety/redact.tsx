@@ -6,7 +6,7 @@ import { branchOf, forkPoint } from "../../../branches/view.ts";
 import { redactableTypes } from "../../../store/redact.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
-import { definePackage, type EventActionProps } from "../../slots.tsx";
+import { definePackage, type EventActionProps, Slot } from "../../slots.tsx";
 import { DEFAULT_TITLE, useStore, type Store } from "../../store.ts";
 import { addCard, redactMenu } from "./redact-menu.ts";
 
@@ -95,6 +95,7 @@ function RedactAction({ event, events }: EventActionProps) {
           This is shared by {sharedBy.length} branches of this chat ({sharedBy.map((holder) => `"${nameOf(holder, event, store)}"`).join(", ")}). Redacting it blanks it in all of them.
         </p>
       )}
+      <Slot name="redact.card" props={{ event, events }} />
       <label>
         Reason
         <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. an API key leaked" autoFocus />
@@ -115,7 +116,11 @@ function nameOf(holder: Holder, event: StoredEvent, store: Store): string {
   return holder.title === DEFAULT_TITLE ? "New branch" : holder.title;
 }
 
+// redact.card: more lines on the confirm step, from packages whose own
+// records may quote the event, such as observational memory's notes. Props
+// are EventActionProps; a line's own buttons never submit the card.
 export const redaction = definePackage({
   id: "redact",
+  defines: { "redact.card": { kind: "many" } },
   slots: { "event.action": { render: RedactAction }, "context.menu": redactMenu },
 });
