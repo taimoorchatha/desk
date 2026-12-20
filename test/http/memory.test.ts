@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { savesWithoutAsking } from "../../src/memory/consent.ts";
+import { branchView } from "../../src/branches/view.ts";
 import { MEMORY_THREAD } from "../../src/memory/events.ts";
 import { listMemories, memoriesFor, saveMemory } from "../../src/memory/store.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
@@ -179,6 +180,42 @@ test("Tell them appends one shown note to each chat that pinned a forgotten memo
 
   expect((await json(`/api/memory/${memory.id}/tell`, {})).body).toEqual({ told: [] });
   expect(eventsOfTypes(desk.db, ["msg.system"], first)).toHaveLength(1);
+});
+
+// Edit, Retry, Branch from here and /subtask fork a thread whose system prompt
+// is its root's, pinned line included, so each needs the note in its own view.
+test("Tell them reaches every branch of a pinning chat, and never adds a note a branch inherited", async () => {
+  const memory = await add("Release on Fridays.");
+  const root = chatPinning("t-tell-root", [memory.id]);
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const exchange = (text: string, executionId: string) => {
+    const ask = appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: root, type: "msg.user", data: { text, clientId: text } });
+    appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: root, type: "execution.started", data: { executionId } });
+    const content = [{ type: "text", text: "ok", citations: null }];
+    const data = { executionId, model: "fake", content, stopReason: "end_turn", usage };
+    const reply = appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: root, type: "msg.assistant", data, parent: ask.id });
+    appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: root, type: "execution.ended", data: { executionId, outcome: "done" } });
+    return reply;
+  };
+  const fork = async (at: string) => (await json(`/api/threads/${root}/branch`, { at, how: "after", clientId: crypto.randomUUID() })).body.thread as string;
+  const notes = (thread: string) =>
+    branchView((each) => threadEvents(desk.db, each), thread).filter((event) => event.type === "msg.system" && (event.data as EventData["msg.system"]).text.includes(memory.id));
+
+  const before = await fork(exchange("first", "e-tell-1").id);
+  expect((await listed(memory.id)).chats).toEqual([{ id: root, title: `Chat ${root}` }]);
+  await json(`/api/memory/${memory.id}/forget`, {});
+  desk.running.add(before);
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).status).toBe(409);
+  desk.running.delete(before);
+
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).body).toEqual({ told: [root, before] });
+  expect(notes(root)).toHaveLength(1);
+  expect(notes(before)).toHaveLength(1);
+
+  const after = await fork(exchange("second", "e-tell-2").id);
+  expect(notes(after)).toHaveLength(1);
+  expect((await json(`/api/memory/${memory.id}/tell`, {})).body).toEqual({ told: [] });
+  expect(notes(after)).toHaveLength(1);
 });
 
 test("Delete for good redacts each of the memory's events, and it is gone from the list (G509)", async () => {

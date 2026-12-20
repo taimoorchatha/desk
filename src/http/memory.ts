@@ -6,11 +6,12 @@
 // signed-in page reaches them: no tool, command, peer or model can.
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { branchView } from "../branches/view.ts";
 import { MEMORY_THREAD } from "../memory/events.ts";
 import { editMemory, forgetMemory, listMemories, type Memory, type MemoryResult, restoreMemory, reviewMemory, saveMemory } from "../memory/store.ts";
 import { writePermissions } from "../permissions/file.ts";
 import { loadMemorySwitch } from "../permissions/memory.ts";
-import { appendEvent, eventsOfTypes } from "../store/events.ts";
+import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
 import { redact } from "../store/redact.ts";
 import { realish } from "../tools/paths.ts";
 import type { EventData } from "../types.ts";
@@ -135,25 +136,35 @@ export function createMemoryRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
-  // Tell them: one shown note in each chat that pinned a forgotten memory. It
-  // starts no reply; an idle chat reads it with its next message. Only while
-  // none of them runs, so no note lands inside a reply, and never twice in one
-  // chat, so a double click or a retry adds nothing.
+  // Every thread of a chat, root first: Edit, Retry, Branch from here and
+  // /subtask each fork one whose system prompt is the root's, pinned line included.
+  const threadsOfChat = db.query<{ id: string; branchFrom: string | null }, [string]>(
+    "SELECT id, branch_from AS branchFrom FROM threads WHERE chat = ? ORDER BY rowid",
+  );
+
+  // Tell them: one shown note in each thread of each chat that pinned a
+  // forgotten memory. It starts no reply; an idle thread reads it with its
+  // next message. Only while none of them runs, so no note lands inside a
+  // reply, and never twice in one thread's view, so a double click, a retry
+  // or a branch forked after the note adds nothing.
   function postTell(id: string): Response {
     if (!findMemory(id)!.forgotten) return new Response("Forget this memory before telling the chats that started with it.", { status: 409 });
     const chats = (pinnedChats().get(id) ?? []).map((chat) => chat.id);
-    const isAnyBusy = chats.some((thread) => isBusy(thread));
+    const threads = chats.flatMap((chat) => threadsOfChat.all(chat));
+    const isAnyBusy = threads.some((thread) => isBusy(thread.id));
     if (isAnyBusy) return new Response("Wait for the replies in the chats that started with this memory to end.", { status: 409 });
     const text = `The owner forgot the memory ${id}; don't rely on it.`;
-    const notTold = chats.filter((thread) => {
-      const notes = eventsOfTypes(db, ["msg.system"], thread);
-      return !notes.some((event) => (event.data as EventData["msg.system"]).text === text);
+    const notTold = threads.filter((thread) => {
+      // A root's view is its own events; only a branch inherits from another thread.
+      const isRoot = thread.branchFrom === null;
+      const view = isRoot ? eventsOfTypes(db, ["msg.system"], thread.id) : branchView((each) => threadEvents(db, each), thread.id);
+      return !view.some((event) => event.type === "msg.system" && (event.data as EventData["msg.system"]).text === text);
     });
     for (const thread of notTold) {
-      const event = appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: { text, shown: true } });
+      const event = appendEvent(db, deps.node, deps.clock, { thread: thread.id, type: "msg.system", data: { text, shown: true } });
       deps.bus.publish({ type: "event", event });
     }
-    return Response.json({ told: notTold });
+    return Response.json({ told: notTold.map((thread) => thread.id) });
   }
 
   // "Let chats here save memories without asking": the owner's guard-rail
