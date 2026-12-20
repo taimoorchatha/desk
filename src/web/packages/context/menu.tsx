@@ -108,13 +108,18 @@ function MenuRoot({ shown }: { shown: Shown }) {
     const outside = (e: Event) => {
       if (!root.current?.contains(e.target as Node)) closeMenu();
     };
+    // Only the owner's own scrolling closes the menu, never a scroll event:
+    // a streaming chat and a terminal scroll the page themselves.
+    const quiet = { capture: true, passive: true };
     window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", outside, true);
+    window.addEventListener("wheel", outside, quiet);
+    window.addEventListener("touchmove", outside, quiet);
     window.addEventListener("resize", closeMenu);
     window.addEventListener("blur", closeMenu);
     return () => {
       window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", outside, true);
+      window.removeEventListener("wheel", outside, true);
+      window.removeEventListener("touchmove", outside, true);
       window.removeEventListener("resize", closeMenu);
       window.removeEventListener("blur", closeMenu);
     };

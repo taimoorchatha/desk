@@ -212,6 +212,19 @@ test("a slow item that finishes after its menu closed leaves the next menu open"
   await view.unmount();
 });
 
+test("a scroll the page makes, such as a streaming chat's, leaves the menu open; the owner's wheel closes it", async () => {
+  const view = await mount();
+  await view.open(chatRow());
+  await act(async () => void dispatchEvent(new Event("scroll")));
+  expect(view.menus().length).toBe(1);
+  await act(async () => void dispatchEvent(new Event("wheel")));
+  expect(view.menus()).toEqual([]);
+  await view.open(chatRow());
+  await act(async () => void dispatchEvent(new Event("touchmove")));
+  expect(view.menus()).toEqual([]);
+  await view.unmount();
+});
+
 test("an item that asks takes one line first", async () => {
   const view = await mount();
   await view.open(chatRow("t5"));
