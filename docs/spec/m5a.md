@@ -5,7 +5,7 @@ Goal: desk can do three new things, each building on the one before it.
 2. **Agents.** The model can hand a task to a child thread that has its own system prompt, tools, model and effort. The child works, then reports back. Children show under their parent, run side by side, and stop when the parent stops. Profiles come from `.claude/agents/*.md` files in Claude Code's format.
 3. **Ultracode.** With a per-thread toggle on, the model can write a workflow script that runs many agents: fan-out, pipelines, adversarial checks, fix loops. desk runs the script in the OS sandbox and shows a progress tree. Token budgets cap the run and everything under the thread, and a stopped or cut run can be resumed. Ultracode is an optional package, not core.
 
-The owner asked for this ahead of the plan ("a P1 would be nice to support ultracode mode... we will also need to support agents and skills"). It pulls the skills catalogue forward from M5, and sub-agents, profiles and spending caps forward from M6. The rest of M5 (AGENTS.md, compaction, MCP and so on) and M6 (forks, triggers, inbox) keep their places. PLAN section 7 lists "workflow engines" as something desk won't build in v1; ultracode needs the owner to amend that line (open question 3).
+The owner asked for this ahead of the plan ("a P1 would be nice to support ultracode mode... we will also need to support agents and skills"). It pulls the skills catalogue forward from M5, and sub-agents, profiles and spending caps forward from M6. The rest of M5 (AGENTS.md, compaction, MCP, which `docs/spec/connectors.md` builds, and so on) and M6 (forks, triggers, inbox) keep their places. PLAN section 7 lists "workflow engines" as something desk won't build in v1; ultracode needs the owner to amend that line (open question 3).
 
 Read first: `docs/principles.md`, `CLAUDE.md`, `docs/spec/m2.md` (the conversation rules), `docs/spec/m3.md` (the sandbox, permissions, checkpoints and redaction), `docs/spec/release-v0.1.md` (packages Z and Y), `docs/spec/ui-packages.md`, `src/types.ts`, `src/loop/request.ts`, `src/loop/reply.ts`, `src/tools/registry.ts`.
 
@@ -131,7 +131,7 @@ It can't:
 - create a child past the host seam's limits (depth, kind, counts, budgets);
 - read outside its own folder through the `skill` tool, or reach any hidden or protected path;
 - reach the model's system prompt, tool descriptions or a child's messages when its workspace is untrusted;
-- register hooks, MCP servers or anything else that runs code.
+- register hooks, MCP servers or anything else that runs code. An MCP server is added only by the owner, in Settings, Connectors (`docs/spec/connectors.md`, decision 3).
 
 **The honest limit:** a hostile skill can still talk the model into asking for something harmful, exactly as a hostile README can. What stops the harm is the sandbox, the protected paths, the budgets and your approvals, not the text.
 
@@ -263,7 +263,7 @@ Ultracode adds nothing private to core. It uses six seams, and all but the last 
 
 1. **Child threads** (package BC): `thread.created.parent` and `kind`, the lineage and usage projections, `limits`, `replies.settled`, `onRestart`, and the host seam. The `agents` package uses them too.
 2. **Thread setup steps** (BA): a list of steps that run at `thread.created` and add pinned fields and tools. Skills and profiles use it; ultracode uses it to declare `run_workflow`.
-3. **Tool changes mid-thread** (BD): a core event `tools.changed {add, remove, note}`, rendered by the request builder. The M5 MCP package needs the same thing.
+3. **Tool changes mid-thread** (BD): a core event `tools.changed {add, remove, note}`, rendered by the request builder. The MCP package (`docs/spec/connectors.md`) doesn't use it: a chat pins its connector tools once, at `thread.created`.
 4. **The sandboxed subprocess runtime** (M3 package P): `sandboxedSpawn`, the same "subprocess" runtime that principle 2b plans for untrusted plugins.
 5. **Permissions** (M3 package Q): a built-in rule `run_workflow → ask`, and thread `perm.rule` events.
 6. **Redaction fields** (BI): `redactFields`, so T can blank package events.

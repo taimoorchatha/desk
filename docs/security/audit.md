@@ -214,6 +214,20 @@ Checked by the spec's own measurements and two review passes on one Intel Mac, m
 
 **Found in the spec's review and closed in the design** (each is a design rule or a test in `test/browser/`, not an open finding): a workspace page's iframe of `/etc/hosts` (the route refuses `file://` outside the folder), a download swapped for a link to a hidden file (the host saves it inside the sandbox, so the sandbox refuses), a pid recorded before a crash naming another program's session (desk ends a leftover host only if `ps` shows the same start time and executable, and never calls `killLeftovers`), Bun reading a `.env` or `bunfig.toml` from the host's working folder (the host starts in the browsers folder, which nothing sandboxed can write, with `--no-env-file` in dev mode), the host's replies treated as untrusted input, and a page's copy of desk's closing line (a fresh marker per result).
 
+## Connectors (docs/spec/connectors.md)
+
+Added by CNM, 2026-12-20. Each row's package is built; the tests are in `test/connectors/` and `test/http/oauth-callback.test.ts`. G480 to G497 in `docs/uat/golden-path.md` run them end to end.
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| CN-1 | Connector requests come from desk's own process, unsandboxed, to URLs a server chooses. | `src/connectors/net.ts` | Decision 9: https, public addresses only, checked redirects, the owner's per-server switch; desk's own port refused even then. | **fixed in CNB** |
+| CN-2 | DNS rebinding between the address check and the connect. | `src/connectors/net.ts` | Connects to the address it checked, with the name kept for `Host` and TLS. | **fixed in CNB** |
+| CN-3 | `/auth/callback` serves a second kind of sign-in, whose authorization server is any URL. | `src/http/oauth-callback.ts` | Shared state table, PKCE, `iss`, one state per server. | **fixed in CNF** |
+| CN-4 | Connector results and descriptions are prompt-injection channels, and arguments are a way out. | `src/connectors/tools.ts`, the card | Ask by default with full arguments; external marker; pinning; changed tools held back. What no setting stops: a read-only tool's arguments (a search query) still reach that server. | mitigated in CNG and CNI; residual risk open, the owner's call |
+| CN-5 | A local server with `network: true` gives everything it runs the network. | `src/connectors/local.ts` | Off by default; Guard rails shows it as loosened. | **fixed in CNJ** (the loosening itself is the owner's) |
+| CN-6 | A replayed refresh token makes Notion revoke the whole grant. | `src/connectors/store.ts` | One refresher: the running desk only. `desk doctor` and the real test never refresh while a desk runs; rotation is saved first. | **fixed in CNE** |
+| CN-7 | `desk doctor --connectors` runs the owner's own commands. | `src/connectors/doctor.ts` | Off unless asked; each server starts through the same sandbox as in a chat, and what it prints is scrubbed of its own secrets. | **fixed in CNM** |
+
 ## Not yet audited
 
 - **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards; to be redone.

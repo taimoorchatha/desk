@@ -12,6 +12,7 @@ Report a vulnerability privately through GitHub: the repository's **Security** t
 - **The terminal:** anything that lets a model, a tool, a chat, another web page or another local program type in a terminal, or start one, without the owner's signed-in session and the switch being on.
 - **The file tools and permission rules:** a tool call that escapes the workspace, writes a protected file, or runs without the permission the rules require. A model that changes a rule.
 - **Keys and history:** an API key reaching the browser, a log or the event history; redacted text that can still be read through desk.
+- **Connectors (MCP servers):** a token or secret of a connector reaching the page, a model, a log or the history; a connector request reaching an address it shouldn't, or a token going anywhere but the address it was issued for; a local server reading what the sandbox hides or reaching the network while it's off; a model or a page adding a server or loosening its rules.
 - **`install.sh`:** installing anything whose checksum doesn't match.
 
 Out of scope: the allowances and open gaps below, which are known; anything that needs your user account already; running with `DESK_UNSANDBOXED=1`; and the fake model.
@@ -111,6 +112,22 @@ What it doesn't cover, stated plainly:
 - **Screenshots are stored in the history,** up to 20 a chat, and every later request resends them. They are masked at credential fields, but they show whatever else the page showed.
 - **The installed binary can't start the browser yet.** Playwright reads two files from the folder it was built in, so the release binary can't run the host; the agent's browser works from desk's source (`bun run dev`). This is a missing feature, not an opening.
 - **Chromium is a download desk checks, not code desk builds.** It comes from Google's Chrome for Testing bucket, over HTTPS, and desk uses it only if its SHA-256 equals the one desk pins. Playwright and Bun don't officially support each other; both versions are pinned.
+
+## Connectors
+
+A connector lets a chat use another program's tools, such as Notion's hosted server or a local program you name (docs/spec/connectors.md). Each server is yours to add, from Settings, Connectors; a model can't add one, and a skill can't register one.
+
+- **Requests to a server leave desk's own process, outside the sandbox,** to an address you or the server gave. Every one, and every address the server's metadata names, must be https and resolve to public addresses only; redirects are followed by hand, at most three, each checked the same way. desk connects to the address it checked, so a name that resolves elsewhere a moment later gets nothing. An address on this machine or your network is refused until you allow it for that one server in `permissions.json` (`localAddress`), which Guard rails shows as loosened. desk's own port is refused even then.
+- **Tokens stay in `credentials.json`** (0600, in the hidden data folder) and desk's memory. A token goes only in `Authorization`, only to the address it was issued for. It never reaches the page, a model, a log or the history: status routes, `desk doctor` and errors carry none, and results are scrubbed of every secret the connector holds.
+- **The sign-in comes back through `/auth/callback`,** the route described under "Signing in", with one state for one server. Only the running desk refreshes a token, because Notion revokes the whole grant when a used refresh token comes back. So `desk doctor` and the opt-in real test (`test/connectors/notion-real.test.ts`) never refresh while a desk runs.
+- **Every connector call asks by default,** showing its full arguments, until you set a rule for that tool or server. A result is marked as outside content and shown as text, never HTML. A tool whose text changed since you last looked is held out of new chats until you accept it.
+- **A local server runs inside the sandbox,** in a folder of its own that holds no chat's project, with `DESK_HOME` hidden, the network off, and only its own secrets in its environment. With `network: true` for it in `permissions.json`, everything it runs has the network, with no ask per call. `desk doctor --connectors` starts each local server to time it, so it runs your commands and is off unless you ask.
+
+What this does not cover, stated plainly:
+
+- **Prompt injection through a server.** A page, a message or a tool description can carry instructions. The asks and the sandbox bound what a model can do with them; the model's judgement does the rest. A tool you allow without asking runs unreviewed.
+- **What a tool's arguments hold.** A search query reaches the server it is sent to. With Notion that is your own workspace; for another server, allow its tools only if you trust it.
+- **A server you allowed local addresses for** is on your machine or network, and is yours to trust. The rows CN-1 to CN-7 in `docs/security/audit.md` list what is built and what is left.
 
 ## Outside the sandbox
 
