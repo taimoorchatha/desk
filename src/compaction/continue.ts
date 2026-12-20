@@ -18,7 +18,7 @@ import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { summaryText } from "../loop/compacted.ts";
 import { threadOrder } from "../loop/order.ts";
 import { buildRequest, threadProvider, threadSettings } from "../loop/request.ts";
-import { asksAlways } from "../memory/tools.ts";
+import { isUnderAskAlways } from "../memory/tools.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
@@ -164,7 +164,7 @@ export async function continueChat(deps: HttpDeps, llm: Llm, view: StoredEvent[]
     ...(hasInstructions ? { instructions: run.instructions } : {}),
     continuedIn: chat,
   };
-  const created = newChat(deps, start, listed, checked.folder, run.title ?? `${row.title} (continued)`, asksAlways(deps.db, run.thread));
+  const created = newChat(deps, start, listed, checked.folder, run.title ?? `${row.title} (continued)`, isUnderAskAlways(deps.db, run.thread));
   const note = continuationNote(summaryText(written.content), lastReplyText(events));
   const store = deps.db.transaction(() => {
     const summary = appendEvent(deps.db, deps.node, deps.clock, { thread: run.thread, type: "context.summarised", data: summarised });

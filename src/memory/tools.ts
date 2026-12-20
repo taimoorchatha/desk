@@ -55,8 +55,9 @@ function chatCreated(db: Database, thread: string): StoredEvent | undefined {
 // memories chat reads untrusted text). A chat started under it is never
 // looser than its parent (docs/spec/memory.md, decision 8), and start_chat
 // may compose its pin afresh, without askAlways. Continue in a new chat
-// copies the pin (src/compaction/continue.ts).
-export function asksAlways(db: Database, thread: string): boolean {
+// copies the pin (src/compaction/continue.ts). The observer's switch saves
+// (observe/suggest.ts) check the same.
+export function isUnderAskAlways(db: Database, thread: string): boolean {
   let created = chatCreated(db, thread);
   while (created) {
     const data = created.data as EventData["thread.created"];
@@ -74,7 +75,7 @@ export function asksAlways(db: Database, thread: string): boolean {
 function chatOf(log: NonNullable<ToolCtx["log"]>, thread: string) {
   const reply = log.db.query<{ model: string }, [string]>(NEWEST_REPLY_MODEL).get(thread);
   const created = chatCreated(log.db, thread);
-  return { model: reply?.model ?? "", askAlways: asksAlways(log.db, thread), startedAt: created?.at ?? "" };
+  return { model: reply?.model ?? "", askAlways: isUnderAskAlways(log.db, thread), startedAt: created?.at ?? "" };
 }
 
 export const rememberTool: ToolDef<RememberInput> = {

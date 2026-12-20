@@ -211,3 +211,16 @@ test("the switch never saves for another folder, a model-started child, a chat p
   expect(listSuggestions(db, ["t2"]).every((each) => each.askAlways === true)).toBe(true);
   expect(listSuggestions(db, ["t1"]).some((each) => each.askAlways)).toBe(false);
 });
+
+// Audit 2, MEMA-4: the owner's own child of a Find memories chat composes
+// its pin afresh, without askAlways, yet reads under it, so it asks as remember does.
+test("the switch never saves for a chat the owner started under a chat pinned to ask", () => {
+  writeFileSync(permissionsFile, JSON.stringify({ rules: [], memory: { saveWithoutAsking: [repo] } }));
+  chat("t1", { memory: { ids: [], unreviewed: 0, askAlways: true } });
+  const child = chat("t2", { parent: { thread: "t1", by: "owner", depth: 1 }, memory: { ids: [], unreviewed: 0 } });
+  const pass = child.observe(null, child.exchange("one").id, NOTES);
+
+  expect(saveUnasked(db, "node-test", clock, permissionsFile, pass)).toEqual([]);
+  expect(listMemories(db)).toEqual([]);
+  expect(listSuggestions(db, ["t2"]).every((each) => each.askAlways === true)).toBe(true);
+});

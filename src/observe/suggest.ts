@@ -14,6 +14,7 @@ import { conversationOrder } from "../loop/request.ts";
 import { savesWithoutAsking } from "../memory/consent.ts";
 import type { MemoryScope } from "../memory/events.ts";
 import { listMemories, type MemoryResult, saveMemory } from "../memory/store.ts";
+import { isUnderAskAlways } from "../memory/tools.ts";
 import { appendEvent, eventsOfTypes, threadEvents, threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
 import type { EventData, StoredEvent } from "../types.ts";
@@ -73,12 +74,12 @@ function rootCreated(db: Database, thread: string): EventData["thread.created"] 
   return created?.data as EventData["thread.created"] | undefined;
 }
 
+// A chat the owner started under a Find memories chat asks too, as remember
+// does: its pin is composed afresh, without askAlways.
 function asksAlways(db: Database, thread: string): boolean {
   const data = rootCreated(db, thread);
   const isModelChild = data?.parent?.by === "model";
-  const pinned = data?.memory;
-  const isPinnedAsking = pinned !== undefined && "askAlways" in pinned && pinned.askAlways === true;
-  return isModelChild || isPinnedAsking;
+  return isModelChild || isUnderAskAlways(db, thread);
 }
 
 // What the peer rule and redaction need of one chat's view, worked out once
