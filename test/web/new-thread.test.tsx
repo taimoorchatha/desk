@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { refreshModels } from "../../src/web/models.ts";
 import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
+import { register, unregister } from "../../src/web/slots.tsx";
 import { installDom } from "./dom.ts";
 import { modelButton, pickModel } from "./model-picker-kit.ts";
+import { withThreadsPackage } from "./threads-new-kit.ts";
 
 const models = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 1, efforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -22,7 +24,10 @@ let dom: ReturnType<typeof installDom>;
 let root: any;
 let onPointerDown: ((e: { target: unknown }) => void) | null;
 
+let leaveThreads: () => void;
+
 beforeEach(async () => {
+  leaveThreads = withThreadsPackage();
   posted = [];
   saved = new Map();
   settingsFail = false;
@@ -59,6 +64,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  leaveThreads();
   await act(async () => root.unmount());
   const element = Object.getPrototypeOf(dom.container);
   delete element.getBoundingClientRect;
@@ -234,4 +240,28 @@ test("pointing at New thread names the model it starts with, read fresh each tim
   await point();
   expect(button("New thread").attributes.title).toBeUndefined();
   settings.effective.defaults = defaults;
+});
+
+// The threads.new slot (docs/spec/terminal.md, decision 6): a package adds an
+// entry under Start without reaching into the panel's code.
+test("a package's threads.new entry shows in the panel with the folder it shows, and can close it", async () => {
+  let seen: { folder: string; onDone: () => void } | null = null;
+  const Entry = (props: { folder: string; onDone: () => void }) => {
+    seen = props;
+    return <button>Extra entry</button>;
+  };
+  register({ id: "nt-extra", slots: { "threads.new": { render: Entry } } });
+  try {
+    expect(button("Extra entry")).toBeUndefined();
+    await click(caret());
+    expect(button("Extra entry")).toBeDefined();
+    expect(seen!.folder).toBe("/home/me/work");
+
+    await choose(field("Folder"), "/home/me/other");
+    expect(seen!.folder).toBe("/home/me/other");
+    await act(async () => seen!.onDone());
+    expect(panel()).toBeUndefined();
+  } finally {
+    unregister("nt-extra");
+  }
 });

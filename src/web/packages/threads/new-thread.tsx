@@ -8,6 +8,7 @@ import { deskFetch, postJson } from "../../api.ts";
 import { FolderPicker } from "../../folder-picker.tsx";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
+import { Slot } from "../../slots.tsx";
 import { instructionsToAsk, InstructionsQuestion, type ToAsk } from "../instructions/question.tsx";
 import type { UnderChoices } from "../children/under.ts";
 import "./new-thread.css";
@@ -248,6 +249,7 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
             </label>
           )}
           <button type="button" className="nt-start" onClick={startChosen}>Start</button>
+          {!panel.under && <Slot name="threads.new" props={{ folder: panel.folder.trim() || panel.defaults?.workspace || defaultWorkspace, onDone: () => setPanel(null) }} />}
         </div>
       )}
       {asking && <InstructionsQuestion toAsk={asking.toAsk} onUse={startAnswered} onNotNow={startAnswered} />}

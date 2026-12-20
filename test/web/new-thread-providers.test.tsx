@@ -7,6 +7,7 @@ import { NewThreadDefaults } from "../../src/web/packages/settings/defaults.tsx"
 import { NewThread } from "../../src/web/packages/threads/new-thread.tsx";
 import { installDom } from "./dom.ts";
 import { modelButton, pickModel } from "./model-picker-kit.ts";
+import { withThreadsPackage } from "./threads-new-kit.ts";
 import { emptyModelLists } from "./models-kit.ts";
 
 const models = [
@@ -20,7 +21,10 @@ let savedDefaults: object;
 let dom: ReturnType<typeof installDom>;
 let root: any;
 
+let leaveThreads: () => void;
+
 beforeEach(async () => {
+  leaveThreads = withThreadsPackage();
   posted = [];
   savedDefaults = { model: "gpt-oss", provider: "ollama", workspace: "/w", title: "T", system: "s", effort: "high", efforts: {} };
   (globalThis as any).localStorage = { getItem: () => null, setItem() {} };
@@ -38,6 +42,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  leaveThreads();
   await act(async () => root.unmount());
   await emptyModelLists();
   dom.uninstall();

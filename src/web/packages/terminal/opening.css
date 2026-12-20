@@ -1,0 +1,10 @@
+/* Opening and seeing terminals (TML): the status count, its list, the entry
+   under the New thread caret, and Settings, Terminal. Colours are desk's tokens. */
+.terminal-status { position: relative; display: flex; justify-content: flex-end; padding: 2px var(--gap); border-bottom: 1px solid var(--border); font: 12px var(--mono); }
+.terminal-status-count { padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.terminal-status-count:hover, .terminal-status-count:focus-visible { color: var(--text); }
+.terminal-status-list { position: absolute; top: 100%; right: var(--gap); z-index: 5; min-width: 160px; max-width: 320px; margin: 0; padding: 6px 10px; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.12); }
+.terminal-status-list li { padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-panel .terminal-new { display: block; margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: 13px var(--font); cursor: pointer; }
+.nt-panel .terminal-new:hover, .nt-panel .terminal-new:focus-visible { text-decoration: underline; }
+.terminal-settings .notice { margin-top: 2px; }
