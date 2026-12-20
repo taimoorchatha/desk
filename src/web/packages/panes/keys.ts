@@ -52,7 +52,10 @@ async function closeActiveTab(): Promise<void> {
   if (key) shell.close(key);
 }
 
+// Where the splits don't show (a phone's one pane, or the list), a new pane
+// would only change a tree no one sees.
 function splitRight(layout: Layout): Layout | null {
+  if (shell?.narrow?.() || listShows()) return null;
   const key = activeKey(layout);
   return key ? moveThread(layout, key, layout.focused, "right") : null;
 }

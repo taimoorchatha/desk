@@ -224,6 +224,31 @@ test("in the List layout Ctrl+M folds the focused row and minimizes no pane", ()
   }
 });
 
+test("in the List layout, moving a tab to a new pane on the right changes nothing", () => {
+  browser("list", false);
+  try {
+    current = openThread(current, "z");
+    const before = current;
+    runCommand("panes.split-right");
+    expect(current).toBe(before);
+  } finally {
+    leaveBrowser();
+  }
+});
+
+test("where panes show, moving a tab to a new pane on the right makes one", () => {
+  browser("automatic", false);
+  try {
+    // A second tab in the focused pane, so moving one out leaves the pane open.
+    current = openThread(current, "z");
+    const before = leaves(current.root).length;
+    runCommand("panes.split-right");
+    expect(leaves(current.root).length).toBe(before + 1);
+  } finally {
+    leaveBrowser();
+  }
+});
+
 test("Ctrl+M still minimizes the focused pane where panes show", () => {
   browser("automatic", false);
   try {
