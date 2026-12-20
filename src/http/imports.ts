@@ -266,7 +266,8 @@ export function createImportRoutes(deps: HttpDeps) {
       for (const event of writeSlice.immediate()) deps.bus.publish({ type: "event", event });
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return Response.json({ batch, hidden, chats: changing.length, memories: memories.changed });
+    // full: memories a full scope kept forgotten, and reason the store's words for it.
+    return Response.json({ batch, hidden, chats: changing.length, memories: memories.changed, full: memories.full, reason: memories.reason });
   }
 
   // Served only as a type the record itself names for this file, and only

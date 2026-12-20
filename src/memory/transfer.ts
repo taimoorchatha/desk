@@ -128,8 +128,9 @@ function forgottenByUndo(db: Database): Map<string, string> {
 // Undo of an import batch forgets the memories it saved; restore brings back
 // only those that undo forgot and that are still forgotten, while their scope
 // has room. One the owner or a chat forgot stays forgotten. Returns how many
-// the batch saved, and how many changed.
-export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number } {
+// the batch saved, how many changed, and how many a full scope kept forgotten,
+// with the store's words for why.
+export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number; full: number; reason?: string } {
   const purged = purgedIds(db);
   const memories = listMemories(db);
   const fromBatch = memories.filter((memory) => {
@@ -141,6 +142,8 @@ export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: str
 
   const { node, clock, bus } = writer;
   let changed = 0;
+  let full = 0;
+  let reason: string | undefined;
   for (const memory of fromBatch) {
     if (memory.forgotten === hidden) continue;
     let event: StoredEvent;
@@ -149,12 +152,17 @@ export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: str
     } else {
       if (byUndo.get(memory.id) !== batch) continue;
       const key = scopeKey(memory.scope);
-      if ((inScope.get(key) ?? 0) >= MAX_PER_SCOPE) continue;
+      if ((inScope.get(key) ?? 0) >= MAX_PER_SCOPE) {
+        full++;
+        const where = memory.scope === "owner" ? "Every chat" : `The folder ${memory.scope.folder}`;
+        reason ??= `${where} already has ${MAX_PER_SCOPE} memories; forget some in Settings → Memory.`;
+        continue;
+      }
       inScope.set(key, (inScope.get(key) ?? 0) + 1);
       event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.restored", data: { id: memory.id } });
     }
     bus?.publish({ type: "event", event });
     changed++;
   }
-  return { total: fromBatch.length, changed };
+  return { total: fromBatch.length, changed, full, reason };
 }

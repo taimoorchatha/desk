@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { JobProgress } from "../../src/import/job.ts";
 import { claudeCodeReader } from "../../src/import/readers/claude-code.ts";
-import { listMemories } from "../../src/memory/store.ts";
+import { listMemories, MAX_PER_SCOPE, saveMemory } from "../../src/memory/store.ts";
 import { appendEvent } from "../../src/store/events.ts";
 import type { ServerFrame } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
@@ -239,7 +239,7 @@ test("undo hides a batch from the list and search, and restore brings it back", 
   const walrus = async () => ((await (await desk.api("/api/search?q=walrus")).json()) as unknown[]).length;
   expect(await walrus()).toBe(2);
 
-  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2, memories: 0 });
+  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2, memories: 0, full: 0 });
   expect((await records()).every((record) => record.hidden)).toBe(true);
   expect(await walrus()).toBe(0);
   const published = frames.flatMap((frame) => (frame.type === "event" && frame.event.type === "import.hidden" ? [frame.event.thread] : []));
@@ -268,12 +268,18 @@ test("a file of memories alone imports them unreviewed; undo forgets them, and t
   expect(listMemories(desk.db)).toMatchObject([{ id: "mem-0c0ffe", by: { import: batch }, reviewed: false, forgotten: false }]);
 
   const hide = (hidden: boolean) => desk.api(`/api/imports/batches/${batch}/hide`, { hidden });
-  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 0, memories: 1 });
+  expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 0, memories: 1, full: 0 });
   expect(listMemories(desk.db)[0]!.forgotten).toBe(true);
   const memoryFrames = frames.flatMap((frame) => (frame.type === "event" && frame.event.thread === "memory" ? [frame.event.type] : []));
   expect(memoryFrames).toEqual(["memory.saved", "memory.forgotten"]);
-  expect(await (await hide(false)).json()).toEqual({ batch, hidden: false, chats: 0, memories: 1 });
+  expect(await (await hide(false)).json()).toEqual({ batch, hidden: false, chats: 0, memories: 1, full: 0 });
   expect(listMemories(desk.db)[0]!.forgotten).toBe(false);
+
+  // Restoring into a full scope says why the memory stays forgotten.
+  await hide(true);
+  for (let i = 0; i < MAX_PER_SCOPE; i++) saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text: `Owner note ${i}`, scope: "owner", by: { owner: true }, reviewed: true });
+  const full = "Every chat already has 200 memories; forget some in Settings → Memory.";
+  expect(await (await hide(false)).json()).toEqual({ batch, hidden: false, chats: 0, memories: 0, full: 1, reason: full });
 });
 
 test("an undo and a restore sent together: the second is refused, and the batch ends in one state", async () => {

@@ -10,7 +10,7 @@ import { parseArgs } from "../../src/cli/args.ts";
 import { runImportCommand } from "../../src/import/cli.ts";
 import { runExport } from "../../src/import/export.ts";
 import { MEMORY_THREAD } from "../../src/memory/events.ts";
-import { forgetMemory, listMemories, reviewMemory, saveMemory } from "../../src/memory/store.ts";
+import { forgetMemory, listMemories, MAX_PER_SCOPE, reviewMemory, saveMemory } from "../../src/memory/store.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, eventsOfTypes } from "../../src/store/events.ts";
@@ -152,7 +152,7 @@ test("a second desk saves them unreviewed under the batch, once; undo forgets th
   expect(memoriesIn(second).every((memory) => memory.forgotten)).toBe(true);
   const restore = capture();
   expect(await runImportCommand({ verb: "restore", batch }, second, true, restore.io)).toBe(0);
-  expect(JSON.parse(restore.out[0]!)).toEqual({ batch, hidden: false, chats: 0, memories: 2 });
+  expect(JSON.parse(restore.out[0]!)).toEqual({ batch, hidden: false, chats: 0, memories: 2, full: 0 });
   expect(memoriesIn(second).some((memory) => memory.forgotten)).toBe(false);
 });
 
@@ -247,3 +247,21 @@ test("restore brings back only what undo forgot: a memory the owner kept and the
     { id: "mem-00aa02", forgotten: false },
   ]);
 });
+
+test("restore into a full scope says which memories stay forgotten and why, rather than 'already back'", async () => {
+  const home = deskHome();
+  const batch = await importTwo(home);
+  await runImportCommand({ verb: "undo", batch }, home, false, capture().io);
+  const { db, clock } = openHome(home);
+  for (let i = 0; i < MAX_PER_SCOPE; i++) saveMemory(db, "node-a", clock, { text: `Owner note ${i}`, scope: "owner", by: { owner: true }, reviewed: true });
+  db.close();
+
+  const restore = capture();
+  await runImportCommand({ verb: "restore", batch }, home, false, restore.io);
+  const full = "Every chat already has 200 memories; forget some in Settings → Memory.";
+  expect(restore.out).toEqual([`2 memories of batch ${batch} stay forgotten: ${full}`]);
+  const json = capture();
+  await runImportCommand({ verb: "restore", batch }, home, true, json.io);
+  expect(JSON.parse(json.out[0]!)).toEqual({ batch, hidden: false, chats: 0, memories: 0, full: 2, reason: full });
+  expect(memoriesIn(home).filter((memory) => memory.forgotten).map((memory) => memory.id)).toEqual(["mem-00aa01", "mem-00aa02"]);
+}, 20_000);

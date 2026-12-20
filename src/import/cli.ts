@@ -321,7 +321,7 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
       return 1;
     }
     if (json) {
-      io.out(JSON.stringify({ batch, hidden, chats: changing.length, memories: memories.changed }));
+      io.out(JSON.stringify({ batch, hidden, chats: changing.length, memories: memories.changed, full: memories.full, reason: memories.reason }));
       return 0;
     }
     if (threads.length > 0) {
@@ -329,11 +329,13 @@ async function hideBatch(batch: string, hidden: boolean, home: string, json: boo
       else if (hidden) io.out(`Hid ${count(changing.length, "chat")} of batch ${batch}. To show them again: desk import restore ${batch}`);
       else io.out(`Showed ${count(changing.length, "chat")} of batch ${batch} again.`);
     }
-    if (memories.total > 0) {
-      if (memories.changed === 0) io.out(`The memories of batch ${batch} are already ${hidden ? "forgotten" : "back"}.`);
-      else if (hidden) io.out(`Forgot ${memoriesText(memories.changed)} of batch ${batch}. To bring them back: desk import restore ${batch}`);
-      else io.out(`Brought back ${memoriesText(memories.changed)} of batch ${batch}.`);
-    }
+    if (memories.total === 0) return 0;
+    const isUnchanged = memories.changed === 0 && memories.full === 0;
+    if (isUnchanged) io.out(`The memories of batch ${batch} are already ${hidden ? "forgotten" : "back"}.`);
+    else if (hidden) io.out(`Forgot ${memoriesText(memories.changed)} of batch ${batch}. To bring them back: desk import restore ${batch}`);
+    else if (memories.changed > 0) io.out(`Brought back ${memoriesText(memories.changed)} of batch ${batch}.`);
+    // A full scope is the store's cap: say so, or the owner reads them as back.
+    if (memories.full > 0) io.out(`${memoriesText(memories.full)} of batch ${batch} ${memories.full === 1 ? "stays" : "stay"} forgotten: ${memories.reason}`);
     return 0;
   } finally {
     db.close();
