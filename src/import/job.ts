@@ -33,7 +33,7 @@ export type JobProgress = {
   problems: { count: number; first: ReadProblem[] };
   // From the check, then from the write: what was copied, and why the rest wasn't.
   files: FileTally;
-  // Saved memories in a desk-import file (docs/spec/memory.md, decision 12), from the check.
+  // Saved memories in a desk-import file (docs/spec/memory.md, decision 12), from the check, then from the write.
   memories: MemoryTally;
   error?: string;
 };
@@ -193,7 +193,8 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     try {
       const written = await readAll(workerStart(join(deps.home, "imports", "files")), controller.signal, (prepared) => write(prepared, planOf(prepared)), () => {});
       if (written !== undefined) progress.files = written.files;
-      if (hasMemories) await importMemories(deps.db, options.path, batch, { writer: deps, signal: controller.signal });
+      // What was written, which the file may no longer match since the check.
+      if (hasMemories) progress.memories = await importMemories(deps.db, options.path, batch, { writer: deps, signal: controller.signal });
     } finally {
       // A big import leaves a big WAL; checkpointing hands the space back now.
       // Another program reading desk.db (Litestream, `desk export`) blocks it,

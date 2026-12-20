@@ -3,11 +3,13 @@
 // desk, where they land unreviewed under the import's batch, once, and its
 // undo forgets them. Synthetic memories only, under a fake HOME.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
 import { runImportCommand } from "../../src/import/cli.ts";
+import { type JobDeps, startJob } from "../../src/import/job.ts";
 import { runExport } from "../../src/import/export.ts";
 import { MEMORY_THREAD } from "../../src/memory/events.ts";
 import { forgetMemory, listMemories, MAX_PER_SCOPE, reviewMemory, saveMemory } from "../../src/memory/store.ts";
@@ -265,3 +267,51 @@ test("restore into a full scope says which memories stay forgotten and why, rath
   expect(JSON.parse(json.out[0]!)).toEqual({ batch, hidden: false, chats: 0, memories: 0, full: 2, reason: full });
   expect(memoriesIn(home).filter((memory) => memory.forgotten).map((memory) => memory.id)).toEqual(["mem-00aa01", "mem-00aa02"]);
 }, 20_000);
+
+function jobDeps(extra: Partial<JobDeps> = {}): JobDeps {
+  const db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  return { db, node: "node-a", clock: createClock(), home: scratch, freeBytes: () => Infinity, ...extra };
+}
+
+test("a check of a FIFO ends at once with the reader's 'not a regular file': the memory pass never opens it", async () => {
+  const fifo = join(scratch, "memories.fifo");
+  execFileSync("mkfifo", [fifo]);
+  const job = startJob(jobDeps(), { reader: "desk-import", path: fifo, write: false });
+  const settled = await Promise.race([job.done.then(() => true), Bun.sleep(3000).then(() => false)]);
+  expect(settled).toBe(true);
+  expect(job.progress.memories).toEqual({ new: 0, same: 0 });
+  expect(job.progress.problems.first.map((problem) => problem.problem)).toEqual(["cannot read the file: it is not a regular file"]);
+});
+
+test("an import reports the memories its write pass wrote, not the ones its check counted", async () => {
+  const path = writeFile("shrinks.jsonl", TWO);
+  // The file loses its memories between the check and the write.
+  const deps = jobDeps({ freeBytes: () => (writeFileSync(path, JSON.stringify(TWO[0])), Infinity) });
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(listMemories(deps.db)).toEqual([]);
+  expect(job.progress).toMatchObject({ status: "done", memories: { new: 0, same: 0 } });
+});
+
+test("a memory whose folder desk can't resolve is a problem on its line, and the lines after it still come in", async () => {
+  const deep = "/nowhere-mmh" + "/d".repeat(45);
+  const path = writeFile("deep.jsonl", [TWO[0]!, { type: "memory", id: "mem-00cc01", text: "Deep.", scope: { folder: deep } }, ...TWO.slice(1)]);
+  const deps = jobDeps();
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(listMemories(deps.db).map((memory) => memory.id)).toEqual(["mem-00aa01", "mem-00aa02"]);
+  expect(job.progress.memories).toEqual({ new: 2, same: 0 });
+  const problems = job.progress.problems.first.map(({ line, problem }) => `${line}: ${problem}`);
+  expect(problems).toEqual([`2: memory mem-00cc01 is left out: desk can't resolve its folder.`]);
+});
+
+test("a memory write that fails ends the import failed, rather than reporting memories it never wrote", async () => {
+  const path = writeFile("unwritable.jsonl", TWO);
+  const deps = jobDeps();
+  deps.freeBytes = () => (deps.db.run("PRAGMA query_only = ON"), Infinity);
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(job.progress.status).toBe("failed");
+  expect(job.progress.error).toContain("readonly");
+});

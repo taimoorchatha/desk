@@ -6,9 +6,10 @@
 // importing again adds nothing; undoing the batch forgets them. And the
 // fixed task of Find memories, which src/import/continue.ts starts.
 import type { Database } from "bun:sqlite";
+import { stat } from "node:fs/promises";
 import type { Bus } from "../bus.ts";
 import { checkLine, headerLine, type ReadProblem, tidyFields } from "../import/form.ts";
-import { readLines } from "../import/lines.ts";
+import { readLines, type SourceLine } from "../import/lines.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { realish } from "../tools/paths.ts";
 import type { EventData, StoredEvent } from "../types.ts";
@@ -53,32 +54,42 @@ function keptPerScope(memories: Memory[]): Map<string, number> {
 
 // The memory lines of a desk-import file, after a valid header, saved
 // unreviewed under `batch`. writer: absent in a check, which only counts.
-// A memory refused (a secret, too long, a full scope) is a problem on its
-// line; a line that fails its check is the reader's to report, not this.
+// A memory refused (a secret, too long, a full scope, a folder desk can't
+// resolve) is a problem on its line; a line that fails its check, and a file
+// desk can't read, are the reader's to report, not this. A failed write
+// throws, so the import ends failed rather than claiming memories it never wrote.
 export async function importMemories(db: Database, path: string, batch: string, options: { writer?: MemoryWriter; signal?: AbortSignal; onProblem?: (problem: ReadProblem) => void } = {}): Promise<MemoryTally> {
   const tally: MemoryTally = { new: 0, same: 0 };
+  // The reader's own guard: a FIFO or /dev/zero would never end, and a pipe
+  // would be drained by the check, leaving the write pass nothing.
+  const isRegularFile = await stat(path).then((info) => info.isFile(), () => false);
+  if (!isRegularFile) return tally;
   const memories = listMemories(db);
   const known = new Set(memories.map((memory) => memory.id));
   const inScope = keptPerScope(memories);
 
+  const lines = readLines(path, options.signal);
   let hasHeader = false;
   try {
-    for await (const { n, text } of readLines(path, options.signal)) {
-      if (options.signal?.aborted) break;
+    while (!options.signal?.aborted) {
+      let next: IteratorResult<SourceLine>;
+      try {
+        next = await lines.next();
+      } catch {
+        break;
+      }
+      if (next.done) break;
+      const { n, text } = next.value;
       if (text === undefined || text.trim() === "") continue;
       if (!hasHeader) {
         // The reader reports a file without one, and reads nothing from it.
-        hasHeader = headerLine.safeParse(JSON.parse(text)).success;
+        hasHeader = headerLine.safeParse(parseOrUndefined(text)).success;
         if (!hasHeader) break;
         continue;
       }
       if (!MAYBE_MEMORY.test(text)) continue;
-      let json: unknown;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        continue;
-      }
+      const json = parseOrUndefined(text);
+      if (json === undefined) continue;
       tidyFields(json);
       const checked = checkLine(json);
       const isMemory = "line" in checked && checked.line.type === "memory";
@@ -91,13 +102,23 @@ export async function importMemories(db: Database, path: string, batch: string, 
         continue;
       }
       known.add(line.id);
+      const leftOut = (refusal: string) => options.onProblem?.({ problem: `memory ${line.id} is left out: ${refusal}`, file: path, line: n });
       // Matched by real path later, as the store keeps every folder scope.
-      const scope: MemoryScope = line.scope === "owner" ? "owner" : { folder: realish(line.scope.folder) };
+      let scope: MemoryScope = "owner";
+      if (line.scope !== "owner") {
+        try {
+          scope = { folder: realish(line.scope.folder) };
+        } catch {
+          // realish names the step it gave up on, which isn't the line's folder.
+          leftOut("desk can't resolve its folder.");
+          continue;
+        }
+      }
       const isFull = (inScope.get(scopeKey(scope)) ?? 0) >= MAX_PER_SCOPE;
       const fullText = `${scope === "owner" ? "Every chat" : "This folder"} already has ${MAX_PER_SCOPE} memories.`;
       const refusal = textProblem(line.text) ?? (isFull ? fullText : undefined);
       if (refusal !== undefined) {
-        options.onProblem?.({ problem: `memory ${line.id} is left out: ${refusal}`, file: path, line: n });
+        leftOut(refusal);
         continue;
       }
       tally.new++;
@@ -108,10 +129,19 @@ export async function importMemories(db: Database, path: string, batch: string, 
       const event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type: "memory.saved", data });
       bus?.publish({ type: "event", event });
     }
-  } catch {
-    // A file desk can't read or parse is the reader's problem to report, once.
+  } finally {
+    // Closes the file when the loop left early, or a write threw.
+    await lines.return(undefined);
   }
   return tally;
+}
+
+function parseOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 // The import batch whose undo is each memory's latest forget, if one is.
