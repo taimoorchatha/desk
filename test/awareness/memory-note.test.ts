@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { activeNotes, builtinNotes } from "../../src/awareness/notes.ts";
 import { deskHelpTool } from "../../src/awareness/tool.ts";
 import { config } from "../../src/config.ts";
+import { builtinSections, composeSystem } from "../../src/prompt/sections.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import type { ToolCtx } from "../../src/types.ts";
 import { memoryNote } from "../../src/web/packages/memory/about.ts";
@@ -43,4 +44,12 @@ test("the package turned off, or every memory tool turned off, leaves the note o
   expect(activeNotes({ disabledPackages: ["memory"] }, [memoryNote], true)).toEqual([]);
   expect(activeNotes({ disabledTools: ["remember", "forget"] }, [memoryNote], true)).toEqual([memoryNote]);
   expect(activeNotes({ disabledTools: ["remember", "forget", "recall"] }, [memoryNote], true)).toEqual([]);
+});
+
+// memory.md decision 11: with every memory tool off, the note leaves new chats.
+test("a chat started with Saved memories unchecked is told nothing about memory", () => {
+  const facts = { label: "fake", provider: "Anthropic", price: "price unknown", workspace: "/nowhere" };
+  const input = { facts, settings: {}, workspace: "/nowhere", options: {}, ownerSystem: "", isYoloOn: false, dataDir: "/nowhere/.desk" };
+  expect(composeSystem(builtinSections, input).system).toContain("- Memory:");
+  expect(composeSystem(builtinSections, { ...input, options: { memory: false as const } }).system).not.toContain("- Memory:");
 });

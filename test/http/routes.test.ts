@@ -71,7 +71,9 @@ test("a new chat may start without instructions or memories, and only false is t
   const isMemoryTool = (tool: { name: string }) => ["recall", "remember", "forget"].includes(tool.name);
   // Started without instructions, it pins an empty list, which the header reads
   // as "Instructions off"; without memories, memory.off.
-  expect(without).toEqual({ ...plain, instructions: [], memory: { off: true }, tools: plain.tools!.filter((tool) => !isMemoryTool(tool)) });
+  // Nor is it told about memory it doesn't have: the awareness line goes too.
+  const system = plain.system.split("\n").filter((line) => !line.startsWith("- Memory:")).join("\n");
+  expect(without).toEqual({ ...plain, system, instructions: [], memory: { off: true }, tools: plain.tools!.filter((tool) => !isMemoryTool(tool)) });
   expect((await desk.api("/api/threads", { instructions: true })).status).toBe(400);
   expect((await desk.api("/api/threads", { memory: "off" })).status).toBe(400);
 });

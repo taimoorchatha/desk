@@ -32,10 +32,13 @@ export type Section = {
 
 const awareness: Section = {
   id: "awareness",
-  compose({ facts, settings, isYoloOn }) {
+  compose({ facts, settings, options, isYoloOn }) {
     if (settings.awareness === false) return { text: "" };
     const hasHelp = !(settings.disabledTools ?? []).includes("desk_help");
-    return { text: awarenessBlock(facts, activeNotes(settings, builtinNotes, isYoloOn), hasHelp) };
+    // A chat started with "Saved memories" unchecked has no memory tools and no
+    // index, so it is told no more about memory than a chat with memory off.
+    const chatSettings: Settings = options.memory === false ? { ...settings, memory: false } : settings;
+    return { text: awarenessBlock(facts, activeNotes(chatSettings, builtinNotes, isYoloOn), hasHelp) };
   },
 };
 
