@@ -1,12 +1,14 @@
 // Settings, Import's routes (docs/spec/import.md, decision 9): the sources
 // desk finds, a check or an import run as a job, its progress, and cancel;
-// then the records, their messages a page at a time, undo and restore, and
-// the files they keep. The readers, the job and the writer live in
-// src/import/; this file only checks what the browser asks for.
+// then the records, their messages a page at a time, undo and restore, the
+// files they keep, and continuing one in a new chat. The readers, the job,
+// the writer and continuing live in src/import/; this file only checks what
+// the browser asks for.
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { userHome } from "../config.ts";
+import { getContinueEstimate, postContinue } from "../import/continue.ts";
 import { FILE_LIMITS, type FileLimits, KEPT_TYPES } from "../import/files.ts";
 import { startJob, type Job } from "../import/job.ts";
 import { builtinReaders } from "../import/readers/index.ts";
@@ -308,6 +310,10 @@ export function createImportRoutes(deps: HttpDeps) {
     "/api/imports/jobs/:id/cancel": { POST: guarded(postCancel) },
     "/api/imports/records": { GET: guarded(getRecords) },
     "/api/imports/records/:thread/messages": { GET: guarded(getMessages) },
+    "/api/imports/records/:thread/continue": {
+      GET: guarded((req: Request & { params: { thread: string } }) => getContinueEstimate(deps, req.params.thread, req)),
+      POST: guarded((req: Request & { params: { thread: string } }) => postContinue(deps, req.params.thread, req)),
+    },
     "/api/imports/batches/:batch/hide": { POST: guarded(postHide) },
     "/api/imports/files/:sha256": { GET: guarded(getFile) },
   };
