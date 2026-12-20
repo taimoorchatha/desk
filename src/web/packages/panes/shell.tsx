@@ -384,6 +384,12 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     setLayout((now) => restorePane(now, leaf.id));
     focusComposer(leaf.id);
   }
+  // Narrow, the focused pane's strip shows every pane's tabs; each still belongs
+  // to the pane that holds it, which the menu and Split act on.
+  function holderOf(key: string): string {
+    const holder = leavesOf(layout.root).find((each) => each.tabs.some((tab) => itemKey(tab) === key));
+    return holder?.id ?? leaf.id;
+  }
   // auxclick also fires for the right button, so only the middle one closes.
   function onAuxClick(e: MouseEvent, key: string) {
     if (e.button === 1) close(key);
@@ -407,6 +413,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
       <div className="tabs" role="tablist" onDragOver={(e) => onDragOver(e, "middle")} onDrop={(e) => onDrop(e, "middle")}>
         {leaf.tabs.map((item, index) => {
           const key = itemKey(item);
+          const holder = holderOf(key);
           const label = { selected: index === leaf.active, onSelect: () => setLayout((now) => selectThread(now, key)), onClose: () => close(key) };
           const ask = { isAsking: asking === key, onEnd: () => close(key, true), onKeep: cancelClose };
           return (
@@ -417,12 +424,12 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
               onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, key)}
               data-menu="tab"
               data-tab={key}
-              data-leaf={leaf.id}
+              data-leaf={holder}
               onContextMenu={() => ctx.selectTab(key)}
               onAuxClick={(e) => onAuxClick(e, key)}
             >
               {item.kind === "chat" ? <TabLabel store={store} thread={item.thread} {...label} /> : <TerminalTabLabel id={item.id} folder={item.folder} {...label} {...ask} />}
-              <TabMenu tab={key} leaf={leaf.id} setLayout={setLayout} onClose={() => close(key)} />
+              <TabMenu tab={key} leaf={holder} setLayout={setLayout} onClose={() => close(key)} />
             </div>
           );
         })}

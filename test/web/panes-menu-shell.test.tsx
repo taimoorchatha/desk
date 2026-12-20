@@ -7,7 +7,7 @@ import { buildMenu, type ItemRow } from "../../src/web/packages/context/build.ts
 import { registryNow } from "../../src/web/packages/context/menu.tsx";
 import { commandById } from "../../src/web/keys.ts";
 import { attachedShell } from "../../src/web/packages/panes/keys.ts";
-import { activeKey, EMPTY_LAYOUT, itemKey, leaves, openTerminal, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { activeKey, EMPTY_LAYOUT, itemKey, leaves, openBeside, openTerminal, openThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { terminalCloser } from "../../src/web/packages/terminal/close.ts";
 import { refreshTerminals } from "../../src/web/packages/terminal/status.tsx";
 import { packageDefinition, putBack, register, registeredIds, unregister, type DeskPackage } from "../../src/web/slots.tsx";
@@ -41,6 +41,7 @@ beforeEach(async () => {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (init?.method === "DELETE") deleted.push(url);
     if (url === "/api/terminals" && !init?.method) return Response.json([{ id: "x1", folder: "/work/desk", title: "", state: "running" }]);
+    if (url === "/api/threads" && init?.method === "POST") return Response.json({ id: "n1" });
     return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
   }) as typeof fetch;
   await refreshTerminals();
@@ -124,5 +125,31 @@ test("Close tab on a running terminal's tab asks as its × does, and ends nothin
     expect(findAll(page, (node) => node.attributes?.["aria-label"] === "End terminal desk?").length).toBe(1);
     expect(deleted).toEqual([]);
     expect(leaves(attachedShell()!.layout().root).flatMap((leaf) => leaf.tabs.map(itemKey))).toContain("terminal:x1");
+  });
+});
+
+test("narrow with Layout: Panes, each tab in the one strip is marked with its own pane, so New chat lands beside it", async () => {
+  (globalThis as any).matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  saved.set("desk.layout.mode", "panes");
+  const split = openBeside(openThread(EMPTY_LAYOUT, "a"), "b");
+  const [leafA, leafB] = leaves(split.root).map((leaf) => leaf.id);
+  const store = storeWith("a", "b");
+  await mounted({ ...split, focused: leafA! }, store, async (page) => {
+    // The focused pane's strip holds every tab; the other pane stays mounted, hidden.
+    const strip = findAll(page, (node) => node.attributes?.["data-pane"] === leafA)[0];
+    const tabs = marked(strip, "tab").map((node) => [node.attributes["data-tab"], node.attributes["data-leaf"]]);
+    expect(tabs).toEqual([
+      ["a", leafA],
+      ["b", leafB],
+    ]);
+    const tabB = marked(strip, "tab").find((node) => node.attributes["data-tab"] === "b");
+    propsOf(tabB).onContextMenu({});
+    const target = { kind: "tab" as const, key: "b", leaf: tabB.attributes["data-leaf"] };
+    const rows = buildMenu({ target, element: tabB }, { store, thread: "b" }, registryNow(), true);
+    const newChat = rows.find((row): row is ItemRow => row.kind === "item" && row.title === "New chat")!;
+    const asTab = newChat.children.find((row): row is ItemRow => row.kind === "item" && row.title === "As a tab")!;
+    await act(async () => void (await asTab.item.run!(asTab.ctx, "")));
+    const holder = leaves(attachedShell()!.layout().root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === "n1"));
+    expect(holder?.id).toBe(leafB);
   });
 });
