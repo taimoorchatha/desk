@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { replyCalls } from "../../src/llm/content.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import type { LlmEvent, LlmRequest } from "../../src/types.ts";
 
@@ -66,10 +67,22 @@ describe("createFakeLlm", () => {
 
     expect(result.content).toEqual([
       { type: "text", text: "Looking", citations: null },
-      { type: "tool_use", id: "toolu_fake_1_1", name: "read_file", input: { path: "a" }, caller: { type: "direct" } },
-      { type: "tool_use", id: "toolu_fake_1_2", name: "search", input: {}, caller: { type: "direct" } },
+      { type: "tool_use", id: "toolu_fake_1_1_1", name: "read_file", input: { path: "a" }, caller: { type: "direct" } },
+      { type: "tool_use", id: "toolu_fake_1_1_2", name: "search", input: {}, caller: { type: "direct" } },
     ]);
     expect(result.stopReason).toBe("tool_use");
+  });
+
+  // A compaction shortens the request, so ids built from its length repeat.
+  test("tool ids never repeat within one fake, even for requests of the same length", async () => {
+    const llm = createFakeLlm(() => ({ text: "", toolCalls: [{ name: "x", input: {} }] }));
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const result = await llm.stream(request, () => {}, new AbortController().signal);
+      ids.push(...replyCalls(result.content).map((call) => call.id));
+    }
+
+    expect(new Set(ids).size).toBe(3);
   });
 
   test("a scripted stop reason wins, even with tool calls", async () => {

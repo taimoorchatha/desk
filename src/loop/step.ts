@@ -60,6 +60,9 @@ export async function step(deps: StepDeps, thread: string, reply: RunningReply, 
   // The answer and its tool.started events go in one transaction, so no crash
   // can leave a tool_use the log doesn't know was started.
   const calls = replyCalls(result.content);
+  const used = calls.length > 0 ? usedCallIds(events) : new Set<string>();
+  const reused = calls.find((call) => used.has(call.id));
+  if (reused) throw new Error(`The model sent a tool call with an id this chat had already used (${reused.id.slice(0, 40)}), so desk can't tell which result belongs to it.`);
   const stepEvents: AppendInput[] = [{ thread, type: "msg.assistant", parent, data: { executionId, ...result } }];
   for (const call of calls) {
     const data = { executionId, callId: call.id, name: call.name, input: call.input, ...describe(call, defs) };
@@ -107,4 +110,15 @@ export async function step(deps: StepDeps, thread: string, reply: RunningReply, 
   const ranCommand = calls.some((call) => call.name === "run_command");
   if (commit && ranCommand) await claims.afterCommand(thread, ctx.workspace, commit);
   return undefined;
+}
+
+// Each result pairs with its call by id. A compaction drops the summarised
+// calls from the request, so a provider's own check against the request can't
+// see them; only the chat's log can. Nothing of a reply that reuses one is stored.
+function usedCallIds(events: StoredEvent[]): Set<string> {
+  const ids = new Set<string>();
+  for (const event of events) {
+    if (event.type === "tool.started") ids.add((event.data as EventData["tool.started"]).callId);
+  }
+  return ids;
 }

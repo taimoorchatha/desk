@@ -11,7 +11,7 @@ import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
-import type { ToolDef } from "../../src/types.ts";
+import type { Llm, ToolDef } from "../../src/types.ts";
 
 // These tests are about the loop, not permissions: every call may run.
 const allowAll = () => [{ tool: "*", effect: "allow" as const }];
@@ -111,7 +111,7 @@ test.each([
   expect(ran).toBe(0);
   const types = threadEvents(db, "t1").map((event) => event.type);
   expect(types.slice(3)).toEqual(["msg.assistant", "tool.started", "tool.ended", "execution.ended"]);
-  expect(dataOf("tool.ended")[0]).toMatchObject({ callId: "toolu_fake_1_1", status: "aborted", output });
+  expect(dataOf("tool.ended")[0]).toMatchObject({ callId: "toolu_fake_1_1_1", status: "aborted", output });
   expect(dataOf("execution.ended")[0]).toMatchObject({ outcome: "done", error: expect.stringContaining(stopReason) });
 });
 
@@ -151,4 +151,24 @@ test("a change a refusal shows counts as seen only from the model's next turn", 
   expect(ended.map((data) => data.status)).toEqual(["completed", "completed", "error", "error", "completed"]);
   expect(ended[3].output).toStartWith("notes.txt changed since you read it, so this change was not made.");
   expect(readFileSync(notes, "utf8")).toBe("keep\nMINE\nOWNER LINE\n");
+});
+
+// After a compaction the request no longer holds the summarised calls, so only
+// the chat's own log can tell that an id was used before.
+test("a reply that reuses a tool id the chat already used is refused, and nothing of it is stored", async () => {
+  const probe = testTool("probe", true, async () => ({ output: "ok" }));
+  const fake = createFakeLlm(() => ({ text: "", toolCalls: [{ name: "probe", input: {} }] }));
+  const stream: Llm["stream"] = async (request, onEvent, signal) => {
+    const result = await fake.stream(request, onEvent, signal);
+    return { ...result, content: result.content.map((block) => (block.type === "tool_use" ? { ...block, id: "toolu_same" } : block)) };
+  };
+  const data = { title: "T", model: "m", effort: "medium", system: "s", workspace, tools: toApiTools([probe]) };
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data });
+  const llm = { ...fake, stream };
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [probe], ownerRules: allowAll });
+  await ask(replies, "go");
+
+  expect(dataOf("msg.assistant")).toHaveLength(1);
+  expect(dataOf("tool.started")).toHaveLength(1);
+  expect(dataOf("execution.ended")[0]).toMatchObject({ outcome: "failed", error: expect.stringContaining("already used (toolu_same)") });
 });

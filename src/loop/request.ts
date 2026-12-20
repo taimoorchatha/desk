@@ -78,9 +78,12 @@ export function conversationOrder(logEvents: StoredEvent[]): StoredEvent[] {
     return results;
   }
   // A step's results are placed together before anything that follows them,
-  // so a reply can never split them.
+  // so a reply can never split them. Each item is placed once: a reply that
+  // reused an earlier call's id would otherwise follow its own result forever.
+  const placedIds = new Set<string>();
   function place(item: StoredEvent) {
-    const placed = [item, ...resultsOf(item)];
+    const placed = [item, ...resultsOf(item)].filter((event) => !placedIds.has(event.id));
+    for (const event of placed) placedIds.add(event.id);
     ordered.push(...placed);
     for (const parent of placed) {
       for (const reply of repliesByParent.get(parent.id) ?? []) place(reply);

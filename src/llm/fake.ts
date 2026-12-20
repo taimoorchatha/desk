@@ -18,6 +18,7 @@ const DEFAULT_CHUNKS = 4;
 
 export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTurn)): Llm {
   let nextTurn = 0;
+  let streams = 0;
 
   function turnFor(req: LlmRequest): FakeTurn {
     if (typeof script === "function") return script(req);
@@ -34,6 +35,7 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
 
     async stream(req: LlmRequest, onEvent: (e: LlmEvent) => void, signal: AbortSignal): Promise<LlmResult> {
       checkSystemMessages(req.messages);
+      streams++;
       const turn = turnFor(req);
       const pieces = splitText(turn.text, turn.chunks ?? DEFAULT_CHUNKS);
 
@@ -47,8 +49,11 @@ export function createFakeLlm(script: FakeTurn[] | ((req: LlmRequest) => FakeTur
       content.push({ type: "text", text: turn.text, citations: null });
       const calls = turn.toolCalls ?? [];
       for (const [index, call] of calls.entries()) {
-        // Stable across runs, and unique in a thread because each turn's request is longer.
-        const id = `toolu_fake_${req.messages.length}_${index + 1}`;
+        // Stable across runs, and unique in a thread: the request's length
+        // tells a restarted fake from the one before it, and the count of
+        // this fake's turns tells apart two requests a compaction left the
+        // same length.
+        const id = `toolu_fake_${req.messages.length}_${streams}_${index + 1}`;
         content.push({ type: "tool_use", id, name: call.name, input: call.input, caller: { type: "direct" } });
       }
       const defaultStop = calls.length > 0 ? "tool_use" : "end_turn";

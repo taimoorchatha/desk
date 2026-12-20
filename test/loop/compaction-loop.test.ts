@@ -56,18 +56,11 @@ function isSummaryRequest(request: LlmRequest): boolean {
 }
 
 // The fake, with the steps' turns and the summaries' apart, recording each
-// step's request. Its tool ids follow its request's length, which a
-// compaction shortens, so each gets a number of its own.
+// step's request.
 function model(steps: FakeTurn[], summaryTurn = summary): { llm: Llm; requests: LlmRequest[] } {
   const requests: LlmRequest[] = [];
-  let calls = 0;
-  const fake = createFakeLlm((request) => (isSummaryRequest(request) ? summaryTurn : steps[requests.push(request) - 1]!));
-  const stream: Llm["stream"] = async (request, onEvent, signal) => {
-    const result = await fake.stream(request, onEvent, signal);
-    const content = result.content.map((block) => (block.type === "tool_use" ? { ...block, id: `toolu_${++calls}` } : block));
-    return { ...result, content };
-  };
-  return { llm: { ...fake, stream }, requests };
+  const llm = createFakeLlm((request) => (isSummaryRequest(request) ? summaryTurn : steps[requests.push(request) - 1]!));
+  return { llm, requests };
 }
 
 function desk(llm: Llm, bus = createBus()) {

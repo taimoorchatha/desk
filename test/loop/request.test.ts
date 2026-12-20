@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import type Anthropic from "@anthropic-ai/sdk";
-import { buildRequest } from "../../src/loop/request.ts";
+import { buildRequest, conversationOrder } from "../../src/loop/request.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
@@ -347,4 +347,20 @@ test("on a copy, each exchange's request is a prefix of the next one's", () => {
     before = after;
   }
   expect(before.length).toBe(7);
+});
+
+// A provider that reuses an id makes a log whose reply follows its own call's
+// result. Each item is placed once, so building a request can't recurse forever.
+test("a reply that reuses an earlier call's id is placed once", () => {
+  const call = { type: "tool_use", id: "toolu_same", name: "probe", input: {}, caller: { type: "direct" } } as Anthropic.ContentBlock;
+  const user = append("msg.user", { text: "go", clientId: "go" });
+  append("execution.started", { executionId: "e" });
+  const first = reply("e", [call], user.id);
+  const result = append("tool.ended", { executionId: "e", callId: "toolu_same", status: "completed", output: "1", ms: 0 });
+  const second = reply("e", [call], result.id);
+  append("tool.ended", { executionId: "e", callId: "toolu_same", status: "completed", output: "2", ms: 0 });
+
+  const order = conversationOrder(threadEvents(db, "t1"));
+
+  expect(order.map((event) => event.id)).toEqual([user.id, first.id, result.id, second.id]);
 });
