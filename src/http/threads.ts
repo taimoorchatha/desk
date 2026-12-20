@@ -140,7 +140,7 @@ export function createThreadRoutes(deps: HttpDeps) {
     const dataDir = dirname(settingsFile(deps));
     const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir };
     const composed = composeSystem(builtinSections, sectionInput);
-    const forChat = newThreadTools(deps, body.connectors);
+    const forChat = newThreadTools(deps, body.connectors, options);
     const data: EventData["thread.created"] = {
       // First, so a source's pins never replace a field desk sets.
       ...forChat.pinned,

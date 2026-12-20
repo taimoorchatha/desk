@@ -17,7 +17,9 @@ const stub = (name: string, kind: ToolDef["kind"]): ToolDef => ({
   title: () => name,
   run: async () => ({ output: `${name} ran` }),
 });
-const tools = [...builtinTools, stub("recall", "read"), stub("remember", "other"), stub("forget", "other")];
+// The real memory tools are built-ins, so the stand-ins take their place.
+const memoryNames = ["recall", "remember", "forget"];
+const tools = [...builtinTools.filter((def) => !memoryNames.includes(def.name)), stub("recall", "read"), stub("remember", "other"), stub("forget", "other")];
 const call = (name: string) => ({ text: "", toolCalls: [{ name, input: {} }] });
 const NOT_FROM_PEERS = "Only the owner's own messages can save or forget memories.";
 

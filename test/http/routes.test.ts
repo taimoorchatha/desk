@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { installed } from "../../src/browser/install.ts";
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
-import type { StoredEvent, ThreadSummary } from "../../src/types.ts";
+import type { EventData, StoredEvent, ThreadSummary } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
 let desk: ReturnType<typeof startDesk>;
@@ -63,13 +63,14 @@ test("creating a thread appends thread.created with defaults and publishes it", 
   expect(published).toEqual(["thread.created"]);
 });
 
-// No instructions or memory section exists yet, so turning them off changes
-// nothing; a value other than false is refused rather than dropped.
+// No memory section exists yet, so turning memories off only leaves memory's
+// tools out; a value other than false is refused rather than dropped.
 test("a new chat may start without instructions or memories, and only false is taken", async () => {
-  const plain = threadEvents(desk.db, await newThread({ title: "Plans" }))[0]!.data;
+  const plain = threadEvents(desk.db, await newThread({ title: "Plans" }))[0]!.data as EventData["thread.created"];
   const without = threadEvents(desk.db, await newThread({ title: "Plans", instructions: false, memory: false }))[0]!.data;
+  const isMemoryTool = (tool: { name: string }) => ["recall", "remember", "forget"].includes(tool.name);
   // Started without instructions, it pins an empty list, which the header reads as "Instructions off".
-  expect(without).toEqual({ ...(plain as object), instructions: [] });
+  expect(without).toEqual({ ...plain, instructions: [], tools: plain.tools!.filter((tool) => !isMemoryTool(tool)) });
   expect((await desk.api("/api/threads", { instructions: true })).status).toBe(400);
   expect((await desk.api("/api/threads", { memory: "off" })).status).toBe(400);
 });

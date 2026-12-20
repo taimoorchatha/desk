@@ -6,6 +6,7 @@ import { deskHelpTool } from "../awareness/tool.ts";
 import { browserTools } from "../browser/tools.ts";
 import { childTools } from "../children/tools.ts";
 import { connectorTools } from "../connectors/index.ts";
+import { memoryTools } from "../memory/tools.ts";
 import { peerTools } from "../peers/tools.ts";
 import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
@@ -31,6 +32,7 @@ export const builtinTools: ToolDef[] = [
   ...peerTools,
   changeWorkspaceTool,
   deskHelpTool,
+  ...memoryTools,
   ...childTools,
   ...browserTools,
 ];
