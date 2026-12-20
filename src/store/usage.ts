@@ -8,7 +8,7 @@ import type { DeskEvent, Usage } from "../types.ts";
 import { ANTHROPIC_PRICES } from "../llm/anthropic-prices.ts";
 import { OPENAI_PRICES } from "../llm/openai/prices.ts";
 import { isLongPrompt, priceOf } from "../llm/prices.ts";
-import { billedCall } from "./billed.ts";
+import { type BilledCall, billedCall } from "./billed.ts";
 import type { Migration } from "./db.ts";
 
 // Each priced model's long-context line, as a CASE over the provider and model columns
@@ -78,8 +78,20 @@ export function localDay(ms: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+// The triage worker's call when a chat under another finishes (docs/spec/child-chats.md,
+// decision 13) is stored on the parent, so the parent's row and budget count it.
+// A package event, so its shape is checked here: a projection that threw would refuse the append.
+function triageCall(event: DeskEvent): BilledCall | undefined {
+  if (event.type !== "child.triaged") return undefined;
+  const data = event.data as { provider?: string; model?: unknown; usage?: Partial<Usage> };
+  const isBilled = typeof data.model === "string" && data.usage !== undefined;
+  if (!isBilled) return undefined;
+  const usage: Usage = { input: data.usage!.input ?? 0, output: data.usage!.output ?? 0, cacheRead: data.usage!.cacheRead ?? 0, cacheWrite: data.usage!.cacheWrite ?? 0 };
+  return { provider: data.provider ?? "anthropic", model: data.model as string, usage };
+}
+
 export function projectUsage(db: Database, event: DeskEvent): void {
-  const call = billedCall(event);
+  const call = billedCall(event) ?? triageCall(event);
   if (!call) return;
   const { provider, model, usage } = call;
   const isLong = isLongPrompt(priceOf(provider, model), usage);
