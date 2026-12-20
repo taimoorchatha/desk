@@ -7,7 +7,7 @@ import { replyText } from "../../../llm/content.ts";
 import type { MenuContext, MenuItem } from "../context/item.ts";
 import { agentChatRefusal } from "./agent-chat.ts";
 import { QUOTE_MAX } from "./quote.ts";
-import { rememberedPick } from "./selection.ts";
+import { rememberedPick, textRootOf } from "./selection.ts";
 import { showPanel } from "./state.ts";
 
 const isSideQuestion = (ctx: MenuContext) => ctx.store.get().threads.get(ctx.thread)?.kind === "btw";
@@ -23,6 +23,14 @@ function quotableText(ctx: MenuContext): string | undefined {
   return isOwnersMessage ? (message!.data as EventData["msg.user"]).text : undefined;
 }
 
+// The words as the message shows them, which is what the quote's highlight
+// looks for, not the markdown it was stored as. Undefined when the mark isn't on the page.
+function shownText(mark: Element): string | undefined {
+  if (!mark.isConnected) return undefined;
+  const message = mark.querySelector(".with-actions");
+  return (message && textRootOf(message))?.textContent ?? undefined;
+}
+
 const aboutMessage: MenuItem = {
   on: "message",
   id: "tangents.ask-about",
@@ -33,7 +41,7 @@ const aboutMessage: MenuItem = {
   run: (ctx) => {
     const { target } = ctx.picked;
     if (target.kind !== "message") return;
-    const text = quotableText(ctx)!.trim().slice(0, QUOTE_MAX);
+    const text = (shownText(ctx.picked.element)?.trim() || quotableText(ctx)!.trim()).slice(0, QUOTE_MAX);
     showPanel(ctx.thread, { quote: { event: target.event, text }, focus: true });
   },
 };

@@ -8,7 +8,7 @@ import { tangentMenuItems } from "../../src/web/packages/tangents/menu.ts";
 import { noteSelection } from "../../src/web/packages/tangents/selection.ts";
 import { closePanel, panelOf } from "../../src/web/packages/tangents/state.ts";
 import { createStore, type Store } from "../../src/web/store.ts";
-import { created, event, feed, mainChat, topicStarted } from "./tangents-kit.tsx";
+import { created, event, feed, mainChat, reply, topicStarted } from "./tangents-kit.tsx";
 
 // The page's selection, started in one message (as tangents-selection.test.tsx fakes it).
 // Answers the menu's mark around that message.
@@ -111,4 +111,16 @@ test("a selection that started in another message is not offered, whatever messa
   expect(titlesOf(selection({ ...message("q1"), element: elsewhere }))).toEqual(["Ask on the side about this"]);
   noteSelection(null, null);
   expect(titlesOf(selection(message("q1")))).toEqual(["Ask on the side about this"]);
+});
+
+test("asking about a reply quotes the words the message shows, not the markdown it was stored as", async () => {
+  const store = createStore();
+  mainChat(store);
+  feed(store, [event("t1", "msg.assistant", reply("x2", "This is **bold** and `code`."), "a2")]);
+  const markdownRoot = { textContent: "This is bold and code." };
+  const withActions = { querySelector: () => markdownRoot };
+  const mark = { isConnected: true, querySelector: (selector: string) => (selector === ".with-actions" ? withActions : null) } as unknown as Element;
+  const [row] = itemsOf(rowsOf(store, { ...message("a2"), element: mark }));
+  await row!.item.run!(row!.ctx, "");
+  expect(panelOf("t1").quote).toMatchObject({ event: "a2", text: "This is bold and code." });
 });
