@@ -52,8 +52,9 @@ async function openSettings(hash: string) {
     await act(async () => root.unmount());
     dom.uninstall();
   };
+  const picker = () => findAll(nav(), (node) => node.tagName === "select")[0];
   const scroller = () => findAll(dom.container, (node) => node.attributes?.class === "settings")[0];
-  return { text: () => dom.container.textContent as string, links, current, shown, goTo, filter, scroller, done };
+  return { text: () => dom.container.textContent as string, links, current, shown, goTo, filter, picker, scroller, done };
 }
 
 test("sections sort by group, keep their order inside one, and a section that names nothing shows under its package", () => {
@@ -115,6 +116,27 @@ test("choosing another section scrolls back to the top, and choosing the same on
   await ui.goTo("#settings/guard-rails");
   expect(ui.scroller().scrollTop).toBe(0);
   await ui.done();
+});
+
+// docs/spec/mobile.md decision 16: on a narrow screen, settings.css shows this
+// select instead of the list and the filter.
+test("the select offers every section under its group, marks guard rails, and opens the one chosen", async () => {
+  const ui = await openSettings("#settings/connection");
+  try {
+    const groups = findAll(ui.picker(), (node) => node.tagName === "optgroup");
+    expect(groups.map((group) => group.attributes.label)).toEqual(["General", "Models", "Chats", "Tools and safety", "Data", "Packages"]);
+    const options = () => findAll(ui.picker(), (node) => node.tagName === "option").map((option) => option.textContent);
+    expect(options()).toContain("Connection");
+    expect(options()).toContain("Guard rails (guard rail)");
+    expect(props(ui.picker()).value).toBe("connection");
+    // The filter narrows only the list, so the chosen section stays an option.
+    await ui.filter(".env");
+    expect(options()).toContain("Connection");
+    await act(async () => props(ui.picker()).onChange({ target: { value: "guard-rails" } }));
+    expect(location.hash).toBe("#settings/guard-rails");
+  } finally {
+    await ui.done();
+  }
 });
 
 // A deep link to a late section: the list, which scrolls on its own, brings its

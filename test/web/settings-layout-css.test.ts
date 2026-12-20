@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 
 const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/settings/settings.css")).text();
-const [wide] = css.split("@media (max-width: 760px)");
+const [wide, narrow] = css.split("@media (max-width: 760px)");
 const ruleFor = (part: string, selector: string) => part.split("\n").find((line) => line.trim().startsWith(`${selector} {`)) ?? "";
 
 test("a long path in a row's label wraps before the control instead of running under it", () => {
@@ -18,4 +18,11 @@ test("on a wide screen the section list scrolls on its own, no taller than the p
   const nav = ruleFor(wide!, ".settings-nav");
   expect(nav).toContain("max-height: 100cqh;");
   expect(nav).toContain("overflow-y: auto;");
+});
+
+// docs/spec/mobile.md decision 16 and G601: Settings' sections are a select at 375 px.
+test("on a narrow screen the list and filter give way to the select", () => {
+  expect(ruleFor(wide!, ".settings-picker")).toContain("display: none;");
+  expect(ruleFor(narrow!, ".settings-filter, .settings-groups")).toContain("display: none;");
+  expect(ruleFor(narrow!, ".settings-picker")).toContain("display: block;");
 });

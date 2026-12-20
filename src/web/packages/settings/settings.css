@@ -45,16 +45,15 @@ div.settings { flex: 1; min-height: 0; display: grid; grid-template-columns: 200
 .settings .setting-main input[type="checkbox"]:checked::before { transform: translateX(14px); }
 .settings .setting-main input:disabled { opacity: 0.5; cursor: default; }
 
-/* Narrow screens: the list becomes one row above the section, scrolled sideways. */
+.settings-picker { display: none; width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 14px var(--font); }
+
+/* Narrow screens: a select of the sections above the chosen one (docs/spec/mobile.md, decision 16). */
 @media (max-width: 760px) {
   div.settings { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-nav { position: static; max-height: none; overflow: visible; padding: 16px 0 0; }
   .settings-content { padding-top: 0; }
-  .settings-groups { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
-  .settings-group, .settings-group ul { display: contents; }
-  .settings-group-title { display: none; }
-  .settings-group li { flex: none; }
-  .settings-group a { white-space: nowrap; border: 1px solid var(--border); }
+  .settings-filter, .settings-groups { display: none; }
+  .settings-picker { display: block; }
 }
 
 /* A section's Save and what it did, after its rows. */

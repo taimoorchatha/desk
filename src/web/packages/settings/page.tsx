@@ -100,6 +100,10 @@ function useTopOnChange(current: string) {
   return scroller;
 }
 
+function grouped(sections: Section[]): { group: string; items: Section[] }[] {
+  return [...GROUPS, OTHER].map((group) => ({ group, items: sections.filter((section) => section.group === group) })).filter((each) => each.items.length > 0);
+}
+
 function matches(section: Section, labels: Labels, query: string): boolean {
   if (query === "") return true;
   if (section.title.toLowerCase().includes(query)) return true;
@@ -118,7 +122,7 @@ export function SettingsPage() {
   const scroller = useTopOnChange(current);
   const query = filter.trim().toLowerCase();
   const shown = sections.filter((section) => matches(section, labels, query));
-  const groups = [...GROUPS, OTHER].map((group) => ({ group, items: shown.filter((section) => section.group === group) })).filter((each) => each.items.length > 0);
+  const groups = grouped(shown);
 
   // Enter opens the first section the filter leaves.
   function onFilterKey(event: KeyboardEvent) {
@@ -147,6 +151,18 @@ export function SettingsPage() {
       <nav className="settings-nav" aria-label="Settings sections">
         <h1>Settings</h1>
         <input type="search" className="settings-filter" aria-label="Filter settings" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} onKeyDown={onFilterKey} />
+        {/* On a narrow screen this select stands in for the filter and the list (settings.css). It lists every section, so the chosen one is always an option. */}
+        <select className="settings-picker" aria-label="Settings section" value={current} onChange={(e) => (location.hash = `#settings/${e.target.value}`)}>
+          {grouped(sections).map(({ group, items }) => (
+            <optgroup key={group} label={group}>
+              {items.map((section) => (
+                <option key={section.id} value={section.id}>
+                  {section.guardRail ? `${section.title} (guard rail)` : section.title}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
         <div className="settings-groups">
           {groups.map(({ group, items }) => (
             <div key={group} className="settings-group">
