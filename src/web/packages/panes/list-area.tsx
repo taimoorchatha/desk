@@ -54,10 +54,13 @@ function initialList(layout: Layout): ListState {
 
 // Everything on the page but the maximized row is inert, so neither a screen
 // reader nor Tab wanders behind it. Elements already inert are left alone, so
-// putting the rest back never wakes something another part made inert.
-function inertAround(node: HTMLElement): () => void {
+// putting the rest back never wakes something another part made inert. What
+// sits beside the list's frame, the core's banners, stays in sight above the
+// row (list.css), so it stays usable too: a red banner's Off still works.
+function inertAround(node: HTMLElement, frame: HTMLElement): () => void {
   const made: HTMLElement[] = [];
   for (let at: Node = node; at.parentNode && at !== document.body; at = at.parentNode) {
+    if (at === frame) continue;
     for (const sibling of at.parentNode.childNodes) {
       const isOther = sibling !== at && sibling.nodeType === 1;
       if (!isOther || (sibling as HTMLElement).inert) continue;
@@ -91,6 +94,7 @@ export function ListArea({ ctx }: Props) {
   const { store, layout, setLayout, asking, close, cancelClose } = ctx;
   const [list, setList] = useState(() => initialList(layout));
   const [offScreen, setOffScreen] = useState<string[]>([]);
+  const frame = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
   const shown = rows(layout);
@@ -192,7 +196,7 @@ export function ListArea({ ctx }: Props) {
   }, [maximizedRow?.key]);
   useEffect(() => {
     const node = maximizedRow && nodes.current.get(maximizedRow.key);
-    if (node) return inertAround(node);
+    if (node && frame.current) return inertAround(node, frame.current);
   }, [maximizedRow?.key]);
   const isMaximized = maximizedRow !== undefined;
   useEffect(() => (isMaximized ? trackViewport() : undefined), [isMaximized]);
@@ -246,7 +250,7 @@ export function ListArea({ ctx }: Props) {
 
   // The chip floats over the list rather than in it, so its coming or going moves no row.
   return (
-    <div className={maximizedRow ? "list-frame maximized" : "list-frame"}>
+    <div ref={frame} className={maximizedRow ? "list-frame maximized" : "list-frame"}>
       {!maximizedRow && offScreen.length > 0 && (
         <button className="needs-chip" onClick={() => nodes.current.get(offScreen[0]!)?.scrollIntoView({ block: "nearest" })}>
           ! {offScreen.length} {offScreen.length === 1 ? "needs" : "need"} you

@@ -315,6 +315,28 @@ test("after ‹ All, a row that came to need you while another was maximized sho
   });
 });
 
+test("the core's banners stay in sight and usable above a maximized row", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    // Where app.tsx's banners render: in main.chat, above the list.
+    const main = find(container, (node) => node.tagName === "main")[0];
+    const banner = document.createElement("div");
+    banner.className = "banner danger";
+    main.insertBefore(banner, main.firstChild);
+    await click(labelled(container, "Maximize Title t3"));
+    expect(banner.inert).toBeFalsy();
+    await back();
+    expect(banner.inert).toBeFalsy();
+  });
+  // The chat area, banners first, is what sits on the visible viewport; the row fills the list's frame under them.
+  const list = await Bun.file(new URL("../../src/web/packages/panes/list.css", import.meta.url)).text();
+  const area = list.match(/main\.chat:has\(> \.list-frame\.maximized\) \{([^}]*)\}/)![1]!;
+  expect(area).toContain("position: fixed");
+  expect(area).toContain("top: var(--vv-top, 0px)");
+  expect(area).toContain("height: var(--vv-height, 100dvh)");
+  const maximized = list.match(/\.list-row\.maximized \{([^}]*)\}/)![1]!;
+  expect(maximized).toContain("position: absolute; inset: 0");
+});
+
 test("the maximized header has Stop while the chat replies", async () => {
   const store = storeWith("t1", "t2", "t3");
   await mounted(twoPanes(), store, async (container) => {
@@ -391,10 +413,7 @@ test("the page reports safe areas, the maximized row keeps clear of them and fol
   const html = await read("index.html");
   expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">');
   const list = await read("packages/panes/list.css");
-  const maximized = list.match(/\.list-row\.maximized \{([^}]*)\}/)![1]!;
-  expect(maximized).toContain("top: var(--vv-top, 0px)");
-  expect(maximized).toContain("height: var(--vv-height, 100dvh)");
-  expect(list).toMatch(/\.list-row\.maximized \.row-head \{ padding-top: env\(safe-area-inset-top\); \}/);
+  expect(list).toMatch(/main\.chat:has\(> \.list-frame\.maximized\) \{[^}]*padding-top: env\(safe-area-inset-top\)/);
   expect(list).toMatch(/\.list-row\.maximized \.composer \{[^}]*env\(safe-area-inset-bottom\)/);
   expect(list).toMatch(/\.list-row\.maximized \.terminal-touch-keys \{[^}]*env\(safe-area-inset-bottom\)/);
   const styles = await read("styles.css");
