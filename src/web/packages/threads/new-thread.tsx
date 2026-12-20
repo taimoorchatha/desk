@@ -251,7 +251,7 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
               <input type="checkbox" checked={panel.carry} onChange={(e) => setPanel({ ...panel, carry: e.target.checked })} /> Carry this conversation
             </label>
           )}
-          <NewThreadConnectors onChange={(connectors) => setPanel((now) => now && { ...now, connectors })} />
+          <NewThreadConnectors chosen={panel.connectors} onChange={(connectors) => setPanel((now) => now && { ...now, connectors })} />
           <button type="button" className="nt-start" onClick={startChosen}>Start</button>
           {!panel.under && <Slot name="threads.new" props={{ folder: panel.folder.trim() || panel.defaults?.workspace || defaultWorkspace, onDone: () => setPanel(null) }} />}
         </div>

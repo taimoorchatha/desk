@@ -14,20 +14,23 @@ async function connectedNow(): Promise<ConnectorStatus[]> {
   return servers.filter((server) => server.on && server.connected);
 }
 
-// `onChange` gets the ticked ids, or undefined while all are ticked, which the server reads as "every one that is on".
-export function NewThreadConnectors({ onChange }: { onChange: (chosen: string[] | undefined) => void }) {
+// `chosen` and `onChange` are the panel's own field: the ticked ids, or undefined
+// while all are ticked, which the server reads as "every one that is on". The
+// ticks live in the panel, so a fresh panel starts with all of them ticked.
+type Props = { chosen: string[] | undefined; onChange: (chosen: string[] | undefined) => void };
+
+export function NewThreadConnectors({ chosen, onChange }: Props) {
   const [servers, setServers] = useState<ConnectorStatus[]>([]);
-  const [unticked, setUnticked] = useState<Set<string>>(new Set());
   useEffect(() => {
     void connectedNow().then(setServers);
   }, []);
   if (servers.length === 0) return null;
 
+  const isTicked = (id: string) => chosen === undefined || chosen.includes(id);
+
   function flip(id: string) {
-    const next = new Set(unticked);
-    if (!next.delete(id)) next.add(id);
-    setUnticked(next);
-    onChange(next.size === 0 ? undefined : servers.map((server) => server.id).filter((each) => !next.has(each)));
+    const ticked = servers.map((server) => server.id).filter((each) => (each === id ? !isTicked(each) : isTicked(each)));
+    onChange(ticked.length === servers.length ? undefined : ticked);
   }
 
   return (
@@ -35,7 +38,7 @@ export function NewThreadConnectors({ onChange }: { onChange: (chosen: string[] 
       <legend>Connectors</legend>
       {servers.map((server) => (
         <label key={server.id}>
-          <input type="checkbox" checked={!unticked.has(server.id)} onChange={() => flip(server.id)} /> {server.name}
+          <input type="checkbox" checked={isTicked(server.id)} onChange={() => flip(server.id)} /> {server.name}
         </label>
       ))}
     </fieldset>

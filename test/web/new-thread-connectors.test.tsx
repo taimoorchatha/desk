@@ -107,3 +107,26 @@ test("every connector unticked starts a chat with none", async () => {
   await act(async () => reactProps(button("Start")).onClick({}));
   expect(posted[0]!.body.connectors).toEqual([]);
 });
+
+// "New chat under this one" from the keyboard replaces the open panel with a
+// fresh one, which has no choice made. What the boxes show must be what is sent.
+test("a panel opened again for another parent starts all ticked, and sends what it shows", async () => {
+  connectors = [server("notion", "Notion"), server("wiki", "Wiki")];
+  await refreshModels();
+  dom = installDom();
+  const element = Object.getPrototypeOf(dom.container);
+  element.getBoundingClientRect = () => ({ bottom: 40 });
+  element.contains = () => false;
+  const { createRoot } = await import("react-dom/client");
+  root = createRoot(dom.container);
+  const under = { id: "p1", title: "Plan", folder: "/home/me/work", model: "claude-sonnet-4-6", effort: "high" };
+  await act(async () => root.render(<NewThread defaultWorkspace="/home/me" under={{ ...under, request: 1 }} />));
+  await act(async () => reactProps(ticks()[0]).onChange({}));
+  expect(ticks().map((tick) => reactProps(tick).checked)).toEqual([false, true]);
+
+  await act(async () => root.render(<NewThread defaultWorkspace="/home/me" under={{ ...under, id: "p2", title: "Other", request: 2 }} />));
+  expect(ticks().map((tick) => reactProps(tick).checked)).toEqual([true, true]);
+  await act(async () => reactProps(button("Start")).onClick({}));
+  expect(posted[0]!.body.parent).toBe("p2");
+  expect("connectors" in posted[0]!.body).toBe(false);
+});
