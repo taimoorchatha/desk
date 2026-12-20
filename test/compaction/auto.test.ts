@@ -198,6 +198,23 @@ test("the fourth time one execution reaches the trigger, it ends with the thrash
   expect(ofType("context.compacted")).toHaveLength(4);
 });
 
+test("early condenses never count toward the thrashing guard; only the trigger does", async () => {
+  const early: Flavour = { ...summaryFlavour, id: "early", label: "Early", due: (_view: StoredEvent[], estimate: number) => estimate > 100 && {} };
+  const { chat, beforeStep, ofType } = setup({ ...small, flavour: "early" }, {}, { flavours: [summaryFlavour, early] });
+  for (let k = 1; k <= 5; k++) {
+    chat.exchange(`step ${k}`, 200);
+    expect(await beforeStep()).toEqual({ stored: true });
+  }
+  expect(ofType("context.compacted")).toHaveLength(5);
+
+  for (const text of ["one", "two", "three"]) {
+    chat.exchange(text, 900);
+    expect(await beforeStep()).toEqual({ stored: true });
+  }
+  chat.exchange("four", 900);
+  expect(await beforeStep()).toEqual({ stored: false, error: THRASHING });
+});
+
 test("a failed automatic compaction is stored, and not tried again in that execution", async () => {
   let calls = 0;
   const llm = createFakeLlm(() => (calls++, { text: "" }));

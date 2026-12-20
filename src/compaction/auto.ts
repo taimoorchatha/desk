@@ -24,8 +24,10 @@ const AT = 0.8;
 const MAX_TOKENS = 400_000;
 const WINDOWS_READ_EVERY_MS = 10 * 60_000;
 const WINDOWS_RETRY_MS = 30_000;
-// More than this many in one execution means one step adds more than a
-// compaction frees, and compacting again would only spend money.
+// More than this many at the trigger in one execution means one step adds
+// more than a compaction frees, and compacting again would only spend money.
+// An early condense (a flavour's `due`) frees room long before the window is
+// full, and a long tool loop may take many, so it is never counted.
 const AUTO_PER_EXECUTION = 3;
 
 export const THRASHING =
@@ -44,7 +46,7 @@ export type AutoDeps = {
   now?: () => number;
 };
 
-// What one execution has done so far: compactions stored, and whether one failed.
+// What one execution has done so far: compactions stored at the trigger, and whether one failed.
 type Tally = { compactions: number; failed: boolean };
 
 // stored: a compaction or its failure was written, which may have billed
@@ -146,7 +148,8 @@ export function createCompactions(deps: AutoDeps) {
     const isOver = estimate >= now.trigger;
     const due = flavour.due?.(chat.ordered, estimate) ?? false;
     if (!isOver && due === false) return NOTHING;
-    if (tally.compactions >= AUTO_PER_EXECUTION) return { stored: false, error: THRASHING };
+    const isThrashing = isOver && tally.compactions >= AUTO_PER_EXECUTION;
+    if (isThrashing) return { stored: false, error: THRASHING };
 
     // No model call, so the chat doesn't pause at its trigger.
     const applied = isOver && (await prepared.apply(thread, execution.executionId, estimate, signal));
@@ -164,7 +167,7 @@ export function createCompactions(deps: AutoDeps) {
     // Refused (nothing new since the last compaction): the step goes on as it is.
     if ("refused" in result) return NOTHING;
     if (result.outcome === "failed") tally.failed = true;
-    else tally.compactions++;
+    else if (isOver) tally.compactions++;
     return { stored: true };
   }
 
