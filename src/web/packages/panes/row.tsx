@@ -6,8 +6,9 @@ import { useEffect, useRef, useSyncExternalStore, type Ref } from "react";
 import { useTabLabel } from "../../branch-labels.ts";
 import { replyText } from "../../../llm/content.ts";
 import { Slot } from "../../slots.tsx";
-import { useRunning, useSynced, type Store } from "../../store.ts";
-import type { EventData, StoredEvent } from "../../../types.ts";
+import { useRunning, useSynced, type ClientState, type Store } from "../../store.ts";
+import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
+import { buildTree, type Tree } from "../children/tree.ts";
 import { terminalName } from "./layout.ts";
 import type { Row } from "./list.ts";
 
@@ -43,15 +44,45 @@ export function rowSummary(events: StoredEvent[]): RowSummary {
   return summary;
 }
 
-export function needsYou(summary: RowSummary): boolean {
+function needsYou(summary: RowSummary): boolean {
   return summary.ask !== null || summary.failed;
+}
+
+// One tree for every row. Before the first sync the store fills the same
+// map in place, so its size tells a map that gained a chat.
+let builtTree: { threads: Map<string, ThreadSummary>; size: number; tree: Tree } | null = null;
+function treeOf(threads: Map<string, ThreadSummary>): Tree {
+  const isSame = builtTree?.threads === threads && builtTree.size === threads.size;
+  if (!isSame) builtTree = { threads, size: threads.size, tree: buildTree([...threads.values()]) };
+  return builtTree!.tree;
+}
+
+// An open ask of a chat started under this row's chat, however deep, or of
+// one of their branches, as the sidebar's familyOf counts them. The row's
+// chat draws that ask's card, so folding the row must not hide it.
+export function familyAsk(state: ClientState, thread: string): string | null {
+  const tree = treeOf(state.threads);
+  const chat = state.threads.get(thread)?.chat ?? thread;
+  const pending = [...(tree.under.get(chat) ?? [])];
+  for (let child = pending.pop(); child; child = pending.pop()) {
+    for (const each of [child, ...(tree.branches.get(child.id) ?? [])]) {
+      const ask = rowSummary(state.events.get(each.id) ?? NO_EVENTS).ask;
+      if (ask) return `${child.title} asks: ${ask}`;
+    }
+    pending.push(...(tree.under.get(child.id) ?? []));
+  }
+  return null;
+}
+
+export function rowNeedsYou(state: ClientState, thread: string): boolean {
+  return needsYou(rowSummary(state.events.get(thread) ?? NO_EVENTS)) || familyAsk(state, thread) !== null;
 }
 
 // Needs you wins over replying, and replying over a new reply. seen is
 // undefined until the row has recorded what it first showed, so opening the
 // list doesn't mark every old reply new.
-function rowState(summary: RowSummary, running: boolean, seen: string | undefined): RowState {
-  if (needsYou(summary)) return "needs";
+function rowState(summary: RowSummary, family: string | null, running: boolean, seen: string | undefined): RowState {
+  if (needsYou(summary) || family !== null) return "needs";
   if (running) return "replying";
   const hasUnseen = summary.ended !== null && seen !== undefined && seen !== summary.ended;
   return hasUnseen ? "new" : "quiet";
@@ -60,6 +91,13 @@ function rowState(summary: RowSummary, running: boolean, seen: string | undefine
 function useRowSummary(store: Store, thread: string): RowSummary {
   const snapshot = () => rowSummary(store.get().events.get(thread) ?? NO_EVENTS);
   return useSyncExternalStore((fn) => store.subscribe(`thread:${thread}`, fn), snapshot, snapshot);
+}
+
+// Every event changes the threads map, so this reads on each one; the string
+// snapshot means other chats' events re-render nothing.
+function useFamilyAsk(store: Store, thread: string): string | null {
+  const snapshot = () => (thread === "" ? null : familyAsk(store.get(), thread));
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 
 const GLYPHS: Record<RowState, string> = { needs: "!", replying: "◐", new: "●", quiet: "" };
@@ -83,12 +121,13 @@ export function ListRow({ store, row, expanded, seen, onToggle, onClose, onSeen,
   const thread = item.kind === "chat" ? item.thread : "";
   const chatLabel = useTabLabel(store, thread);
   const summary = useRowSummary(store, thread);
+  const family = useFamilyAsk(store, thread);
   const running = useRunning(store, thread);
   const synced = useSynced(store);
   const name = item.kind === "terminal" ? terminalName(item.folder) : "";
   const title = item.kind === "chat" ? (chatLabel?.full ?? "chat") : `terminal ${name}`;
-  const state = rowState(summary, running, seen);
-  const snippet = state === "needs" ? (summary.ask ?? "The reply failed") : state === "new" ? summary.reply : "";
+  const state = rowState(summary, family, running, seen);
+  const snippet = state === "needs" ? (summary.ask ?? family ?? "The reply failed") : state === "new" ? summary.reply : "";
 
   // What an expanded row shows counts as seen, and so does what a row showed when it first appeared.
   useEffect(() => {

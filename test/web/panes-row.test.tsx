@@ -302,3 +302,28 @@ test("an expanded row is the box its chat's floating parts sit in, as a pane is"
   expect(rowBox).toContain("position: relative");
   expect(rowBox).toContain("overflow: clip");
 });
+
+test("an ask from a chat started under a row's chat makes that row need you, folded, and counts in the chip", async () => {
+  const store = storeWith("t1", "t2");
+  const parent = { thread: "t1", by: "model", call: "c1", execution: "x1", depth: 1 };
+  store.apply({ type: "event", event: event("k1", "thread.created", { title: "Child", model: "m", effort: "medium", system: "s", parent }) });
+  store.apply({ type: "event", event: event("k2", "thread.created", { title: "Grandchild", model: "m", effort: "medium", system: "s", parent: { ...parent, thread: "k1", depth: 2 } }) });
+  await mounted(openThread(openThread(EMPTY_LAYOUT, "t1"), "t2"), store, async (container) => {
+    await apply(store, "t1", "execution.started", { executionId: "x1" });
+    expect(glyph(container, "t1")).toBe("◐");
+    await apply(store, "k2", "perm.asked", ask("deep"));
+    expect(glyph(container, "t1")).toBe("!");
+    expect(snippet(container, "t1")).toBe("Grandchild asks: Allow run_command?");
+    expect(header(container, "t1").attributes["aria-expanded"]).toBe("false");
+
+    const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+    area.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+    row(container, "t1").getBoundingClientRect = () => ({ top: -100, bottom: -56 });
+    await act(async () => propsOf(area).onScroll());
+    expect(find(container, (node) => node.attributes?.class === "needs-chip")[0].textContent).toBe("! 1 needs you");
+
+    await apply(store, "k2", "perm.answered", { askId: "deep", decision: "allow" });
+    expect(glyph(container, "t1")).toBe("◐");
+    expect(find(container, (node) => node.attributes?.class === "needs-chip")).toHaveLength(0);
+  });
+});

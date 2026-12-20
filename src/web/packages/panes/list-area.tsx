@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type 
 import type { Store } from "../../store.ts";
 import { activeKey, closeThread, selectThread, type Layout } from "./layout.ts";
 import { dropGone, expand, fold, loadList, markSeen, rows, saveList, type ListState } from "./list.ts";
-import { ListRow, needsYou, rowSummary } from "./row.tsx";
+import { ListRow, rowNeedsYou } from "./row.tsx";
 import "./list.css";
 
 type Props = { store: Store; layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
@@ -20,13 +20,15 @@ function initialList(layout: Layout): ListState {
 }
 
 // The chats that need the owner, in the list's order, as one string so
-// other threads' events and live text re-render nothing.
+// other threads' events and live text re-render nothing. "threads" changes
+// on every event, so a chat started under a row that asks is counted too.
 function useNeeding(store: Store, threads: string[]): string {
   const subscribe = (fn: () => void) => {
-    const unsubscribes = threads.map((thread) => store.subscribe(`thread:${thread}`, fn));
+    const keys = ["threads", ...threads.map((thread) => `thread:${thread}`)];
+    const unsubscribes = keys.map((key) => store.subscribe(key, fn));
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   };
-  const snapshot = () => threads.filter((thread) => needsYou(rowSummary(store.get().events.get(thread) ?? []))).join("\n");
+  const snapshot = () => threads.filter((thread) => rowNeedsYou(store.get(), thread)).join("\n");
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
