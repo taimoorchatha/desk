@@ -10,3 +10,5 @@
 .context-said, .context-ask { margin: 4px 0 0; padding: 4px 8px; font-size: 12px; }
 .context-said { color: var(--muted); }
 .context-ask input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; }
+/* A long-press on these opens desk's menu, so iOS's own callout stays off them. Message text keeps it, and its selection. */
+[data-menu="chat"], [data-menu="tab"], [data-menu="tool"], [data-menu="pane"] { -webkit-touch-callout: none; }

@@ -8,9 +8,10 @@ import { contributionsOf, type Command, type CommandContext, type Keybinding, ty
 import type { Store } from "../../store.ts";
 import { buildMenu, type ItemRow, type Registry, type Row } from "./build.ts";
 import "./context.css";
-import type { MenuItem } from "./item.ts";
+import type { MenuItem, Picked } from "./item.ts";
 import { place, type Placed, type Rect } from "./place.ts";
 import { pickTarget, selectedUnder } from "./targets.ts";
+import { isLongPressHeld, keepsBrowserMenu, watchTouch } from "./touch.ts";
 
 // Module state rather than React state, so a key can open the menu from
 // outside any component, as the palette's state does. fromKeys: opened by a
@@ -59,7 +60,7 @@ export function onContextMenu(e: MouseEvent, store: Store): void {
   if (e.defaultPrevented) return;
   const selected = selectedUnder(window.getSelection(), before, e.target);
   const picked = pickTarget(e, selected);
-  if (!picked) return;
+  if (!picked || keepsBrowserMenu(picked)) return;
   const rows = buildMenu(picked, { store, thread: threadInUrl() }, registryNow());
   if (rows.length === 0) return;
   e.preventDefault();
@@ -80,15 +81,27 @@ export function menuForKeys(target: EventTarget | null, base: CommandContext): S
   return { rows, anchor: { left: box.left, right: box.left, top: box.bottom, bottom: box.top }, fromKeys: true };
 }
 
+// A long-press (touch.ts): the menu at the finger, unless one is open
+// already, as after Chrome on Android's own contextmenu for the same press.
+export function openFromTouch(picked: Picked, x: number, y: number, store: Store): boolean {
+  if (shown) return false;
+  const rows = buildMenu(picked, { store, thread: threadInUrl() }, registryNow());
+  if (rows.length === 0) return false;
+  openMenu({ rows, anchor: { left: x, right: x, top: y, bottom: y } });
+  return true;
+}
+
 // Drawn through the status slot, which every shell and page shows.
 export function ContextMenu({ store }: StatusItemProps) {
   useEffect(() => {
     const listener = (e: MouseEvent) => onContextMenu(e, store);
     window.addEventListener("pointerdown", rememberSelection, true);
     window.addEventListener("contextmenu", listener);
+    const stopTouch = watchTouch((picked, x, y) => openFromTouch(picked, x, y, store));
     return () => {
       window.removeEventListener("pointerdown", rememberSelection, true);
       window.removeEventListener("contextmenu", listener);
+      stopTouch();
       closeMenu();
     };
   }, [store]);
@@ -124,6 +137,8 @@ function MenuRoot({ shown }: { shown: Shown }) {
 
   useEffect(() => {
     const outside = (e: Event) => {
+      const isOpeningFinger = e.type === "touchmove" && isLongPressHeld();
+      if (isOpeningFinger) return;
       if (!root.current?.contains(e.target as Node)) closeMenu();
     };
     // Only the owner's own scrolling closes the menu, never a scroll event:
