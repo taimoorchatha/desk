@@ -81,6 +81,47 @@ test("the model list gives the window, and is read again only after 10 minutes",
   expect(ofType("context.compacted")).toHaveLength(1);
 });
 
+test("a model list that fails is asked again 30 seconds later, not 10 minutes", async () => {
+  let lists = 0;
+  const fake = createFakeLlm(() => ({ text: "<summary>S.</summary>" }));
+  const listed = [{ id: "fake", name: "fake", contextWindow: 1000, efforts: [] }];
+  const llm: Llm = { ...fake, listModels: async () => (++lists === 1 ? Promise.reject(new Error("network blip")) : listed) };
+  let clock = 0;
+  const { chat, beforeStep, ofType } = setup({}, {}, { llm, now: () => clock });
+  chat.exchange("one", 990);
+  await beforeStep();
+  clock += 10_000;
+  await beforeStep();
+  expect(lists).toBe(1);
+  expect(ofType("context.compacted")).toHaveLength(0);
+
+  clock += 20_000;
+  await beforeStep();
+  expect(lists).toBe(2);
+  expect(ofType("context.compacted")).toHaveLength(1);
+});
+
+test("two chats that step while the model list is read share that one read", async () => {
+  let lists = 0;
+  const gate = Promise.withResolvers<void>();
+  const fake = createFakeLlm(() => ({ text: "<summary>S.</summary>" }));
+  const listed = [{ id: "fake", name: "fake", contextWindow: 1000, efforts: [] }];
+  const llm: Llm = { ...fake, listModels: async () => (lists++, await gate.promise, listed) };
+  const chats = { a: createChat(), b: createChat() };
+  const append = (...inputs: AppendInput[]) => {
+    for (const input of inputs) chats[input.thread as "a" | "b"].append(input.type, input.data, input.parent);
+  };
+  const compactions = createCompactions({ llm, bus: createBus(), append, eventsOf: (thread) => chats[thread as "a" | "b"].view(), settings: () => ({}) });
+  chats.a.exchange("one", 990);
+  chats.b.exchange("one", 990);
+  const first = compactions.beforeStep("a", { executionId: "e1" }, new AbortController().signal);
+  const second = compactions.beforeStep("b", { executionId: "e2" }, new AbortController().signal);
+  gate.resolve();
+
+  expect(await Promise.all([first, second])).toEqual([{ stored: true }, { stored: true }]);
+  expect(lists).toBe(1);
+});
+
 test("side questions are skipped, and a refused cut writes nothing and asks no model", async () => {
   const btw = setup(small, { kind: "btw" });
   btw.chat.exchange("one", 900);

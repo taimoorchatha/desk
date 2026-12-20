@@ -24,6 +24,7 @@ export type CompactionSettings = NonNullable<Settings["compaction"]>;
 const AT = 0.8;
 const MAX_TOKENS = 400_000;
 const WINDOWS_READ_EVERY_MS = 10 * 60_000;
+const WINDOWS_RETRY_MS = 30_000;
 // More than this many in one execution means one step adds more than a
 // compaction frees, and compacting again would only spend money.
 const AUTO_PER_EXECUTION = 3;
@@ -88,15 +89,27 @@ function sizeNow(events: StoredEvent[]): number {
 // Each model's window from the model list, kept in memory and read again at
 // most every 10 minutes. The window shapes no request bytes, only when a
 // compaction happens, so it needn't be pinned in the log. 0 means unknown.
+// A list that failed or was too slow is asked again after 30 seconds, and
+// chats that step meanwhile wait for the one read in flight.
 function createWindows(llm: Llm, now: () => number) {
   let windows = new Map<string, number>();
-  let readAt = -Infinity;
+  let answeredAt = -Infinity;
+  let triedAt = -Infinity;
+  let reading: Promise<void> | undefined;
+
+  async function read() {
+    triedAt = now();
+    const listed = await listModelsQuickly(() => llm.listModels());
+    if (!listed) return;
+    windows = new Map(listed.map((info) => [`${providerOf(info)}/${info.id}`, info.contextWindow]));
+    answeredAt = now();
+  }
+
   return async function windowOf(provider: string, model: string): Promise<number> {
-    if (now() - readAt >= WINDOWS_READ_EVERY_MS) {
-      readAt = now();
-      const listed = await listModelsQuickly(() => llm.listModels());
-      if (listed) windows = new Map(listed.map((info) => [`${providerOf(info)}/${info.id}`, info.contextWindow]));
-    }
+    const isStale = now() - answeredAt >= WINDOWS_READ_EVERY_MS;
+    const mayTryAgain = now() - triedAt >= WINDOWS_RETRY_MS;
+    if (isStale && mayTryAgain && !reading) reading = read().finally(() => (reading = undefined));
+    if (reading) await reading;
     return windows.get(`${provider}/${model}`) ?? 0;
   };
 }
