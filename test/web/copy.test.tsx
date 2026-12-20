@@ -73,8 +73,38 @@ test("command output's Copy writes stdout then stderr", async () => {
   expect(copied).toEqual(["a.md\n\nls: b: missing"]);
 });
 
+// The 1.5 s timers this test's own button sets that are still pending. Counting
+// jest.getTimerCount() instead would include timers left behind by other test
+// files that share the process, so the answer would depend on file order.
+function watchCopyTimers() {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const pending = new Set<unknown>();
+  globalThis.setTimeout = ((callback: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms !== 1500) return realSet(callback, ms, ...args);
+    const id: unknown = realSet(() => {
+      pending.delete(id);
+      callback();
+    }, ms, ...args);
+    pending.add(id);
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: any) => {
+    pending.delete(id);
+    return realClear(id);
+  }) as typeof clearTimeout;
+  return {
+    pending: () => pending.size,
+    restore() {
+      globalThis.setTimeout = realSet;
+      globalThis.clearTimeout = realClear;
+    },
+  };
+}
+
 test("Copied turns back to Copy after 1.5 s, and an unmounted button leaves no timer", async () => {
   jest.useFakeTimers();
+  const timers = watchCopyTimers();
   const dom = installDom();
   try {
     const { createRoot } = await import("react-dom/client");
@@ -83,13 +113,17 @@ test("Copied turns back to Copy after 1.5 s, and an unmounted button leaves no t
     const button = dom.container.childNodes[0];
     await act(async () => click(button));
     expect(dom.container.textContent).toBe("Copied");
+    expect(timers.pending()).toBe(1);
     await act(async () => jest.advanceTimersByTime(1500));
     expect(dom.container.textContent).toBe("Copy");
+    expect(timers.pending()).toBe(0);
     await act(async () => click(button));
+    expect(timers.pending()).toBe(1);
     await act(async () => root.unmount());
-    expect(jest.getTimerCount()).toBe(0);
+    expect(timers.pending()).toBe(0);
   } finally {
     dom.uninstall();
+    timers.restore();
     jest.useRealTimers();
   }
 });
