@@ -3,6 +3,7 @@
 // what it finds itself: a selection and a link. See docs/spec/context-menu.md.
 import { definePackage } from "../../slots.tsx";
 import type { MenuContext, MenuItem } from "./item.ts";
+import { contextCommands, contextKeys } from "./keys.ts";
 import { ContextMenu } from "./menu.tsx";
 
 // Off https and off localhost the browser has no clipboard API at all.
@@ -27,5 +28,5 @@ const items: MenuItem[] = [
 export const context = definePackage({
   id: "context",
   defines: { "context.menu": { kind: "many", keyedBy: "on" } },
-  slots: { "context.menu": items, status: { render: ContextMenu } },
+  slots: { "context.menu": items, command: contextCommands, keybinding: contextKeys, status: { render: ContextMenu } },
 });

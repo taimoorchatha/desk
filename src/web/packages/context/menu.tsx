@@ -3,8 +3,8 @@
 // from the context.menu slot (see item.ts), so turning the package off brings
 // the browser's menu back everywhere.
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { commandById, threadInUrl } from "../../keys.ts";
-import { contributionsOf, type Command, type Keybinding, type StatusItemProps } from "../../slots.tsx";
+import { commandById, isTextField, threadInUrl } from "../../keys.ts";
+import { contributionsOf, type Command, type CommandContext, type Keybinding, type StatusItemProps } from "../../slots.tsx";
 import type { Store } from "../../store.ts";
 import { buildMenu, type ItemRow, type Registry, type Row } from "./build.ts";
 import "./context.css";
@@ -12,9 +12,10 @@ import type { MenuItem } from "./item.ts";
 import { place, type Placed, type Rect } from "./place.ts";
 import { pickTarget, selectedUnder } from "./targets.ts";
 
-// Module state rather than React state, so a key (package CMB) can open the
-// menu from outside any component, as the palette's state does.
-type Shown = { rows: Row[]; anchor: Rect };
+// Module state rather than React state, so a key can open the menu from
+// outside any component, as the palette's state does. fromKeys: opened by a
+// key, so its first item takes the focus.
+type Shown = { rows: Row[]; anchor: Rect; fromKeys?: boolean };
 let shown: Shown | null = null;
 // Each opening draws a fresh menu, with nothing left from the last one.
 let openings = 0;
@@ -51,6 +52,10 @@ export function rememberSelection(e: PointerEvent): void {
 export function onContextMenu(e: MouseEvent, store: Store): void {
   const before = selectedBefore;
   selectedBefore = "";
+  // The browser's own contextmenu for the key that just opened the menu, such
+  // as Chrome's on releasing the menu key in Windows. A right-click elsewhere
+  // closed the menu on pointerdown, before this.
+  if (shown) return e.preventDefault();
   if (e.defaultPrevented) return;
   const selected = selectedUnder(window.getSelection(), before, e.target);
   const picked = pickTarget(e, selected);
@@ -60,6 +65,19 @@ export function onContextMenu(e: MouseEvent, store: Store): void {
   e.preventDefault();
   const pointer = { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY };
   openMenu({ rows, anchor: pointer });
+}
+
+// Shift+F10 or the menu key: the menu for the focused element, below it, or
+// null where the key stays the browser's. Only key presses reach this, through
+// keys.ts, so it is the owner's press as a trusted right-click is.
+export function menuForKeys(target: EventTarget | null, base: CommandContext): Shown | null {
+  const picked = pickTarget({ shiftKey: false, isTrusted: true, target }, "");
+  if (!picked) return null;
+  const rows = buildMenu(picked, base, registryNow());
+  if (rows.length === 0) return null;
+  const box = (target as Element).getBoundingClientRect();
+  // Top and bottom swap, so place() opens the menu below the element, or flips it above.
+  return { rows, anchor: { left: box.left, right: box.left, top: box.bottom, bottom: box.top }, fromKeys: true };
 }
 
 // Drawn through the status slot, which every shell and page shows.
@@ -159,7 +177,11 @@ function MenuRoot({ shown }: { shown: Shown }) {
     run(row, "");
   }
 
+  // What no level of the menu took: Esc in the ask line closes the menu, and
+  // Tab there stays in it, as the menu keeps the page behind out of reach.
   function onKeyDown(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
+    if (e.key === "Tab") return e.preventDefault();
     if (e.key !== "Escape") return;
     e.preventDefault();
     closeMenu();
@@ -177,7 +199,7 @@ function MenuRoot({ shown }: { shown: Shown }) {
   );
   return (
     <div ref={root} className="context-root" onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
-      <MenuList rows={shown.rows} anchor={shown.anchor} shared={{ busy, choose }} foot={foot} menuRef={top} />
+      <MenuList rows={shown.rows} anchor={shown.anchor} shared={{ busy, choose }} takeFocus={shown.fromKeys ? "first" : "menu"} close={closeMenu} foot={foot} menuRef={top} />
     </div>
   );
 }
@@ -209,56 +231,138 @@ function Ask({ row, onAnswer }: { row: ItemRow; onAnswer: (args: string) => void
   );
 }
 
-type ListProps = { rows: Row[]; anchor: Rect; shared: Shared; foot?: ReactNode; menuRef?: RefObject<HTMLDivElement | null> };
+// takeFocus: what is focused once the menu is placed: the menu itself after a
+// right-click, its first item after a key, nothing for a submenu the pointer opened.
+type ListProps = { rows: Row[]; anchor: Rect; shared: Shared; takeFocus: "menu" | "first" | null; close: () => void; foot?: ReactNode; menuRef?: RefObject<HTMLDivElement | null> };
+type Child = { id: string; anchor: Rect; button: HTMLElement; byKey: boolean };
 
-// One level of the menu: the top, or a submenu placed beside its item.
-function MenuList({ rows, anchor, shared, foot, menuRef }: ListProps) {
+// Letters typed within this long of each other make one word.
+const TYPEAHEAD_MS = 500;
+
+// One level of the menu: the top, or a submenu placed beside its item. Each
+// level takes the keys pressed on its own items; a submenu's keys never reach
+// the level around it.
+function MenuList({ rows, anchor, shared, takeFocus, close, foot, menuRef }: ListProps) {
   const own = useRef<HTMLDivElement>(null);
   const element = menuRef ?? own;
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const typed = useRef({ text: "", at: 0 });
   const [placed, setPlaced] = useState<Placed | null>(null);
-  const [child, setChild] = useState<{ id: string; anchor: Rect } | null>(null);
+  const [child, setChild] = useState<Child | null>(null);
+  // Roving tabindex: the item last focused is the one Tab would reach.
+  const [active, setActive] = useState(0);
   const baseId = useId();
+  const itemIndexes = rows.flatMap((row, i) => (row.kind === "item" ? [i] : []));
 
   useLayoutEffect(() => {
     const box = element.current!.getBoundingClientRect();
     setPlaced(place(anchor, { width: box.width, height: box.height }, { width: window.innerWidth, height: window.innerHeight }));
   }, [anchor]);
 
-  // A browser focuses nothing with visibility: hidden, so the top menu takes
-  // the focus only once it is placed and shown.
+  // A browser focuses nothing with visibility: hidden, so a menu takes the
+  // focus only once it is placed and shown.
   const isPlaced = placed !== null;
   const isTop = menuRef !== undefined;
   useEffect(() => {
-    if (isPlaced && isTop) element.current?.focus();
-  }, [isPlaced]);
+    if (!isPlaced) return;
+    if (takeFocus === "menu") element.current?.focus();
+    if (takeFocus === "first") focusItem(0);
+  }, [isPlaced, takeFocus]);
 
-  function openChild(row: ItemRow, button: HTMLElement) {
-    if (row.disabled || child?.id === row.item.id) return;
+  function focusItem(position: number) {
+    const count = itemIndexes.length;
+    buttons.current[itemIndexes[(position + count) % count]!]?.focus();
+  }
+
+  function openChild(row: ItemRow, button: HTMLElement, byKey: boolean) {
+    if (row.disabled) return;
+    const isOpen = child?.id === row.item.id;
+    if (isOpen && !byKey) return;
     const box = button.getBoundingClientRect();
-    setChild({ id: row.item.id, anchor: { left: box.left, right: box.right, top: box.top, bottom: box.bottom } });
+    setChild({ id: row.item.id, anchor: { left: box.left, right: box.right, top: box.top, bottom: box.bottom }, button, byKey });
+  }
+
+  function closeChild() {
+    child?.button.focus();
+    setChild(null);
+  }
+
+  // The pointer moves the focus too, so the keys go on from the item under it;
+  // not while the owner types into the ask line.
+  function onPointerEnter(row: ItemRow, button: HTMLButtonElement) {
+    if (!isTextField(document.activeElement)) button.focus();
+    if (row.item.submenu) openChild(row, button, false);
+    else setChild(null);
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    const at = itemIndexes.findIndex((i) => buttons.current[i] === e.target);
+    const isOnMenu = e.target === element.current;
+    if (at === -1 && !isOnMenu) return;
+    const move = (to: number) => {
+      e.preventDefault();
+      focusItem(to);
+    };
+    const isForward = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey);
+    const isBack = e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey);
+    if (isForward) return move(at + 1);
+    if (isBack) return move(at === -1 ? -1 : at - 1);
+    if (e.key === "Home") return move(0);
+    if (e.key === "End") return move(-1);
+    const closesLevel = e.key === "Escape" || (e.key === "ArrowLeft" && !isTop);
+    if (closesLevel) {
+      e.preventDefault();
+      return close();
+    }
+    const isLetter = e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (isLetter) {
+      e.preventDefault();
+      const now = Date.now();
+      const isWord = now - typed.current.at < TYPEAHEAD_MS;
+      typed.current = { text: (isWord ? typed.current.text : "") + e.key.toLowerCase(), at: now };
+      const found = typeahead(itemIndexes.map((i) => (rows[i] as ItemRow).title), at, typed.current.text);
+      if (found !== -1) focusItem(found);
+      return;
+    }
+    if (at === -1) return;
+    const row = rows[itemIndexes[at]!] as ItemRow;
+    const isEnterOrSpace = e.key === "Enter" || e.key === " ";
+    const opensChild = row.item.submenu && (isEnterOrSpace || e.key === "ArrowRight");
+    if (opensChild) {
+      e.preventDefault();
+      return openChild(row, e.target as HTMLElement, true);
+    }
+    if (isEnterOrSpace) {
+      e.preventDefault();
+      shared.choose(row);
+    }
   }
 
   const position = placed ? { left: placed.left, top: placed.top, maxHeight: placed.maxHeight } : { left: anchor.right, top: anchor.top, visibility: "hidden" as const };
   return (
-    <div ref={element} className="context-menu" role="menu" tabIndex={-1} style={position}>
+    <div ref={element} className="context-menu" role="menu" tabIndex={-1} style={position} onKeyDown={onKeyDown}>
       {rows.map((row, i) => {
         if (row.kind === "separator") return <div key={`separator-${i}`} role="separator" className="context-separator" />;
         const isSubmenu = row.item.submenu === true;
         const isOpen = child?.id === row.item.id;
         const reasonId = `${baseId}-${i}`;
+        const order = itemIndexes.indexOf(i);
         return (
           <div key={row.item.id} className="context-row">
             <button
+              ref={(button) => void (buttons.current[i] = button)}
               type="button"
               role="menuitem"
               className="context-item"
+              tabIndex={order === active ? 0 : -1}
               aria-disabled={row.disabled ? "true" : undefined}
               aria-describedby={row.disabled ? reasonId : undefined}
               aria-keyshortcuts={row.shortcut?.aria}
               aria-haspopup={isSubmenu ? "menu" : undefined}
               aria-expanded={isSubmenu ? isOpen : undefined}
-              onPointerEnter={(e) => (isSubmenu ? openChild(row, e.currentTarget) : setChild(null))}
-              onClick={(e) => (isSubmenu ? openChild(row, e.currentTarget) : shared.choose(row))}
+              onFocus={() => setActive(order)}
+              onPointerEnter={(e) => onPointerEnter(row, e.currentTarget)}
+              onClick={(e) => (isSubmenu ? openChild(row, e.currentTarget, false) : shared.choose(row))}
             >
               <span className="context-title">{row.title}</span>
               {shared.busy === row.item.id ? <span className="context-key">…</span> : row.shortcut && <span className="context-key">{row.shortcut.text}</span>}
@@ -273,11 +377,25 @@ function MenuList({ rows, anchor, shared, foot, menuRef }: ListProps) {
                 </span>
               )}
             </button>
-            {isOpen && <MenuList rows={row.children} anchor={child!.anchor} shared={shared} />}
+            {isOpen && <MenuList rows={row.children} anchor={child!.anchor} shared={shared} takeFocus={child!.byKey ? "first" : null} close={closeChild} />}
           </div>
         );
       })}
       {foot}
     </div>
   );
+}
+
+// The item a typed letter or word jumps to, or -1. One letter, or the same
+// letter again, steps past the current item, so pressing it again cycles; a
+// word typed quickly may match the current item itself.
+export function typeahead(titles: string[], at: number, typed: string): number {
+  const isOneLetter = [...typed].every((letter) => letter === typed[0]);
+  const wanted = isOneLetter ? typed[0]! : typed;
+  const start = isOneLetter ? at + 1 : Math.max(at, 0);
+  for (let step = 0; step < titles.length; step++) {
+    const i = (start + step) % titles.length;
+    if (titles[i]!.toLowerCase().startsWith(wanted)) return i;
+  }
+  return -1;
 }
