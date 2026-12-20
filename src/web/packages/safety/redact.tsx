@@ -1,13 +1,13 @@
 // Redact: when a secret leaks into a message, a command or a tool's output, blank it
 // everywhere it is shown or sent to the model. It can't be undone, so a reason
 // and a confirm step come first.
-import { useContext, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { branchOf, forkPoint } from "../../../branches/view.ts";
 import { redactableTypes } from "../../../store/redact.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { definePackage, type EventActionProps } from "../../slots.tsx";
-import { DEFAULT_TITLE, TabThreadContext, useStore, type Store } from "../../store.ts";
+import { DEFAULT_TITLE, useStore, type Store } from "../../store.ts";
 import { addCard, redactMenu } from "./redact-menu.ts";
 
 // A tool step offers both, since its command and its output can each hold the secret.
@@ -47,12 +47,16 @@ function RedactAction({ event, events }: EventActionProps) {
   }, [isConfirming, event.thread, event.id]);
   const isRedacted = events.some((each) => each.type === "event.redacted" && (each.data as EventData["event.redacted"]).target === event.id);
   const canRedact = !isRedacted && redactableTypes.includes(event.type);
-  // The right-click menu opens this card through requestRedact, as the button does.
-  const tab = useContext(TabThreadContext) ?? event.thread;
+  // The right-click menu opens this card through requestRedact, as the button
+  // does, when root is inside the right-clicked message or step.
+  const root = useRef<Element | null>(null);
+  const keepRoot = (element: Element | null) => {
+    root.current = element;
+  };
   useEffect(() => {
     if (!canRedact) return;
-    return addCard({ event: event.id, tab, open: () => setReason((now) => now ?? "") });
-  }, [canRedact, event.id, tab]);
+    return addCard({ event: event.id, root, open: () => setReason((now) => now ?? "") });
+  }, [canRedact, event.id]);
   if (!canRedact) return null;
 
   async function redact(e: FormEvent) {
@@ -76,13 +80,13 @@ function RedactAction({ event, events }: EventActionProps) {
 
   if (reason === null) {
     return (
-      <div className="msg safety-action">
+      <div ref={keepRoot} className="msg safety-action">
         <button onClick={() => setReason("")}>{LABELS[event.type] ?? "Redact"}</button>
       </div>
     );
   }
   return (
-    <form className="msg confirm" onSubmit={(e) => void redact(e)}>
+    <form ref={keepRoot} className="msg confirm" onSubmit={(e) => void redact(e)}>
       This replaces the text with "[redacted]" in this chat's log, on this page and in every later request to the model, for good.
       It doesn't reach copies elsewhere: a message sent to or received from another chat, or a subtask's result sent to main (redact each copy too), files saved in checkpoints, or what the model has already received.
       desk also rewrites the backup it keeps of the log; if that fails, it says so only in its terminal.
