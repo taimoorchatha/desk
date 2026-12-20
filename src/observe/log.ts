@@ -44,16 +44,30 @@ function withoutCurrentTask(text: string): string {
 // count. A pass counts only when its `through` is in this view's own
 // conversation order, so a branch keeps exactly the observations of what it
 // inherited. A reflection counts only when the pass it names does; redacted,
-// it no longer stands in, and the passes it covered come back.
-export function observationLog(view: StoredEvent[], cut?: string): ObservationLog {
+// it no longer stands in, and the passes it covered come back. order: the
+// view's conversation order, when the caller already has it.
+export function observationLog(view: StoredEvent[], cut?: string, order?: StoredEvent[]): ObservationLog {
   const events = threadOrder(view);
-  const position = new Map(conversationOrder(events).map((item, index) => [item.id, index]));
+  const allPasses = events.filter((event) => event.type === "om.observed");
+  // Positions of only the items the passes and the cut name: a chat has far
+  // fewer of those than items, and this runs after every background pass.
+  const named = new Set<string>(cut === undefined ? [] : [cut]);
+  for (const pass of allPasses) {
+    const { from, through } = pass.data as Observed;
+    named.add(through);
+    if (from !== null) named.add(from);
+  }
+  const items = order ?? conversationOrder(events);
+  const position = new Map<string, number>();
+  for (let index = 0; index < items.length; index++) {
+    const { id } = items[index]!;
+    if (named.has(id)) position.set(id, index);
+  }
   const limit = cut === undefined ? Infinity : (position.get(cut) ?? -1);
   const redacted = new Set(events.filter((event) => event.type === "event.redacted").map((event) => (event.data as EventData["event.redacted"]).target));
   const placeOf = (pass: StoredEvent) => position.get((pass.data as Observed).through) ?? -1;
   const counts = (pass: StoredEvent) => placeOf(pass) !== -1 && placeOf(pass) <= limit;
 
-  const allPasses = events.filter((event) => event.type === "om.observed");
   const passById = new Map(allPasses.map((pass) => [pass.id, pass]));
   const reflection = events.findLast((event) => {
     if (event.type !== "om.reflected" || redacted.has(event.id)) return false;

@@ -74,8 +74,8 @@ export function itemText(event: StoredEvent): string {
 
 // The items after `from` (null or not in the view: from the start) through
 // `through`, in conversation order. Empty when `through` isn't in the view.
-export function rangeItems(view: StoredEvent[], from: string | null, through: string): StoredEvent[] {
-  const order = conversationOrder(view);
+// order: the view's conversation order, when the caller already has it.
+export function rangeItems(view: StoredEvent[], from: string | null, through: string, order = conversationOrder(view)): StoredEvent[] {
   const end = order.findIndex((item) => item.id === through);
   if (end === -1) return [];
   const start = order.findIndex((item) => item.id === from);
@@ -111,10 +111,12 @@ export function requestEnds(view: StoredEvent[]): Set<string> {
 // Where to end each pass, so no pass reads more than maxChars of
 // transcript: the newest request end that still fits, then on from there.
 // A stretch with no request end inside it can't be split, and is one pass
-// even when it is over. The last end is always `through`.
-export function splitRange(view: StoredEvent[], from: string | null, through: string, maxChars: number): string[] {
-  const items = rangeItems(view, from, through);
-  const ends = requestEnds(view);
+// even when it is over. The last end is always `through`. Every reply that
+// answered an end before `through` was sent in through's request, so the
+// range's own items find its ends without walking the whole chat.
+export function splitRange(view: StoredEvent[], from: string | null, through: string, maxChars: number, order = conversationOrder(view)): string[] {
+  const items = rangeItems(view, from, through, order);
+  const ends = requestEnds(items);
   const throughs: string[] = [];
   let pieceChars = 0;
   let pendingChars = 0;

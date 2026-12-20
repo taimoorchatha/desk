@@ -7,7 +7,7 @@
 import { listModelsQuickly } from "../http/thread-provider.ts";
 import { replyText } from "../llm/content.ts";
 import { ANTHROPIC } from "../llm/providers.ts";
-import type { LlmResult, ReplyContent, StoredEvent, Usage } from "../types.ts";
+import type { EventData, LlmResult, ReplyContent, StoredEvent, Usage } from "../types.ts";
 import type { ObserveEventData } from "./events.ts";
 import { logText, observationLog, observationText } from "./log.ts";
 import { callObserver, DATED_LINE, type Model, type ObserveDeps, observerModel, redactedSince, requestFor } from "./observe.ts";
@@ -45,12 +45,32 @@ async function ask(deps: ObserveDeps, model: Model, log: string, further: boolea
   return result;
 }
 
+// At most the notes since the newest reflection, in tokens: it and every
+// pass after it, as stored. The fold drops some (redacted, repeated), so at
+// or under reflectAt here nothing is due, and the whole log needn't be
+// folded after every pass. view: in thread order, so a redaction comes after
+// what it redacts.
+function notesAtMost(view: StoredEvent[]): number {
+  const redacted = new Set<string>();
+  let chars = 0;
+  for (let i = view.length - 1; i >= 0; i--) {
+    const event = view[i]!;
+    if (event.type === "event.redacted") redacted.add((event.data as EventData["event.redacted"]).target);
+    const isNotes = event.type === "om.observed" || event.type === "om.reflected";
+    if (!isNotes || redacted.has(event.id)) continue;
+    chars += observationText((event.data as { content: ReplyContent }).content).length + 1;
+    if (event.type === "om.reflected") break;
+  }
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+
 // Tidies the chat's notes when, since the newest reflection, they are over
 // reflectAt (40,000 tokens). An answer still over half of it is asked once
 // more to condense further; still too long, it is kept anyway. Appends
 // om.reflected or om.failed; undefined when nothing was due.
 export async function reflect(deps: ObserveDeps, run: ReflectRun): Promise<Reflected | undefined> {
   const reflectAt = run.reflectAt ?? REFLECT_AT;
+  if (notesAtMost(run.view) <= reflectAt) return undefined;
   const log = observationLog(run.view);
   const newest = log.passes.at(-1);
   const text = logText(log);

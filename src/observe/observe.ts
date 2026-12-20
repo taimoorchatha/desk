@@ -11,7 +11,7 @@ import { priceOf } from "../llm/prices.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { isBefore } from "../loop/order.ts";
 import { isRetryable, RETRY_DELAYS_MS, retryAfterMs, waitToRetry } from "../loop/retry.ts";
-import { threadProvider, threadSettings } from "../loop/request.ts";
+import { conversationOrder, threadProvider, threadSettings } from "../loop/request.ts";
 import { effortFor } from "../settings/file.ts";
 import type { AppendInput, Llm, LlmRequest, LlmResult, ModelInfo, StoredEvent } from "../types.ts";
 import type { ObserveEventData } from "./events.ts";
@@ -145,15 +145,15 @@ export function redactedSince(deps: ObserveDeps, run: { thread: string; view: St
   return deps.eventsOf(run.thread).some((event) => event.type === "event.redacted" && !read.has(event.id));
 }
 
-// One pass over (from, through]; appends om.observed or om.failed.
-async function observeOnce(deps: ObserveDeps, run: ObserveRun, model: Model, from: string | null, through: string, notes: string): Promise<ObserveEventData["om.observed"] | { failed: string }> {
+// One pass over (from, through]; appends om.observed or om.failed. order: the view's conversation order.
+async function observeOnce(deps: ObserveDeps, run: ObserveRun, order: StoredEvent[], model: Model, from: string | null, through: string, notes: string): Promise<ObserveEventData["om.observed"] | { failed: string }> {
   const call = model.provider === ANTHROPIC ? { model: model.model } : { model: model.model, provider: model.provider };
   const fail = (reason: string, usage?: LlmResult["usage"]) => {
     const data: ObserveEventData["om.failed"] = { what: "observe", reason, ...call, ...(usage ? { usage } : {}) };
     deps.append({ thread: run.thread, type: "om.failed", data });
     return { failed: reason };
   };
-  const transcript = rangeTranscript(rangeItems(run.view, from, through));
+  const transcript = rangeTranscript(rangeItems(run.view, from, through, order));
   let result: LlmResult | "timed out";
   try {
     result = await callObserver(deps, requestFor(model, observerMessage(newestNotes(notes), transcript)), run.signal ?? new AbortController().signal);
@@ -177,14 +177,16 @@ export async function observe(deps: ObserveDeps, run: ObserveRun): Promise<Obser
   const refusal = observerRefusal(deps.llm, run.view, run.chosen);
   if (refusal) return { failed: refusal };
 
-  let notes = run.from === null ? "" : logText(observationLog(run.view, run.from));
+  // Each fold below would order the whole chat again: once is enough.
+  const order = conversationOrder(run.view);
+  let notes = run.from === null ? "" : logText(observationLog(run.view, run.from, order));
   const room = Math.floor(MESSAGE_TOKENS * CHARS_PER_TOKEN) - OBSERVER_PROMPT.length - Math.min(notes.length, NOTES_TOKENS * CHARS_PER_TOKEN);
-  const throughs = splitRange(run.view, run.from, run.through, room);
+  const throughs = splitRange(run.view, run.from, run.through, room, order);
   if (throughs.length === 0) return { failed: "nothing to observe" };
 
   let from = run.from;
   for (const through of throughs) {
-    const pass = await observeOnce(deps, run, model, from, through, notes);
+    const pass = await observeOnce(deps, run, order, model, from, through, notes);
     if ("failed" in pass) return pass;
     notes = [notes, observationText(pass.content)].filter((text) => text !== "").join("\n");
     from = through;
