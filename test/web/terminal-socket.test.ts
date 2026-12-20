@@ -177,14 +177,6 @@ test("xterm.js's answers to queries in desk's replay never reach the program; la
   finish();
   expect(typed(socket)).toEqual(["\x1b[1;1R"]);
 
-  // A page that fell behind is resynced, and that replay is quiet too.
-  socket.onmessage!(query("live"));
-  socket.text({ type: "skipped", bytes: 5000, resync: replay.length });
-  socket.onmessage!(query(replay));
-  finish();
-  socket.onmessage!(query("\x1b[6n"));
-  finish();
-  expect(typed(socket)).toEqual(["\x1b[1;1R", "\x1b[1;1R"]);
 });
 
 test("the attachment says it is replaying from desk's ready until the replay is written", () => {
@@ -197,8 +189,20 @@ test("the attachment says it is replaying from desk's ready until the replay is 
   expect(attached.isReplaying()).toBe(true);
   finish();
   expect(attached.isReplaying()).toBe(false);
+});
+
+// In a flood skipped comes again and again; holding keys through each resync
+// kept Ctrl+C from ever reaching the program (decision 10, G477).
+test("keys typed while a page that fell behind is resynced reach the program at once", () => {
+  const { screen } = fakeScreen();
+  const { attached, socket } = attach("t1", screen);
+  socket.open();
+  socket.text({ type: "ready", cols: 80, rows: 24, title: "", state: "running", resync: 0 });
   socket.text({ type: "skipped", bytes: 5000, resync: 4 });
-  expect(attached.isReplaying()).toBe(true);
+  socket.onmessage!(query("1234"));
+  expect(attached.isReplaying()).toBe(false);
+  attached.input("\x03");
+  expect(typed(socket)).toEqual(["\x03"]);
 });
 
 test("taken by another tab stays taken when desk then closes the socket", () => {

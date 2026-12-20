@@ -243,12 +243,13 @@ test("a page that fell further behind than the ring is told what it skipped and 
   expect(socket.bytesSent()).toBe(256 * KB);
   expect(socket.texts.some((frame) => frame.type === "skipped")).toBe(false);
 
-  const beforeSkip = socket.bytesSent();
   terminals.ack(id, socket, 10_000 * KB);
   const sentTo = 256 * KB - resyncBytes;
   const ringStart = 384 * KB + 9 - 64 * KB;
   const skipped = ringStart - sentTo;
-  expect(socket.texts.at(-1)).toEqual({ type: "skipped", bytes: skipped, resync: socket.bytesSent() - beforeSkip });
+  // No replay length: in a flood skipped comes again and again, and the page
+  // holds keys during a replay, so with one Ctrl+C couldn't stop the flood.
+  expect(socket.texts.at(-1)).toEqual({ type: "skipped", bytes: skipped });
   expect(socket.output()).toEndWith("\x1bcthe end\x1b[?1000l\x1b[?1l\x1b[?25h\x1b[?1004l\x1b[?1006l\x1b[?2004l");
 });
 

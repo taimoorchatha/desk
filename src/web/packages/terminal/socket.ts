@@ -26,12 +26,13 @@ export type TerminalStatus =
 
 export type Notice = { kind: "skipped" | "dropped"; bytes: number };
 
-// resync: how many bytes of replay follow ready or skipped.
+// resync: how many bytes of replay follow ready. skipped has none, so keys
+// typed during a flood, Ctrl+C above all, are never held (decision 10).
 type DeskFrame =
   | { type: "ready"; cols: number; rows: number; title: string; state: "running" | "exited"; resync?: number }
   | { type: "exited"; code: number | null; signal: string | null }
   | { type: "taken" }
-  | { type: "skipped"; bytes: number; resync?: number }
+  | { type: "skipped"; bytes: number }
   | { type: "dropped"; bytes: number };
 
 // What this needs of xterm.js's Terminal, so tests can pass a plain object.
@@ -165,7 +166,6 @@ export function attachTerminal(id: string, screen: Screen, on: Handlers, after =
         taken = true;
         return on.status({ kind: "taken" });
       }
-      if (frame.type === "skipped") replayEnd = received + (frame.resync ?? 0);
       on.notice({ kind: frame.type, bytes: frame.bytes });
     }
 
