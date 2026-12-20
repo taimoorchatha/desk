@@ -3,6 +3,7 @@
 // The fields shown are the ones the route sends back; alwaysAsk is edited in
 // the file, because its rows are the owner's own words.
 import { useState } from "react";
+import { SettingRow } from "../settings/row.tsx";
 import { type YoloFields, saveYolo } from "./state.ts";
 
 const SWITCHES = [
@@ -42,23 +43,19 @@ export function YoloForm({ yolo }: { yolo: YoloFields }) {
     <div className="yolo-form">
       <h3>YOLO's switches</h3>
       {SWITCHES.map((each) => (
-        <div key={each.name}>
-          <label>
-            <input type="checkbox" checked={draft[each.name]} onChange={(e) => setDraft({ ...draft, [each.name]: e.target.checked })} /> {each.label}
-          </label>
-          {"warning" in each && <p className="notice">{each.warning}</p>}
-        </div>
+        <SettingRow key={each.name} label={each.label} warning={"warning" in each ? each.warning : undefined}>
+          <input type="checkbox" checked={draft[each.name]} onChange={(e) => setDraft({ ...draft, [each.name]: e.target.checked })} />
+        </SettingRow>
       ))}
       {NUMBERS.map((each) => (
-        <div key={each.name}>
-          <label>
-            {each.label}{" "}
-            <input type="number" min={each.min} value={draft[each.name]} onChange={(e) => setDraft({ ...draft, [each.name]: Number(e.target.value) })} />
-          </label>
-        </div>
+        <SettingRow key={each.name} label={each.label}>
+          <input type="number" min={each.min} value={draft[each.name]} onChange={(e) => setDraft({ ...draft, [each.name]: Number(e.target.value) })} />
+        </SettingRow>
       ))}
-      <button disabled={!hasChanges || isSaving} onClick={() => void save()}>Save</button>
-      {error && <span className="error"> {error}</span>}
+      <div className="settings-actions">
+        <button disabled={!hasChanges || isSaving} onClick={() => void save()}>Save</button>
+        {error && <span className="error">{error}</span>}
+      </div>
     </div>
   );
 }

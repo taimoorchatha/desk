@@ -2,6 +2,7 @@
 // off, saved as updates.check alone (docs/spec/update.md).
 import { useEffect, useState } from "react";
 import { deskFetch } from "../../api.ts";
+import { SettingRow } from "../settings/row.tsx";
 
 type SettingsFile = { updates?: { check?: boolean } };
 
@@ -32,13 +33,12 @@ export function UpdateCheckSwitch() {
   return (
     <section className="settings-section">
       <h2>Updates</h2>
-      <label>
-        <input type="checkbox" checked={file.updates?.check !== false} onChange={(event) => choose(event.target.checked)} /> Check for updates once a day
-      </label>
-      <p className="notice">
-        desk asks GitHub for the newest release's version number, and shows "Update available" if there is a newer one. It downloads nothing;{" "}
-        <code>desk update</code> in a terminal installs it.
-      </p>
+      <SettingRow
+        label="Check for updates once a day"
+        help={<>desk asks GitHub for the newest release's version number, and shows "Update available" if there is a newer one. It downloads nothing; <code>desk update</code> in a terminal installs it.</>}
+      >
+        <input type="checkbox" checked={file.updates?.check !== false} onChange={(event) => choose(event.target.checked)} />
+      </SettingRow>
       {error && <p className="error">{error}</p>}
     </section>
   );

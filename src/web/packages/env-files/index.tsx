@@ -8,6 +8,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { type ChatHeaderProps, definePackage, type ThreadMarkProps } from "../../slots.tsx";
 import { useStore, useThreads, useWorkspace } from "../../store.ts";
+import { SettingRow } from "../settings/row.tsx";
 import "./env-files.css";
 
 type Switches = Record<string, boolean>;
@@ -92,10 +93,9 @@ export function EnvFilesSetting() {
       </p>
       {error && <p className="error">{error}</p>}
       {workspaces.map((workspace) => (
-        <label key={workspace}>
-          <input type="checkbox" checked={current[workspace] === true} onChange={(e) => void save(workspace, e.target.checked)} /> Read
-          .env files in {workspace}
-        </label>
+        <SettingRow key={workspace} label={`Read .env files in ${workspace}`}>
+          <input type="checkbox" checked={current[workspace] === true} onChange={(e) => void save(workspace, e.target.checked)} />
+        </SettingRow>
       ))}
     </section>
   );

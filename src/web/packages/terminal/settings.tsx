@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { IS_MAC } from "../../keys.ts";
+import { SettingRow } from "../settings/row.tsx";
 import { refreshTerminals, runningTerminals } from "./status.tsx";
 import "./opening.css";
 
@@ -79,10 +80,9 @@ export function TerminalSection({ isMac = IS_MAC }: { isMac?: boolean }) {
   return (
     <section className="settings-section terminal-settings">
       <h2>Terminal</h2>
-      <label>
-        <input type="checkbox" checked={switches.on} onChange={(event) => void (event.target.checked ? save({ on: true }) : turnOff())} /> Let me open terminals
-      </label>
-      <p className="notice">{WARNING}</p>
+      <SettingRow label="Let me open terminals" warning={WARNING}>
+        <input type="checkbox" checked={switches.on} onChange={(event) => void (event.target.checked ? save({ on: true }) : turnOff())} />
+      </SettingRow>
       {asking !== null && (
         <p role="alert">
           End {asking} running {asking === 1 ? "terminal" : "terminals"}?{" "}
@@ -96,12 +96,9 @@ export function TerminalSection({ isMac = IS_MAC }: { isMac?: boolean }) {
         </p>
       )}
       {switches.on && (
-        <>
-          <label>
-            <input type="checkbox" checked={switches.inDevMode} onChange={(event) => void save({ inDevMode: event.target.checked })} /> Also while desk runs in dev mode
-          </label>
-          <p className="notice">On, a chat's edit under src/web/ is one reload from a shell outside the sandbox. Off, terminals stay closed in dev mode.</p>
-        </>
+        <SettingRow label="Also while desk runs in dev mode" warning="On, a chat's edit under src/web/ is one reload from a shell outside the sandbox. Off, terminals stay closed in dev mode.">
+          <input type="checkbox" checked={switches.inDevMode} onChange={(event) => void save({ inDevMode: event.target.checked })} />
+        </SettingRow>
       )}
       {isMac && <OptionAsMeta />}
       {error && <p className="error">{error}</p>}
@@ -133,10 +130,9 @@ function OptionAsMeta() {
   if (!file) return error ? <p className="error">{error}</p> : null;
   return (
     <>
-      <label>
-        <input type="checkbox" checked={file.terminal?.macOptionIsMeta !== false} onChange={(event) => choose(event.target.checked)} /> Option works as Meta
-      </label>
-      <p className="notice">On: Option+Enter and Option+P reach Claude Code. Off: Option types accented characters instead.</p>
+      <SettingRow label="Option works as Meta" help="On: Option+Enter and Option+P reach Claude Code. Off: Option types accented characters instead.">
+        <input type="checkbox" checked={file.terminal?.macOptionIsMeta !== false} onChange={(event) => choose(event.target.checked)} />
+      </SettingRow>
       {error && <p className="error">{error}</p>}
     </>
   );

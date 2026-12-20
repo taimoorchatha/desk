@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { useStore, useThreads } from "../../store.ts";
+import { SettingRow } from "../settings/row.tsx";
 
 type Mode = "ask" | "own_rules";
 type Setting = { mode: Mode; workspaces: Record<string, Mode> };
@@ -58,17 +59,16 @@ export function PeerSetting() {
       {error && <p className="error">{error}</p>}
       {setting && (
         <>
-          <label>
-            Every workspace <select value={setting.mode} onChange={(e) => void save(e.target.value)}>{options}</select>
-          </label>
+          <SettingRow label="Every workspace">
+            <select value={setting.mode} onChange={(e) => void save(e.target.value)}>{options}</select>
+          </SettingRow>
           {workspaces.map((workspace) => (
-            <label key={workspace}>
-              {workspace}{" "}
+            <SettingRow key={workspace} label={workspace}>
               <select value={setting.workspaces[workspace] ?? "default"} onChange={(e) => void save(e.target.value, workspace)}>
                 <option value="default">Same as every workspace</option>
                 {options}
               </select>
-            </label>
+            </SettingRow>
           ))}
         </>
       )}

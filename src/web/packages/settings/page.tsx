@@ -76,6 +76,12 @@ function useRowLabels(): { labels: Labels; reporterFor: (id: string) => (label: 
   return { labels, reporterFor };
 }
 
+// On a narrow screen the list is one row scrolled sideways: keep the chosen
+// section's link in view there.
+function showLink(link: HTMLAnchorElement | null): void {
+  link?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function matches(section: Section, labels: Labels, query: string): boolean {
   if (query === "") return true;
   if (section.title.toLowerCase().includes(query)) return true;
@@ -129,7 +135,7 @@ export function SettingsPage() {
               <ul>
                 {items.map((section) => (
                   <li key={section.id}>
-                    <a href={`#settings/${section.id}`} aria-current={section.id === current ? "page" : undefined}>
+                    <a href={`#settings/${section.id}`} aria-current={section.id === current ? "page" : undefined} ref={section.id === current ? showLink : undefined}>
                       {section.title}
                       {section.guardRail && <span className="settings-rail-mark" title="Changes what a guard rail allows">guard rail</span>}
                     </a>

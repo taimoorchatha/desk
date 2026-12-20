@@ -3,6 +3,7 @@
 // the owner never set stays out of the file, so desk's own default applies.
 import { useEffect, useState } from "react";
 import { deskFetch } from "../../api.ts";
+import { SettingRow } from "../settings/row.tsx";
 import "./settings.css";
 
 type Block = { auto?: boolean; at?: number; maxTokens?: number; prepareAt?: number; pauseAfterUndo?: boolean; flavour?: string; instructions?: string; windows?: Record<string, number> };
@@ -73,9 +74,9 @@ export function LongChatsSection() {
     <section className="settings-section">
       <h2>Long chats</h2>
       <p className="notice">When a chat nears its model's window, desk replaces the older part with a summary. This is the default for every chat; one chat can differ from its meter's menu.</p>
-      <label className="switch">
-        <input type="checkbox" checked={isAuto} onChange={(e) => change("auto", e.target.checked)} /> Compact automatically
-      </label>
+      <SettingRow label="Compact automatically">
+        <input type="checkbox" checked={isAuto} onChange={(e) => change("auto", e.target.checked)} />
+      </SettingRow>
       <div className="compaction-row" data-off={!isAuto}>
         at <input type="number" aria-label="Percent of the window" min={50} max={95} disabled={!isAuto} value={draft.at === undefined ? percentOf(DEFAULT_AT) : percentOf(draft.at)} onChange={(e) => change("at", shareOf(e.target.value))} />
         % of the model's window, never above
@@ -87,20 +88,18 @@ export function LongChatsSection() {
         <input type="number" aria-label="Percent of that point" min={50} max={95} disabled={!isAuto} value={draft.prepareAt === undefined ? percentOf(DEFAULT_PREPARE_AT) : percentOf(draft.prepareAt)} onChange={(e) => change("prepareAt", shareOf(e.target.value))} />
         % of that point
       </div>
-      <label className="switch">
-        <input type="checkbox" checked={draft.pauseAfterUndo !== false} onChange={(e) => change("pauseAfterUndo", e.target.checked)} /> After Undo, pause automatic compaction for that chat
-      </label>
-      <label>
-        How to condense{" "}
+      <SettingRow label="After Undo, pause automatic compaction for that chat">
+        <input type="checkbox" checked={draft.pauseAfterUndo !== false} onChange={(e) => change("pauseAfterUndo", e.target.checked)} />
+      </SettingRow>
+      <SettingRow label="How to condense" help={flavourUnknown ? `Desk has no "${draft.flavour}" flavour, so chats use Summary.` : undefined}>
         <select value={flavourUnknown ? "summary" : (draft.flavour ?? "summary")} onChange={(e) => change("flavour", e.target.value)}>
           {FLAVOURS.map((flavour) => <option key={flavour.id} value={flavour.id}>{flavour.label}</option>)}
         </select>
-      </label>
-      {flavourUnknown && <p className="notice">Desk has no "{draft.flavour}" flavour, so chats use Summary.</p>}
-      <label>
-        What summaries should keep
+      </SettingRow>
+      <SettingRow label="What summaries should keep" wide>
         <textarea value={draft.instructions ?? ""} onChange={(e) => change("instructions", e.target.value === "" ? undefined : e.target.value)} />
-      </label>
+      </SettingRow>
+      <h3>Model windows</h3>
       <p className="notice">Context windows for models desk doesn't know. Without one, desk doesn't compact that model's chats on its own.</p>
       {rows.map((row, at) => (
         <div className="compaction-row" key={at}>
@@ -111,8 +110,10 @@ export function LongChatsSection() {
       ))}
       <button onClick={() => setRows([...rows, { model: "", tokens: "" }])}>Add a model</button>
       {error && <p className="error">{error}</p>}
-      <button onClick={() => void save()}>Save</button>
-      {saved && <span className="notice"> Saved.</span>}
+      <div className="settings-actions">
+        <button onClick={() => void save()}>Save</button>
+        {saved && <span className="notice">Saved.</span>}
+      </div>
     </section>
   );
 }

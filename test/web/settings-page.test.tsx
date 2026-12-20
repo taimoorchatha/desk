@@ -132,3 +132,16 @@ test("the filter narrows the list by section title and by row label, and Enter o
     unregister("test-rows");
   }
 });
+
+test("a row draws its label, help and a guard rail's warning as text beside its control, never in a hover title", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = renderToStaticMarkup(
+    <SettingRow label="Let me open terminals" help="Shown under the label." warning="Runs outside the sandbox.">
+      <input type="checkbox" />
+    </SettingRow>,
+  );
+  expect(html).toBe(
+    '<div class="setting-row"><label class="setting-main"><span class="setting-label">Let me open terminals</span><input type="checkbox"/></label>' +
+      '<p class="setting-help">Shown under the label.</p><p class="setting-warning">Runs outside the sandbox.</p></div>',
+  );
+});

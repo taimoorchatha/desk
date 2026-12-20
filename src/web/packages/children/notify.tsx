@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import type { StoredEvent } from "../../../types.ts";
 import type { StatusItemProps } from "../../slots.tsx";
 import { threadLabel, type ClientState } from "../../store.ts";
+import { SettingRow } from "../settings/row.tsx";
 import { isNotify, type Triaged } from "./finished.tsx";
 
 const NOTIFY_KEY = "desk.children.notify";
@@ -41,10 +42,9 @@ export function NotifySwitch() {
   return (
     <section className="settings-section">
       <h2>Chats under chats</h2>
-      <label>
-        <input type="checkbox" checked={isOn} onChange={(event) => void choose(event.target.checked)} /> Notify me in the browser
-      </label>
-      <p className="notice">When a chat a model started finishes and desk's worker says you should know, this browser shows a notification with the chat's title and why. "↳ finished" shows in the list either way.</p>
+      <SettingRow label="Notify me in the browser" help={`When a chat a model started finishes and desk's worker says you should know, this browser shows a notification with the chat's title and why. "↳ finished" shows in the list either way.`}>
+        <input type="checkbox" checked={isOn} onChange={(event) => void choose(event.target.checked)} />
+      </SettingRow>
       {note && <p className="notice">{note}</p>}
     </section>
   );

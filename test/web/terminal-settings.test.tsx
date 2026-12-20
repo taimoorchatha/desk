@@ -28,6 +28,9 @@ test("off by default, with the warning beside the switch; turning it on writes o
   const ui = await renderInto(<TerminalSection isMac={false} />);
   expect(ui.text()).toContain("Runs your login shell outside desk's sandbox, as you, with your files, keys and network.");
   expect(ui.text()).toContain("Whatever you run there, Claude Code included, can do anything you can.");
+  // Drawn as the row's warning, which always shows, not as help a reader may skip.
+  const warning = findAll(ui.container, (node) => node.attributes?.class === "setting-warning")[0];
+  expect(warning.textContent).toStartWith("Runs your login shell outside desk's sandbox");
   expect(propsOf(boxes(ui)[0]).checked).toBe(false);
   expect(boxes(ui)).toHaveLength(1);
 
