@@ -1,41 +1,18 @@
 // One terminal, drawn in its tab by xterm.js (docs/spec/terminal.md, decisions
-// 4, 6 and 9). The terminal runs on desk; this view attaches while it is shown
-// and detaches when its pane is minimized or its box has no size, so a terminal
-// nobody looks at costs the page nothing.
+// 4, 6 and 9). The terminal runs on desk; its screen (screen.ts) attaches while
+// it is shown and detaches when its pane is minimized or its box has no size,
+// so a terminal nobody looks at costs the page nothing.
 import { useEffect, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
-import { leave, TerminalKeyBar, useLeaveGuard, wireTerminalKeys, type KeyBar } from "./keys.tsx";
-import { attachTerminal, endTerminal, rememberRestart, restartedAs, startTerminal, type Attached, type Notice, type TerminalStatus } from "./socket.ts";
-import { cleanTitle, outputOptions, setMarks, watchOutput, webLinksArgs, type OutputHooks } from "./osc.ts";
-import { followTheme, terminalOptions } from "./theme.ts";
+import { leave, TerminalKeyBar, useLeaveGuard, type KeyBar } from "./keys.tsx";
+import { endTerminal, rememberRestart, restartedAs, startTerminal, type Notice, type TerminalStatus } from "./socket.ts";
+import { loadXterm, openScreen, parkScreen, takeParkedScreen, type Screen, type ScreenView } from "./screen.ts";
 import { keyBytes, TouchKeys, useStickyCtrl, useTouchScreen, type TouchKey } from "./touch-keys.tsx";
 import "./view.css";
 import "./terminal.css";
 
 type TerminalPanelProps = { id: string; folder: string; autoFocus?: boolean };
 
-// xterm.js is loaded when the first terminal is shown, not with the page.
-type Xterm = {
-  Terminal: typeof import("@xterm/xterm").Terminal;
-  FitAddon: typeof import("@xterm/addon-fit").FitAddon;
-  Unicode11Addon: typeof import("@xterm/addon-unicode11").Unicode11Addon;
-  WebLinksAddon: typeof import("@xterm/addon-web-links").WebLinksAddon;
-};
-let loading: Promise<Xterm> | null = null;
-
-function loadXterm(): Promise<Xterm> {
-  const modules = [import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/addon-unicode11"), import("@xterm/addon-web-links")] as const;
-  loading ??= Promise.all(modules).then(([core, fit, unicode, links]) => ({
-    Terminal: core.Terminal,
-    FitAddon: fit.FitAddon,
-    Unicode11Addon: unicode.Unicode11Addon,
-    WebLinksAddon: links.WebLinksAddon,
-  }));
-  return loading;
-}
-
-// A resize is applied once the box has held still this long, as xterm.js advises.
-const RESIZE_DEBOUNCE_MS = 50;
 const BELL_FLASH_MS = 250;
 
 export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps) {
@@ -55,108 +32,59 @@ export function TerminalView({ id: tab, folder, autoFocus }: TerminalPanelProps)
   const bellTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = useRef<HTMLDivElement>(null);
   const grid = useRef({ cols: 80, rows: 24 });
-  const termRef = useRef<InstanceType<Xterm["Terminal"]>>(undefined);
+  const termRef = useRef<Screen["term"]>(undefined);
+  // Who parked a screen: screen.ts hands it only to another view, the moved tab's new one.
+  const owner = useRef({});
   const isTouchScreen = useTouchScreen();
   const ctrl = useStickyCtrl();
   useLeaveGuard(status.kind === "running");
 
   useEffect(() => {
     let isGone = false;
-    let attached: Attached | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let term: InstanceType<Xterm["Terminal"]> | undefined;
-    let fit: InstanceType<Xterm["FitAddon"]> | undefined;
-    let unwireKeys: (() => void) | undefined;
-    const handlers = { status: setStatus, notice: setNotice, title: (text: string) => setMarks(tab, { title: cleanTitle(text) }) };
-    // A replay writes the ring's old bytes again, so its bells and clipboard
-    // questions are skipped: ones already answered must not act a second time.
-    // One asked while the tab was hidden is lost too; the program can ask again.
-    const output: OutputHooks = {
-      title: (title) => setMarks(tab, { title }),
-      cwd: (cwd) => setMarks(tab, { cwd }),
+    let screen: Screen | null = null;
+    const view: ScreenView = {
+      box: box.current!,
+      autoFocus,
+      grid,
+      status: setStatus,
+      notice: setNotice,
+      keyBar: setKeyBar,
       bell: () => {
-        if (attached?.isReplaying()) return;
         setBelling(true);
         clearTimeout(bellTimer.current);
         bellTimer.current = setTimeout(() => setBelling(false), BELL_FLASH_MS);
       },
-      copyRequest: (text) => {
-        if (attached?.isReplaying()) return;
-        setCopyAsk(text);
-      },
+      copyRequest: setCopyAsk,
       linkHover: setLinkAddress,
+      typed: ctrl.apply,
     };
-    let stopWatching: (() => void)[] = [];
 
-    // Hidden (a minimized pane, a narrow screen's other panes): detach. Shown:
-    // fit the grid to the box, then attach. A box too small for a grid
-    // (mid-drag) keeps the last one.
-    function follow(): void {
-      if (!term || !fit || !box.current) return;
-      const isHidden = box.current.clientWidth === 0 || box.current.clientHeight === 0;
-      if (isHidden) {
-        attached?.detach();
-        attached = null;
-        return;
-      }
-      const size = fit.proposeDimensions();
-      // The fit addon clamps a tiny box to 2 columns and 1 row, so those mean "too small".
-      const fits = size !== undefined && size.cols > 2 && size.rows > 1;
-      const isNewGrid = fits && (size.cols !== term.cols || size.rows !== term.rows);
-      if (isNewGrid) {
-        term.resize(size.cols, size.rows);
-        attached?.resize(size.cols, size.rows);
-      }
-      grid.current = { cols: term.cols, rows: term.rows };
-      attached ??= attachTerminal(id, term, handlers);
+    // A tab moved to another pane finds its screen still running.
+    const moved = takeParkedScreen(tab, id, owner.current);
+    if (moved) {
+      moved.show(view);
+      screen = moved;
+      termRef.current = moved.term;
+    } else {
+      loadXterm().then(
+        (xterm) => {
+          if (isGone || !box.current) return;
+          screen = openScreen(xterm, tab, id, view);
+          termRef.current = screen.term;
+        },
+        (err: unknown) => setStatus({ kind: "unloaded", text: `The terminal couldn't load: ${String(err)}` }),
+      );
     }
-
-    const observer = new ResizeObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(follow, RESIZE_DEBOUNCE_MS);
-    });
-
-    loadXterm().then(
-      (xterm) => {
-        if (isGone || !box.current) return;
-        term = new xterm.Terminal({ allowProposedApi: true, ...terminalOptions(), ...outputOptions(output) });
-        fit = new xterm.FitAddon();
-        term.loadAddon(fit);
-        term.loadAddon(new xterm.WebLinksAddon(...webLinksArgs(output)));
-        stopWatching = [watchOutput(term, output), followTheme(term)];
-        // Unicode 11 widths, so a wide emoji takes the cells a TUI expects.
-        term.loadAddon(new xterm.Unicode11Addon());
-        term.unicode.activeVersion = "11";
-        term.open(box.current);
-        termRef.current = term;
-        unwireKeys = wireTerminalKeys(term, box.current, setKeyBar);
-        term.onData((data) => {
-          setNotice(null);
-          attached?.input(ctrl.apply(data));
-        });
-        // Mouse reports that aren't UTF-8 come as one character per byte.
-        term.onBinary((data) => attached?.input(Uint8Array.from(data, (char) => char.charCodeAt(0) & 0xff)));
-        if (autoFocus) term.focus();
-        observer.observe(box.current);
-        follow();
-      },
-      (err: unknown) => setStatus({ kind: "unloaded", text: `The terminal couldn't load: ${String(err)}` }),
-    );
 
     return () => {
       isGone = true;
-      clearTimeout(timer);
-      observer.disconnect();
-      attached?.detach();
-      unwireKeys?.();
-      stopWatching.forEach((stop) => stop());
       // A new shell (Restart) or a new attach must not inherit the old program's question or flash.
       clearTimeout(bellTimer.current);
       setBelling(false);
       setCopyAsk(null);
       setLinkAddress(null);
       termRef.current = undefined;
-      term?.dispose();
+      if (screen) parkScreen(tab, owner.current, screen);
     };
   }, [id, attempt]);
 

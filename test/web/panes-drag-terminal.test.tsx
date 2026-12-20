@@ -1,6 +1,7 @@
 // A terminal tab drags like a chat tab (owner request, 2026-12-20): to any
 // pane's edge or onto its tabs, and any tab can be dropped on a pane showing a
-// terminal. xterm.js and the socket are fakes; the real terminal view draws the panel.
+// terminal. A moved terminal keeps its xterm.js screen and its socket. xterm.js
+// and the socket are fakes; the real terminal view draws the panel.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { EMPTY_LAYOUT, itemKey, leaves, moveThread, openTerminal, openThread, type Edge, type Layout, type Pane } from "../../src/web/packages/panes/layout.ts";
@@ -157,3 +158,22 @@ test("a chat tab dragged over a pane showing a terminal shows where it lands, an
   });
 });
 
+test("a terminal dragged to another pane's edge keeps its screen, its socket and what its bar said", async () => {
+  await mounted(async (container) => {
+    expect(FakeTerm.all).toHaveLength(1);
+    const socket = FakeSocket.all[0]!;
+    await act(async () => socket.onmessage!({ data: JSON.stringify({ type: "exited", code: 3, signal: null }) }));
+
+    const left = tabDrag("terminal:a1", 10, 200);
+    await act(async () => paneShowing(container, false).onDrop(left));
+    expect(shape()).toBe("row(terminal:a1 | t1)");
+    expect(FakeTerm.all).toHaveLength(1);
+    expect(FakeTerm.all[0]!.disposed).toBe(false);
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(socket.closedWith).toBeNull();
+    expect(container.textContent).toContain("Exited (code 3) · Restart");
+  });
+  // Its new view owns it now, so the page going closes the screen and its socket.
+  expect(FakeTerm.all[0]!.disposed).toBe(true);
+  expect(FakeSocket.all[0]!.closedWith).toEqual([1000, "Hidden"]);
+});
