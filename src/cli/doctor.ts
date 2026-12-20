@@ -9,6 +9,7 @@ import { z } from "zod";
 import { checkAgents } from "../agents/doctor.ts";
 import { SYSTEM_PATH } from "../checkpoints/git.ts";
 import { config } from "../config.ts";
+import { checkConnectors } from "../connectors/doctor.ts";
 import { linkSocketPath } from "../http/link.ts";
 import { fetchModelServer } from "../http/local-fetch.ts";
 import { ISSUER, PLAN_SCOPE } from "../llm/chatgpt/oauth.ts";
@@ -383,6 +384,7 @@ async function runChecks(settings: { connection: Connection | null; home: string
     ...(settings.connection ? await checkEndpoints(settings.connection) : []),
     ...(settings.connection ? [await checkChatGpt(settings.connection, settings.home)] : []),
     ...(await checkAgents()),
+    ...(await checkConnectors({ home: settings.home })),
     await checkPort(settings.port, settings.home),
     checkService(),
     checkDataFolder(settings.home),
