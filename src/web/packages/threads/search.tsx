@@ -4,6 +4,7 @@ import { useEffect, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { deskFetch } from "../../api.ts";
 import type { Command, Keybinding } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
+import { isSidebarHidden, setSidebarHidden } from "./sidebar-hide.tsx";
 
 const BOX_LABEL = "Search threads";
 const TYPING_PAUSE_MS = 250;
@@ -82,6 +83,8 @@ export const searchCommand: Command = {
   title: BOX_LABEL,
   // After the palette closes, which gives focus back to where it was.
   run: async () => {
+    // The box is part of the list, so a hidden list comes back first.
+    if (isSidebarHidden()) setSidebarHidden(false);
     setTimeout(() => document.querySelector<HTMLInputElement>(`input[aria-label="${BOX_LABEL}"]`)?.focus(), 0);
   },
 };

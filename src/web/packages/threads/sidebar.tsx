@@ -12,6 +12,7 @@ import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.t
 import { underChoices } from "../children/under.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
 import { SearchBox, SearchResults } from "./search.tsx";
+import { CollapsedSidebar, HideControl, useSidebarHidden } from "./sidebar-hide.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
@@ -26,6 +27,7 @@ function lastBranchOf(store: Store, chat: string): string {
 
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
+  const isHidden = useSidebarHidden();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Chats whose chats are unfolded, and the New chat under this one asked for.
@@ -88,11 +90,17 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     return [...rows, ...tree.under.get(thread.id)!.flatMap((child) => treeRows(child, level + 1))];
   }
 
+  // Hidden, the list stays mounted so it keeps remembering the chat you are in.
+  if (isHidden) {
+    const needsYou = threads.some((thread) => !thread.archived && thread.kind !== "imported" && hasOpenAsk(store.get().events.get(thread.id)));
+    return <CollapsedSidebar needsYou={needsYou} />;
+  }
   return (
     <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">
       <div className="brand">
         <Logo />
         <span>desk</span>
+        <HideControl />
       </div>
       <NewThread defaultWorkspace={defaultWorkspace} under={under} />
       <SearchBox query={query} onQuery={setQuery} />

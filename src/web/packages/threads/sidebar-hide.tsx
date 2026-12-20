@@ -1,0 +1,77 @@
+// Hiding the thread list, on any width. The choice is kept per browser in
+// localStorage under one key, and a command and Mod+B change it from anywhere,
+// so it is module state rather than React state (as the palette's is).
+import { useSyncExternalStore } from "react";
+import type { Command, Keybinding } from "../../slots.tsx";
+
+const STORAGE_KEY = "desk.sidebar";
+const HIDE_LABEL = "Hide sidebar";
+const SHOW_LABEL = "Show sidebar";
+const listeners = new Set<() => void>();
+
+export function isSidebarHidden(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return localStorage.getItem(STORAGE_KEY) === "hidden";
+}
+
+export function setSidebarHidden(hidden: boolean): void {
+  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, hidden ? "hidden" : "shown");
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useSidebarHidden(): boolean {
+  return useSyncExternalStore(subscribe, isSidebarHidden, () => false);
+}
+
+// The palette asks for the title each time it lists commands, so a getter
+// keeps it in step with the state.
+export const sidebarCommand: Command = {
+  id: "threads.sidebar",
+  get title() {
+    return isSidebarHidden() ? SHOW_LABEL : HIDE_LABEL;
+  },
+  run: async () => setSidebarHidden(!isSidebarHidden()),
+};
+
+export const sidebarKeys: Keybinding[] = [{ keys: "Mod+B", command: sidebarCommand.id, inInputs: true }];
+
+// A control that was just used goes away with the thing it hid or showed, so
+// the focus moves to the control that replaces it.
+function focusControl(label: string) {
+  setTimeout(() => document.querySelector<HTMLElement>(`[data-sidebar-control="${label}"]`)?.focus(), 0);
+}
+
+export function HideControl() {
+  const hide = () => {
+    setSidebarHidden(true);
+    focusControl(SHOW_LABEL);
+  };
+  return (
+    <button className="hide-sidebar" data-sidebar-control={HIDE_LABEL} aria-label={HIDE_LABEL} aria-expanded={true} title={`${HIDE_LABEL} (Mod+B)`} onClick={hide}>
+      <span aria-hidden="true">«</span>
+    </button>
+  );
+}
+
+// What stands in for the list: a slim strip with one button. A dot on it says
+// a chat is waiting on the owner, which must never stay out of sight.
+export function CollapsedSidebar({ needsYou }: { needsYou: boolean }) {
+  const show = () => {
+    setSidebarHidden(false);
+    focusControl(HIDE_LABEL);
+  };
+  const label = needsYou ? `${SHOW_LABEL} (a chat needs you)` : SHOW_LABEL;
+  return (
+    <nav className="sidebar collapsed" aria-label="Threads">
+      <button className="show-sidebar" data-sidebar-control={SHOW_LABEL} aria-label={label} aria-expanded={false} title={`${label} (Mod+B)`} onClick={show}>
+        <span aria-hidden="true">»</span>
+        {needsYou && <span className="needs-you-dot" aria-hidden="true" />}
+      </button>
+    </nav>
+  );
+}

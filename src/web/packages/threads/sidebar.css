@@ -28,3 +28,20 @@
 .sidebar .thread-search { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .sidebar li a .hit-title { display: block; }
 .sidebar li a .hit-snippet { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Hiding the list (sidebar-hide.tsx): a hide button in the brand row that shows on hover or focus,
+   and a slim strip with a show button where the list was. */
+.sidebar .hide-sidebar { width: auto; margin-left: auto; padding: 0 6px; border: 0; background: none; color: var(--muted); opacity: 0; }
+.sidebar:hover .hide-sidebar, .sidebar .hide-sidebar:focus-visible { opacity: 1; }
+/* Touch has no hover to find it by. */
+@media (hover: none) { .sidebar .hide-sidebar { opacity: 1; } }
+.sidebar.collapsed { padding: 8px 4px; overflow: visible; }
+.sidebar .show-sidebar { position: relative; width: 28px; padding: 4px 0; color: var(--muted); }
+.sidebar .needs-you-dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+/* The panes take the width the list gave up. */
+@media (min-width: 641px) {
+  .app:has(> .sidebar.collapsed) { grid-template-columns: 40px 1fr; }
+}
+@media (max-width: 640px) {
+  .sidebar.collapsed { padding: 4px 8px; }
+  .sidebar .show-sidebar { width: auto; padding: 4px 10px; }
+}
