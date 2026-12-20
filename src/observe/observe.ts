@@ -28,7 +28,7 @@ const MESSAGE_TOKENS = 60_000;
 const NOTES_TOKENS = 8000;
 const PAUSE_AFTER_FAILURES = 3;
 
-const DATED_LINE = /^\s*- \(\d{1,2}:\d{2}\) \[(high|medium|low|done)\]/m;
+export const DATED_LINE = /^\s*- \(\d{1,2}:\d{2}\) \[(high|medium|low|done)\]/m;
 const REDACTED_MEANWHILE = "a message was redacted while the observer read it";
 
 // eventsOf: a chat's view as stored now, its inherited events included.
@@ -47,7 +47,7 @@ export type ObserveRun = { thread: string; view: StoredEvent[]; from: string | n
 
 export type Observed = { passes: number } | { failed: string };
 
-type Model = { provider: string; model: string; info?: ModelInfo };
+export type Model = { provider: string; model: string; info?: ModelInfo };
 
 // The owner's pick; else the cheapest priced model the chat's provider
 // lists; else the chat's own model. Never another provider unless the owner
@@ -105,10 +105,11 @@ function newestNotes(log: string): string {
 }
 
 // One call within its time. Passing trouble gets the reply loop's retries.
-async function callObserver(deps: ObserveDeps, request: LlmRequest, signal: AbortSignal): Promise<LlmResult | "timed out"> {
+// The reflector's call (reflect.ts) goes through here too, with its own time.
+export async function callObserver(deps: ObserveDeps, request: LlmRequest, signal: AbortSignal, ms = deps.observeMs ?? OBSERVE_MS): Promise<LlmResult | "timed out"> {
   const delays = deps.retryDelaysMs ?? RETRY_DELAYS_MS;
   for (let attempt = 0; ; attempt++) {
-    const timeout = AbortSignal.timeout(deps.observeMs ?? OBSERVE_MS);
+    const timeout = AbortSignal.timeout(ms);
     try {
       return await deps.llm.stream(request, () => {}, AbortSignal.any([signal, timeout]));
     } catch (err) {
@@ -121,18 +122,19 @@ async function callObserver(deps: ObserveDeps, request: LlmRequest, signal: Abor
   }
 }
 
-function requestFor(model: Model, message: string): LlmRequest {
+// No tools, and the system prompt names the call: the observer's by default, the reflector's from reflect.ts.
+export function requestFor(model: Model, message: string, system = OBSERVER_PROMPT, maxTokens = MAX_TOKENS): LlmRequest {
   const effort = effortFor({ effort: "low", efforts: {} }, model.model, model.info?.efforts);
-  const request: LlmRequest = { provider: model.provider, model: model.model, effort, system: OBSERVER_PROMPT, messages: [{ role: "user", content: message }], tools: [], maxTokens: MAX_TOKENS };
+  const request: LlmRequest = { provider: model.provider, model: model.model, effort, system, messages: [{ role: "user", content: message }], tools: [], maxTokens };
   // The OpenAI adapter sends its cap only when it knows the model's maximum.
-  if (model.provider !== ANTHROPIC) request.facts = { efforts: model.info?.efforts ?? [], maxOutput: model.info?.maxOutput ?? MAX_TOKENS };
+  if (model.provider !== ANTHROPIC) request.facts = { efforts: model.info?.efforts ?? [], maxOutput: model.info?.maxOutput ?? maxTokens };
   return request;
 }
 
 // A redaction stored while the call ran, which the notes may quote: they
 // are dropped, as compaction drops its summary (run.ts). The view, not the
 // thread's own events, because a branch inherits its parent's redactions.
-function redactedSince(deps: ObserveDeps, run: ObserveRun): boolean {
+export function redactedSince(deps: ObserveDeps, run: { thread: string; view: StoredEvent[] }): boolean {
   const read = new Set(run.view.map((event) => event.id));
   return deps.eventsOf(run.thread).some((event) => event.type === "event.redacted" && !read.has(event.id));
 }

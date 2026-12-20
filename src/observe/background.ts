@@ -1,6 +1,7 @@
 // Background observer passes (docs/spec/observational-memory.md, decision 6).
 // After each stored reply in a chat on observational memory, once enough of
-// it is unobserved, one pass reads that stretch and appends om.observed. It
+// it is unobserved, one pass reads that stretch and appends om.observed, and
+// the reflector tidies the notes if they have grown too long (reflect.ts). It
 // never blocks a step: it reads only items before a stored reply's request
 // end, which never change, appends only om.* events, which no request reads,
 // and takes no hold. One pass per chat at a time, two across desk; the rest wait.
@@ -13,6 +14,7 @@ import { compareEvents, threadOrder } from "../loop/order.ts";
 import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
 import type { ObserveEventData } from "./events.ts";
 import { observe, observerFailing } from "./observe.ts";
+import { reflect } from "./reflect.ts";
 
 export const OBSERVATIONAL = "observational";
 
@@ -221,7 +223,11 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
     const range = unobserved(ordered, settings.observational?.observeEvery ?? OBSERVE_EVERY);
     if (!range) return;
     const observeDeps = { llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf, observeMs: deps.observeMs, retryDelaysMs: deps.retryDelaysMs };
-    await observe(observeDeps, { thread, view: ordered, ...range, chosen: settings.observational?.model });
+    const chosen = settings.observational?.model;
+    const observed = await observe(observeDeps, { thread, view: ordered, ...range, chosen });
+    if ("failed" in observed) return;
+    // In the same slot, so a chat has one call at a time, reflections included.
+    await reflect(observeDeps, { thread, view: threadOrder(deps.eventsOf(thread)), reflectAt: settings.observational?.reflectAt, chosen });
   }
 
   async function idle() {
