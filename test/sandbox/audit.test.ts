@@ -15,18 +15,35 @@ const PATTERNS = [
   /\bexecSync?\(/,
   /\bexecFile(Sync)?\(/,
   // The ways around the call shapes above (audit 2, SBX-6): a value imported
-  // from "bun" under any name ($, spawn as run), Bun indexed or handed on
-  // whole (Bun["spawn"], `const { spawn: go } = Bun`), the editor opener, a
-  // native module, and an import or require of anything but one plain string,
-  // which could spell child_process in pieces.
+  // or required from "bun" under any name ($, spawn as run), Bun indexed,
+  // handed on whole or reached through globalThis (Bun["spawn"],
+  // `const { spawn: go } = Bun`), the editor opener and a native module.
   /^(?!\s*import type\b).*\bfrom\s*["']bun["']/,
+  /\b(import|require)\s*\(\s*["']bun["']/,
   /\bBun\s*(\?\.)?\[/,
   /=\s*Bun\s*(;|$)/,
   /[(,]\s*Bun\s*[,)]/,
+  /\bglobalThis\s*(\?\.|\.)\s*Bun\b/,
+  /\bglobalThis\s*(\?\.)?\s*\[\s*["'`]Bun\b/,
   /\bopenInEditor\b/,
   /\bprocess\s*\.\s*(binding|_linkedBinding|dlopen)\b/,
-  /\b(import|require)\s*\((?!\s*(["'])[^"'`]*\2\s*[,)])/,
 ];
+// An import or require of anything but one plain string, which could spell
+// child_process in pieces. Prose says "import (", so this one alone skips
+// lines that are all comment; the patterns above check every line, because a
+// template literal's line can start with // and still run code in ${}.
+const BUILT_UP_IMPORT = /\b(import|require)\s*\((?!\s*(["'])[^"'`]*\2\s*[,)])/;
+
+function startsProcess(line: string): boolean {
+  if (PATTERNS.some((pattern) => pattern.test(line))) return true;
+  const isComment = line.trim().startsWith("//");
+  return !isComment && BUILT_UP_IMPORT.test(line);
+}
+
+// Quoted, so a comment that names bun:ffi in prose isn't a loader.
+function loadsNativeCode(line: string): boolean {
+  return /["'`]bun:ffi["'`]|\bdlopen\(/.test(line);
+}
 // Native code can call posix_spawn itself, so bun:ffi is for these files only:
 // each reads or signals processes through libSystem, and each is a guard rail.
 const FFI_FILES = ["src/sandbox/processes.ts", "src/http/client-process.ts", "src/browser/host-pids.ts", "src/pool/procs.ts", "src/pool/probe/macos.ts"];
@@ -69,9 +86,7 @@ function spawnSites(): string[] {
     const path = join("src", file);
     const lines = readFileSync(join(root, path), "utf8").split("\n");
     lines.forEach((line, i) => {
-      // A line that is all comment starts nothing, and prose says "import (".
-      const isComment = line.trim().startsWith("//");
-      if (!isComment && PATTERNS.some((pattern) => pattern.test(line))) sites.push(`${path}:${i + 1}: ${line.trim()}`);
+      if (startsProcess(line)) sites.push(`${path}:${i + 1}: ${line.trim()}`);
     });
   }
   return sites;
@@ -115,17 +130,28 @@ test("the audit sees a process started under another name", () => {
     'Bun.openInEditor("/tmp/x");',
     'process.dlopen(module, "/tmp/evil.node");',
     'process.binding("spawn_sync");',
+    'const { spawnSync: run } = require("bun");',
+    'const { $: sh } = await import("bun");',
+    "const B = globalThis.Bun;",
+    'globalThis["Bun"].spawn(["sh"]);',
+    // A template literal's line can start with // and still run code.
+    '// ${Bun.spawnSync(["open", "-a", "Calculator"]).exitCode}',
   ];
-  for (const line of evasions) expect(PATTERNS.some((pattern) => pattern.test(line))).toBe(true);
-  const harmless = ['import type { Server } from "bun";', 'const page = await import("./page.tsx");', 'type T = typeof import("./a.ts").b;', '"desk runs Bun with " +'];
-  for (const line of harmless) expect(PATTERNS.some((pattern) => pattern.test(line))).toBe(false);
+  for (const line of evasions) expect({ line, found: startsProcess(line) }).toEqual({ line, found: true });
+  const harmless = ['import type { Server } from "bun";', 'const page = await import("./page.tsx");', 'type T = typeof import("./a.ts").b;', '"desk runs Bun with " +', "// died at its import (GR-B8)."];
+  for (const line of harmless) expect({ line, found: startsProcess(line) }).toEqual({ line, found: false });
+});
+
+// The native-code check reads every line too, comments included.
+test("a dlopen hidden in a template literal's // line is still seen as native code", () => {
+  expect(loadsNativeCode('// ${require("bun:ffi").dlopen("/tmp/x.dylib", {})}')).toBe(true);
+  expect(loadsNativeCode("// Calls libSystem through bun:ffi (GR-B9).")).toBe(false);
 });
 
 test("only the listed files load native code", () => {
   const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
   const loaders = files.map((file) => join("src", file)).filter((path) => {
-    const code = readFileSync(join(root, path), "utf8").split("\n").filter((line) => !line.trim().startsWith("//"));
-    return code.some((line) => /bun:ffi|\bdlopen\(/.test(line));
+    return readFileSync(join(root, path), "utf8").split("\n").some(loadsNativeCode);
   });
   expect(loaders.sort()).toEqual([...FFI_FILES].sort());
 });
