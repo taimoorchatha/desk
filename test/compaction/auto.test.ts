@@ -45,7 +45,7 @@ test("under the trigger nothing happens; at it, the chat compacts as auto, in th
   expect(summaries()).toBe(0);
 
   chat.exchange("three", 900);
-  expect(await beforeStep()).toBeUndefined();
+  expect(await beforeStep()).toEqual({ stored: true });
   const [compacted] = ofType("context.compacted");
   expect(compacted!.data).toMatchObject({ how: "desk", by: "auto", executionId: "e1" });
   expect(summaries()).toBe(1);
@@ -90,7 +90,7 @@ test("side questions are skipped, and a refused cut writes nothing and asks no m
   // One message alone over the trigger, with no reply yet: nothing to compact.
   const first = setup({ windows: { fake: 300 } });
   first.chat.ask("x".repeat(1000));
-  expect(await first.beforeStep()).toBeUndefined();
+  expect(await first.beforeStep()).toEqual({ stored: false });
   expect(first.summaries()).toBe(0);
   expect(first.chat.view().map((event) => event.type)).toEqual(["thread.created", "msg.user"]);
 });
@@ -146,14 +146,14 @@ test("the fourth time one execution reaches the trigger, it ends with the thrash
   const { chat, beforeStep, ofType } = setup();
   for (const text of ["one", "two", "three"]) {
     chat.exchange(text, 900);
-    expect(await beforeStep()).toBeUndefined();
+    expect(await beforeStep()).toEqual({ stored: true });
   }
   chat.exchange("four", 900);
-  expect(await beforeStep()).toBe(THRASHING);
+  expect(await beforeStep()).toEqual({ stored: false, error: THRASHING });
   expect(ofType("context.compacted")).toHaveLength(3);
 
   // The count is per execution.
-  expect(await beforeStep({ executionId: "e2" })).toBeUndefined();
+  expect(await beforeStep({ executionId: "e2" })).toEqual({ stored: true });
   expect(ofType("context.compacted")).toHaveLength(4);
 });
 
@@ -162,7 +162,8 @@ test("a failed automatic compaction is stored, and not tried again in that execu
   const llm = createFakeLlm(() => (calls++, { text: "" }));
   const { chat, beforeStep, ofType } = setup(small, {}, { llm });
   chat.exchange("one", 900);
-  await beforeStep();
+  // A failure may have billed tokens too, so it counts as stored.
+  expect(await beforeStep()).toEqual({ stored: true });
   expect(ofType("context.compaction_failed")[0]!.data).toMatchObject({ by: "auto", executionId: "e1", reason: "the model wrote no summary" });
   const tries = calls;
 

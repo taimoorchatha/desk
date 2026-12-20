@@ -47,6 +47,11 @@ export type AutoDeps = {
 // What one execution has done so far: compactions stored, and whether one failed.
 type Tally = { compactions: number; failed: boolean };
 
+// stored: a compaction or its failure was written, which may have billed
+// tokens. error: what the execution ends with when it keeps refilling the window.
+export type BeforeStep = { stored: boolean; error?: string };
+const NOTHING: BeforeStep = { stored: false };
+
 export function triggerTokens(window: number, settings: CompactionSettings): number {
   return Math.floor(Math.min((settings.at ?? AT) * window, settings.maxTokens ?? MAX_TOKENS));
 }
@@ -102,44 +107,42 @@ export function createCompactions(deps: AutoDeps) {
   const tallies = new WeakMap<object, Tally>();
   for (const flavour of flavours) flavour.start?.({ bus: deps.bus, llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf });
 
-  // Compacts the chat if it is due. Returns the error the execution ends
-  // with when it keeps refilling the window, else nothing. A failed
-  // compaction is stored and the step goes on uncompacted. Throws only on
-  // abort, with nothing written.
-  async function beforeStep(thread: string, execution: { executionId: string }, signal: AbortSignal): Promise<string | undefined> {
+  // Compacts the chat if it is due. A failed compaction is stored and the
+  // step goes on uncompacted. Throws only on abort, with nothing written.
+  async function beforeStep(thread: string, execution: { executionId: string }, signal: AbortSignal): Promise<BeforeStep> {
     const tally = tallies.get(execution) ?? { compactions: 0, failed: false };
     tallies.set(execution, tally);
     // One failure is enough: trying again each step would bill each try.
-    if (tally.failed) return undefined;
+    if (tally.failed) return NOTHING;
 
     const settings = settingsOf();
     const events = threadOrder(deps.eventsOf(thread));
     const created = events.find((event) => event.type === "thread.created");
     // A side question has at most a few steps and is never compacted.
-    if ((created?.data as EventData["thread.created"] | undefined)?.kind === "btw") return undefined;
+    if ((created?.data as EventData["thread.created"] | undefined)?.kind === "btw") return NOTHING;
     const chat = chatSettings(events);
-    if (!(chat.auto ?? settings.auto ?? true)) return undefined;
+    if (!(chat.auto ?? settings.auto ?? true)) return NOTHING;
     const isPaused = (settings.pauseAfterUndo ?? true) && pausedByUndo(events);
-    if (isPaused) return undefined;
+    if (isPaused) return NOTHING;
 
     const { model } = threadSettings(events);
     const window = settings.windows?.[model] ?? (await windowOf(threadProvider(events), model));
-    if (window <= 0) return undefined;
+    if (window <= 0) return NOTHING;
     const estimate = sizeNow(events);
     const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
     const isOver = estimate >= triggerTokens(window, settings);
     const flavourWantsIt = flavour.due !== undefined && flavour.due(events, estimate) !== false;
-    if (!isOver && !flavourWantsIt) return undefined;
-    if (tally.compactions >= AUTO_PER_EXECUTION) return THRASHING;
+    if (!isOver && !flavourWantsIt) return NOTHING;
+    if (tally.compactions >= AUTO_PER_EXECUTION) return { stored: false, error: THRASHING };
 
     const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
     const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, signal };
     const result = await runCompaction(runDeps, run);
     // Refused (nothing new since the last compaction): the step goes on as it is.
-    if ("refused" in result) return undefined;
+    if ("refused" in result) return NOTHING;
     if (result.outcome === "failed") tally.failed = true;
     else tally.compactions++;
-    return undefined;
+    return { stored: true };
   }
 
   return { beforeStep };

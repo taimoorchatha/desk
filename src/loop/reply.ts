@@ -180,10 +180,15 @@ export function createReplies(deps: ReplyDeps) {
       }
       // A drain doesn't wait for a summary: the execution stays open for resume.
       const signal = AbortSignal.any([reply.controller.signal, drainStarted.signal]);
-      const refilling = await compactions.beforeStep(thread, reply, signal).catch((err) => {
+      const compacting = await compactions.beforeStep(thread, reply, signal).catch((err) => {
         throw draining ? new DrainedError() : err;
       });
-      if (refilling) return { executionId, outcome: "done", error: refilling };
+      if (compacting.error) return { executionId, outcome: "done", error: compacting.error };
+      // A compaction's tokens count toward YOLO's cap, so it alone may have reached it.
+      if (compacting.stored) {
+        reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, ctx.workspace);
+        if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
+      }
       const ended = await step(stepDeps, thread, reply, defs, ctx, steps, sideQuestion);
       // YOLO's cap and the disk, after every step, the reply's last included,
       // so YOLO never idles past its cap. Only this file ends the execution.

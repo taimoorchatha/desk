@@ -142,6 +142,22 @@ test("a drain during an automatic compaction leaves the execution open, and resu
   expect(ofType("context.compacted")).toHaveLength(1);
 });
 
+// A compaction's tokens count toward YOLO's cap, so the compaction alone can
+// reach it, and the step after it would be one nobody approved.
+test("a YOLO chat whose automatic compaction reaches the cap ends before the next step", async () => {
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "perm.mode_changed", data: { mode: "yolo", by: "owner", capTokens: 1500 } });
+  const costly: FakeTurn = { ...summary, usage: big };
+  const { llm, requests } = model([step, { text: "never" }], costly);
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [probe], ownerRules: allowAll, retryDelaysMs: [], checkpoint: async () => "c1", freeBytes: () => 50 * 1024 ** 3 });
+  replies.start("t1");
+  await until(() => !replies.isRunning("t1"));
+
+  expect(requests).toHaveLength(1);
+  expect(ofType("context.compacted")).toHaveLength(1);
+  expect(ofType("execution.ended")[0]!.data).toMatchObject({ outcome: "done", error: expect.stringContaining("spending cap was reached") });
+  expect(ofType("perm.mode_changed").at(-1)!.data).toMatchObject({ mode: "default", by: "cap" });
+});
+
 test("reply.ts stays under 500 lines", () => {
   const lines = readFileSync(join(import.meta.dir, "../../src/loop/reply.ts"), "utf8").split("\n").length;
   expect(lines).toBeLessThan(500);
