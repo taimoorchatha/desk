@@ -22,6 +22,14 @@ test("a reply gets Branch from here; your message gets Retry and Edit", () => {
   expect(titles(store, message("t1", "q1"))).toEqual(["Retry in new branch", "Edit in new branch"]);
 });
 
+test("a declined reply with no words has no Branch from here, as it has no button", () => {
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const store = forked("dog names", () => [
+    event("t1", "msg.assistant", { executionId: "x2", model: "m", content: [], stopReason: "refusal", usage }, "r1"),
+  ]);
+  expect(titles(store, message("t1", "r1"))).toEqual([]);
+});
+
 test("a message desk wrote for another chat, a missing event and a side question's thread get none", () => {
   const store = forked("dog names", () => [event("t1", "msg.user", { text: "from a peer", clientId: "c7", from: { peer: "t9" } }, "peer1")]);
   expect(titles(store, message("t1", "peer1"))).toEqual([]);

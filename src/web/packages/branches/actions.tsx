@@ -4,6 +4,7 @@
 // first asks whether the branch keeps the files as they are or rewinds them.
 import { useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { forkPoint } from "../../../branches/view.ts";
+import { replyText } from "../../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { currentWorkspace } from "../../../workspace/current.ts";
 import { deskFetch } from "../../api.ts";
@@ -39,10 +40,11 @@ function laterCheckpoint(store: Store, tab: string, at: string, how: How): Store
 
 // The server refuses a branch from a side question's own thread, not from a
 // branch that inherited its messages, so the tab decides, not the event's thread.
-// The side question's panel shows this message's other actions.
+// The side question's panel shows this message's other actions. A reply with no
+// words, a declined one, draws no actions row, so it has no branch button either.
 export function branchKinds(store: Store, tab: string, event: StoredEvent): { isReply: boolean; isOwnersMessage: boolean } {
   if (store.get().threads.get(tab)?.kind === "btw") return { isReply: false, isOwnersMessage: false };
-  const isReply = event.type === "msg.assistant";
+  const isReply = event.type === "msg.assistant" && replyText((event.data as EventData["msg.assistant"]).content, "\n\n") !== "";
   const isOwnersMessage = event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
   return { isReply, isOwnersMessage };
 }
