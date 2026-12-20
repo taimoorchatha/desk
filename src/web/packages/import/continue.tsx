@@ -2,7 +2,8 @@
 // opens a new desk chat that carries it as text, on the model picked here. A
 // record too long to carry whole shows two buttons instead: carry the recent
 // part, or have desk summarize it first. Both read desk's estimate for the
-// picked model before anything is sent.
+// picked model before anything is sent. Find memories starts a chat that
+// reads the record and proposes memories, each asking the owner.
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
 import { providerOf } from "../../../llm/providers.ts";
@@ -48,15 +49,17 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
   }
 
   // The new chat opens; the record stays as it was.
-  async function send(how: "whole" | "recent" | "summarize") {
+  async function send(how: "whole" | "recent" | "summarize" | "memories") {
     const message = text.trim();
-    if (how !== "summarize" && message === "") return;
+    const takesText = how !== "summarize" && how !== "memories";
+    if (takesText && message === "") return;
     setBusy(true);
     setError(null);
     try {
-      const body = { how, text: how === "summarize" ? undefined : message, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? cwd : undefined };
+      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? cwd : undefined };
       const { id } = await postJson(base, body);
-      setText("");
+      // Find memories leaves the owner's draft for a continuation of their own.
+      if (how !== "memories") setText("");
       setClientId(crypto.randomUUID());
       location.hash = `#t-${id}`;
     } catch (err) {
@@ -80,6 +83,12 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
     );
   }
   const how = estimate.fits ? "whole" : isRecent ? "recent" : null;
+  // It carries the newest messages that fit, as the recent part does.
+  const findMemories = (
+    <button type="button" disabled={busy} onClick={() => void send("memories")} title="A new chat reads this one and proposes memories to keep; each asks you first">
+      Find memories · {tokensText(Math.min(estimate.tokens, estimate.budget))}
+    </button>
+  );
   const picker = <ModelPicker label="Model" models={models} value={modelValue({ id: estimate.model, provider: estimate.provider })} onChange={choose} disabled={busy} />;
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     const isSend = e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
@@ -96,6 +105,7 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
         <div className="composer-bar">
           <button type="button" disabled={busy} onClick={() => setRecent(true)}>Continue with the recent part</button>
           <button type="button" disabled={busy || !estimate.summarizeFits} onClick={() => void send("summarize")}>Summarize, then continue · {tokensText(estimate.summarizeTokens)}</button>
+          {findMemories}
           {picker}
         </div>
         {!estimate.summarizeFits && <p className="notice">This model's window leaves no room to summarize; pick one with a larger window.</p>}
@@ -118,6 +128,7 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
             <input type="checkbox" checked={inFolder} onChange={(e) => setInFolder(e.target.checked)} /> Work in {cwd}
           </label>
         )}
+        {findMemories}
         {picker}
         <button className="send record-send" disabled={busy || text.trim() === ""} onClick={() => void send(how)}>Send</button>
       </div>

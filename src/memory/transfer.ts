@@ -3,7 +3,8 @@
 // writes them as desk-import lines; importing such a file saves each one
 // unreviewed under its import batch, so it reaches chats only through
 // `recall` until the owner keeps it; an id already here is skipped, so
-// importing again adds nothing; undoing the batch forgets them.
+// importing again adds nothing; undoing the batch forgets them. And the
+// fixed task of Find memories, which src/import/continue.ts starts.
 import type { Database } from "bun:sqlite";
 import type { Bus } from "../bus.ts";
 import { checkLine, headerLine, type ReadProblem, tidyFields } from "../import/form.ts";
@@ -13,6 +14,11 @@ import { realish } from "../tools/paths.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { MEMORY_THREAD, type MemoryEventData, type MemoryScope } from "./events.ts";
 import { listMemories, MAX_PER_SCOPE, type Memory, textProblem } from "./store.ts";
+
+// The fixed task of a chat Find memories starts on an imported record. Its
+// transcript is untrusted text, so that chat is pinned with askAlways.
+export const FIND_MEMORIES_TASK =
+  "Read this earlier chat and propose, with remember, any lasting fact about the owner or this project worth keeping. Propose nothing that is a secret or that only mattered then.";
 
 type MemoryWriter = { node: string; clock: { tick(): string }; bus?: Bus };
 export type MemoryTally = { new: number; same: number };

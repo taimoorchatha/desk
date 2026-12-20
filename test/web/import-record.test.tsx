@@ -171,6 +171,26 @@ test("a long record shows two buttons: the recent part takes a message, summariz
   await view.done();
 });
 
+test("Find memories shows what it carries, sends no text, and keeps the owner's draft", async () => {
+  const calls = fakeDesk({ estimate: { ...estimate, tokens: 200000, fits: false, budget: 80000 } });
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).toContain("Find memories · about 80,000 tokens");
+  await view.click("Find memories");
+  const sent = calls.find((call) => call.method === "POST")!;
+  expect(sent.body).toMatchObject({ how: "memories", model: "claude-sonnet-4-6", provider: "anthropic" });
+  expect(sent.body.text).toBeUndefined();
+  expect(location.hash).toBe("#t-new-chat");
+  await view.done();
+
+  fakeDesk();
+  const fits = await open(storeWith([record(), complete(5)]));
+  await fits.type("half a thought");
+  expect(fits.text()).toContain("Find memories · about 1,200 tokens");
+  await fits.click("Find memories");
+  expect(reactProps(find(fits.dom.container, (node) => node.tagName === "textarea")).value).toBe("half a thought");
+  await fits.done();
+});
+
 test("Work in the record's folder sends it as the workspace", async () => {
   const calls = fakeDesk();
   const view = await open(storeWith([record(), complete(5)]));

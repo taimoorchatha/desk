@@ -8,6 +8,11 @@
 // makes an ordinary chat, "Summary of <title>", that asks the picked model
 // for a summary, and once that reply is done, "Continue from this summary"
 // makes the continuation, carrying the summary and the newest messages.
+//
+// Find memories (docs/spec/memory.md, decision 12) is a continuation too: the
+// newest messages that fit, desk's fixed task in place of the owner's text,
+// and memory.askAlways pinned, so every save the chat proposes asks the owner,
+// even in a folder that lets chats save without asking.
 import { dirname } from "node:path";
 import { z } from "zod";
 import { agentName } from "../agents/names.ts";
@@ -18,8 +23,9 @@ import { newThreadDefaults, newThreadTools, settingsFile } from "../http/setting
 import { chooseStart, listModelsQuickly, type Start } from "../http/thread-provider.ts";
 import { replyText } from "../llm/content.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
+import { FIND_MEMORIES_TASK } from "../memory/transfer.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
-import { builtinSections, composeSystem } from "../prompt/sections.ts";
+import { builtinSections, composeSystem, type NewChatOptions } from "../prompt/sections.ts";
 import { type Defaults, effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel } from "../settings/last-model.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
@@ -34,9 +40,9 @@ type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 // refused rather than ignored. workspace: the record's folder, when the
 // owner ticks "Work in <folder>"; absent, the default folder. text: the
 // owner's message, which "summarize" doesn't take; summary: the summary
-// chat "summary" continues from.
+// chat "summary" continues from. "memories" is Find memories, which takes no text.
 const continueBody = z.strictObject({
-  how: z.enum(["whole", "recent", "summarize", "summary"]),
+  how: z.enum(["whole", "recent", "summarize", "summary", "memories"]),
   model: z.string().min(1).max(200).optional(),
   provider: z.string().min(1).max(50).optional(),
   text: z.string().min(1).optional(),
@@ -108,13 +114,13 @@ async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: st
 
 // desk's usual system prompt and tools for a new chat, composed as the New
 // thread route composes them, and pinned for the chat's life.
-function chatCreated(deps: HttpDeps, pick: ModelPick, workspace: string, title: string, continues: Continues): EventData["thread.created"] {
+function chatCreated(deps: HttpDeps, pick: ModelPick, workspace: string, title: string, continues: Continues, options: NewChatOptions = {}): EventData["thread.created"] {
   const { start, info, listed, defaults } = pick;
   const settings = readSettings(settingsFile(deps)).settings;
   const facts = { ...modelFacts(start.provider ?? ANTHROPIC, start.model, listed, settings), workspace };
   const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
   const dataDir = dirname(settingsFile(deps));
-  const composed = composeSystem(builtinSections, { facts, settings, workspace, options: {}, ownerSystem: defaults.system, isYoloOn, dataDir, db: deps.db });
+  const composed = composeSystem(builtinSections, { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir, db: deps.db });
   const forChat = newThreadTools(deps);
   const data: EventData["thread.created"] = {
     ...forChat.pinned,
@@ -221,6 +227,20 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
     const created = summaryCreated(deps, pick, checked.folder, found.facts.title, continues);
     return startChat(deps, record, created, carried.text, { text: SUMMARY_ASK, clientId });
+  }
+  if (how === "memories") {
+    const carried = transcript(found.facts, found.messages, { budget });
+    if (carried.leftOut === found.messages.length) {
+      return new Response(`The newest message alone is over this model's ${tokensText(budget)}. Pick a model with a larger window.`, { status: 409 });
+    }
+    // Stored as a recent continuation, so redaction and the record's links treat it as one.
+    const continues: Continues = { record, through: carried.through, how: "recent" };
+    if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
+    const created = chatCreated(deps, pick, checked.folder, `Memories from ${found.facts.title}`, continues, { askAlways: true });
+    // Saved memories off, or remember turned off, would leave a chat that can only talk.
+    const canRemember = created.tools!.some((tool) => tool.name === "remember");
+    if (!canRemember) return new Response("Find memories needs the remember tool: turn Saved memories on in Settings → Memory.", { status: 409 });
+    return startChat(deps, record, created, carried.text, { text: FIND_MEMORIES_TASK, clientId });
   }
   if (body.text === undefined) return badRequest("Give the message to continue the chat with.");
 

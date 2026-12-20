@@ -1,14 +1,18 @@
 // Continuing an imported record in a new desk chat: the route, whole and
 // recent, in one transaction; the record itself stays as it was.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { config } from "../../src/config.ts";
 import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
 import { transcript } from "../../src/import/transcript.ts";
 import { buildRequest } from "../../src/loop/request.ts";
+import { listMemories } from "../../src/memory/store.ts";
+import { rememberTool } from "../../src/memory/tools.ts";
+import { FIND_MEMORIES_TASK } from "../../src/memory/transfer.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
-import type { EventData, StoredEvent } from "../../src/types.ts";
+import type { EventData, OwnerAsk, StoredEvent, ToolCtx } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
 
 let desk: ReturnType<typeof startDesk>;
@@ -342,4 +346,45 @@ test("continuing from a summary keeps the note within the picked model's budget,
   const over = await continueRecord("long", { how: "summary", summary: long, clientId: "c-2" });
   expect(over.status).toBe(409);
   expect(await over.text()).toContain("summary alone");
+});
+
+test("Find memories continues the record with desk's fixed task, pinned so every save asks, even with the folder's switch on", async () => {
+  record("long", LONG);
+  smallWindow();
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "desk-find-memories-")));
+  const res = await desk.api("/api/imports/records/long/continue", { how: "memories", clientId: "f-1", workspace: folder });
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  expect(desk.started).toEqual([id]);
+  const data = created(id);
+  expect(data).toMatchObject({ title: "Memories from Fix the upload test", workspace: folder, memory: { askAlways: true } });
+  expect(data.continues).toMatchObject({ record: "long", how: "recent", through: messagesOf("long").at(-1)!.id });
+  expect(data.tools!.some((tool) => tool.name === "remember")).toBe(true);
+  const [, note, task] = threadEvents(desk.db, id);
+  expect((note!.data as EventData["msg.system"]).text).toContain("message 99 ");
+  expect((task!.data as EventData["msg.user"]).text).toBe(FIND_MEMORIES_TASK);
+
+  // The owner's switch lets chats in this folder save without asking; this one still asks.
+  const savedHome = config.home;
+  config.home = realpathSync(mkdtempSync(join(tmpdir(), "desk-find-memories-home-")));
+  writeFileSync(join(config.home, "permissions.json"), JSON.stringify({ rules: [], memory: { saveWithoutAsking: [folder] } }));
+  try {
+    const asked: OwnerAsk[] = [];
+    const ask = async (request: OwnerAsk) => (asked.push(request), true);
+    const ctx: ToolCtx = { workspace: folder, thread: id, call: "call-1", signal: new AbortController().signal, seen: new Map(), ask, log: { db: desk.db, node: desk.deps.node, clock: desk.deps.clock, publish: (event) => desk.deps.bus.publish({ type: "event", event }) } };
+    await rememberTool.run(rememberTool.parse({ text: "Tests run with bun test." }), ctx);
+    expect(asked.map((each) => each.tool)).toEqual(["remember"]);
+    expect(listMemories(desk.db)).toMatchObject([{ text: "Tests run with bun test.", reviewed: true }]);
+  } finally {
+    config.home = savedHome;
+  }
+});
+
+test("Find memories is refused when saved memories are off, since the chat couldn't save any", async () => {
+  record("rec", SHORT);
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ memory: false }));
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "memories", clientId: "f-2" });
+  expect(res.status).toBe(409);
+  expect(await res.text()).toBe("Find memories needs the remember tool: turn Saved memories on in Settings → Memory.");
+  expect(desk.db.query("SELECT COUNT(*) AS n FROM threads").get()).toEqual({ n: 1 });
 });
