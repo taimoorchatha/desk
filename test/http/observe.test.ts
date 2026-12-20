@@ -165,6 +165,29 @@ test("?event= names every condense point that covers it, so Yes leaves no conden
   expect(quoting.map((each) => each.id).sort()).toEqual([older.id, undone.id, newer.id, newest.id].sort());
 });
 
+// The card redacts the message in every branch that holds it, so each of
+// them is asked: a parent's pass stored after the fork, or one whose end a
+// branch cut, is in no view but the parent's, and a branch's own pass in no
+// view but the branch's.
+test("?event= names what may quote it in every branch that holds it", async () => {
+  const chat = start();
+  const one = chat.exchange("one", 1000);
+  const two = chat.exchange("two", 2000);
+  const three = chat.exchange("three", 3000);
+  const branchAt = async (clientId: string, at: string, how: string) => ((await (await desk.api("/api/threads/t1/branch", { clientId, at, how })).json()) as { thread: string }).thread;
+  const after = await branchAt("f1", two.id, "after");
+  const edit = await branchAt("f2", two.id, "edit");
+  const parentPass = chat.observe(null, three.id, "- (14:03) [high] One.");
+  const branchPass = appendEvent(desk.db, "node-test", desk.deps.clock, { thread: after, type: "om.observed", data: { from: null, through: two.id, model: "fake", content: text("- (14:03) [high] One, in the branch."), usage, tokens: 100 } });
+
+  const named = async (tab: string) => ((await get(`/api/threads/${tab}/observations?event=${one.id}`)).body.quoting as { id: string; thread: string }[]).map((each) => [each.id, each.thread]);
+
+  const both = [[parentPass.id, "t1"], [branchPass.id, after]];
+  expect((await named(after)).sort()).toEqual(both.sort());
+  expect((await named("t1")).sort()).toEqual(both.sort());
+  expect((await named(edit)).sort()).toEqual(both.sort());
+});
+
 test("an unknown chat or event is a 404, and a signed-out request is refused", async () => {
   start();
   expect((await get("/api/threads/nope/observations")).status).toBe(404);

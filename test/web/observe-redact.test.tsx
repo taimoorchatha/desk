@@ -173,7 +173,21 @@ test("after a refusal, Yes again asks only for what is left", async () => {
   expect(posted).toEqual(["p1", "p2", "p2"]);
 });
 
-test("a chat with no notes and nothing condensed doesn't ask desk, and the card has no extra line", async () => {
+// Another branch holding the message may have notes this tab doesn't.
+test("a tab with no notes of its own still asks desk, and the card shows what other branches hold", async () => {
+  const { store, question } = chat(false);
+  quoting = [{ id: "p1", thread: "parent", type: "om.observed" }];
+  let said = "";
+  await mounted(store, async (container) => {
+    await openCard(container);
+    said = container.textContent;
+  });
+
+  expect(requests.some((each) => each.url === `/api/threads/t1/observations?event=${question.id}`)).toBe(true);
+  expect(said).toContain("1 observation may quote this. Redact it too?");
+});
+
+test("with nothing quoting the message, the card has no extra line", async () => {
   const { store } = chat(false);
   let said = "";
   await mounted(store, async (container) => {
@@ -181,6 +195,5 @@ test("a chat with no notes and nothing condensed doesn't ask desk, and the card 
     said = container.textContent;
   });
 
-  expect(requests.some((each) => each.url.includes("/observations"))).toBe(false);
   expect(said).not.toContain("may quote this");
 });

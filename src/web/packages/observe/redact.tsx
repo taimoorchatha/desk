@@ -3,7 +3,7 @@
 // quote the message being redacted, and redacting the message leaves them as
 // they are. desk says which, and redacts them on the owner's Yes. Each is
 // redacted where it is stored, so a branch's inherited notes go in the chat
-// they came from.
+// they came from, and desk asks every branch that holds the message.
 import { useContext, useEffect, useState } from "react";
 import { deskFetch, postJson } from "../../api.ts";
 import type { EventData } from "../../../types.ts";
@@ -13,11 +13,6 @@ import { TabThreadContext } from "../../store.ts";
 type Quoting = { id: string; thread: string; type: string };
 
 const REASON = "It may quote a redacted message.";
-
-// Only a chat with notes or a condensed part asks desk at all.
-function mayBeQuoted(events: EventActionProps["events"]): boolean {
-  return events.some((event) => event.type === "om.observed" || event.type === "context.compacted");
-}
 
 // After Yes, the chat sends its full history only when no other condensed
 // text is left in force: an older condense point otherwise takes over.
@@ -44,12 +39,12 @@ function sentence(quoting: Quoting[]): string {
 
 export function QuotingLine({ event, events }: EventActionProps) {
   const tab = useContext(TabThreadContext) ?? event.thread;
-  const asks = mayBeQuoted(events);
   const [quoting, setQuoting] = useState<Quoting[]>([]);
   const [state, setState] = useState<"asking" | "busy" | "done">("asking");
   const [error, setError] = useState<string | null>(null);
+  // Always asked, even with no notes in this tab: another branch that holds
+  // the message may have some, and the card redacts it there too.
   useEffect(() => {
-    if (!asks) return;
     let isCurrent = true;
     deskFetch(`/api/threads/${tab}/observations?event=${encodeURIComponent(event.id)}`)
       .then((res) => (res.ok ? res.json() : { quoting: [] }))
@@ -58,7 +53,7 @@ export function QuotingLine({ event, events }: EventActionProps) {
     return () => {
       isCurrent = false;
     };
-  }, [asks, tab, event.id]);
+  }, [tab, event.id]);
   if (quoting.length === 0) return null;
   if (state === "done") {
     const hadCondensed = quoting.some((each) => each.type === "context.compacted");

@@ -16,6 +16,7 @@ import { DATED_LINE, observerFailing } from "../observe/observe.ts";
 import { readSettings } from "../settings/file.ts";
 import { threadEvents } from "../store/events.ts";
 import type { EventData, StoredEvent } from "../types.ts";
+import { sharedBy } from "./branches.ts";
 import { badRequest, type HttpDeps, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
 
@@ -99,9 +100,20 @@ export function createObserveRoutes(deps: HttpDeps) {
     const view = viewOf(thread);
 
     if (asked.data.event !== undefined) {
-      const target = view.find((event) => event.id === asked.data.event);
-      if (!target) return new Response("No such event in this chat", { status: 404 });
-      return Response.json({ quoting: quotingOf(view, target) });
+      const eventId = asked.data.event;
+      if (!view.some((event) => event.id === eventId)) return new Response("No such event in this chat", { status: 404 });
+      // The card redacts the message in every branch that holds it, so each
+      // of them is asked: a parent's pass stored after a fork, or one whose
+      // end a branch cut, is in the parent's view only, and a branch's own
+      // pass in the branch's only. The same inherited note shows in several.
+      const others = sharedBy(db, thread, eventId).filter((holder) => holder.id !== thread);
+      const views = [view, ...others.map((holder) => viewOf(holder.id))];
+      const quoting = new Map<string, Quoting>();
+      for (const each of views) {
+        const target = each.find((event) => event.id === eventId)!;
+        for (const found of quotingOf(each, target)) quoting.set(found.id, found);
+      }
+      return Response.json({ quoting: [...quoting.values()] });
     }
 
     const settings = readSettings(settingsFile(deps)).settings;
