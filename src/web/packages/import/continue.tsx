@@ -65,7 +65,20 @@ export function ContinueComposer({ thread, cwd, autoFocus }: Props) {
     setBusy(false);
   }
 
-  if (!estimate) return <div className="composer">{error && <p className="error">{error}</p>}</div>;
+  // A refusal keeps the picker, since the default desk tried may be one it
+  // refuses here, such as an agent picked last for a new chat.
+  if (!estimate) {
+    if (!error) return <div className="composer" />;
+    const picked = pick ? modelValue({ id: pick.model, provider: pick.provider }) : "";
+    return (
+      <div className="composer">
+        <p className="error">{error}</p>
+        <div className="composer-bar">
+          <ModelPicker label="Model" models={models} value={picked} empty="Pick a model" onChange={choose} />
+        </div>
+      </div>
+    );
+  }
   const how = estimate.fits ? "whole" : isRecent ? "recent" : null;
   const picker = <ModelPicker label="Model" models={models} value={modelValue({ id: estimate.model, provider: estimate.provider })} onChange={choose} disabled={busy} />;
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {

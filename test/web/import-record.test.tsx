@@ -220,3 +220,31 @@ test("a call, its result and a system note each offer Redact, as desk's own tool
   expect(redactIn(view.dom.container)).toHaveLength(5);
   await view.done();
 });
+
+test("when desk refuses its default model (an agent), the picker stays so another can be picked", async () => {
+  const calls = fakeDesk();
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url === "/api/imports/records/r/continue") return new Response("An agent keeps its own history, so an imported chat can't be continued on one yet. Pick a model.", { status: 409 });
+    return answer(url, init);
+  }) as typeof fetch;
+  const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).toContain("Pick a model.");
+  const picker = find(view.dom.container, (node) => node.tagName === "button" && node.attributes?.class === "mp-button");
+  expect(picker).toBeDefined();
+  // What opening the picker's list needs from a browser.
+  Object.assign(globalThis, { innerWidth: 1000, innerHeight: 800, localStorage: { getItem: () => null, setItem() {} } });
+  Object.getPrototypeOf(picker).getBoundingClientRect = () => ({ top: 700, bottom: 720, left: 100, right: 180 });
+  try {
+    await act(async () => reactProps(picker).onClick({}));
+    const row = find(view.dom.container, (node) => node.attributes?.role === "option" && node.textContent.includes("Sonnet"));
+    await act(async () => reactProps(row).onClick({}));
+  } finally {
+    delete Object.getPrototypeOf(picker).getBoundingClientRect;
+    for (const name of ["innerWidth", "innerHeight", "localStorage"]) delete (globalThis as any)[name];
+  }
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(calls.some((call) => call.url === "/api/imports/records/r/continue?model=claude-sonnet-4-6&provider=anthropic")).toBe(true);
+  expect(find(view.dom.container, (node) => node.tagName === "textarea")).toBeDefined();
+  await view.done();
+});
