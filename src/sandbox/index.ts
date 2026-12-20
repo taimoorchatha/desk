@@ -5,7 +5,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { config, userHome } from "../config.ts";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
@@ -18,6 +18,9 @@ export { killTree };
 
 // desk's own checkout: the code that is running now.
 const checkout = resolve(import.meta.dir, "../..");
+// A compiled desk runs from /$bunfs/ and has no checkout on disk; resolved,
+// that would be /, which holds every folder.
+const hasCheckout = !import.meta.dir.startsWith("/$bunfs/");
 
 // The checkout's guard rails. The rest of the source stays writable so desk
 // can edit itself (the owner's choice; docs/spec/m3.md names the accepted
@@ -165,7 +168,29 @@ export function isProtected(path: string): boolean {
   // Folded like isUnderAny: `.git/hoo\u212As` (a Kelvin sign) opens as `.git/hooks` on macOS (B-8).
   const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(foldCase(candidate))));
   const isStray = candidates.some(isStrayHead);
-  return isEnvFile || isGitControl || isStray || isUnderAny(path, protectedPaths());
+  const isImportConfig = candidates.some(isImportConfigInCheckout);
+  return isEnvFile || isGitControl || isStray || isImportConfig || isUnderAny(path, protectedPaths());
+}
+
+// Bun reads the nearest tsconfig.json or jsconfig.json, the nearest
+// package.json (a package can import itself by name) and every node_modules
+// above an importing file. One of these in src/, src/tsconfig.json with
+// `paths` say, could swap what a guard rail imports, so they are protected at
+// any depth in the checkout (audit 2, SBX-2). seatbelt.ts's IMPORT_CONFIG is
+// the same rule; bwrap can't match names, so on Linux only the root ones are.
+const IMPORT_CONFIGS = ["tsconfig.json", "jsconfig.json", "package.json", "node_modules"];
+export function checkoutRoots(): string[] {
+  return hasCheckout ? bothEnds([checkout]) : [];
+}
+
+function isImportConfigInCheckout(path: string): boolean {
+  const folded = foldCase(path);
+  for (const root of checkoutRoots().map(foldCase)) {
+    if (!isInside(root, folded)) continue;
+    const names = relative(root, folded).split(sep);
+    if (names.some((name) => IMPORT_CONFIGS.includes(name))) return true;
+  }
+  return false;
 }
 
 // Why `folder` can't be a workspace or writable folder, or undefined when it

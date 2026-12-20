@@ -67,6 +67,21 @@ test("release files, and files that spawn or decide sandbox paths, are protected
   expect(isProtected(join(checkout, "test/tools/paths.test.ts"))).toBe(false);
 });
 
+// Bun reads the nearest tsconfig.json or jsconfig.json, the nearest
+// package.json and every node_modules above an importing file, so one in
+// src/ could swap what src/permissions imports (audit 2, SBX-2).
+test("tsconfig.json, jsconfig.json, package.json and node_modules are protected at any depth in the checkout, and only there", () => {
+  const nested = ["src/tsconfig.json", "src/jsconfig.json", "src/package.json", "src/node_modules/zod/index.js", "src/http/tsconfig.json", "src/memory/package.json", "jsconfig.json", "test/node_modules"];
+  for (const path of nested) expect(isProtected(join(checkout, path))).toBe(true);
+  expect(isProtected(join(checkout, "src/tsconfig.ts"))).toBe(false);
+  expect(isProtected(join(checkout, "src/web/my-package.json"))).toBe(false);
+  for (const path of ["tsconfig.json", "package.json", "node_modules/zod/index.js", "src/tsconfig.json"]) expect(isProtected(join(ws, path))).toBe(false);
+});
+
+test.skipIf(process.platform !== "darwin")("nested import configs are protected under APFS's case folding", () => {
+  for (const path of ["SRC/TSCONFIG.JSON", "src/tscon\uFB01g.json", "src/Node_Modules/zod/index.js"]) expect(isProtected(join(checkout, path))).toBe(true);
+});
+
 // The spawn audit (audit.test.ts) lets these files start processes outside the
 // sandbox, so desk's own edits must never reach any file that has such a call.
 test("every source file that spawns a process is protected", () => {

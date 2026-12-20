@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
+import { checkoutRoots } from "./index.ts";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -43,6 +44,10 @@ const GIT_HEADS = ["/\\.git(/worktrees/[^/]+)?/(logs/)?(refs/remotes/[^/]+/)?hea
 // out of .git. A submodule's name can hold slashes, so no folder under
 // modules/ can move.
 const GIT_PINNED = ["/\\.git/worktrees(/[^/]+)?$", "/\\.git/modules(/|$)", "/\\.git(/worktrees/[^/]+)?/(logs|(logs/)?refs(/remotes(/[^/]+)?)?)$"];
+
+// The files and folders that steer Bun's imports, at any depth in desk's
+// checkout (IMPORT_CONFIGS in index.ts says why).
+const IMPORT_CONFIG = ["/(tsconfig|jsconfig|package)\\.json(/|$)", "/node_modules(/|$)"];
 
 // Every .env file, and the templates that stay readable (ENV_TEMPLATES in index.ts).
 const ENV_FILE = "/\\.env[^/]*$";
@@ -188,6 +193,7 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // command's own terminal, stays open (docs/security/audit.md, T-9).
   rules.push('(deny file-read* file-write* (regex #"^/dev/(ttys[0-9]+|pty[p-w][0-9a-f]|tty[p-w][0-9a-f])$"))');
   for (const guarded of policy.protected) rules.push(`(deny file-write* (subpath ${param(guarded)}))`);
+  for (const root of checkoutRoots()) rules.push(`(deny file-write* (require-all (subpath ${param(root)}) ${regexes(IMPORT_CONFIG)}))`);
   // Renaming a folder above a protected path would move it out from under its
   // rule, so those folders can't be renamed or removed (their contents still can).
   const aboveProtected = [...new Set(policy.protected.flatMap(ancestors))];

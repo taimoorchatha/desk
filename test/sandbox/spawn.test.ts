@@ -125,6 +125,28 @@ describe.skipIf(noSandbox)("sandboxed commands", () => {
     }
   });
 
+  // Bun reads the nearest tsconfig.json or jsconfig.json, the nearest
+  // package.json and every node_modules above an importing file, so any of
+  // these in src/ could swap what a guard rail imports (audit 2, SBX-2).
+  // bwrap can't match names, so on Linux only the root ones are covered.
+  test.skipIf(bwrapLimits)("in desk's own checkout, a command can't create an import config in any folder", async () => {
+    const checkout = resolve(import.meta.dir, "../..");
+    const probes = ["src/tsconfig.json", "src/http/jsconfig.json", "src/package.json", "jsconfig.json", "src/tscon\uFB01g.json"].map((path) => join(checkout, path));
+    const modules = join(checkout, "src/node_modules");
+    const policy = defaultPolicy(checkout, tmp, false);
+    const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+    const writes = probes.map((path) => `echo '{}' > '${path}'`);
+    const command = [...writes, `mkdir -p ${modules}/zod`, `echo '{}' > "$TMPDIR/x.json" && mv "$TMPDIR/x.json" ${checkout}/src/package.json`].join("; ");
+    try {
+      const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: checkout, env });
+      await new Promise((done) => child.once("close", done));
+      const made = [...probes, modules].filter((path) => existsSync(path));
+      expect(made).toEqual([]);
+    } finally {
+      for (const path of [...probes, modules]) rmSync(path, { recursive: true, force: true });
+    }
+  });
+
   // The owner's next git command runs, outside the sandbox, what these name.
   test.skipIf(bwrapLimits)("in a workspace repo, a command can't change git's config, hooks or commondir", async () => {
     await shellOutside(`cd ${ws} && ${newRepo("repo")}`);

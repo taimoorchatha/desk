@@ -1,10 +1,11 @@
 // Rule 1 of docs/spec/m3.md: every process desk spawns for the model goes
 // through src/sandbox/. This scans src/ for any other way to start a process.
 import { expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "../..");
+const IMPORT_CONFIGS = ["tsconfig.json", "jsconfig.json", "package.json", "node_modules"];
 const PATTERNS = [
   /\bspawn\(/,
   /Bun\.spawn/,
@@ -130,12 +131,18 @@ test("only the listed files load native code", () => {
 });
 
 // The audit reads src/ alone, so nothing may point an import in src/ at a
-// file elsewhere (audit 2, SBX-2 and SBX-6).
+// file elsewhere (audit 2, SBX-2 and SBX-6). Bun reads the nearest tsconfig.json
+// or jsconfig.json, the nearest package.json (a package imports itself by name)
+// and every node_modules above an importing file, so none may sit in src/.
 test("tsconfig.json can't send an import somewhere else", () => {
   const options = JSON.parse(readFileSync(join(root, "tsconfig.json"), "utf8"));
   expect(options.extends).toBeUndefined();
   expect(options.compilerOptions.paths).toBeUndefined();
   expect(options.compilerOptions.baseUrl).toBeUndefined();
+  expect(existsSync(join(root, "jsconfig.json"))).toBe(false);
+  const entries = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" });
+  const isImportConfig = (entry: string) => entry.split("/").some((name) => IMPORT_CONFIGS.includes(name.toLowerCase()));
+  expect(entries.filter(isImportConfig)).toEqual([]);
 });
 
 // Quality checks (quality.md, DB 3, owner-approved in v0.1-plan.md) run code
