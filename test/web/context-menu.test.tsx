@@ -370,5 +370,5 @@ test("turned off, nothing listens for right-clicks", async () => {
   const menu = (context.slots!.status as { render: unknown }).render;
   unregister("context");
   expect(contributionsOf("status").some((each) => each.render === menu)).toBe(false);
-  register(context);
+  putBack(context);
 });
