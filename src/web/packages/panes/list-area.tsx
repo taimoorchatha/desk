@@ -94,28 +94,31 @@ export function ListArea({ store, layout, setLayout }: Props) {
     else nodes.current.delete(key);
   }
 
+  // The chip floats over the list rather than in it, so its coming or going moves no row.
   return (
-    <div ref={area} className="list-area" onScroll={measure}>
-      <div className="list">
-        {offScreen.length > 0 && (
-          <button className="needs-chip" onClick={() => nodes.current.get(offScreen[0]!)?.scrollIntoView({ block: "nearest" })}>
-            ! {offScreen.length} {offScreen.length === 1 ? "needs" : "need"} you
-          </button>
-        )}
-        {shown.map((row) => (
-          <ListRow
-            key={row.key}
-            store={store}
-            row={row}
-            expanded={list.expanded.includes(row.key)}
-            seen={list.seen[row.key]}
-            onToggle={() => toggle(row.key)}
-            onClose={() => close(row.key)}
-            onSeen={(ended) => setList((now) => markSeen(now, row.key, ended))}
-            onFocus={() => focusRow(row.key)}
-            nodeRef={(node) => keep(row.key, node)}
-          />
-        ))}
+    <div className="list-frame">
+      {offScreen.length > 0 && (
+        <button className="needs-chip" onClick={() => nodes.current.get(offScreen[0]!)?.scrollIntoView({ block: "nearest" })}>
+          ! {offScreen.length} {offScreen.length === 1 ? "needs" : "need"} you
+        </button>
+      )}
+      <div ref={area} className="list-area" onScroll={measure}>
+        <div className="list">
+          {shown.map((row) => (
+            <ListRow
+              key={row.key}
+              store={store}
+              row={row}
+              expanded={list.expanded.includes(row.key)}
+              seen={list.seen[row.key]}
+              onToggle={() => toggle(row.key)}
+              onClose={() => close(row.key)}
+              onSeen={(ended) => setList((now) => markSeen(now, row.key, ended))}
+              onFocus={() => focusRow(row.key)}
+              nodeRef={(node) => keep(row.key, node)}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );

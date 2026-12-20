@@ -243,6 +243,10 @@ test("the needs-you chip counts only rows scrolled out of sight, and takes you t
     await apply(store, "t1", "perm.asked", ask("k1"));
     const chip = () => find(container, (node) => node.attributes?.class === "needs-chip")[0];
     expect(chip().textContent).toBe("! 1 needs you");
+    // Over the list, not in it, so the chip coming or going moves no row.
+    const list = find(container, (node) => node.attributes?.class === "list")[0];
+    expect(find(list, (node) => node === chip())).toHaveLength(0);
+    expect(chip().parentNode).toBe(area.parentNode);
     await act(async () => propsOf(chip()).onClick());
     expect(scrolledTo).toBe("t1");
     row(container, "t1").getBoundingClientRect = () => ({ top: 60, bottom: 104 });
