@@ -7,7 +7,6 @@ import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { chatFacts } from "../compaction/chat.ts";
 import { findFlavour } from "../compaction/flavours.ts";
-import { activeCompaction } from "../loop/compacted.ts";
 import { threadOrder } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
 import { OBSERVATIONAL, rawStretch } from "../observe/background.ts";
@@ -34,7 +33,7 @@ const query = z.object({ event: z.string().min(1).max(200).optional() });
 type Quoting = { id: string; thread: string; type: string };
 
 // The passes whose range holds the message, the reflections built on any of
-// them, and the condensed text in force, if it covers the message. None of
+// them, and every condensed text that covers the message. None of
 // them already redacted. A tool's command sits with its result in the
 // conversation; a title or anything outside the conversation is never read
 // by the observer, so nothing quotes it.
@@ -73,9 +72,14 @@ export function quotingOf(view: StoredEvent[], target: StoredEvent): Quoting[] {
     return reach !== undefined && reach >= held;
   });
 
-  const compaction = activeCompaction(view, order);
-  const cutAt = compaction ? position.get((compaction.data as EventData["context.compacted"]).through) : undefined;
-  const condensed = compaction && cutAt !== undefined && cutAt >= held ? [compaction] : [];
+  // Every condense point that covers the message, not only the one in force:
+  // redacting that one brings back the next older one, which may quote it too.
+  // An undone one counts as well, because its divider still shows its text.
+  const condensed = live.filter((event) => {
+    if (event.type !== "context.compacted") return false;
+    const cutAt = position.get((event.data as EventData["context.compacted"]).through);
+    return cutAt !== undefined && cutAt >= held;
+  });
 
   return [...passes, ...reflections, ...condensed].map((event) => ({ id: event.id, thread: event.thread, type: event.type }));
 }

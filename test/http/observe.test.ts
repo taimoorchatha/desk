@@ -3,7 +3,9 @@
 // failures, and what may quote a message about to be redacted.
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { appendEvent } from "../../src/store/events.ts";
+import { branchView } from "../../src/branches/view.ts";
+import { buildRequest } from "../../src/loop/request.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
 
@@ -135,6 +137,32 @@ test("?event= leaves out what is already redacted, and finds a tool's command by
   const { body } = await get(`/api/threads/t1/observations?event=${started.id}`);
 
   expect(body.quoting.map((event: { id: string }) => event.id)).toEqual([pass.id]);
+});
+
+// An OM chat condenses about every 48k tokens, so an older condense point can
+// cover the message too, and takes over once the newer one is redacted.
+test("?event= names every condense point that covers it, so Yes leaves no condensed copy in the next request", async () => {
+  const chat = start();
+  const secret = "hunter2-SECRET-xyz";
+  const one = chat.exchange(`my key is ${secret}`, 1000);
+  chat.exchange("two", 2000);
+  const compacted = (through: string, notes: string) => chat.append("context.compacted", { how: "desk", by: "auto", through, model: "fake", content: text(notes), stopReason: "end_turn", usage, tokens: { before: 2000, after: 10 }, flavour: "observational" });
+  const older = compacted(one.id, `- (14:03) [high] The key is ${secret}.`);
+  const undone = compacted(one.id, `- (14:03) [high] Key ${secret}.`);
+  chat.append("context.compaction_undone", { compaction: undone.id });
+  const three = chat.exchange("three", 3000);
+  const newer = compacted(three.id, `- (14:03) [high] The key is ${secret}.\n- (14:10) [medium] Three.`);
+  const newest = compacted(chat.exchange("four", 4000).id, "- (14:20) [low] Four.");
+
+  const quoting = (await get(`/api/threads/t1/observations?event=${one.id}`)).body.quoting as { id: string; thread: string }[];
+  for (const each of [...quoting, { id: one.id, thread: "t1" }]) expect((await desk.api(`/api/threads/${each.thread}/redact`, { eventId: each.id, reason: "leak" })).status).toBe(200);
+  const request = JSON.stringify(buildRequest(branchView((id) => threadEvents(desk.db, id), "t1"), { maxTokens: 1000 }));
+
+  // Each condensed text quotes the message in its (14:03) line; the reply that
+  // answered it echoes the question, so the secret alone doesn't tell.
+  expect(request).not.toContain("(14:03)");
+  // The undone one is named too: its divider still shows its text.
+  expect(quoting.map((each) => each.id).sort()).toEqual([older.id, undone.id, newer.id, newest.id].sort());
 });
 
 test("an unknown chat or event is a 404, and a signed-out request is refused", async () => {

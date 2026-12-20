@@ -18,7 +18,7 @@ function event(type: string, data: unknown, thread = "t1"): StoredEvent {
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
 const text = (value: string) => [{ type: "text", text: value, citations: null }];
 
-function chat(observed: boolean) {
+function chat(observed: boolean, condensed: string[] = []) {
   const created = event("thread.created", { title: "New thread", model: "m", effort: "medium", system: "s" });
   const question = event("msg.user", { text: "my key is sk-test-123", clientId: "c1" });
   const events = [
@@ -27,6 +27,7 @@ function chat(observed: boolean) {
     event("msg.assistant", { executionId: "x1", model: "m", content: text("Noted."), stopReason: "end_turn", usage }),
   ];
   if (observed) events.push(event("om.observed", { from: null, through: question.id, model: "m", content: text("- (14:03) [high] Key sk-test-123."), usage, tokens: 10 }));
+  for (const id of condensed) events.push({ ...event("context.compacted", { how: "desk", by: "auto", through: question.id, model: "m", content: text("notes"), stopReason: "end_turn", usage, tokens: { before: 10, after: 1 } }), id });
   const store = createStore();
   for (const each of events) store.apply({ type: "event", event: each });
   return { store, question };
@@ -95,6 +96,7 @@ test("the card names the notes and the condensed text that may quote the message
     { id: "p1", thread: "t1", type: "om.observed" },
     { id: "p2", thread: "t1", type: "om.observed" },
     { id: "c1", thread: "t1", type: "context.compacted" },
+    { id: "c2", thread: "t1", type: "context.compacted" },
   ];
   let said = "";
   await mounted(store, async (container) => {
@@ -103,7 +105,7 @@ test("the card names the notes and the condensed text that may quote the message
   });
 
   expect(requests.some((each) => each.url === `/api/threads/t1/observations?event=${question.id}`)).toBe(true);
-  expect(said).toContain("2 observations and the current condensed text may quote this. Redact them too?");
+  expect(said).toContain("2 observations and 2 condensed texts may quote this. Redact them too?");
 });
 
 test("Yes redacts each where it is stored, and the message is still redacted only by its own button", async () => {
@@ -125,6 +127,29 @@ test("Yes redacts each where it is stored, and the message is still redacted onl
     ["/api/threads/t1/redact", { eventId: "r1", reason: "It may quote a redacted message." }],
   ]);
   expect(said).toContain("Redacted those too.");
+});
+
+// An older condense point that doesn't cover the message takes over after
+// Yes, so the chat doesn't go back to sending its full history.
+test("the done line says the chat sends its full history only when no condensed text is left in force", async () => {
+  const saidAfterYes = async (condensed: string[]) => {
+    const { store } = chat(true, condensed);
+    let said = "";
+    await mounted(store, async (container) => {
+      await openCard(container);
+      await act(async () => propsOf(container, button("Redact it too"))[0].onClick());
+      said = container.textContent;
+    });
+    return said;
+  };
+  quoting = [{ id: "c-new", thread: "t1", type: "context.compacted" }];
+
+  const lastOne = await saidAfterYes(["c-new"]);
+  const olderLeft = await saidAfterYes(["c-old", "c-new"]);
+
+  expect(lastOne).toContain("Redacted those too. The chat sends its full history until it condenses again.");
+  expect(olderLeft).toContain("Redacted those too.");
+  expect(olderLeft).not.toContain("full history");
 });
 
 test("after a refusal, Yes again asks only for what is left", async () => {
