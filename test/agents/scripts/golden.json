@@ -1,0 +1,54 @@
+{
+  "sessionId": "golden-1",
+  "capabilities": { "loadSession": true },
+  "savedSessions": {
+    "golden-1": [
+      { "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": "Replayed: the owner's first message." } },
+      { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Replayed: the first reply." } }
+    ]
+  },
+  "prompts": [
+    {
+      "steps": [
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Reading the README. " } } },
+        { "update": { "sessionUpdate": "tool_call", "toolCallId": "read-1", "title": "Read README.md", "kind": "read", "status": "pending", "rawInput": { "path": "README.md" }, "locations": [{ "path": "README.md" }] } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "read-1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "# A project" } }] } },
+        { "update": { "sessionUpdate": "tool_call", "toolCallId": "edit-1", "title": "Edit notes.md", "kind": "edit", "status": "pending", "locations": [{ "path": "notes.md" }] } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed", "content": [{ "type": "diff", "path": "notes.md", "oldText": "first line\n", "newText": "first line\nA line from the agent.\n" }] } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "I added a line to notes.md." } } }
+      ]
+    },
+    {
+      "steps": [
+        { "permission": { "toolCall": { "toolCallId": "run-1", "title": "Run the tests", "kind": "execute", "rawInput": { "command": "bun test" } }, "options": [
+          { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+          { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+          { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+        ] } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "run-1", "status": "completed", "rawOutput": "12 pass, 0 fail" } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "The tests passed." } } }
+      ]
+    },
+    {
+      "steps": [
+        { "permission": { "toolCall": { "toolCallId": "rm-1", "title": "Delete notes.md", "kind": "execute", "rawInput": { "command": "rm notes.md" } }, "options": [
+          { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+          { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+          { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+        ] } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "notes.md is still there." } } }
+      ]
+    },
+    {
+      "steps": [
+        { "permission": { "toolCall": { "toolCallId": "run-2", "title": "Run the tests", "kind": "execute", "rawInput": { "command": "bun test" } }, "options": [
+          { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+          { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+          { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+        ] } },
+        { "update": { "sessionUpdate": "tool_call_update", "toolCallId": "run-2", "status": "completed", "rawOutput": "12 pass, 0 fail" } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "The tests passed again." } } }
+      ]
+    }
+  ]
+}

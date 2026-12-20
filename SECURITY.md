@@ -59,6 +59,20 @@ These are known, and each is a deliberate trade-off or an open issue.
 - **A process that slips out of its call on macOS.** desk ends every process a command started when the call ends, but one that forks, lets its parent exit and starts a new session can outlive the call. It stays inside the sandbox. Linux ends it with the call's process namespace.
 - **When desk runs from its source with `bun run dev`,** a model's edit to an ordinary source file restarts desk with that code, outside the sandbox. The files that enforce these rules can't be edited this way. Approval before such a restart is planned (#21). An installed binary never runs the checkout.
 
+## Chats on an agent program (Kiro, Codex, Claude Agent)
+
+A chat can run on the owner's own agent program over ACP instead of desk's loop (`docs/spec/acp.md`). Every agent is off until the owner turns it on in Settings, Agents. The agent signs itself in, in the owner's terminal; desk never reads, copies, stores or forwards its credentials, and only runs its status command to see whether it is signed in. The agent's process runs inside desk's sandbox, and so does every command it runs and every file it writes, under a policy looser than the one for desk's own commands. The owner approved these loosenings on 2026-12-18 (decision 5):
+
+- **The agent's state folders are writable, and its home config readable,** inside that agent's chats only: Kiro's `~/.local/share/kiro-cli` (but not its `shell` folder, which `.bashrc` sources) and `~/.kiro/{sessions, session-index, session-leases, logs, enterprise-management, cloud-cache, identities}`; Codex's `~/.codex/{sessions, log}`; Claude Agent's `~/.claude/todos`. Each agent's settings, hooks, skills and agents stay read-only, and so do the folders the owner's own unsandboxed programs load from.
+- **Every command the agent runs has the network,** because the sandbox is per process and the agent needs its vendor's API. desk's card says so when the agent asks; a command the agent runs without asking gets it unasked. On macOS, localhost and local sockets stay closed; on Linux, L-4 below applies to every agent chat.
+- **The agent's own credentials are readable by the commands it runs,** because they run in its sandbox. A prompt injection that makes the agent run `cat ~/.codex/auth.json` and send it out works wherever the agent runs it without asking. In a terminal, without desk, the agent can read all of home; desk's sandbox is still narrower.
+- **desk's own process deletes a stale Kiro session lease** (`~/.kiro/session-leases/<id>.lease`, only one desk took, read only as a small regular file) before reloading a Kiro session, outside the sandbox.
+- **desk's own process creates each missing state folder** listed above, owner-only, because the agent can't create them inside the sandbox.
+
+desk's data folder stays hidden from every agent and its commands, and the agent's environment is desk's allowed few (no `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or desk's settings). The opt-in real tests (`test/agents/{kiro,codex,claude}-real.test.ts`) report the exact folders each agent writes, so these lists can be tightened.
+
+**Claude Agent is for personal use only, and off by default.** It runs the owner's own unmodified Claude Code, signed in with the owner's own Claude account, for the owner's own work. Anthropic's terms don't let an app offer Claude sign-in to other people, so desk never turns it on in a desk hosted for others, and it is never offered to anyone else without Anthropic's approval.
+
 ## Open gaps in the Linux sandbox
 
 macOS's sandbox matches file names and refuses by name; bubblewrap, which desk uses on Linux, can only bind or hide paths that exist when a command starts. CI's Linux job runs the sandbox's tests under bubblewrap, and these five are what it showed macOS does that Linux doesn't. Each is open, the owner hasn't yet decided how to close it, and their tests are skipped under bubblewrap. The numbers are those in `docs/security/audit.md`.

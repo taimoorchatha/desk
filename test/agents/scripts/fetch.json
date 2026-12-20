@@ -1,0 +1,14 @@
+{
+  "prompts": [
+    {
+      "steps": [
+        { "permission": { "toolCall": { "toolCallId": "fetch-1", "title": "Fetch https://example.com", "kind": "fetch", "rawInput": { "url": "https://example.com" } }, "options": [
+          { "optionId": "allow", "name": "Allow once", "kind": "allow_once" },
+          { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+          { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+        ] } },
+        { "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Done with the fetch." } } }
+      ]
+    }
+  ]
+}
