@@ -220,6 +220,10 @@ test("the signed arm64 binary runs desk doctor in a job that never held a secret
   expect(check["runs-on"]).toStartWith("macos-");
   const doctor = check.steps.find((step) => step.name === "Run the signed arm64 binary's doctor");
   expect(doctor?.run).toContain("doctor --port");
+  // An artifact loses the exec bit, so the binary must be made runnable first.
+  const run = doctor?.run ?? "";
+  expect(run.indexOf('chmod +x "$binary"')).toBeGreaterThan(-1);
+  expect(run.indexOf('chmod +x "$binary"')).toBeLessThan(run.indexOf('"$binary" --version'));
   const download = check.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
   expect(download?.with?.name).toBe("dist-signed");
   const signNames = signJob.steps.map((step) => step.name);
