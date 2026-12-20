@@ -17,20 +17,26 @@ const NO_PORTS = { id: "browser-ports", detail: "None: the agent's browser can't
 
 let browserState: object = NOT_INSTALLED;
 let portsRail: object = NO_PORTS;
+let removeRefusal: string | null = null;
 const requests: string[] = [];
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   browserState = NOT_INSTALLED;
   portsRail = NO_PORTS;
+  removeRefusal = null;
   requests.length = 0;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     requests.push(`${method} ${url}`);
+    // desk's guard (src/http/guard.ts) refuses any write without a JSON body type.
+    const isJson = new Headers(init?.headers).get("content-type") === "application/json";
+    if (method !== "GET" && !isJson) return new Response("Body must be application/json", { status: 415 });
     if (url === "/api/guard-rails") return Response.json({ rails: [{ id: "network", detail: "x", howToChange: "y" }, portsRail], versions: [] });
     if (method === "POST") {
       browserState = INSTALLING;
       return Response.json({ installing: true }, { status: 202 });
     }
+    if (method === "DELETE" && removeRefusal !== null) return new Response(removeRefusal, { status: 409 });
     if (method === "DELETE") browserState = NOT_INSTALLED;
     return Response.json(browserState);
   }) as typeof fetch;
@@ -109,6 +115,17 @@ test("Remove asks desk to remove Chromium, and the section says it isn't install
     await settle();
     expect(requests).toContain("DELETE /api/browser");
     expect(container.textContent).toContain("Not installed.");
+  });
+});
+
+test("a refused Remove says why, and the section still says it's installed", async () => {
+  browserState = INSTALLED;
+  removeRefusal = "A browser is busy. Remove it once that ends.";
+  await mounted(createStore(), async (container) => {
+    await act(async () => props(button(container, "Remove")).onClick());
+    await settle();
+    expect(container.textContent).toContain("Installed: Chrome for Testing 161.0.8219.4");
+    expect(container.textContent).toContain("A browser is busy. Remove it once that ends.");
   });
 });
 

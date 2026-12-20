@@ -37,12 +37,13 @@ export function BrowserSettings() {
   const [ports, setPorts] = useState<Rail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Never clears the error: Install and Remove read again after they fail,
+  // and their refusal must stay on screen.
   async function reload() {
     try {
       setState(await readJson("/api/browser"));
       const { rails } = await readJson("/api/guard-rails");
       setPorts(rails.find((rail: Rail) => rail.id === "browser-ports") ?? null);
-      setError(null);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -52,6 +53,7 @@ export function BrowserSettings() {
   // line is a new object, so two installs that end alike both read again.
   const ended = progress !== undefined && !progress.startsWith("Downloading") ? live : null;
   useEffect(() => {
+    setError(null);
     void reload();
   }, [ended]);
 
@@ -64,7 +66,7 @@ export function BrowserSettings() {
   // Every open browser closes with it.
   async function remove() {
     setError(null);
-    const res = await deskFetch("/api/browser", { method: "DELETE" }).catch(() => null);
+    const res = await deskFetch("/api/browser", { method: "DELETE", headers: { "content-type": "application/json" } }).catch(() => null);
     if (res === null) setError("Can't reach desk. Is it running?");
     else if (!res.ok) setError(await res.text());
     await reload();
