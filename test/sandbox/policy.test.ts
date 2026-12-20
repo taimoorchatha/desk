@@ -51,7 +51,7 @@ test("a hidden symlink is hidden at both ends", () => {
 });
 
 test("desk's guard rails, node_modules and .env files are protected; its other source is not", () => {
-  const guarded = ["src/sandbox/index.ts", "src/permissions/x.ts", "src/http/guard.ts", "src/http/link.ts", "src/dev.ts", "src/main.ts", "src/serve.ts", "src/config.ts", "node_modules/zod/index.js", ".git/config", "package.json", "bun.lock", "bunfig.toml", ".githooks/pre-commit", "src/service/index.ts", "src/machines/ssh.ts", "src/machines/known-hosts.ts", "src/cli/open.ts", "src/http/setup.ts", "src/http/sessions.ts", "src/http/signin.ts", "src/http/signin-dialog.ts", "src/http/client-process.ts", "src/terminal/pty.ts", "src/terminal/env.ts", "src/http/terminals.ts"];
+  const guarded = ["src/sandbox/index.ts", "src/permissions/x.ts", "src/http/guard.ts", "src/http/link.ts", "src/dev.ts", "src/main.ts", "src/serve.ts", "src/config.ts", "node_modules/zod/index.js", ".git/config", "package.json", "bun.lock", "bunfig.toml", "tsconfig.json", ".githooks/pre-commit", "src/service/index.ts", "src/machines/ssh.ts", "src/machines/known-hosts.ts", "src/cli/open.ts", "src/http/setup.ts", "src/http/sessions.ts", "src/http/signin.ts", "src/http/signin-dialog.ts", "src/http/client-process.ts", "src/terminal/pty.ts", "src/terminal/env.ts", "src/http/terminals.ts"];
   for (const path of guarded) expect(isProtected(join(checkout, path))).toBe(true);
   const editable = ["src/tools/search.ts", "src/new-file.ts", "src/web/app.tsx", "test/x.test.ts", "docs/x.md"];
   for (const path of editable) expect(isProtected(join(checkout, path))).toBe(false);

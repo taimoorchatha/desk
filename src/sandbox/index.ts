@@ -34,6 +34,9 @@ const GUARD_RAILS = [
   "package.json",
   "bun.lock",
   "bunfig.toml",
+  // Its `paths` can swap a package that guard rails import (zod) for any file,
+  // in bun run, test and build, as bunfig.toml's preload can (audit 2, SBX-2).
+  "tsconfig.json",
   ".githooks",
   "node_modules",
   // These may spawn outside the sandbox (test/sandbox/audit.test.ts allows
