@@ -1,6 +1,6 @@
 # Mobile: open panes as one scrolling list of rows
 
-Status: **proposed, 2026-12-20, for the owner's approval.** Nothing here is built. The owner, the same day: "I think we will need to make sure the UI is also good for mobile experience. I think I like the idea of each pane is just a list of rows that can be expanded, and we can scroll. And maybe we can only maximize one." This answers issue #33 and its open questions. Built as packages MBA to MBG. **No core file and no guard-rail file changes,** and no new dependency.
+Status: **approved, 2026-12-20, with the recommendations** (the owner: "sure looks good"). Nothing here is built yet. The owner, the same day: "I think we will need to make sure the UI is also good for mobile experience. I think I like the idea of each pane is just a list of rows that can be expanded, and we can scroll. And maybe we can only maximize one." This answers issue #33 and its open questions. Built as packages MBA to MBG. **No core file and no guard-rail file changes,** and no new dependency.
 
 **Read first:** `docs/principles.md` (1, 4), `CLAUDE.md` (invariants 5 and 6), `docs/spec/release-v0.1.md` (Z, panes and tabs), `docs/spec/isolation.md` ("The budget"), `docs/spec/context-menu.md` (decision 6, touch), `docs/spec/terminal.md` (TMN). On main: `src/web/packages/panes/{layout.ts,shell.tsx,minimized.tsx,keys.ts}`, `src/web/packages/threads/sidebar.css`, `src/web/hover-actions.css`, `src/web/styles.css`, `src/web/index.html`.
 

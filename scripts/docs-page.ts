@@ -47,6 +47,7 @@ const docs = [
   { id: "compaction", title: "Long chats: context meter and compaction", file: "docs/spec/compaction.md" },
   { id: "observational-memory", title: "Observational memory: opt-in compaction and memory", file: "docs/spec/observational-memory.md" },
   { id: "context-menu", title: "Context menu: desk's own right-click menu", file: "docs/spec/context-menu.md" },
+  { id: "mobile", title: "Mobile: open panes as one scrolling list of rows", file: "docs/spec/mobile.md" },
   { id: "uat", title: "Golden paths", file: "docs/uat/golden-path.md" },
   { id: "runs", title: "UAT runs", file: "docs/uat/runs.md" },
 ];
