@@ -114,6 +114,12 @@ async function mount(store: Store = createStore()) {
     for (let each = node; each; each = each.parentNode) if (each === this) return true;
     return false;
   };
+  // As in Chrome, an element with visibility: hidden takes no focus.
+  const realFocus = proto.focus;
+  proto.focus = function (this: any) {
+    if (this.style?.visibility === "hidden") return;
+    realFocus.call(this);
+  };
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(dom.container);
   const Menu = (context.slots!.status as { render: ComponentType<any> }).render;
@@ -133,6 +139,7 @@ async function mount(store: Store = createStore()) {
     click: (title: string) => act(async () => propsOf(item(title)).onClick({ currentTarget: item(title) })),
     async unmount() {
       await act(async () => root.unmount());
+      proto.focus = realFocus;
       dom.uninstall();
     },
   };
@@ -149,7 +156,7 @@ test("a right-click on a marked chat opens desk's menu: groups, separators, keys
   expect(view.item("Close").attributes["aria-keyshortcuts"]).toBe("Alt+W");
   expect(view.item("Later").attributes["aria-disabled"]).toBe("true");
   expect(view.item("New chat").attributes["aria-haspopup"]).toBe("menu");
-  // Focus is inside the menu, so Esc there is the menu's.
+  // Focus is inside the menu once it is placed and shown, so Esc there is the menu's.
   expect((document as any).activeElement).toBe(menu);
   await view.unmount();
 });

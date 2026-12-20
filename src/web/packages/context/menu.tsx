@@ -90,13 +90,13 @@ function MenuRoot({ shown }: { shown: Shown }) {
   const top = useRef<HTMLDivElement>(null);
   const running = useRef(false);
 
-  // Focus goes into the menu, so Esc is the menu's and never stops a reply,
-  // and back where it was on closing, unless an item moved it on purpose,
-  // such as to a new chat's composer.
+  // Focus goes into the menu (MenuList moves it there once the menu is
+  // shown), so Esc is the menu's and never stops a reply, and back where it
+  // was on closing, unless an item moved it on purpose, such as to a new
+  // chat's composer.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const menu = root.current;
-    top.current?.focus();
     return () => {
       const now = document.activeElement;
       const isMovedByItem = now !== null && now !== document.body && !menu?.contains(now);
@@ -223,6 +223,14 @@ function MenuList({ rows, anchor, shared, foot, menuRef }: ListProps) {
     const box = element.current!.getBoundingClientRect();
     setPlaced(place(anchor, { width: box.width, height: box.height }, { width: window.innerWidth, height: window.innerHeight }));
   }, [anchor]);
+
+  // A browser focuses nothing with visibility: hidden, so the top menu takes
+  // the focus only once it is placed and shown.
+  const isPlaced = placed !== null;
+  const isTop = menuRef !== undefined;
+  useEffect(() => {
+    if (isPlaced && isTop) element.current?.focus();
+  }, [isPlaced]);
 
   function openChild(row: ItemRow, button: HTMLElement) {
     if (row.disabled || child?.id === row.item.id) return;
