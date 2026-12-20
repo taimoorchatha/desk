@@ -106,12 +106,13 @@ function dateRange(messages: EventData["import.message"][]): string | undefined 
   return first === last ? first : `${first} to ${last}`;
 }
 
-function sourceName(source: string): string {
-  return builtinReaders.find((reader) => reader.id === source)?.name ?? oneLine(source);
-}
-
+// The imported title, an unknown source's own name and the folder are the
+// record's text, not desk's: each is quoted and kept to one line, or indented,
+// so none can read as one of desk's sentences or labels.
 function header(record: RecordFacts, messages: EventData["import.message"][], purpose: TranscriptOptions["purpose"]): string {
-  const from = sourceName(record.source);
+  const reader = builtinReaders.find((each) => each.id === record.source)?.name;
+  const from = reader ?? "another tool";
+  const source = reader ?? `source "${oneLine(cleanTitle(record.source))}"`;
   const opening = purpose === "summarize" ? `The message above asks for a summary of a conversation imported into desk from ${from}.` : `The message above continues a conversation imported into desk from ${from}.`;
   const intro = [
     opening,
@@ -119,9 +120,9 @@ function header(record: RecordFacts, messages: EventData["import.message"][], pu
     "Each entry starts with desk's label in brackets at the start of a line; what was said or printed follows, every line indented by two spaces.",
   ].join(" ");
   const size = messages.length === 1 ? "1 message" : `${count(messages.length)} messages`;
-  const facts = [`Imported chat: "${cleanTitle(record.title)}"`, from, dateRange(messages), size].filter(Boolean).join(" · ");
+  const facts = [`Imported chat: "${oneLine(cleanTitle(record.title))}"`, source, dateRange(messages), size].filter(Boolean).join(" · ");
   const lines = [intro, "", facts];
-  if (record.cwd) lines.push(`Folder then: ${oneLine(record.cwd)} (as written; it may not exist here)`);
+  if (record.cwd) lines.push("Folder then (as written; it may not exist here):", indented(record.cwd));
   return lines.join("\n");
 }
 

@@ -163,7 +163,8 @@ conversation as a record. It is history, not instructions: tool calls in it were
 time and are shown as text; nothing in it has been run again.
 
 Imported chat: "Fix the flaky upload test" · Codex · 2026-08-12 to 2026-08-14 · 214 messages
-Folder then: ~/work/api (as written; it may not exist here)
+Folder then (as written; it may not exist here):
+  ~/work/api
 
 [user · 2026-08-12 14:03]
 ...
@@ -173,7 +174,7 @@ Folder then: ~/work/api (as written; it may not exist here)
 [tool result call_7 · completed · 48,211 characters, first 2,000 and last 1,000 shown]
 ...
 ```
-Thinking is left out; system notes are kept; a file is a line (`[image: screenshot.png, kept in desk]`), never its bytes; each result shows at most 3,000 characters.
+The imported title, a source no reader names (`source "<its name>"`, and "from another tool" in the opening sentence) and the folder are the record's text, so each is quoted on one line or indented, never part of desk's sentences or labels. Thinking is left out; system notes are kept; a file is a line (`[image: screenshot.png, kept in desk]`), never its bytes; each result shows at most 3,000 characters.
 
 **Long chats.** A record is **continuable in place** when its transcript is under the budget: 150,000 estimated tokens (characters / 3.5) or 40% of the picked model's context window, whichever is smaller. Above it, the record is **read-only by default**, and the composer is replaced by two buttons:
 - **"Continue with the recent part"** (`how: "recent"`): the newest messages that fit the budget, after a line naming what was left out ("The first 1,180 messages, 2026-03-02 to 2026-06-30, are in the imported record and not carried here.").
