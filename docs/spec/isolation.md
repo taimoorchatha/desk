@@ -22,7 +22,7 @@ Read first: `docs/principles.md`, `CLAUDE.md`, `docs/spec/release-v0.1.md` (Z pa
 
 ## How it was measured
 
-- **Machine:** the owner's Mac (Intel i9-9980HK, 16 threads, macOS 14.4), Bun 1.4.5, Chrome. desk main at 2cd1289 (server) and 2128335 (browser); the commits between them change only docs.
+- **Machine:** the owner's Mac (Intel i9-9980HK, 16 threads, macOS 14.4), Bun 1.4.5, Chrome. desk main as of the code-quality spec (server) and as of the docs page listing the cloud spec and tonight's plan (browser), both 2026-12-16; the commits between them change only docs.
 - **Server harness:** a desk built in process from desk's own modules, with the real reply loop, tools, seatbelt sandbox, git checkpoints and WAL SQLite. It adds a scripted fake model, a 2 ms event-loop probe and a publish time on every frame. One **light** thread gets a question every ~200 ms, answered in 8 chunks 5 ms apart (about 45 ms when idle). N **heavy** threads loop beside it:
   - `stream`: 2 MB of text in 5,000 deltas;
   - `cmd`: 3 steps of `run_command "yes | head -c 50000000"`;

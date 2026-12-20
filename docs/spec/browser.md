@@ -25,7 +25,7 @@ Read first:
 
 **How the checks were run:**
 - An Intel Mac on macOS 14.4.1, with Bun 1.4.5.
-- desk's own sandbox code from main at ac2787d, which includes the CIX4-1 fix.
+- desk's own sandbox code from main as of the change that runs xcode-select with an empty environment (2026-12-17), which includes the CIX4-1 fix.
 - playwright-core 1.61.1 and 1.66.1.
 - The Chromium headless shell that was already on the machine: revision 1228, Chrome 149.
 - **The review (2026-12-18)** checked more on the same Mac, with revision 1228 and with the pinned revision 1260. Its rows say "review".

@@ -483,7 +483,7 @@ Scratch setup: two folders, `~/ws-a` (with `notes.txt`) and `~/ws-b` (with `read
 
 ## As built, from WD's run
 
-WD ran G169 to G179 on 2026-12-16 at 7bb2547 against its own desk, on the fake model with a scratch preload that scripts tool calls (the owner's decision: real-model spend only for the final acceptance test and the prefix test). Chats, most messages and some moves were posted by script through the API; cards, panels, typed commands and the rewind were done in Chrome. Each line in `docs/uat/runs.md` says which, and that no GIFs were recorded. G172 fails (WD-1), which blocks the milestone until WD-1 is fixed and G172 passes, or the owner drops that expectation; the rest pass.
+WD ran G169 to G179 on 2026-12-16 against its own desk, on the fake model with a scratch preload that scripts tool calls (the owner's decision: real-model spend only for the final acceptance test and the prefix test). Chats, most messages and some moves were posted by script through the API; cards, panels, typed commands and the rewind were done in Chrome. Each line in `docs/uat/runs.md` says which, and that no GIFs were recorded. G172 fails (WD-1), which blocks the milestone until WD-1 is fixed and G172 passes, or the owner drops that expectation; the rest pass.
 
 **Where the build differs from this spec, and the build is kept:**
 - **The header's "Change" is disabled during a reply** (with "Stop the reply to change folders"), so the panel can't be opened then, not only its Move button. G173 now says so.
@@ -532,7 +532,7 @@ WD ran G169 to G179 on 2026-12-16 at 7bb2547 against its own desk, on the fake m
 
 ### Review 1, 2026-12-16: adversarial, security first
 
-Read against main at 07de73b: `reply.ts`, `asks.ts`, `seam.ts`, `claims.ts`, `claim-state.ts`, `release.ts`, `request.ts`, `routes.ts`, `sandbox/index.ts`, `tools/paths.ts`, `run-command.ts`, `checkpoints/git.ts`, `http/peers.ts`, `approvals.tsx`. Fixed in the spec above:
+Read against main on 2026-12-16, once every tab had a close button: `reply.ts`, `asks.ts`, `seam.ts`, `claims.ts`, `claim-state.ts`, `release.ts`, `request.ts`, `routes.ts`, `sandbox/index.ts`, `tools/paths.ts`, `run-command.ts`, `checkpoints/git.ts`, `http/peers.ts`, `approvals.tsx`. Fixed in the spec above:
 
 | # | Finding | Fix |
 |---|---|---|

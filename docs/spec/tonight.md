@@ -2,7 +2,7 @@
 
 Status: EC, ED, EF, EH (db.ts half), EI and EJ are merged; O1, O2 and O3 wait on owner-review branches; the rest follows "Unified build order" at the end. Decisions marked **taken while away** follow the owner's standing rule: take a spec's recommended answer, record it, and keep it reversible.
 
-Sources: six gap audits of main at 2cd1289 (principles, plan and Done-means, web UI, performance, security, owner and contributor experience). Duplicates are merged. Work already covered by S, Y, AB, AC, editing.md or quality.md is dropped (the list is at the end). I checked the top claims by reading the code (see "Verified"). The audits' timings are their own measurements; I didn't re-run them.
+Sources: six gap audits of main as of the code-quality spec, 2026-12-16 (principles, plan and Done-means, web UI, performance, security, owner and contributor experience). Duplicates are merged. Work already covered by S, Y, AB, AC, editing.md or quality.md is dropped (the list is at the end). I checked the top claims by reading the code (see "Verified"). The audits' timings are their own measurements; I didn't re-run them.
 
 ## Before anything: wave 0 and the rules for builders
 
@@ -593,7 +593,7 @@ Dropped as too small or later: raw SQL outside `src/store/` (reply.ts resume, no
 
 ## Verified
 
-**Confirmed by reading main at 2cd1289:**
+**Confirmed by reading the same main:**
 - **live.ts:** `send` ignores the return value, and the replay is synchronous. serve.ts sets no backpressure options. Bun 1.4.5's types have `getBufferedAmount`, `drain`, `backpressureLimit` and `closeOnBackpressureLimit`.
 - **web/store.ts:** copies the Map and the array per event (lines 54-55) and notifies per frame.
 - **app.tsx:** Chat calls `useLive` and `useThreads`, and maps rows through a fresh props object. markdown.tsx:8 lexes on every render.
@@ -764,7 +764,7 @@ EY runs as specified above, with these additions:
 
 ## Owner branches ready to approve
 
-**Merged 2026-12-16 (7eb7cba), approved by the owner,** after a rebase and a check that each fix still holds. O1 keeps the four SDK names below on the allow-list (commit 971627a).
+**Merged 2026-12-16, approved by the owner,** after a rebase and a check that each fix still holds. O1 keeps the four SDK names below on the allow-list (the dev fix that passes desk the names the SDK uses to find a login profile).
 
 | Branch | Item | What it does |
 |---|---|---|

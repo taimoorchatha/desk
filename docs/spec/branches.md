@@ -688,7 +688,7 @@ TE ran G220 to G234 on 2026-12-17 on its own dev desk with the fake model and a 
 - **An unsent Edit draft lives in `sessionStorage` (EN's store).** The redaction dialog clears it in the tab that redacts; a draft in another open tab stays until that tab closes (plan, section 3, item 17).
 - **The first "Branch from here" after a file write can take seconds** on a busy machine: the form's file list (`/checkpoints/:id/changes`) stages and diffs the folder, and once it ran past Bun's 10 s request timeout under a loaded Mac ("Failed to fetch" under the message). Not changed. The cost is not paid once per folder: `changedSince` stages everything and diffs through several sandboxed git calls on every call, and `GET /api/threads/:id/checkpoints/:id/changes` measured 198 to 258 ms each time on a quiet desk, so every Branch click and every Rewind confirm pays it. The cut came from Bun's default 10 s `idleTimeout`, which `serve.ts` (a guard-rail file) doesn't set. **Open bug for the owner:** raise the timeout in `serve.ts`, or make the route answer sooner.
 
-**Left alone:** `test/web/branches-scroll.test.tsx` ("the next thread's switcher is scrolled back…") fails on main at 74b0d9e and on this branch alike; stepping the switcher kept the parting point in place in Chrome. It belongs to TB.
+**Left alone:** `test/web/branches-scroll.test.tsx` ("the next thread's switcher is scrolled back…") fails on main (2026-12-17) and on this branch alike; stepping the switcher kept the parting point in place in Chrome. It belongs to TB.
 
 ## Done means
 

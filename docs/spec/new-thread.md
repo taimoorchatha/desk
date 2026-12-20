@@ -1,6 +1,6 @@
 # New thread: one click, a dropdown, and default settings
 
-Status: **merged 2026-12-16** (main 4c1fd36), with Chrome UAT on a fake-model desk: one click starts in the Settings folder, the caret panel, Save with a version, Restore. Planned the same day at the owner's request. Built as the `nt` wave (NA, NB, NC), pulled forward from tonight.md: it takes ER's defaults half and EL commit 4. ER keeps the rest (disabled tools and packages), on the same file.
+Status: **merged 2026-12-16**, with Chrome UAT on a fake-model desk: one click starts in the Settings folder, the caret panel, Save with a version, Restore. Planned the same day at the owner's request. Built as the `nt` wave (NA, NB, NC), pulled forward from tonight.md: it takes ER's defaults half and EL commit 4. ER keeps the rest (disabled tools and packages), on the same file.
 
 The owner's words: "new thread by default should open the default directory, and then there should be a dropdown on the new thread button to let it specify the working directory, as well as specify the model and effort. and we will need a robust settings on default models and efforts."
 

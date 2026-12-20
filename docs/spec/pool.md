@@ -16,7 +16,7 @@ Status: **part of this spec is in v0.1, and part of that is built.** On 2026-12-
 
 ## In v0.1: the usage cut
 
-The owner (2026-12-17) moved into v0.1 the part that shows what the machine is doing and what desk uses, with no queue: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1. `docs/spec/v0.1-plan.md`, "Pool usage cut", has the rows and the wave. State on main at 49090af (2026-12-18):
+The owner (2026-12-17) moved into v0.1 the part that shows what the machine is doing and what desk uses, with no queue: QF1, QF2, QG1, QI1, QI2 (cut), QJ1, QJ2, QK1, QK2, QL and QE1. `docs/spec/v0.1-plan.md`, "Pool usage cut", has the rows and the wave. State on main on 2026-12-18, once QI2, QK1, QK2 and QL were built:
 
 | Package | In v0.1 | State |
 |---|---|---|
