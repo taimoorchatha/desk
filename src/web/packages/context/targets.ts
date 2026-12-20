@@ -21,7 +21,7 @@ export function selectedUnder(selection: SelectionLike | null, before: string, t
 
 // Shift is the escape hatch, and nothing but the owner's own click opens desk's
 // menu. Text fields and terminals keep theirs: spellcheck, paste, the program's.
-export function pickTarget(click: Click, selected: string, base: string): Picked | null {
+export function pickTarget(click: Click, selected: string): Picked | null {
   if (click.shiftKey || !click.isTrusted) return null;
   if (isTextField(click.target) || isInTerminal(click.target)) return null;
   const element = click.target as Element | null;
@@ -37,7 +37,7 @@ export function pickTarget(click: Click, selected: string, base: string): Picked
   if (selected) return { target: { kind: "selection", text: selected }, element, within: marked };
   const link = element.closest("a[href]");
   const isLinkInside = link !== null && link.closest("[data-menu]") === markedElement;
-  const href = isLinkInside ? webHref(link.getAttribute("href") ?? "", base) : null;
+  const href = isLinkInside ? webHref(link.getAttribute("href") ?? "") : null;
   if (href) return { target: { kind: "link", href }, element: link!, within: marked };
   return marked;
 }
@@ -57,12 +57,14 @@ function markedTarget(element: Element): MenuTarget | null {
   return null;
 }
 
-// Only http and https become a link, checked again here although markdown.tsx
-// draws no other kind, so a javascript: or data: href never gets link items.
-function webHref(raw: string, base: string): string | null {
+// Only absolute http and https become a link, checked again here although
+// markdown.tsx draws no other kind, so a javascript: or data: href never gets
+// link items. Parsed with no base, as markdown.tsx does: a relative or #t-
+// href is desk's own navigation, not a web page to open in a new tab.
+function webHref(raw: string): string | null {
   let url: URL;
   try {
-    url = new URL(raw, base);
+    url = new URL(raw);
   } catch {
     return null;
   }

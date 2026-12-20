@@ -53,7 +53,7 @@ export function onContextMenu(e: MouseEvent, store: Store): void {
   selectedBefore = "";
   if (e.defaultPrevented) return;
   const selected = selectedUnder(window.getSelection(), before, e.target);
-  const picked = pickTarget(e, selected, location.href);
+  const picked = pickTarget(e, selected);
   if (!picked) return;
   const rows = buildMenu(picked, { store, thread: threadInUrl() }, registryNow());
   if (rows.length === 0) return;

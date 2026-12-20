@@ -29,7 +29,6 @@ function matches(node: El, selector: string): boolean {
   return name in node.attrs;
 }
 
-const BASE = "http://127.0.0.1:4000/";
 const click = (target: El, extra: Partial<Click> = {}): Click => ({ shiftKey: false, isTrusted: true, target: target as never, ...extra });
 
 function message() {
@@ -41,7 +40,7 @@ function message() {
 
 test("the nearest marked element is the target, with only its ids", () => {
   const { msg, text } = message();
-  const picked = pickTarget(click(text), "", BASE);
+  const picked = pickTarget(click(text), "");
   expect(picked?.target).toEqual({ kind: "message", thread: "t1", event: "e1" });
   expect(picked?.element).toBe(msg as never);
   expect(picked?.within).toBeUndefined();
@@ -52,46 +51,46 @@ test("each kind of mark gives its target, and a mark missing an id gives none", 
   const tab = new El("BUTTON", { "data-menu": "tab", "data-tab": "terminal:x", "data-leaf": "l2" });
   const empty = new El("DIV", { "data-menu": "pane", "data-leaf": "" });
   const tool = new El("DIV", { "data-menu": "tool", "data-thread": "t1", "data-event": "e5" });
-  expect(pickTarget(click(chat), "", BASE)?.target).toEqual({ kind: "chat", thread: "t9" });
-  expect(pickTarget(click(tab), "", BASE)?.target).toEqual({ kind: "tab", key: "terminal:x", leaf: "l2" });
-  expect(pickTarget(click(empty), "", BASE)?.target).toEqual({ kind: "pane", leaf: "" });
-  expect(pickTarget(click(tool), "", BASE)?.target).toEqual({ kind: "tool", thread: "t1", event: "e5" });
-  expect(pickTarget(click(new El("DIV", { "data-menu": "chat" })), "", BASE)).toBeNull();
-  expect(pickTarget(click(new El("DIV", { "data-menu": "settings" })), "", BASE)).toBeNull();
+  expect(pickTarget(click(chat), "")?.target).toEqual({ kind: "chat", thread: "t9" });
+  expect(pickTarget(click(tab), "")?.target).toEqual({ kind: "tab", key: "terminal:x", leaf: "l2" });
+  expect(pickTarget(click(empty), "")?.target).toEqual({ kind: "pane", leaf: "" });
+  expect(pickTarget(click(tool), "")?.target).toEqual({ kind: "tool", thread: "t1", event: "e5" });
+  expect(pickTarget(click(new El("DIV", { "data-menu": "chat" })), "")).toBeNull();
+  expect(pickTarget(click(new El("DIV", { "data-menu": "settings" })), "")).toBeNull();
 });
 
 test("the browser keeps its menu: Shift, a scripted click, a text field, a terminal, nothing marked", () => {
   const { msg, text } = message();
-  expect(pickTarget(click(text, { shiftKey: true }), "", BASE)).toBeNull();
-  expect(pickTarget(click(text, { isTrusted: false }), "", BASE)).toBeNull();
+  expect(pickTarget(click(text, { shiftKey: true }), "")).toBeNull();
+  expect(pickTarget(click(text, { isTrusted: false }), "")).toBeNull();
   const input = msg.add(new El("TEXTAREA"));
-  expect(pickTarget(click(input), "", BASE)).toBeNull();
+  expect(pickTarget(click(input), "")).toBeNull();
   const editable = msg.add(new El("DIV"));
   editable.isContentEditable = true;
-  expect(pickTarget(click(editable), "", BASE)).toBeNull();
+  expect(pickTarget(click(editable), "")).toBeNull();
   const screen = msg.add(new El("DIV", { "data-desk-terminal": "" })).add(new El("CANVAS"));
-  expect(pickTarget(click(screen), "", BASE)).toBeNull();
-  expect(pickTarget(click(new El("DIV")), "", BASE)).toBeNull();
-  expect(pickTarget({ shiftKey: false, isTrusted: true, target: null }, "", BASE)).toBeNull();
+  expect(pickTarget(click(screen), "")).toBeNull();
+  expect(pickTarget(click(new El("DIV")), "")).toBeNull();
+  expect(pickTarget({ shiftKey: false, isTrusted: true, target: null }, "")).toBeNull();
 });
 
 test("a selection inside a mark wins, and carries the message around it", () => {
   const { msg, text } = message();
-  const picked = pickTarget(click(text), "some words", BASE);
+  const picked = pickTarget(click(text), "some words");
   expect(picked?.target).toEqual({ kind: "selection", text: "some words" });
   expect(picked?.within?.target).toEqual({ kind: "message", thread: "t1", event: "e1" });
   expect(picked?.within?.element).toBe(msg as never);
 });
 
 test("a selection outside any mark leaves the browser's menu", () => {
-  expect(pickTarget(click(new El("P")), "some words", BASE)).toBeNull();
+  expect(pickTarget(click(new El("P")), "some words")).toBeNull();
 });
 
 test("an http or https link inside a mark is the target, within its message", () => {
   const { msg } = message();
   const link = msg.add(new El("A", { href: "https://example.com/a?b=1" }));
   const word = link.add(new El("STRONG"));
-  const picked = pickTarget(click(word), "", BASE);
+  const picked = pickTarget(click(word), "");
   expect(picked?.target).toEqual({ kind: "link", href: "https://example.com/a?b=1" });
   expect(picked?.element).toBe(link as never);
   expect(picked?.within?.target.kind).toBe("message");
@@ -101,14 +100,22 @@ test("javascript:, data: and unparsable links are no link target", () => {
   for (const href of ["javascript:alert(1)", "data:text/html,<b>x</b>", "http://[bad"]) {
     const { msg } = message();
     const link = msg.add(new El("A", { href }));
-    expect(pickTarget(click(link), "", BASE)?.target.kind).toBe("message");
+    expect(pickTarget(click(link), "")?.target.kind).toBe("message");
+  }
+});
+
+test("desk's own #t- and relative links are no link target, so a chat row gets only its items", () => {
+  for (const href of ["#t-abc", "/settings", "other"]) {
+    const row = new El("LI", { "data-menu": "chat", "data-thread": "abc" });
+    const name = row.add(new El("A", { href }));
+    expect(pickTarget(click(name), "")?.target).toEqual({ kind: "chat", thread: "abc" });
   }
 });
 
 test("a link around the mark, not inside it, is no link target", () => {
   const link = new El("A", { href: "https://example.com" });
   const chat = link.add(new El("DIV", { "data-menu": "chat", "data-thread": "t1" }));
-  expect(pickTarget(click(chat), "", BASE)?.target.kind).toBe("chat");
+  expect(pickTarget(click(chat), "")?.target.kind).toBe("chat");
 });
 
 test("only words selected before the press, and under the pointer, count", () => {

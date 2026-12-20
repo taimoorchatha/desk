@@ -301,6 +301,17 @@ test("a link opens with noopener and copies its address", async () => {
   await view.unmount();
 });
 
+test("a chat row's own #t- link is desk's, so the row shows only the chat's items", async () => {
+  const view = await mount();
+  const row = chatRow("t5");
+  const name = new El("A", { href: "#t-t5" });
+  name.parent = row;
+  await view.open(name);
+  expect(view.titles()).not.toContain("Open link");
+  expect(view.titles()[0]).toBe("Open");
+  await view.unmount();
+});
+
 test("turned off, nothing listens for right-clicks", async () => {
   const added = spyOn(globalThis, "addEventListener");
   const removed = spyOn(globalThis, "removeEventListener");
