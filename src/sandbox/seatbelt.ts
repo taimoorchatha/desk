@@ -146,7 +146,12 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   const rules = [
     "(version 1)",
     "(deny default)",
-    "(allow process* sysctl* ipc-posix*)",
+    "(allow process* sysctl*)",
+    // POSIX shared memory and semaphores have one namespace per machine, so a
+    // command could open, read or unlink any of the owner's by name (audit
+    // SBX-4). Only Python multiprocessing's names are allowed: its locks,
+    // pools and shared_memory need them, and each name ends in random hex.
+    '(allow ipc-posix-sem* ipc-posix-shm* (ipc-posix-name-prefix "/mp-") (ipc-posix-name-prefix "/psm_"))',
     "(allow signal (target same-sandbox))",
     // The pasteboard holds whatever the owner copied, passwords included.
     '(allow mach-lookup (require-not (global-name "com.apple.pasteboard.1")))',

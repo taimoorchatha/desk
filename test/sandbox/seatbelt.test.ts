@@ -62,6 +62,41 @@ describe.skipIf(noSeatbelt)("seatbelt with a symlinked HOME", () => {
   });
 });
 
+function sh(command: string): Promise<{ code: number | null; output: string }> {
+  const policy = defaultPolicy(ws, tmp, false);
+  const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+  const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: ws, env });
+  let output = "";
+  child.stdout!.on("data", (chunk) => (output += chunk));
+  child.stderr!.on("data", (chunk) => (output += chunk));
+  return new Promise((resolve) => child.once("close", (code) => resolve({ code, output })));
+}
+
+// POSIX shared memory has one namespace per machine (audit SBX-4).
+const python = Bun.which("python3");
+describe.skipIf(noSeatbelt || python === null)("seatbelt and POSIX shared memory", () => {
+  test("a command can't open the owner's shared memory by name", async () => {
+    const name = `desk_sxb_${process.pid}`;
+    const hold = `import sys\nfrom multiprocessing import shared_memory as s\nx = s.SharedMemory(name="${name}", create=True, size=16)\nx.buf[:6] = b"SECRET"\nprint("ready", flush=True)\nsys.stdin.read()\nx.close(); x.unlink()`;
+    const holder = Bun.spawn([python!, "-I", "-c", hold], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    await holder.stdout.getReader().read();
+    try {
+      const read = `from multiprocessing import shared_memory as s; print(bytes(s.SharedMemory(name="${name}").buf[:6]))`;
+      const run = await sh(`${python} -I -c '${read}'`);
+      expect(run.output).not.toContain("SECRET");
+      expect(run.output).toContain("Operation not permitted");
+    } finally {
+      holder.stdin.end();
+      await holder.exited;
+    }
+  });
+
+  test("Python's multiprocessing locks and shared memory still work", async () => {
+    const script = "import multiprocessing as m; from multiprocessing import shared_memory as s; m.Lock().acquire(); x = s.SharedMemory(create=True, size=8); x.close(); x.unlink(); print(\"ok\")";
+    expect((await sh(`${python} -I -c '${script}'`)).output).toBe("ok\n");
+  });
+});
+
 // macOS 15 and 26 let a command reach a local server with the network on
 // unless the localhost deny is the last network rule, after the mDNSResponder
 // allow (CIX4-1); spawn.test.ts checks what a command reaches. Needs macOS only for getconf.
