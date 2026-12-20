@@ -1,13 +1,15 @@
 // The tool timeline: a reply's consecutive tool steps fold into one line that
 // opens to show each step. How a step shows comes from the tool.renderer slot,
 // keyed by tool name, with ToolStep as the default.
-import { Fragment, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { replyText } from "../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../types.ts";
 import { WithActions } from "../hover-actions.tsx";
 import { CopyButton } from "../markdown.tsx";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex, type ToolRendererProps } from "../slots.tsx";
+import { TabThreadContext } from "../store.ts";
 import "./tools.css";
+import { outputText, toolsMenuItems } from "./tools-menu.ts";
 
 // Results and replies that show nothing sit between steps without ending a run.
 function continuesRun(event: StoredEvent): boolean {
@@ -42,6 +44,13 @@ function checkpointAfter(run: StoredEvent[], events: StoredEvent[], index: Timel
   return next?.type === "checkpoint.created" ? next : undefined;
 }
 
+// The mark the context menu finds a step by. The tab's thread, not the
+// event's, because a branch shows events it inherited.
+function StepMark({ started, children }: { started: StoredEvent; children: ReactNode }) {
+  const tab = useContext(TabThreadContext) ?? started.thread;
+  return <div className="step-mark" data-menu="tool" data-thread={tab} data-event={started.id}>{children}</div>;
+}
+
 function Timeline({ event, events, index }: MessageRendererProps) {
   const [open, setOpen] = useState(false);
   const run = runFrom(events, index?.position.get(event.id) ?? events.indexOf(event));
@@ -71,14 +80,18 @@ function Timeline({ event, events, index }: MessageRendererProps) {
       {checkpoint ? <WithActions className="step-line" actions={<Slot name="event.action" props={{ event: checkpoint, events }} />}>{fold}</WithActions> : fold}
       {shown.map(({ started, startedEvent, ended, endedEvent }) => {
         const step = <Slot name="tool.renderer" keyedBy={started.name} props={{ started, ended }} fallback={ToolStep} />;
-        if (!open || !endedEvent) return <Fragment key={started.callId}>{step}</Fragment>;
+        if (!open || !endedEvent) return <StepMark key={started.callId} started={startedEvent}>{step}</StepMark>;
         const actions = (
           <>
             <Slot name="event.action" props={{ event: startedEvent, events }} />
             <Slot name="event.action" props={{ event: endedEvent, events }} />
           </>
         );
-        return <WithActions key={started.callId} className="step-item" actions={actions}>{step}</WithActions>;
+        return (
+          <StepMark key={started.callId} started={startedEvent}>
+            <WithActions className="step-item" actions={actions}>{step}</WithActions>
+          </StepMark>
+        );
       })}
     </div>
   );
@@ -130,7 +143,7 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
       </>
     );
   }
-  const output = [display.stdout, display.stderr].filter((part) => part).join("\n");
+  const output = outputText(ended);
   return (
     <>
       <pre className="command">$ {display.command}</pre>
@@ -165,5 +178,5 @@ function DiffView({ path, before, after, line = 1 }: { path: string; before: str
 
 export const toolTimeline = definePackage({
   id: "tool-timeline",
-  slots: { "message.renderer": { type: "tool.started", render: Timeline } },
+  slots: { "context.menu": toolsMenuItems, "message.renderer": { type: "tool.started", render: Timeline } },
 });

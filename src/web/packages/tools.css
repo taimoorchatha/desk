@@ -19,3 +19,5 @@
 /* Only while shown, or the empty row would hide the end of a long title. */
 .step-item.with-actions:is(:hover, :has(:focus-visible), .open) > .actions { background: var(--bg); }
 .step-item.with-actions > .more { top: 0; }
+/* The context menu's mark wraps a step without changing how it is laid out. */
+.step-mark { display: contents; }

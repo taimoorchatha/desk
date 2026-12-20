@@ -1,13 +1,22 @@
 // How the conversation's own events show in a chat: user messages, replies,
 // and how each reply ended and what it cost.
-import { useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { replyText, replyThinking } from "../../llm/content.ts";
 import { wroteToolCallAsText } from "../../llm/text-calls.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { WithActions } from "../hover-actions.tsx";
 import { CopyButton, Markdown } from "../markdown.tsx";
 import "./chat.css";
+import { chatMenuItems } from "./chat-menu.ts";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex } from "../slots.tsx";
+import { TabThreadContext } from "../store.ts";
+
+// The mark the context menu finds a message by. The tab's thread, not the
+// event's, because a branch shows events it inherited.
+function MessageMark({ event, children }: { event: StoredEvent; children: ReactNode }) {
+  const tab = useContext(TabThreadContext) ?? event.thread;
+  return <div className="msg-mark" data-menu="message" data-thread={tab} data-event={event.id}>{children}</div>;
+}
 
 function UserMessage({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.user"];
@@ -15,12 +24,14 @@ function UserMessage({ event, events, index }: MessageRendererProps) {
   // the owner's: the package it came from shows it.
   if (data.from) return null;
   return (
-    <WithActions className="msg turn-start" actions={<Slot name="event.action" props={{ event, events }} />}>
-      <div className="msg user" title={timeOf(event.at)}>
-        {data.text}
-        {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
-      </div>
-    </WithActions>
+    <MessageMark event={event}>
+      <WithActions className="msg turn-start" actions={<Slot name="event.action" props={{ event, events }} />}>
+        <div className="msg user" title={timeOf(event.at)}>
+          <span data-copy>{data.text}</span>
+          {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
+        </div>
+      </WithActions>
+    </MessageMark>
   );
 }
 
@@ -58,19 +69,21 @@ function Reply({ event, events, index }: MessageRendererProps) {
     </>
   );
   return (
-    <WithActions actions={actions}>
-      <div className="msg" title={timeOf(event.at)}>
-        {thinking && (
-          <button className="show-thinking" onClick={() => setShowThinking(!showThinking)}>
-            {showThinking ? "Hide thinking" : "Show thinking"}
-          </button>
-        )}
-        {showThinking && <div className="thinking">{thinking}</div>}
-        {text && <Markdown text={text} />}
-        {isRefusal && <div className="notice">The model declined to answer this.</div>}
-        {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
-      </div>
-    </WithActions>
+    <MessageMark event={event}>
+      <WithActions actions={actions}>
+        <div className="msg" title={timeOf(event.at)}>
+          {thinking && (
+            <button className="show-thinking" onClick={() => setShowThinking(!showThinking)}>
+              {showThinking ? "Hide thinking" : "Show thinking"}
+            </button>
+          )}
+          {showThinking && <div className="thinking">{thinking}</div>}
+          {text && <div data-copy><Markdown text={text} /></div>}
+          {isRefusal && <div className="notice">The model declined to answer this.</div>}
+          {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
+        </div>
+      </WithActions>
+    </MessageMark>
   );
 }
 
@@ -146,6 +159,7 @@ export function formatUsage(usage: Usage): string {
 export const chat = definePackage({
   id: "chat",
   slots: {
+    "context.menu": chatMenuItems,
     "message.renderer": [
       { type: "msg.user", render: UserMessage },
       { type: "msg.assistant", render: Reply },
