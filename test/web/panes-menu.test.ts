@@ -9,7 +9,7 @@ import type { MenuTarget } from "../../src/web/packages/context/item.ts";
 import { registryNow } from "../../src/web/packages/context/menu.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { newChatCommands } from "../../src/web/packages/panes/menu.ts";
-import { activeThread, EMPTY_LAYOUT, itemKey, leaves, openBeside, openTerminal, openThread, type Layout, type Pane } from "../../src/web/packages/panes/layout.ts";
+import { activeThread, EMPTY_LAYOUT, itemKey, leaves, openAt, openBeside, openTerminal, openThread, type Layout, type Pane } from "../../src/web/packages/panes/layout.ts";
 import { contributionsOf, type Command, type Keybinding } from "../../src/web/slots.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import { created } from "./children-kit.tsx";
@@ -203,7 +203,8 @@ test("a shown tab's layout items run the pane keys' commands and show their keys
 });
 
 test("on a tab that isn't shown, the same items act on that tab and show no key, which would act on another", async () => {
-  current = openThread(current, "c");
+  // row(a,*c | *b): a shares its pane with c, so Split has somewhere to take it.
+  current = openBeside(openThread(openThread(EMPTY_LAYOUT, "a"), "c"), "b");
   const rows = rowsFor(tab("a"));
   const close = rowOf(rows, "Close tab");
   expect([close.item.command, close.shortcut]).toEqual([undefined, null]);
@@ -228,10 +229,17 @@ test("Split moves the tab to that side of its pane, and is disabled on the only 
 
 test("too narrow for side-by-side panes, as in a phone's list, Split is disabled with the reason", () => {
   // b's pane holds b and c, so only the width disables Split.
-  current = openThread(current, "c");
+  current = openAt(current, "c", leafOf("b"), "middle");
   expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBeNull();
   narrow = true;
   expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe("The window is too narrow for panes side by side.");
+});
+
+test("Split is disabled on a pane's only tab beside another pane, as on the only pane's", () => {
+  // row(*a | *b): each pane holds one tab.
+  expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe("This is the pane's only tab.");
+  current = openAt(current, "c", leafOf("b"), "middle");
+  expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBeNull();
 });
 
 test("Minimize pane minimizes the tab's pane, and is gone where the pane's – button is", async () => {

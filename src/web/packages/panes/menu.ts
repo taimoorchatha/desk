@@ -143,13 +143,15 @@ function cannotMinimize(leaf: string): boolean {
   return !isOpen || open.length === 1;
 }
 
-// A pane's only tab moves the pane past its neighbour; with no other pane it has nowhere to go.
-// Under 700 px, the list a phone shows included, the panes a split makes don't show.
-function cannotSplit(): string | null {
+// Split takes a tab out of its pane (context-menu.md, decision 4), so a pane's
+// only tab can't be split off. Under 700 px, the list a phone shows included,
+// the panes a split makes don't show.
+function cannotSplit(ctx: MenuContext): string | null {
   if (attachedShell()?.narrow?.()) return TOO_NARROW;
-  const root = layoutNow().root;
-  const isLoneTab = root?.type === "leaf" && root.tabs.length === 1;
-  return isLoneTab ? "This is the pane's only tab." : null;
+  const key = tabOf(ctx).key;
+  const holder = leaves(layoutNow().root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === key));
+  const isOnlyTab = holder?.tabs.length === 1;
+  return isOnlyTab ? "This is the pane's only tab." : null;
 }
 
 const SPLITS: { name: string; title: string; edge: Edge }[] = [
