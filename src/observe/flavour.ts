@@ -1,0 +1,110 @@
+// Observational memory as a flavour of compaction
+// (docs/spec/observational-memory.md, decision 4). Background passes keep
+// dated notes of the chat; once its word-for-word part passes condenseAt,
+// the oldest of it is swapped for those notes, already written, so nothing
+// waits. The runner still owns the cut, the events, retries and the
+// fallback to the summary; this file decides when, proposes where, and
+// writes the text: the observation log, rendered.
+import { join } from "node:path";
+import type { Failed, Flavour, FlavourRun, Written } from "../compaction/flavours.ts";
+import { config } from "../config.ts";
+import { readSettings } from "../settings/file.ts";
+import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
+import { type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
+import type { ObserveEventData } from "./events.ts";
+import { type ObservationLog, observationLog, renderLog } from "./log.ts";
+import { observe } from "./observe.ts";
+
+const CONDENSE_AT = 60_000;
+const KEEP_RAW = 0.2;
+// The passes were billed when they ran, and a blocking pass is stored as its
+// own om.observed, which is billed too: the compaction itself cost nothing.
+const NO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+const NOT_RUNNING = "observational memory isn't running in this desk";
+const NO_NOTES = "the observer wrote no notes";
+
+type Wiring = { append: (...inputs: AppendInput[]) => void; eventsOf: (thread: string) => StoredEvent[] };
+
+// Read at call time, so a change to settings.json applies from the next step.
+function fromSettingsFile(): BackgroundSettings {
+  const { settings } = readSettings(join(config.home, "settings.json"));
+  return { flavour: settings.compaction?.flavour, observational: settings.observational };
+}
+
+const throughOf = (pass: StoredEvent) => (pass.data as ObserveEventData["om.observed"]).through;
+
+// The request end the log reaches: its newest pass's, or the reflection's.
+function reachedBy(log: ObservationLog, view: StoredEvent[]): string | undefined {
+  const newest = log.passes.at(-1);
+  if (newest) return throughOf(newest);
+  if (!log.reflection) return undefined;
+  const named = (log.reflection.data as ObserveEventData["om.reflected"]).through;
+  const pass = view.find((event) => event.id === named);
+  return pass ? throughOf(pass) : undefined;
+}
+
+export function createObservationalFlavour(settingsOf: () => BackgroundSettings = fromSettingsFile): Flavour {
+  // The runner gives write no way to append, so each desk's start leaves its
+  // own writer here, found again by the model connection the runner passes.
+  const wired = new WeakMap<Llm, Wiring>();
+
+  // Due once the word-for-word part reaches condenseAt. The cut it proposes
+  // is the newest pass's `through` that leaves at least keepRaw of
+  // condenseAt word for word after it, else the newest pass's. None when no
+  // pass is since the active compaction, or the passes are so far behind
+  // that their cut would leave a whole condense's worth: then the runner
+  // cuts it all and write() observes the gap.
+  function due(view: StoredEvent[], estimate: number): false | { through?: string } {
+    const settings = settingsOf().observational ?? {};
+    const condenseAt = settings.condenseAt ?? CONDENSE_AT;
+    const keep = (settings.keepRaw ?? KEEP_RAW) * condenseAt;
+    const stretch = rawStretch(view);
+    const raw = estimate - stretch.base;
+    if (raw < condenseAt) return false;
+
+    const passes = stretch.passes.filter((pass) => stretch.sizeAt(throughOf(pass)) !== undefined);
+    const leftAfter = (pass: StoredEvent) => raw - stretch.sizeAt(throughOf(pass))!;
+    const picked = passes.findLast((pass) => leftAfter(pass) >= keep) ?? passes.at(-1);
+    if (!picked) return {};
+    if (leftAfter(picked) >= condenseAt) return {};
+    return { through: throughOf(picked) };
+  }
+
+  // The log up to the cut. When the passes don't reach it (the observer is
+  // behind, or the cut is /compact N%'s or the window's), the gap is observed
+  // first, as one blocking pass stored before the compaction.
+  async function write(run: FlavourRun): Promise<Written | Failed> {
+    const wiring = wired.get(run.llm);
+    if (!wiring) return { failed: NOT_RUNNING };
+    let log = observationLog(run.view, run.through);
+    const reached = reachedBy(log, run.view);
+    if (reached !== run.through) {
+      const observeDeps = { llm: run.llm, append: wiring.append, eventsOf: wiring.eventsOf };
+      const gap = { thread: run.thread, view: run.view, from: reached ?? null, through: run.through, chosen: settingsOf().observational?.model, signal: run.signal };
+      const observed = await observe(observeDeps, gap);
+      if ("failed" in observed) return { failed: observed.failed };
+      log = observationLog(wiring.eventsOf(run.thread), run.through);
+    }
+    const newest = log.passes.at(-1) ?? log.reflection;
+    if (!newest) return { failed: NO_NOTES };
+
+    const { model, provider } = newest.data as ObserveEventData["om.observed"];
+    const content: Written["content"] = [{ type: "text", text: renderLog(log), citations: null }];
+    return { how: "desk", model, ...(provider === undefined ? {} : { provider }), content, stopReason: "end_turn", usage: NO_USAGE };
+  }
+
+  return {
+    id: OBSERVATIONAL,
+    label: "Observational memory",
+    ownsBackground: true,
+    due,
+    write,
+    start(deps) {
+      wired.set(deps.llm, { append: deps.append, eventsOf: deps.eventsOf });
+      startBackground({ ...deps, settings: settingsOf });
+    },
+  };
+}
+
+export const observationalFlavour = createObservationalFlavour();

@@ -48,6 +48,20 @@ const compactionSchema = z.looseObject({
   windows: z.record(z.string().min(1).max(200), z.number().int().positive()).optional(),
 });
 
+// Observational memory (docs/spec/observational-memory.md, decision 11): how
+// often the observer runs, when the chat condenses and how much stays word
+// for word, when the notes are tidied, and the observer's model. Absent
+// fields take the spec's defaults; model absent means the cheapest priced
+// model on the chat's own provider.
+const observationalSchema = z.looseObject({
+  observeEvery: z.number().int().min(2000).max(50_000).optional(),
+  condenseAt: z.number().int().min(20_000).optional(),
+  keepRaw: z.number().min(0.1).max(0.5).optional(),
+  reflectAt: z.number().int().min(10_000).optional(),
+  model: z.looseObject({ provider: z.string().min(1).max(50), model: z.string().min(1).max(200) }).optional(),
+  promote: z.enum(["ask", "never"]).optional(),
+});
+
 // A connector's id is 1 to 20 of a-z, 0-9 and single hyphens, so it can never
 // hold `__` and no tool name `<id>__<tool>` can shadow desk's or another's.
 export const connectorId = z.string().max(20).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "1 to 20 of a-z, 0-9 and single hyphens");
@@ -97,6 +111,7 @@ export const settingsSchema = z.looseObject({
   // "Check for updates once a day", on unless the owner turns it off (docs/spec/update.md).
   updates: z.looseObject({ check: z.boolean().optional() }).optional(),
   compaction: compactionSchema.optional(),
+  observational: observationalSchema.optional(),
   // The switches for chats on agent programs, each off unless the owner turns
   // it on (docs/spec/acp.md, decision 6). Lazy because src/agents/ reads this
   // file: whichever of the two loads first, both are ready before a parse.

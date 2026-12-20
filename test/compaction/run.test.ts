@@ -117,8 +117,8 @@ test("a Claude chat on an Llm without compact, or on another provider, gets desk
   expect(await summaryFlavour.write(flavourRun(openai, { model: opus, provider: "openai" }))).toMatchObject({ how: "desk", provider: "openai" });
 });
 
-test("the summary is the one built-in flavour, and an unknown one falls back to it", () => {
-  expect(builtinFlavours.map((flavour) => flavour.id)).toEqual(["summary"]);
+test("the summary and observational memory are built in, and an unknown flavour falls back to the summary", () => {
+  expect(builtinFlavours.map((flavour) => flavour.id)).toEqual(["summary", "observational"]);
   expect(findFlavour("observations")).toBe(summaryFlavour);
   expect(findFlavour(undefined)).toBe(summaryFlavour);
 });

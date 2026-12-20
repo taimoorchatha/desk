@@ -11,6 +11,7 @@ import { ON_DEMAND_COMPACTION } from "../llm/models.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { summaryText } from "../loop/compacted.ts";
 import type { AppendInput, CompactionHow, Llm, LlmRequest, LlmResult, ReplyContent, StoredEvent, Usage } from "../types.ts";
+import { observationalFlavour } from "../observe/flavour.ts";
 import { summaryPrompt } from "./prompt.ts";
 
 // request: exactly the request being condensed, already sent once.
@@ -119,7 +120,7 @@ export const summaryFlavour: Flavour = {
   },
 };
 
-export const builtinFlavours: Flavour[] = [summaryFlavour];
+export const builtinFlavours: Flavour[] = [summaryFlavour, observationalFlavour];
 
 // An unknown or turned-off flavour falls back to the summary.
 export function findFlavour(id: string | undefined, flavours: Flavour[] = builtinFlavours): Flavour {
