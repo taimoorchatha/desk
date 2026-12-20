@@ -1,13 +1,14 @@
 // Redact: when a secret leaks into a message, a command or a tool's output, blank it
 // everywhere it is shown or sent to the model. It can't be undone, so a reason
 // and a confirm step come first.
-import { useEffect, useState, type FormEvent } from "react";
+import { useContext, useEffect, useState, type FormEvent } from "react";
 import { branchOf, forkPoint } from "../../../branches/view.ts";
 import { redactableTypes } from "../../../store/redact.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { definePackage, type EventActionProps } from "../../slots.tsx";
-import { DEFAULT_TITLE, useStore, type Store } from "../../store.ts";
+import { DEFAULT_TITLE, TabThreadContext, useStore, type Store } from "../../store.ts";
+import { addCard, redactMenu } from "./redact-menu.ts";
 
 // A tool step offers both, since its command and its output can each hold the secret.
 const LABELS: Record<string, string> = { "tool.started": "Redact command", "tool.ended": "Redact output" };
@@ -45,7 +46,14 @@ function RedactAction({ event, events }: EventActionProps) {
       .catch(() => setSharedBy([]));
   }, [isConfirming, event.thread, event.id]);
   const isRedacted = events.some((each) => each.type === "event.redacted" && (each.data as EventData["event.redacted"]).target === event.id);
-  if (isRedacted || !redactableTypes.includes(event.type)) return null;
+  const canRedact = !isRedacted && redactableTypes.includes(event.type);
+  // The right-click menu opens this card through requestRedact, as the button does.
+  const tab = useContext(TabThreadContext) ?? event.thread;
+  useEffect(() => {
+    if (!canRedact) return;
+    return addCard({ event: event.id, tab, open: () => setReason((now) => now ?? "") });
+  }, [canRedact, event.id, tab]);
+  if (!canRedact) return null;
 
   async function redact(e: FormEvent) {
     e.preventDefault();
@@ -105,5 +113,5 @@ function nameOf(holder: Holder, event: StoredEvent, store: Store): string {
 
 export const redaction = definePackage({
   id: "redact",
-  slots: { "event.action": { render: RedactAction } },
+  slots: { "event.action": { render: RedactAction }, "context.menu": redactMenu },
 });
