@@ -6,6 +6,7 @@ import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { branchView } from "../branches/view.ts";
 import { carryNote } from "../children/carry.ts";
+import { defaultWhenDone } from "../children/triage.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
@@ -158,6 +159,7 @@ export function createThreadRoutes(deps: HttpDeps) {
     const carried = body.carry ? carriedFrom(parent!.thread, info?.contextWindow) : undefined;
     const store = () => [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data }),
+      ...defaultWhenDone(thread, settings).map((input) => appendEvent(deps.db, deps.node, deps.clock, input)),
       ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: carried })] : []),
     ];
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });

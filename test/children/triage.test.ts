@@ -131,20 +131,24 @@ test("notify: the record and the note; the owner's notice is the page's, from th
   expect(desk.events("a", "msg.system")).toEqual([{ text: noteFor(chat), shown: true }]);
 });
 
-test("the parent's setting, or settings.json's default, picks without a call; the chat's own pick wins over the file", async () => {
+test("the chat's own pick decides without a call; settings.json's default reaches a chat only as the pick stored when it was made", async () => {
   const { desk, requests, start, end, triaged } = triageDesk();
   writeFileSync(settingsFile(), JSON.stringify({ children: { whenDone: "notify" } }));
-  end(await start());
+  // "a" was made before the default, so its header and its triage both say the worker.
+  const chat = await start();
+  end(chat);
   await until(() => triaged().length === 1);
   for (const mode of ["note", "continue"]) {
     desk.append({ thread: "a", type: "children.when_done", data: { mode } });
     end(await start());
     await until(() => triaged().length === (mode === "note" ? 2 : 3));
   }
-  expect(triaged().map((each) => [each.choice, each.by])).toEqual([["notify", "setting"], ["note", "setting"], ["continue", "setting"]]);
-  expect(requests).toEqual([]);
+  expect(triaged().map((each) => [each.choice, each.by])).toEqual([["note", "worker"], ["note", "setting"], ["continue", "setting"]]);
+  expect(requests).toHaveLength(1);
   // A setting has no model call to record.
-  expect(triaged().some((each) => "usage" in each || "model" in each)).toBe(false);
+  expect(triaged().slice(1).some((each) => "usage" in each || "model" in each)).toBe(false);
+  // A chat a model starts is a new chat too.
+  expect(desk.events(chat, "children.when_done")).toEqual([{ mode: "notify" }]);
 });
 
 test("settings.json can name the worker's model", async () => {
@@ -204,12 +208,12 @@ test("the hourly cap turns a fourth continue into a notice; one from over an hou
 
 test("a continue becomes a notice when ChatGPT's background switch is off, the provider is off, or the owner stopped the parent", async () => {
   const { desk, background, start, end, triaged } = triageDesk();
-  writeFileSync(settingsFile(), JSON.stringify({ children: { whenDone: "continue" } }));
   desk.chat("g", ws, { provider: "chatgpt", model: "gpt" });
+  desk.chat("z", ws, { provider: "zai", model: "glm" });
+  for (const parent of ["g", "z", "a"]) desk.append({ thread: parent, type: "children.when_done", data: { mode: "continue" } });
   const onChatGpt = await start("g");
   background.isOff = true;
   end(onChatGpt);
-  desk.chat("z", ws, { provider: "zai", model: "glm" });
   end(await start("z"));
   desk.append({ thread: "a", type: "execution.ended", data: { executionId: "e-a", outcome: "stopped" } });
   end(await start("a"));

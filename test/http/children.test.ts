@@ -1,7 +1,11 @@
 // POST /api/threads/:id/children {whenDone}: the owner's pick for what a chat
-// does when a chat under it finishes, and the only writer of children.when_done.
+// does when a chat under it finishes. Only the owner writes children.when_done:
+// this route, and settings.json's default stored in each new chat.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendEvent, threadEvents } from "../../src/store/events.ts";
+import { writeFileSync } from "node:fs";
+import { whenDoneOf } from "../../src/children/triage.ts";
+import { settingsFile } from "../../src/http/settings.ts";
+import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
 import { startDesk } from "./server.ts";
 
 let desk: ReturnType<typeof startDesk>;
@@ -24,7 +28,7 @@ test("the owner's pick is appended and published; picking it again appends nothi
   expect(await first.json()).toEqual({ whenDone: "continue", changed: true });
   const again = await desk.api("/api/threads/a/children", { whenDone: "continue" });
   expect(await again.json()).toEqual({ whenDone: "continue", changed: false });
-  // "worker" is written even though it is the default, so it wins over settings.json's.
+  // "worker" is written even though it is the default, so it replaces a pick settings.json's default stored.
   await desk.api("/api/threads/a/children", { whenDone: "worker" });
   expect(picks("a")).toEqual([{ mode: "continue" }, { mode: "worker" }]);
   expect(published).toEqual(["children.when_done", "children.when_done"]);
@@ -50,4 +54,16 @@ test("it passes the guard: no session, no pick", async () => {
   });
   expect(res.status).toBe(401);
   expect(picks("a")).toEqual([]);
+});
+
+test("settings.json's default is stored in each new chat as its own pick, so the header shows what the triage does", async () => {
+  writeFileSync(settingsFile(desk.deps), JSON.stringify({ children: { whenDone: "continue" } }));
+  const made = (await (await desk.api("/api/threads", {})).json()) as { id: string };
+  const own = eventsOfTypes(desk.db, ["children.when_done"], made.id);
+  expect(own.map((event) => event.data)).toEqual([{ mode: "continue" }]);
+  expect(whenDoneOf(own)).toBe("continue");
+  // The worker is what a chat with no pick does, so it is never stored.
+  writeFileSync(settingsFile(desk.deps), JSON.stringify({ children: { whenDone: "worker" } }));
+  const plain = (await (await desk.api("/api/threads", {})).json()) as { id: string };
+  expect(picks(plain.id)).toEqual([]);
 });

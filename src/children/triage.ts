@@ -78,6 +78,16 @@ export function whenDoneOf(events: StoredEvent[]): WhenDone | undefined {
   return WHEN_DONE.find((each) => each === mode);
 }
 
+// settings.json's children.whenDone is the default for new chats. It is
+// stored as the new chat's own pick, which the triage and the page's header
+// both read, so the two never disagree; the worker, a chat with no pick, is
+// never stored. Changing the file later leaves the chats made before alone.
+export function defaultWhenDone(thread: string, settings: Settings): AppendInput[] {
+  const mode = settings.children?.whenDone;
+  if (mode === undefined || mode === "worker") return [];
+  return [{ thread, type: "children.when_done", data: { mode } }];
+}
+
 // Keeps the head and the tail, where a task's goal and a reply's conclusion usually are.
 function cut(text: string, room: number): string {
   if (text.length <= room) return text;
@@ -203,9 +213,9 @@ export function createTriage(deps: TriageDeps) {
     const { chat, parent } = done;
     const settings = readSettings(join(config.home, "settings.json")).settings;
     const parentView = deps.viewOf(parent);
-    // The parent's own events, not a branch's inherited ones, as its header
-    // reads them: a chat that continues on its own always says so.
-    const mode = whenDoneOf(eventsOfTypes(deps.db, ["children.when_done"], parent)) ?? settings.children?.whenDone ?? "worker";
+    // The parent's own pick, as its header reads it: a chat that continues on
+    // its own always says so. settings.json's default came in as one.
+    const mode = whenDoneOf(eventsOfTypes(deps.db, ["children.when_done"], parent)) ?? "worker";
     const needsList = mode === "worker" || mode === "continue";
     const listed = needsList ? await listModelsQuickly(() => deps.llm.listModels()) : undefined;
     const decided: Decided = mode === "worker" ? await askWorker(done, parentView, listed, settings) : { choice: mode, by: "setting" };

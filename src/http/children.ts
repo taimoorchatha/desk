@@ -1,6 +1,7 @@
 // "When a chat under this one finishes" (docs/spec/child-chats.md, decision
 // 13): the owner's choice for a chat, appended as the children package's
-// event children.when_done. This guarded route is its only writer, so no
+// event children.when_done. Only the owner writes it: this guarded route, and
+// settings.json's default stored in each new chat (defaultWhenDone), so no
 // tool, peer or model can make a chat continue on its own.
 import { z } from "zod";
 import { WHEN_DONE, whenDoneOf } from "../children/triage.ts";

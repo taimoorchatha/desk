@@ -105,8 +105,8 @@ export const settingsSchema = z.looseObject({
   // tokens are in credentials.json, their loosened guard rails in permissions.json.
   connectors: connectorsSchema.optional(),
   // When a chat a model started under another finishes and nobody waits
-  // (docs/spec/child-chats.md, decision 13): whenDone is what a chat does
-  // until the owner picks for it, "worker" when absent; triage is the model
+  // (docs/spec/child-chats.md, decision 13): whenDone is the pick a new chat
+  // starts with, "worker" when absent; triage is the model
   // the worker asks, absent meaning the cheapest priced one on the parent's provider.
   children: z
     .looseObject({
