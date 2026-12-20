@@ -3,7 +3,7 @@
 // version kept, and the approved folders with "Stop using".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { EventData } from "../../src/types.ts";
 import { threadEvents } from "../../src/store/events.ts";
@@ -91,6 +91,32 @@ test("approved folders are listed by their files, and Stop using forgets them", 
   const asked = await json(`/api/instructions?workspace=${encodeURIComponent(root)}`);
   expect(asked.body.files[0].state).toBe("new");
   expect((await json("/api/instructions/forget", { folder: root })).status).toBe(404);
+});
+
+// A chat can swap a folder in its workspace for a link; forgetting through
+// it would clear another folder's approvals and leave this one listed.
+test("Stop using refuses a folder that is now a link, and forgets nothing", async () => {
+  const a = repo("link-a", "Use tabs.");
+  const b = repo("link-b", "Use spaces.");
+  await json("/api/instructions/approve", { workspace: a, path: join(a, "AGENTS.md"), hash: sha("Use tabs.") });
+  await json("/api/instructions/approve", { workspace: b, path: join(b, "AGENTS.md"), hash: sha("Use spaces.") });
+  rmSync(a, { recursive: true });
+  symlinkSync(b, a);
+
+  const refused = await json("/api/instructions/forget", { folder: a });
+  expect(refused.status).toBe(409);
+  expect(refused.body).toBe(`${a} is now a link to ${b}; desk won't follow it.`);
+  const listed = (await json("/api/instructions/approved")).body.folders;
+  expect(listed).toContainEqual({ folder: a, files: ["AGENTS.md"] });
+  expect(listed).toContainEqual({ folder: b, files: ["AGENTS.md"] });
+});
+
+test("Stop using still forgets a folder that has gone away", async () => {
+  const gone = repo("gone-away", "Use tabs.");
+  await json("/api/instructions/approve", { workspace: gone, path: join(gone, "AGENTS.md"), hash: sha("Use tabs.") });
+  rmSync(gone, { recursive: true });
+  expect((await json("/api/instructions/forget", { folder: gone })).status).toBe(200);
+  expect((await json("/api/instructions/approved")).body.folders.some((entry: { folder: string }) => entry.folder === gone)).toBe(false);
 });
 
 test("a broken trust.json lists no folder and says why", async () => {

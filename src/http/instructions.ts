@@ -14,6 +14,7 @@ import { readSettings } from "../settings/file.ts";
 import { appendEvent, threadEvents, threadWorkspace } from "../store/events.ts";
 import { approveFile, forgetFiles, readTrust } from "../trust/file.ts";
 import type { EventData, InstructionRef, StoredEvent } from "../types.ts";
+import { realish } from "../tools/paths.ts";
 import { checkFolder } from "../workspace/folder.ts";
 import { badRequest, type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
 import { newThreadDefaults, settingsFile } from "./settings.ts";
@@ -132,6 +133,10 @@ export function createInstructionsRoutes(deps: HttpDeps) {
   async function postForget(req: Request): Promise<Response> {
     const body = await readBody(req, forgetBody);
     if (typeof body === "string") return badRequest(body);
+    // forgetFiles resolves links, and a chat can swap a folder in its workspace
+    // for one: following it would clear another folder's approvals instead.
+    const real = realish(body.folder);
+    if (real !== body.folder) return new Response(`${body.folder} is now a link to ${real}; desk won't follow it.`, { status: 409 });
     const file = trustFilePath(dataDir());
     const isListed = readTrust(file).trust.folders.some((entry) => entry.folder === body.folder);
     if (!isListed) return new Response(`${body.folder} has no approved instruction files`, { status: 404 });
