@@ -12,7 +12,7 @@ import "./keys.css";
 // One line over the screen: the hint, a refused paste, or the paste question.
 export type KeyBar = { kind: "hint" | "refused"; text: string } | { kind: "ask"; text: string; answer: (paste: boolean) => void };
 type ShowBar = Dispatch<SetStateAction<KeyBar | null>>;
-type Term = Pick<Terminal, "options" | "hasSelection" | "getSelection" | "paste" | "focus" | "attachCustomKeyEventHandler"> & { modes: { bracketedPasteMode: boolean } };
+type Term = Pick<Terminal, "options" | "hasSelection" | "getSelection" | "paste" | "focus" | "attachCustomKeyEventHandler">;
 
 const LEAVE = "terminal.leave";
 // Claude Code's docs give the same advice for large pastes.
@@ -45,18 +45,20 @@ export function keyLabel(keys: string, isMac = IS_MAC): string {
 export type PasteCheck = { kind: "ok" } | { kind: "refused" | "ask"; text: string };
 
 // A shell at its prompt runs each pasted line as it arrives, so a copied web
-// snippet with a hidden line would run unseen. A program that turned on
-// bracketed paste reads a paste as one block, but xterm.js passes the text
-// through untouched: a forged ESC[201~ inside it ends the block early, and a
-// control key such as Ctrl+O (zsh's accept-line) runs a line without a break.
-// So any control character but tab, CR and LF asks, whatever the mode.
-export function checkPaste(text: string, isBracketed: boolean): PasteCheck {
+// snippet with a hidden line would run unseen. Bracketed paste doesn't make a
+// paste safe: any output can turn the mode on (ESC[?2004h, from `cat` of a
+// file), and then a program that doesn't read the markers, such as sh or
+// `read`, still runs each line (audit 2, UI-2). So a line break asks whatever
+// the mode. xterm.js passes the text through untouched, so a control key such
+// as Ctrl+O (zsh's accept-line) runs a line without a break: any control
+// character but tab, CR and LF asks too.
+export function checkPaste(text: string): PasteCheck {
   const bytes = new TextEncoder().encode(text).length;
   if (bytes > MAX_PASTE_BYTES) return { kind: "refused", text: `That's ${(bytes / (1 << 20)).toFixed(1)} MB; paste it into a file instead.` };
   const hasControlKey = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text);
   if (hasControlKey) return { kind: "ask", text: "This paste has control characters, such as Esc, that a program can act on as keys. Paste it?" };
   const hasLineBreak = /[\r\n]/.test(text);
-  if (isBracketed || !hasLineBreak) return { kind: "ok" };
+  if (!hasLineBreak) return { kind: "ok" };
   const lines = text.split(/\r\n|\r|\n/);
   if (lines.at(-1) === "") lines.pop();
   if (lines.length === 1) return { kind: "ask", text: "Paste 1 line? It runs as it arrives." };
@@ -110,7 +112,7 @@ export function wireTerminalKeys(term: Term, box: HTMLElement, show: ShowBar, is
   // Caught on its way down to xterm.js's textarea, before xterm.js sends it.
   function onPaste(event: ClipboardEvent): void {
     const text = event.clipboardData?.getData("text/plain") ?? "";
-    const check = checkPaste(text, term.modes.bracketedPasteMode);
+    const check = checkPaste(text);
     if (check.kind === "ok") return;
     event.preventDefault();
     event.stopPropagation();
