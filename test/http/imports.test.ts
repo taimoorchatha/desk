@@ -312,3 +312,17 @@ test("a file is never served as a type desk doesn't keep, whatever its record sa
   expect((await desk.api(`/api/imports/files/${stored}?thread=forged`)).status).toBe(404);
   expect((await desk.api(`/api/imports/files/${stored}?thread=${thread}`)).status).toBe(200);
 });
+
+test("a kept file whose name was cut through an emoji still downloads", async () => {
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64");
+  // 254 letters and an emoji: the name is kept to 255 code units, half the emoji.
+  const name = `${"a".repeat(254)}\u{1F600}.pdf`;
+  await importNow("cut.jsonl", 1, [{ type: "attachment", chat: "c0", message: "q0", name, mime: "application/pdf", base64: pdf }]);
+  const { thread } = await byTitle("Chat 0");
+  const page = (await (await desk.api(`/api/imports/records/${thread}/messages`)).json()) as Page;
+  const sha = page.messages[0]!.data.files!.find((file) => file.name.startsWith("aaa"))!.sha256!;
+
+  const res = await desk.api(`/api/imports/files/${sha}?thread=${thread}`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-disposition")).toEndWith("%EF%BF%BD");
+});

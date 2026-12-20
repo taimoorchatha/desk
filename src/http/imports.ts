@@ -286,8 +286,10 @@ export function createImportRoutes(deps: HttpDeps) {
     const headers: Record<string, string> = { "Content-Type": type };
     if (!INLINE_TYPES.includes(type)) {
       // RFC 5987 form: the name came from another program's transcript, so
-      // it is percent-encoded and can't break out of the header.
-      const name = encodeURIComponent(entry.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+      // it is percent-encoded and can't break out of the header. Made well
+      // formed first: a name cut through an emoji, or a source's lone
+      // surrogate, would make encodeURIComponent throw.
+      const name = encodeURIComponent(entry.name.toWellFormed()).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
       headers["Content-Disposition"] = `attachment; filename*=UTF-8''${name}`;
     }
     return new Response(Bun.file(path), { headers });
