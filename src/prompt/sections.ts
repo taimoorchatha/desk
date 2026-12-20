@@ -1,9 +1,11 @@
 // A new chat's system prompt is a list of sections, composed once when the
 // chat is created and written into thread.created (docs/spec/memory.md,
 // decision 2). A package adds a section by adding it to builtinSections.
+import type { Database } from "bun:sqlite";
 import { activeNotes, builtinNotes } from "../awareness/notes.ts";
 import { awarenessBlock, type ChatFacts } from "../awareness/prompt.ts";
 import { instructionsSection } from "../instructions/section.ts";
+import { memorySection } from "../memory/section.ts";
 import type { Settings } from "../settings/file.ts";
 import type { EventData } from "../types.ts";
 
@@ -11,6 +13,7 @@ import type { EventData } from "../types.ts";
 export type NewChatOptions = { instructions?: false; memory?: false; askAlways?: true };
 // ownerSystem: the settings' defaults.system, or the built-in line.
 // dataDir: desk's data folder, which holds the owner's AGENTS.md and trust.json.
+// db: where saved memories are kept; without it a chat pins no memory index.
 export type SectionInput = {
   facts: ChatFacts;
   settings: Settings;
@@ -19,6 +22,7 @@ export type SectionInput = {
   ownerSystem: string;
   isYoloOn: boolean;
   dataDir: string;
+  db?: Database;
 };
 // pinned: the fields a section adds to thread.created.
 export type Section = {
@@ -40,7 +44,7 @@ const ownerPrompt: Section = {
   compose: ({ ownerSystem }) => ({ text: ownerSystem }),
 };
 
-export const builtinSections: Section[] = [awareness, ownerPrompt, instructionsSection];
+export const builtinSections: Section[] = [awareness, ownerPrompt, instructionsSection, memorySection];
 
 // Sections join with one blank line; an empty one adds nothing.
 export function composeSystem(sections: Section[], input: SectionInput) {

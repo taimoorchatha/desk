@@ -114,7 +114,7 @@ function chatCreated(deps: HttpDeps, pick: ModelPick, workspace: string, title: 
   const facts = { ...modelFacts(start.provider ?? ANTHROPIC, start.model, listed, settings), workspace };
   const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
   const dataDir = dirname(settingsFile(deps));
-  const composed = composeSystem(builtinSections, { facts, settings, workspace, options: {}, ownerSystem: defaults.system, isYoloOn, dataDir });
+  const composed = composeSystem(builtinSections, { facts, settings, workspace, options: {}, ownerSystem: defaults.system, isYoloOn, dataDir, db: deps.db });
   const forChat = newThreadTools(deps);
   const data: EventData["thread.created"] = {
     ...forChat.pinned,

@@ -61,12 +61,12 @@ function currentOf(view: StoredEvent[]) {
 // A child that doesn't run where its parent was made to gets the prompt a
 // new chat would get for its model, provider and folder, project
 // instructions and saved memories included, as the New thread route composes it.
-function composedSystem(provider: string, model: string, folder: string, listed: ModelInfo[] | undefined) {
+function composedSystem(db: Database, provider: string, model: string, folder: string, listed: ModelInfo[] | undefined) {
   const settings = readSettings(join(config.home, "settings.json")).settings;
   const facts = { ...modelFacts(provider, model, listed, settings), workspace: folder };
   const isYoloOn = isYoloOffered(() => loadYoloSetting(join(config.home, "permissions.json")));
   const ownerSystem = effectiveDefaults(settings, config.defaults).system;
-  return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home });
+  return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home, db });
 }
 
 type Family = { depth: number; root: string };
@@ -201,7 +201,7 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
   // Keeping the parent's prompt keeps what it pinned from instructions and memory too.
   const kept = { system: current.created.system, pinned: { instructions: current.created.instructions, memory: current.created.memory } };
-  const composed = keepsSystem ? kept : composedSystem(provider, model, folder, listed);
+  const composed = keepsSystem ? kept : composedSystem(deps.db, provider, model, folder, listed);
   const created: Created = { title, model, effort, system: composed.system, workspace: folder, tools: current.created.tools, parent };
   if (composed.pinned.instructions) created.instructions = composed.pinned.instructions;
   if (composed.pinned.memory) created.memory = composed.pinned.memory;

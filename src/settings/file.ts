@@ -104,6 +104,8 @@ export const settingsSchema = z.looseObject({
   // false: no instruction file loads, the new-chat question goes, and the
   // header says "Instructions off" (docs/spec/memory.md, decision 1).
   instructions: z.boolean().optional(),
+  // false: new chats get no memory index and pin memory.off (docs/spec/memory.md, decision 1).
+  memory: z.boolean().optional(),
   // Model servers beyond Anthropic. Keys are not here: see credentials.json.
   endpoints: endpointsSchema.optional(),
   // "Let ChatGPT chats run in the background", off unless the owner turns it on (docs/spec/chatgpt.md).

@@ -28,8 +28,8 @@ test("the built-in sections give exactly the prompt AWARE's chatSystem gave", ()
   }
 });
 
-test("awareness comes first, then the owner's prompt, then the project's instructions", () => {
-  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions"]);
+test("awareness comes first, then the owner's prompt, then the project's instructions, then saved memories", () => {
+  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions", "memory"]);
   const { system } = composeSystem(builtinSections, input({}, "Be brief."));
   expect(system).toStartWith("You are a chat in desk");
   expect(system).toEndWith("\n\nBe brief.");
