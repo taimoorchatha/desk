@@ -30,6 +30,34 @@ test("every typed word must match the name, id or provider", () => {
   expect(build({ query: "nothing like it" })).toEqual([]);
 });
 
+test("typing orders each section by how close the match is, and finds typos and run-together words", () => {
+  const mini = { id: "gpt-5-mini", name: "GPT-5 mini", contextWindow: 0, efforts: [], provider: "openai-1" };
+  const full = { id: "gpt-5", name: "GPT-5", contextWindow: 0, efforts: [], provider: "openai-1" };
+  const nano = { id: "gpt-5-nano", name: "GPT-5 nano", contextWindow: 0, efforts: [], provider: "openai-1" };
+  const all = [mini, full, nano, opus, sonnet] as any[];
+  const find = (query: string) => values(sectionsFor({ models: all, providers: null, query, recent: [] }));
+  expect(find("sonet")).toEqual(["claude-sonnet-5-5"]);
+  expect(find("op55")).toEqual(["claude-opus-5-5"]);
+  expect(find("gpt 5 mini")).toEqual(["openai-1/gpt-5-mini"]);
+  expect(find("gpt5mini")).toEqual(["openai-1/gpt-5-mini"]);
+  // The exact word "5" beats "5.5" matched loosely, and the full-name matches stay ahead of the rest.
+  expect(find("gpt5")).toEqual(["openai-1/gpt-5", "openai-1/gpt-5-mini", "openai-1/gpt-5-nano"]);
+  expect(find("claude 5.5")).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
+  expect(find("sonnet opus")).toEqual([]);
+});
+
+test("a close match moves up within its provider, and the default entry still matches", () => {
+  const pricey = { id: "x/max-opus-fan", name: "Max Opus Fan", contextWindow: 0, efforts: [], provider: "openrouter-1" };
+  const exact = { id: "x/opus", name: "Opus", contextWindow: 0, efforts: [], provider: "openrouter-1" };
+  const sections = sectionsFor({ models: [pricey, exact] as any[], providers, query: "opus", recent: [], empty: "Desk's default" });
+  expect(values(sections)).toEqual(["openrouter-1/x/opus", "openrouter-1/x/max-opus-fan"]);
+  const withEmpty = sectionsFor({ models: [opus] as any[], providers, query: "defalt", recent: [], empty: "Desk's default" });
+  expect(withEmpty.map((section) => section.id)).toEqual(["empty"]);
+  const recent = sectionsFor({ models: [pricey, exact] as any[], providers, query: "opus", recent: ["openrouter-1/x/max-opus-fan", "openrouter-1/x/opus"] });
+  expect(recent[0]!.id).toBe("recent");
+  expect(values(recent)).toEqual(["openrouter-1/x/opus", "openrouter-1/x/max-opus-fan"]);
+});
+
 test("recent picks come first, once, and the groups still follow", () => {
   const sections = build({ recent: ["llamacpp-1/gemma", "claude-sonnet-5-5", "gone"] });
   expect(sections.map((section) => section.label)).toEqual(["Recent", "Anthropic", "OpenRouter"]);
@@ -82,7 +110,10 @@ test("500 models draw 50 rows per provider and count the rest", () => {
   const sections = sectionsFor({ models: [opus, ...many] as any[], providers, query: "", recent: [] });
   expect(performance.now() - started).toBeLessThan(50);
   expect(sections.map((section) => [section.rows.length, section.more])).toEqual([[1, 0], [50, 450]]);
-  expect(sectionsFor({ models: many as any[], providers, query: "m499", recent: [] })[0]!.rows.map((row) => row.value)).toEqual(["openrouter-1/m499"]);
+  const typedAt = performance.now();
+  const typed = sectionsFor({ models: many as any[], providers, query: "m499", recent: [] });
+  expect(performance.now() - typedAt).toBeLessThan(100);
+  expect(typed[0]!.rows[0]!.value).toBe("openrouter-1/m499");
 });
 
 test("the last five picks are kept, newest first, and a hand-edited list is checked", () => {

@@ -7,6 +7,7 @@ import type { EndpointStatus } from "../llm/connection.ts";
 import { priceOf } from "../llm/prices.ts";
 import type { ModelInfo } from "../types.ts";
 import { groupByProvider, groupLabel, modelBadges, modelValue, providerName, useProviders, type Providers } from "./models.ts";
+import { fuzzyScore } from "./fuzzy.ts";
 import "./model-picker.css";
 
 const RECENT_KEY = "desk.recentModels";
@@ -81,34 +82,33 @@ function metaOf(model: ModelInfo, endpoint: EndpointStatus | undefined): { meta:
   return { meta: short.filter(Boolean).join(" · "), detail };
 }
 
-// Every word typed must appear in the model's name, id or provider.
-function matcher(query: string) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return (...texts: string[]) => {
-    const text = texts.join(" ").toLowerCase();
-    return words.every((word) => text.includes(word));
-  };
-}
-
 export function sectionsFor({ models, providers, pinned, query, recent, empty }: Build): Section[] {
-  const matches = matcher(query);
+  const isMatch = (text: string) => fuzzyScore(query, [text]) !== null;
   const isOther = (provider: string) => pinned !== undefined && provider !== pinned;
   const providerOf = (model: ModelInfo) => model.provider ?? "anthropic";
   const nameOf = (model: ModelInfo) => providerName(providerOf(model), providers);
-  const fits = (model: ModelInfo) => matches(model.name, model.id, nameOf(model));
+  const scoreOf = (model: ModelInfo) => fuzzyScore(query, [model.name, model.id, nameOf(model)]);
+  // Best match first; typing nothing leaves every score equal, so the list keeps its order.
+  const bestFirst = (found: ModelInfo[]) => {
+    const scored = found.flatMap((model) => {
+      const score = scoreOf(model);
+      return score === null ? [] : [{ model, score }];
+    });
+    return scored.sort((a, b) => b.score - a.score).map((each) => each.model);
+  };
   const rowOf = (model: ModelInfo): Row => {
     const endpoint = providers?.endpoints.find((each) => each.id === model.provider);
     return { value: modelValue(model), name: model.name, ...metaOf(model, endpoint), disabled: isOther(providerOf(model)) };
   };
 
   const sections: Section[] = [];
-  if (empty !== undefined && matches(empty)) {
+  if (empty !== undefined && isMatch(empty)) {
     sections.push({ id: "empty", label: null, note: null, rows: [{ value: "", name: empty, meta: "", detail: "", disabled: false }], more: 0 });
   }
   // A recent pick from a provider this chat can't use stays in its own greyed-out group.
   const usable = models.filter((model) => !isOther(providerOf(model)));
   const recentPicks = recent.flatMap((value) => usable.filter((model) => modelValue(model) === value));
-  const recentShown = recentPicks.filter(fits);
+  const recentShown = bestFirst(recentPicks);
   if (recentShown.length > 0) sections.push({ id: "recent", label: "Recent", note: null, rows: recentShown.map(rowOf), more: 0 });
 
   const groups = groupByProvider(models, pinned);
@@ -119,7 +119,7 @@ export function sectionsFor({ models, providers, pinned, query, recent, empty }:
   const isUnnamed = isLoneUsable && only !== "chatgpt" && recentShown.length === 0;
   for (const group of groups) {
     const name = providerName(group.provider, providers);
-    const found = group.models.filter((model) => !recentPicks.includes(model) && fits(model));
+    const found = bestFirst(group.models.filter((model) => !recentPicks.includes(model)));
     if (found.length === 0) continue;
     const label = isUnnamed ? null : groupLabel(group.provider, name);
     const note = isOther(group.provider) ? `Start a new chat to use ${name}` : null;
