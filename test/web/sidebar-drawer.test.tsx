@@ -212,3 +212,12 @@ test("the drawer, the Commands button and the bar start below 700 px, where the 
   expect(narrowRules(own)).toContain(".sidebar .drawer { display: none;");
   expect(narrowRules(core)).toContain(".app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }");
 });
+
+// Between 641 and 699 px a panel in the bar's flow grew the bar and pushed the panes down.
+test("New thread's panel floats under the bar at the width the bar starts", async () => {
+  const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/threads/new-thread.css")).text();
+  const start = css.indexOf("@media (max-width: 699px) {");
+  expect(css).not.toContain("640px");
+  expect(start).toBeGreaterThan(-1);
+  expect(css.slice(start, css.indexOf("\n}", start))).toContain(".nt-panel { position: fixed;");
+});
