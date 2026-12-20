@@ -13,6 +13,8 @@
    Positioned like a pane, so the chat's absolutely placed parts (the side-question sheet) sit in the row, not on the page. */
 .row-box { position: relative; display: flex; flex-direction: column; height: min(55svh, 520px); min-height: 0; overflow: clip; border-top: 1px solid var(--border); }
 .row-box .messages { min-height: 0; }
+/* A flick that reaches the end of a row's messages or terminal stops there, so it never scrolls the list. */
+.row-box .messages, .row-box .xterm-viewport { overscroll-behavior: contain; }
 /* A folded row is one line: the state glyph, the title, a muted snippet, then ⋯. */
 .row-glyph { flex: none; width: 1em; font-weight: 600; text-align: center; }
 .list-row.replying .row-glyph { color: var(--accent); }

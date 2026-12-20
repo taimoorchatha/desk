@@ -48,6 +48,8 @@ export function ListArea({ store, layout, setLayout }: Props) {
   const needingKey = useNeeding(store, chats);
   const active = activeKey(layout);
   const shownActive = useRef(active);
+  // The row the owner just expanded, brought into view once it has drawn.
+  const reveal = useRef<string | null>(null);
 
   useEffect(() => {
     saveList(list);
@@ -64,6 +66,14 @@ export function ListArea({ store, layout, setLayout }: Props) {
     setList((now) => expand(now, active));
     nodes.current.get(active)?.scrollIntoView({ block: "nearest" });
   }, [active]);
+
+  // An expanded row grows downward, and folding the oldest above it moves it
+  // up, so the whole box is brought into view where the owner tapped.
+  useEffect(() => {
+    const key = reveal.current;
+    reveal.current = null;
+    if (key) nodes.current.get(key)?.scrollIntoView({ block: "nearest" });
+  }, [list.expanded]);
 
   // The chip counts only rows that need you and are scrolled out of sight.
   function measure() {
@@ -83,6 +93,7 @@ export function ListArea({ store, layout, setLayout }: Props) {
     if (list.expanded.includes(key)) return setList((now) => fold(now, key));
     setLayout((now) => selectThread(now, key));
     setList((now) => expand(now, key));
+    reveal.current = key;
   }
   // Typing in a row makes its tab the focused one, so the pane keys act on it.
   function focusRow(key: string) {

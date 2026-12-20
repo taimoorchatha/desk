@@ -327,3 +327,55 @@ test("an ask from a chat started under a row's chat makes that row need you, fol
     expect(find(container, (node) => node.attributes?.class === "needs-chip")).toHaveLength(0);
   });
 });
+
+test("expanding a fourth row folds the one expanded longest ago, and its chat unmounts", async () => {
+  const layout = openThread(twoPanes(), "t4");
+  await mounted(layout, storeWith("t1", "t2", "t3", "t4"), async (container) => {
+    expect(savedList().expanded).toEqual(["t4"]);
+    for (const key of ["t1", "t2", "t3"]) await act(async () => propsOf(header(container, key)).onClick());
+    expect(savedList().expanded).toEqual(["t1", "t2", "t3"]);
+    expect(header(container, "t4").attributes["aria-expanded"]).toBe("false");
+    expect(composers(container)).toBe(3);
+    expect(composers(row(container, "t4"))).toBe(0);
+  });
+});
+
+test("a row the owner expands is brought into view once its box has drawn, even when it was already the focused tab", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    const revealed: string[] = [];
+    for (const key of ["t1", "t3"]) row(container, key).scrollIntoView = () => void revealed.push(`${key}:${composers(row(container, key))}`);
+    await act(async () => propsOf(header(container, "t3")).onClick());
+    expect(revealed).toEqual([]);
+    await act(async () => propsOf(header(container, "t3")).onClick());
+    expect(revealed).toEqual(["t3:1"]);
+    revealed.length = 0;
+    await act(async () => propsOf(header(container, "t1")).onClick());
+    expect(revealed.at(-1)).toBe("t1:1");
+  });
+});
+
+test("an expanded row opens at its newest message, scrolling only its own message box", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  for (let i = 0; i < 5; i++) store.apply({ type: "event", event: event("t1", "msg.assistant", reply(`reply ${i}`)) });
+  await mounted(twoPanes(), store, async (container) => {
+    const element = Object.getPrototypeOf(container);
+    Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => 900 });
+    try {
+      const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+      area.scrollTop = 0;
+      await act(async () => propsOf(header(container, "t1")).onClick());
+      const messages = find(row(container, "t1"), (node) => node.attributes?.class === "messages")[0];
+      expect(messages.scrollTop).toBe(900);
+      expect(area.scrollTop).toBe(0);
+    } finally {
+      delete element.scrollHeight;
+    }
+  });
+});
+
+test("a flick at the end of a row's messages or terminal stops there instead of scrolling the list", async () => {
+  const css = await Bun.file(new URL("../../src/web/packages/panes/list.css", import.meta.url)).text();
+  const rule = css.match(/([^}\n]*)\{\s*overscroll-behavior: contain;\s*\}/)!;
+  expect(rule[1]).toContain(".row-box .messages");
+  expect(rule[1]).toContain(".row-box .xterm-viewport");
+});
