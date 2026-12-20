@@ -14,7 +14,7 @@ import { descendants } from "../store/lineage.ts";
 import type { Metrics } from "../store/metrics.ts";
 import { readSettings } from "../settings/file.ts";
 import { lastModelFile, writeLastModel } from "../settings/last-model.ts";
-import { redact, redactableTypes } from "../store/redact.ts";
+import { copiesOf, redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "./branches.ts";
 import { type BrowserRouteOptions, createBrowserRoutes } from "./browser.ts";
@@ -243,7 +243,14 @@ export function createRoutes(deps: HttpDeps) {
     if (isRunningElsewhere) return new Response("Stop the replies in this chat's branches before redacting.", { status: 409 });
     const isHeldElsewhere = holders.some((holder) => isHeld(holder.id));
     if (isHeldElsewhere) return new Response("Wait for the compactions or rewinds in this chat's branches to end before redacting.", { status: 409 });
-    for (const event of redact(db, deps.node, deps.clock, target, body.reason)) deps.bus.publish({ type: "event", event });
+    // Each copy in another chat is redacted too, so a reply there was asked with the old text as well.
+    const copies = copiesOf(db, target);
+    const copyHolders = copies.flatMap((copy) => sharedBy(db, copy.thread, copy.id));
+    const isCopyRunning = copyHolders.some((holder) => deps.replies.isRunning(holder.id));
+    if (isCopyRunning) return new Response("Stop the replies in the chats that copied this before redacting.", { status: 409 });
+    const isCopyHeld = copyHolders.some((holder) => isHeld(holder.id));
+    if (isCopyHeld) return new Response("Wait for the compactions or rewinds in the chats that copied this to end before redacting.", { status: 409 });
+    for (const event of redact(db, deps.node, deps.clock, target, body.reason, copies)) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
   }
 

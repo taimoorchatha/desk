@@ -356,19 +356,26 @@ function continuingNotes(db: Database, target: StoredEvent): StoredEvent[] {
   return notes;
 }
 
+// The events in other threads that copied the target's text, each redacted
+// with it: side questions that quoted it, carried notes and continued
+// chats' transcript notes. The redact route checks their threads are idle.
+export function copiesOf(db: Database, target: StoredEvent): StoredEvent[] {
+  return [...quotingQuestions(db, target), ...carryingNotes(db, target), ...continuingNotes(db, target)];
+}
+
 // Rewrites the target's stored data (and its tool call's partner) in the same
 // transaction as the event.redacted appends, which it returns: the target's
-// first, then one per side question that quoted it, one per carried note
-// that copied it and one per continued chat's transcript note that copied
-// it. Then no copy of the old text stays on disk.
+// first, then one per copy. Then no copy of the old text stays on disk.
+// copies: the list the caller checked, so the check and the write agree.
 export function redact(
   db: Database,
   node: string,
   clock: { tick(): string },
   target: StoredEvent,
   reason: string,
+  copies = copiesOf(db, target),
 ): StoredEvent[] {
-  const targets = [target, ...quotingQuestions(db, target), ...carryingNotes(db, target), ...continuingNotes(db, target)];
+  const targets = [target, ...copies];
   // Only here, not in rewriteRows: the pre-migration backup predates thread_images.
   const lowerCount = "UPDATE thread_images SET count = count - ? WHERE chat = (SELECT chat FROM threads WHERE id = ?)";
   const write = db.transaction(() =>

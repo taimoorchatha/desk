@@ -139,3 +139,14 @@ test("redacting the note in the continued chat itself says what went", async () 
   expect(noteText(chat)).toBe(CONTINUATION_REDACTED);
   expect(nextRequest(chat)).not.toContain(SECRET);
 });
+
+test("a record's message isn't redacted while a chat continued from it is replying", async () => {
+  record("rec", ITEMS);
+  const chat = await continued("rec", "c-1");
+  const message = messagesOf("rec")[0]!.id;
+  desk.running.add(chat);
+  expect((await redactIn("rec", message)).status).toBe(409);
+  expect(noteText(chat)).toContain(SECRET);
+  desk.running.delete(chat);
+  expect((await redactIn("rec", message)).status).toBe(200);
+});
