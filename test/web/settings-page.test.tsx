@@ -1,8 +1,10 @@
 // The Settings page's frame (packages/settings/page.tsx): the grouped list of
 // sections, #settings/<id> deep links, and the filter over titles and rows.
 import { afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import { act } from "react";
 import { App } from "../../src/web/app.tsx";
+import { builtinPackages } from "../../src/web/packages/index.ts";
 import { sectionsOf } from "../../src/web/packages/settings/page.tsx";
 import { SettingRow } from "../../src/web/packages/settings/row.tsx";
 import { definePackage, register, unregister } from "../../src/web/slots.tsx";
@@ -144,4 +146,19 @@ test("a row draws its label, help and a guard rail's warning as text beside its 
     '<div class="setting-row"><label class="setting-main"><span class="setting-label">Let me open terminals</span><input type="checkbox"/></label>' +
       '<p class="setting-help">Shown under the label.</p><p class="setting-warning">Runs outside the sandbox.</p></div>',
   );
+});
+
+// Plain #settings opens the first section, so a link that names a section must
+// carry its id, or it lands on Appearance.
+test("every link into Settings that names a section carries that section's id", async () => {
+  const contributions = builtinPackages.flatMap((pkg) => [pkg.slots?.["settings.section"] ?? []].flat().map((contribution) => ({ packageId: pkg.id, contribution })));
+  const ids = sectionsOf(contributions as any).map((section) => section.id);
+  const src = join(import.meta.dir, "../../src");
+  const wrong: string[] = [];
+  for await (const path of new Bun.Glob("**/*.{ts,tsx}").scan(src)) {
+    const text = await Bun.file(join(src, path)).text();
+    for (const [, words] of text.matchAll(/href="#settings">([^<]*)</g)) if (words !== "Settings") wrong.push(`${path}: ${words}`);
+    for (const [, id] of text.matchAll(/#settings\/([a-z-]+)/g)) if (!ids.includes(id!)) wrong.push(`${path}: no section ${id}`);
+  }
+  expect(wrong).toEqual([]);
 });

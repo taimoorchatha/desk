@@ -79,7 +79,7 @@ test("the callback finishes the sign-in once, makes no desk session, and goes ba
   const res = await back(returnTo);
 
   expect(res.status).toBe(303);
-  expect(res.headers.get("location")).toBe("/#settings");
+  expect(res.headers.get("location")).toBe("/#settings/providers");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");
   expect(res.headers.get("cache-control")).toBe("no-store");
   expect(res.headers.get("set-cookie")).toBeNull();

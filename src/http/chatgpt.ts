@@ -88,11 +88,11 @@ export function createChatGptRoutes(deps: ChatGptRouteDeps) {
     }
   }
 
-  // Every answer goes back to Settings, which reads the outcome from /api/status.
+  // Every answer goes back to Model providers, where ChatGPT's row reads the outcome from /api/status.
   async function callback(params: URLSearchParams, started: Pending): Promise<string> {
     const problem = await finish(params, started);
     if (problem) signIn().session.noteProblem(problem);
-    return "/#settings";
+    return "/#settings/providers";
   }
 
   const owner = (handler: (req: Request) => Promise<Response>) => async (req: Request, server: Server) => withSecurityHeaders(guard.check(req, server) ?? (await handler(req)));

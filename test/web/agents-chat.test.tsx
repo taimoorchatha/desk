@@ -194,7 +194,7 @@ test("an agent that is off or gone leaves the chat readable and says to turn it 
   models = [claude];
   await refreshModels();
   const html = render(created("kiro", "kiro"));
-  expect(html).toContain("This chat&#x27;s agent, Kiro, isn&#x27;t available. Turn it on in Settings, <a href=\"#settings\">Agents</a>.");
+  expect(html).toContain("This chat&#x27;s agent, Kiro, isn&#x27;t available. Turn it on in Settings, <a href=\"#settings/agents\">Agents</a>.");
   expect(html).not.toContain("<textarea");
 });
 

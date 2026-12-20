@@ -108,7 +108,7 @@ export function ImportedPage() {
           {sourcesHere.map((each) => <option key={each} value={each}>{sourceName(each)}</option>)}
         </select>
       </div>
-      {records !== null && records.length === 0 && <p className="notice">Nothing imported yet. Bring chats in from Settings, <a href="#settings">Import</a>.</p>}
+      {records !== null && records.length === 0 && <p className="notice">Nothing imported yet. Bring chats in from Settings, <a href="#settings/import">Import</a>.</p>}
       <ul className="imported-list">
         {listed.map((record) => <RecordItem key={record.thread} record={record} />)}
       </ul>

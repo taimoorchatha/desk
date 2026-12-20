@@ -243,7 +243,7 @@ describe("a connector's sign-in", () => {
     const signIn = (await (await send("/api/chatgpt/signin")).json()).url;
     const toChatGpt = chatgpt.approve(signIn, "allow");
 
-    expect((await back(query(toChatGpt))).headers.get("location")).toBe("/#settings");
+    expect((await back(query(toChatGpt))).headers.get("location")).toBe("/#settings/providers");
     expect((await back(query(toWiki))).headers.get("location")).toBe("/#settings/connectors");
     expect(connection.status().chatgpt.signedIn).toBe(true);
     expect((await wiki()).connected).toBe(true);

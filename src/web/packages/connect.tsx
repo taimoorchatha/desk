@@ -69,7 +69,7 @@ export function ConnectScreen() {
         Or <a href="#">try the fake model</a>: its replies are canned.
       </p>
       <p>
-        Or use OpenAI or a model on this machine: <a href="#settings">Model providers</a> in Settings.
+        Or use OpenAI or a model on this machine: <a href="#settings/providers">Model providers</a> in Settings.
       </p>
       <p className="notice">
         Claude Max, Ultra and Team plans include monthly API credits.{" "}

@@ -171,7 +171,7 @@ function ComposerOnAgent({ provider, ...props }: ComposerProps & { provider: str
   return (
     <div className="composer">
       <p className="notice">
-        This chat's agent, {agentName(provider)}, isn't available. Turn it on in Settings, <a href="#settings">Agents</a>.
+        This chat's agent, {agentName(provider)}, isn't available. Turn it on in Settings, <a href="#settings/agents">Agents</a>.
       </p>
     </div>
   );
@@ -184,7 +184,7 @@ function ComposerOnProvider({ provider, ...props }: ComposerProps & { provider: 
   return (
     <div className="composer">
       <p className="notice">
-        This chat's provider, {providerName(provider, providers)}, isn't set up, so it takes no messages. Add it under <a href="#settings">Model providers</a> in Settings to carry on.
+        This chat's provider, {providerName(provider, providers)}, isn't set up, so it takes no messages. Add it under <a href="#settings/providers">Model providers</a> in Settings to carry on.
       </p>
     </div>
   );

@@ -58,5 +58,5 @@ test("with only the fake model listed, desk still opens the connect screen", asy
 test("the connect screen points at Model providers for OpenAI and local models", () => {
   (globalThis as any).location = { hash: "#connect" };
   const html = renderToStaticMarkup(<App store={createStore()} />);
-  expect(html).toContain('<a href="#settings">Model providers</a>');
+  expect(html).toContain('<a href="#settings/providers">Model providers</a>');
 });
