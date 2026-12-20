@@ -78,7 +78,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
             </button>
           )}
           {showThinking && <div className="thinking">{thinking}</div>}
-          {text && <div data-copy><Markdown text={text} /></div>}
+          {text && <Markdown text={text} copy />}
           {isRefusal && <div className="notice">The model declined to answer this.</div>}
           {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
         </div>

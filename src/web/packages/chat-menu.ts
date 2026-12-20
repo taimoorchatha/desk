@@ -16,11 +16,16 @@ function messageOf(ctx: MenuContext): StoredEvent | undefined {
 
 // What the owner reads, as the browser renders it. Markdown's code blocks draw
 // a language label and a Copy button above the code, which are no part of it.
+// They are hidden while the text is read, not cut from it afterwards, because
+// a cut by string would take the first "Copy" in the message, which may be the
+// owner's own word.
 function shownText(element: Element): string {
   const body = element.querySelector<HTMLElement>("[data-copy]");
   if (!body) return "";
-  let text = body.innerText;
-  for (const bar of body.querySelectorAll<HTMLElement>(".code-bar")) text = text.replace(`${bar.innerText}\n`, "");
+  const bars = [...body.querySelectorAll<HTMLElement>(".code-bar")];
+  for (const bar of bars) bar.style.display = "none";
+  const text = body.innerText;
+  for (const bar of bars) bar.style.display = "";
   return text;
 }
 

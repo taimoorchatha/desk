@@ -99,11 +99,17 @@ const message = (event: StoredEvent): MenuTarget => ({ kind: "message", thread: 
 const tool = (event: StoredEvent): MenuTarget => ({ kind: "tool", thread: "t1", event: event.id });
 const rowTitled = (rows: ItemRow[], title: string) => rows.find((row) => row.title === title)!;
 
-// What the browser renders for a reply: its text, and a code block's label and button above the code.
-function renderedReply(text: string, bars: string[] = []) {
-  const body = { innerText: text, querySelectorAll: () => bars.map((bar) => ({ innerText: bar })) };
-  return { querySelector: (selector: string) => (selector === "[data-copy]" ? body : null) };
+// What the browser renders for a reply: its text, with a code block's label and
+// button above the code. A hidden bar adds nothing to innerText, as in a browser.
+type Part = string | { bar: string; style: { display: string } };
+function renderedReply(parts: Part[]) {
+  const bars = parts.filter((part): part is Exclude<Part, string> => typeof part !== "string");
+  const isShown = (part: Part) => typeof part === "string" || part.style.display !== "none";
+  const shown = () => parts.filter(isShown).map((part) => (typeof part === "string" ? part : part.bar)).join("");
+  const body = { get innerText() { return shown(); }, querySelectorAll: () => bars };
+  return { querySelector: (selector: string) => (selector === "[data-copy]" ? body : null), bars };
 }
+const barOf = (text: string): Part => ({ bar: text, style: { display: "" } });
 
 test("a reply offers Copy and Copy as Markdown; your own message only Copy", () => {
   expect(titles(rowsFor(message(reply), [user, reply]))).toEqual(["Copy", "Copy as Markdown"]);
@@ -111,14 +117,22 @@ test("a reply offers Copy and Copy as Markdown; your own message only Copy", () 
 });
 
 test("Copy writes the message as shown, inside the click, without a code block's label and button", () => {
-  const element = renderedReply("Title\n\nsh\nCopy\nls -la\n\nbold", ["sh\nCopy"]);
+  const element = renderedReply(["Title\n\n", barOf("sh\nCopy\n"), "ls -la\n\nbold"]);
   const rows = rowsFor(message(reply), [user, reply], element);
   void rowTitled(rows, "Copy").item.run!(rowTitled(rows, "Copy").ctx, "");
   expect(written).toEqual(["Title\n\nls -la\n\nbold"]);
+  expect(element.bars.map((bar) => (bar as any).style.display)).toEqual([""]);
+});
+
+test("Copy keeps an earlier line that ends in Copy when the code block has no language", () => {
+  const element = renderedReply(["To save it, press Copy\n\nthen:\n\n", barOf("Copy\n"), "ls"]);
+  const rows = rowsFor(message(reply), [user, reply], element);
+  void rowTitled(rows, "Copy").item.run!(rowTitled(rows, "Copy").ctx, "");
+  expect(written).toEqual(["To save it, press Copy\n\nthen:\n\nls"]);
 });
 
 test("Copy as Markdown writes the reply's own Markdown, as its Copy button does, inside the click", () => {
-  const rows = rowsFor(message(reply), [user, reply], renderedReply("Title\n\nbold"));
+  const rows = rowsFor(message(reply), [user, reply], renderedReply(["Title\n\nbold"]));
   const row = rowTitled(rows, "Copy as Markdown");
   void row.item.run!(row.ctx, "");
   expect(written).toEqual(["# Title\n\n**bold**"]);
@@ -158,4 +172,13 @@ test("an older command event copies its stdout then stderr", () => {
   const row = rowTitled(rowsFor(tool(shellStart), [shellStart, ended]), "Copy output");
   void row.item.run!(row.ctx, "");
   expect(written).toEqual(["a.md\n\nls: b: missing"]);
+});
+
+test("a reply's markdown is the message's text root, a direct child of .msg, so a selection in it can be quoted", async () => {
+  const Reply = renderer("msg.assistant");
+  await render(<Reply event={reply} events={[user, reply]} />, (container) => {
+    const markdown = allNodes(container).find((node) => node.attributes?.class === "markdown");
+    expect(markdown.attributes["data-copy"]).toBe("");
+    expect(markdown.parentNode.attributes.class).toBe("msg");
+  });
 });

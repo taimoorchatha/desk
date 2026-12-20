@@ -7,9 +7,9 @@ import "./markdown.css";
 
 // A finished reply's text never changes, so it is lexed once, not on every
 // render of the chat around it.
-export const Markdown = memo(function Markdown(props: { text: string }) {
+export const Markdown = memo(function Markdown(props: { text: string; copy?: boolean }) {
   const tokens = useMemo(() => marked.lexer(props.text), [props.text]);
-  return <div className="markdown">{renderBlocks(tokens)}</div>;
+  return <div className="markdown" data-copy={props.copy ? "" : undefined}>{renderBlocks(tokens)}</div>;
 });
 
 // The reply being written grows a few characters at a time, and lexing it
