@@ -4,6 +4,8 @@ import { expect, test } from "bun:test";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import type { ObserveEventData } from "../../src/observe/events.ts";
 import { observe, observerFailing, observerModel } from "../../src/observe/observe.ts";
+import { createClock } from "../../src/node/clock.ts";
+import { redact } from "../../src/store/redact.ts";
 import type { AppendInput, Llm, LlmRequest, ModelInfo } from "../../src/types.ts";
 import { createChat } from "../compaction/chat.ts";
 
@@ -30,7 +32,7 @@ function setup(turn: (req: LlmRequest) => FakeTurn) {
       chat.append(input.type, input.data);
     }
   };
-  return { chat, llm, requests, stored, deps: { llm, append, retryDelaysMs: [] } };
+  return { chat, llm, requests, stored, deps: { llm, append, eventsOf: () => chat.view(), retryDelaysMs: [] } };
 }
 
 const model = (id: string, provider?: string): ModelInfo => ({ id, name: id, contextWindow: 200_000, efforts: ["low"], ...(provider ? { provider } : {}) });
@@ -99,6 +101,22 @@ test("a range too long for one call is observed in passes, each from the last on
   expect(passes.map((pass) => [pass.from, pass.through])).toEqual([[null, ends[0]!], [ends[0]!, ends[1]!], [ends[1]!, ends[2]!]]);
   // The later passes read the notes so far.
   expect(JSON.stringify(requests[2]!.messages)).toContain("The owner asked.");
+});
+
+// The redact route allows a redaction while a pass is out; its notes may
+// quote the redacted words, so they never reach the log.
+test("a message redacted while the observer reads it fails the pass, with what it cost", async () => {
+  const { chat, requests, stored, deps } = setup(() => ({ text: NOTES, usage, delayMs: 100 }));
+  const secret = chat.ask("Log in to staging with the password hunter2-staging.");
+
+  const pass = observe(deps, { thread: "t1", view: chat.view(), from: null, through: secret.id });
+  while (requests.length === 0) await Bun.sleep(1);
+  redact(chat.db, "node-a", createClock(), secret, "leaked password");
+
+  const reason = "a message was redacted while the observer read it";
+  expect(await pass).toEqual({ failed: reason });
+  expect(stored).toEqual([{ thread: "t1", type: "om.failed", data: { what: "observe", reason, model: "fake", usage } }]);
+  expect(chat.view().some((event) => event.type === "om.observed")).toBe(false);
 });
 
 test("three failed passes in a row pause the observer until a pass or a condense point", () => {

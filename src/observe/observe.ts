@@ -29,9 +29,17 @@ const NOTES_TOKENS = 8000;
 const PAUSE_AFTER_FAILURES = 3;
 
 const DATED_LINE = /^\s*- \(\d{1,2}:\d{2}\) \[(high|medium|low|done)\]/m;
+const REDACTED_MEANWHILE = "a message was redacted while the observer read it";
 
+// eventsOf: a chat's view as stored now, its inherited events included.
 // observeMs and retryDelaysMs: tests set them short.
-export type ObserveDeps = { llm: Llm; append: (...inputs: AppendInput[]) => void; observeMs?: number; retryDelaysMs?: number[] };
+export type ObserveDeps = {
+  llm: Llm;
+  append: (...inputs: AppendInput[]) => void;
+  eventsOf: (thread: string) => StoredEvent[];
+  observeMs?: number;
+  retryDelaysMs?: number[];
+};
 
 // chosen: the owner's observational.model, if set. signal: Stop; aborted,
 // nothing is written and the call throws.
@@ -121,6 +129,14 @@ function requestFor(model: Model, message: string): LlmRequest {
   return request;
 }
 
+// A redaction stored while the call ran, which the notes may quote: they
+// are dropped, as compaction drops its summary (run.ts). The view, not the
+// thread's own events, because a branch inherits its parent's redactions.
+function redactedSince(deps: ObserveDeps, run: ObserveRun): boolean {
+  const read = new Set(run.view.map((event) => event.id));
+  return deps.eventsOf(run.thread).some((event) => event.type === "event.redacted" && !read.has(event.id));
+}
+
 // One pass over (from, through]; appends om.observed or om.failed.
 async function observeOnce(deps: ObserveDeps, run: ObserveRun, model: Model, from: string | null, through: string, notes: string): Promise<ObserveEventData["om.observed"] | { failed: string }> {
   const call = model.provider === ANTHROPIC ? { model: model.model } : { model: model.model, provider: model.provider };
@@ -139,6 +155,7 @@ async function observeOnce(deps: ObserveDeps, run: ObserveRun, model: Model, fro
   }
   if (result === "timed out") return fail("timed out");
   if (!DATED_LINE.test(replyText(result.content, "\n"))) return fail("the observer wrote no dated line", result.usage);
+  if (redactedSince(deps, run)) return fail(REDACTED_MEANWHILE, result.usage);
 
   const data: ObserveEventData["om.observed"] = { from, through, ...call, content: result.content, usage: result.usage, tokens: rangeTokens(run.view, from, through, transcript.length) };
   deps.append({ thread: run.thread, type: "om.observed", data });
