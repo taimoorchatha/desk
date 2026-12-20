@@ -61,7 +61,9 @@ function ToolRow({ tool, serverName, turn, accept }: { tool: ToolState; serverNa
   );
 }
 
-export function ToolsPanel({ id, onChange }: { id: string; onChange: () => void }) {
+// `readAgainWhen` changes after a row action such as Refresh tools, which can
+// change the tools without this panel knowing; it keeps what it shows meanwhile.
+export function ToolsPanel({ id, onChange, readAgainWhen }: { id: string; onChange: () => void; readAgainWhen: number }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,7 +76,7 @@ export function ToolsPanel({ id, onChange }: { id: string; onChange: () => void 
   }
   useEffect(() => {
     void load();
-  }, [id]);
+  }, [id, readAgainWhen]);
 
   async function change(path: string, body: unknown) {
     setError(null);

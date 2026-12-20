@@ -44,17 +44,30 @@ function toolsText(server: ConnectorStatus): string | null {
   return `${on} of ${total} tools`;
 }
 
+// A changed tool is held out of new chats, so the row says so; it never waits for Tools to be opened.
+function changedText(server: ConnectorStatus): string | null {
+  if (!server.connected || server.tools.changed === 0) return null;
+  return `${server.tools.changed} changed`;
+}
+
 function stateParts(server: ConnectorStatus): string[] {
-  const parts: (string | null)[] = [server.workspace, server.kind === "local" ? "local" : null, toolsText(server)];
+  const parts: (string | null)[] = [server.workspace, server.kind === "local" ? "local" : null, toolsText(server), changedText(server)];
   if (server.kind === "local" && server.on) parts.push(server.running ? "running" : "not running");
   if (!server.on) parts.push("off");
   else if (server.kind === "remote" && !server.connected && !server.error) parts.push("Not connected");
   return parts.filter((part): part is string => part !== null);
 }
 
-type RowProps = { server: ConnectorStatus; busy: boolean; run: (work: () => Promise<unknown>) => Promise<void>; reload: () => void };
+type RowProps = {
+  server: ConnectorStatus;
+  busy: boolean;
+  run: (work: () => Promise<unknown>) => Promise<void>;
+  reload: () => void;
+  // Counts the row actions so far; an open Tools panel reads again when it grows.
+  actions: number;
+};
 
-function ConnectorRow({ server, busy, run, reload }: RowProps) {
+function ConnectorRow({ server, busy, run, reload, actions }: RowProps) {
   const [menu, setMenu] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -86,7 +99,7 @@ function ConnectorRow({ server, busy, run, reload }: RowProps) {
           )}
         </div>
       )}
-      {showTools && <ToolsPanel id={server.id} onChange={reload} />}
+      {showTools && <ToolsPanel id={server.id} onChange={reload} readAgainWhen={actions} />}
     </li>
   );
 }
@@ -95,6 +108,7 @@ export function ConnectorsSection() {
   const [servers, setServers] = useState<ConnectorStatus[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [actions, setActions] = useState(0);
 
   async function load() {
     try {
@@ -117,6 +131,7 @@ export function ConnectorsSection() {
       setError(err instanceof Error ? err.message : String(err));
     }
     await load();
+    setActions((count) => count + 1);
     setBusy(false);
   }
 
@@ -133,7 +148,7 @@ export function ConnectorsSection() {
       <p className="notice">Servers that give a chat more tools, such as Notion. Every tool they add asks before it runs, until you set a rule.</p>
       {error && <p className="error">{error}</p>}
       <ul className="connectors">
-        {servers.map((server) => <ConnectorRow key={server.id} server={server} busy={busy} run={run} reload={() => void load()} />)}
+        {servers.map((server) => <ConnectorRow key={server.id} server={server} busy={busy} run={run} reload={() => void load()} actions={actions} />)}
       </ul>
       <div className="connector-buttons">
         {!hasNotion && <button type="button" disabled={busy} onClick={() => void run(connectNotion)}>Connect Notion</button>}
