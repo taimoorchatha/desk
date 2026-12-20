@@ -51,7 +51,7 @@ const type = (node: any, value: string) => act(async () => node[Object.keys(node
 
 test("the package adds the header and the note's row", () => {
   const pkg = builtinPackages.find((each) => each.id === "compaction")!;
-  expect((pkg.slots!["chat.header"] as any).render).toBe(ContinueHeader);
+  expect((pkg.slots!["chat.header"] as any[]).map((each) => each.render)).toContain(ContinueHeader);
   expect(pkg.slots!["message.renderer"] as any[]).toContain(continuedNoteRenderer);
 });
 

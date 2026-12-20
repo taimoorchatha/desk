@@ -19,7 +19,7 @@ const switchLabel = (page: any) => page.textContent.match(/Automatic compaction 
 
 test("the package puts the header in every chat", () => {
   const pkg = builtinPackages.find((each) => each.id === "compaction")!;
-  expect((pkg.slots!["chat.header"] as any).render).toBe(AutoCompactionHeader);
+  expect((pkg.slots!["chat.header"] as any[]).map((each) => each.render)).toContain(AutoCompactionHeader);
 });
 
 test("the newest auto in thread order is the chat's own, and a flavour alone says nothing", () => {
