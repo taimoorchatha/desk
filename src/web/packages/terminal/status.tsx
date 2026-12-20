@@ -7,12 +7,15 @@ import { deskFetch, GUARD_RAILS_CHANGED } from "../../api.ts";
 import { showTerminal } from "../panes/keys.ts";
 import { terminalName } from "../panes/layout.ts";
 import { cleanTitle } from "./osc.ts";
+import { tabOf } from "./socket.ts";
 import "./opening.css";
 
 type Listed = { id: string; folder: string; title: string; state: "running" | "exited" };
-// unknown: not asked yet. off: desk refused, which is how it says the switch is off.
-type Shown = { switch: "unknown" | "off" | "on"; listed: Listed[] };
+// unknown: not asked yet. off: desk refused, which is how it says the switch is
+// off; why is desk's own reason, which can be another one (dev mode, an unreadable file).
+type Shown = { switch: "unknown" | "off" | "on"; listed: Listed[]; why?: string };
 
+let switchWasOn = false;
 let shown: Shown = { switch: "unknown", listed: [] };
 const listeners = new Set<() => void>();
 
@@ -25,7 +28,7 @@ function show(next: Shown): void {
 async function read(): Promise<void> {
   const res = await deskFetch("/api/terminals").catch(() => null);
   if (res === null || res.status === 401) return;
-  if (res.status === 403) return show({ switch: "off", listed: [] });
+  if (res.status === 403) return show({ switch: "off", listed: [], why: await res.text().catch(() => "") });
   if (!res.ok) return;
   const listed = await res.json().catch(() => null);
   if (Array.isArray(listed)) show({ switch: "on", listed });
@@ -45,6 +48,19 @@ export function terminalIsOn(): boolean {
   return shown.switch === "on";
 }
 
+// desk's reason for refusing, or null when it gave none or isn't refusing.
+export function terminalOffWhy(): string | null {
+  return shown.switch === "off" && shown.why ? shown.why : null;
+}
+
+// Shows a terminal in the panes. A page (Settings) hides the panes, so the
+// page is left first, and the panes show the terminal once they are back.
+export function showInPanes(id: string, folder: string): void {
+  const isOnAPage = location.hash !== "" && !location.hash.startsWith("#t-");
+  if (isOnAPage) location.hash = "";
+  showTerminal(tabOf(id), folder);
+}
+
 export function runningTerminals(): Listed[] {
   return shown.listed.filter((each) => each.state === "running");
 }
@@ -60,10 +76,23 @@ export function useTerminals(): Shown {
 
 const POLL_MS = 5000;
 
+// Reads the terminals when the switch turned on since the last look, so a
+// switch that stays on while dev mode refuses doesn't make a request a tick.
+async function readSwitch(): Promise<void> {
+  const res = await deskFetch("/api/guard-rails").catch(() => null);
+  if (!res?.ok) return;
+  const answer = await res.json().catch(() => null);
+  const isOn = answer?.terminal?.on === true;
+  const turnedOn = isOn && !switchWasOn;
+  switchWasOn = isOn;
+  if (turnedOn) await refreshTerminals();
+}
+
 // Reads on load, when the owner comes back to the tab (a hand edit of
-// permissions.json) and when Settings says a switch changed. Only while the
-// switch is on does it ask again every few seconds, to see a program exit or
-// a terminal another browser opened; while off, each ask would be a refusal.
+// permissions.json) and when Settings says a switch changed. Every few seconds
+// it asks again, to see a program exit or a terminal another browser opened.
+// While the switch is off it asks the guard rails instead, which never refuse,
+// and reads the terminals once they say it turned on.
 function useKeepRead(isOn: boolean, page: string | null): void {
   useEffect(() => {
     void refreshTerminals();
@@ -78,8 +107,7 @@ function useKeepRead(isOn: boolean, page: string | null): void {
     };
   }, []);
   useEffect(() => {
-    if (!isOn) return;
-    const timer = setInterval(() => void refreshTerminals(), POLL_MS);
+    const timer = setInterval(() => void (isOn ? refreshTerminals() : readSwitch()), POLL_MS);
     return () => clearInterval(timer);
   }, [isOn]);
 }
@@ -92,7 +120,7 @@ export function TerminalsStatus({ page }: { page: string | null }) {
   if (running.length === 0) return null;
 
   function open(each: Listed): void {
-    showTerminal(each.id, each.folder);
+    showInPanes(each.id, each.folder);
     setOpen(false);
   }
   return (

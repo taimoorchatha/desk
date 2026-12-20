@@ -6,7 +6,7 @@ import { installDom } from "./dom.ts";
 export type FakeTerminal = { id: string; folder: string; title: string; state: "running" | "exited" };
 export type Sent = { method: string; path: string; body?: any };
 
-export function fakeDesk(start: { on?: boolean; terminals?: FakeTerminal[]; inDevMode?: boolean; unreadable?: boolean; refuse?: { status: number; text: string }; settingsFile?: object } = {}) {
+export function fakeDesk(start: { on?: boolean; terminals?: FakeTerminal[]; inDevMode?: boolean; unreadable?: boolean; refuse?: { status: number; text: string }; settingsFile?: object; offText?: string } = {}) {
   const desk = {
     on: start.on ?? false,
     inDevMode: start.inDevMode ?? false,
@@ -22,7 +22,7 @@ export function fakeDesk(start: { on?: boolean; terminals?: FakeTerminal[]; inDe
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     desk.sent.push({ method, path, body });
     if (path === "/api/terminals") {
-      if (!desk.on) return new Response("The terminal is off. Turn it on in Settings, Terminal.", { status: 403 });
+      if (!desk.on) return new Response(start.offText ?? "The terminal is off. Turn it on in Settings, Terminal.", { status: 403 });
       if (method === "GET") return Response.json(desk.terminals);
       if (desk.refuse) return new Response(desk.refuse.text, { status: desk.refuse.status });
       desk.terminals.push({ id: "new1", folder: body.folder ?? "/home/me/work", title: "", state: "running" });

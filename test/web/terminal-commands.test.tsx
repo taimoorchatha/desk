@@ -9,21 +9,26 @@ import { NewTerminalEntry, openingCommands, openingKeys } from "../../src/web/pa
 import { refreshTerminals } from "../../src/web/packages/terminal/status.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { EMPTY_LAYOUT, itemKey, leaves, type Layout } from "../../src/web/packages/panes/layout.ts";
-import { register, unregister } from "../../src/web/slots.tsx";
+import { packageDefinition, register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { byText, fakeDesk, propsOf, renderInto } from "./terminal-opening-kit.ts";
 
 const realFetch = globalThis.fetch;
 const [newTerminal] = openingCommands;
 let layout: Layout;
+// Other test files in the same run may have registered the real panes package.
+let addedPanes = false;
 
 beforeEach(() => {
   layout = EMPTY_LAYOUT;
   attachShell({ layout: () => layout, change: (next) => void (layout = next) });
   (globalThis as any).location = { hash: "" };
+  addedPanes = !registeredIds().includes("panes");
+  if (addedPanes) register({ id: "panes", slots: {} });
   register({ id: "terminal-opening", slots: { command: openingCommands, keybinding: openingKeys } });
 });
 afterEach(async () => {
   unregister("terminal-opening");
+  if (addedPanes) unregister("panes");
   attachShell(null);
   delete (globalThis as any).location;
   fakeDesk({ on: false });
@@ -50,6 +55,37 @@ test("while the switch is off the palette says how to turn it on, and running it
   await newTerminal!.run({ store: storeWith(), thread: "t1" }, "");
   expect((globalThis as any).location.hash).toBe("#settings");
   expect(desk.sent.filter((sent) => sent.method === "POST")).toEqual([]);
+});
+
+test("the palette says desk's own reason for refusing, not always the off switch", async () => {
+  fakeDesk({ on: false, offText: "Terminals are off in dev mode unless terminal.inDevMode is on." });
+  await refreshTerminals();
+  expect(newTerminal!.title).toBe("Terminals are off in dev mode unless terminal.inDevMode is on.");
+});
+
+test("with the panes package off, nothing is started and the owner is told why", async () => {
+  const panes = packageDefinition("panes")!;
+  unregister("panes");
+  const desk = fakeDesk({ on: true });
+  await refreshTerminals();
+  try {
+    await expect(newTerminal!.run({ store: storeWith(), thread: "t1" }, "")).rejects.toThrow("panes package is off");
+  } finally {
+    register(panes);
+  }
+  expect(desk.sent.filter((sent) => sent.method === "POST")).toEqual([]);
+});
+
+test("opened from a page, it leaves the page and shows the terminal once the panes are back", async () => {
+  attachShell(null);
+  (globalThis as any).location.hash = "#settings";
+  fakeDesk({ on: true });
+  await refreshTerminals();
+  await newTerminal!.run({ store: storeWith(), thread: "" }, "");
+  expect((globalThis as any).location.hash).toBe("");
+  expect(openTabs()).toEqual([]);
+  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  expect(openTabs()).toEqual(["terminal:new1"]);
 });
 
 test("switched on, New terminal starts a shell in the chat's folder and shows it below the focused pane", async () => {

@@ -165,3 +165,17 @@ test("a tab dropped near a pane's edge splits that way, and elsewhere joins its 
   // In a corner, the nearer edge wins.
   expect(edgeAt(105, 190, box)).toBe("left");
 });
+
+test("a terminal asked for while no shell is on the page appears when the next shell attaches", async () => {
+  const { showTerminal } = await import("../../src/web/packages/panes/keys.ts");
+  attachShell(null);
+  showTerminal("late", "/home/me");
+  let layout: Layout = EMPTY_LAYOUT;
+  attachShell({ layout: () => layout, change: (next) => void (layout = next) });
+  expect(leaves(layout.root).flatMap((leaf) => leaf.tabs.map(itemKey))).toEqual(["terminal:late"]);
+
+  // Asked for once only: a later shell starts clean.
+  let again: Layout = EMPTY_LAYOUT;
+  attachShell({ layout: () => again, change: (next) => void (again = next) });
+  expect(again).toBe(EMPTY_LAYOUT);
+});

@@ -97,6 +97,12 @@ export function restartedAs(tab: string): string {
   return typeof id === "string" ? id : tab;
 }
 
+// The tab a listed terminal is shown in: the tab whose restarts ended at it, or its own id.
+export function tabOf(id: string): string {
+  const tab = Object.entries(readRestarts()).find(([, newest]) => newest === id);
+  return tab ? tab[0] : id;
+}
+
 export function rememberRestart(tab: string, id: string): void {
   const restarts = readRestarts();
   delete restarts[tab];

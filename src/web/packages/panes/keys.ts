@@ -7,9 +7,16 @@ import { activeKey, closeThread, cycleTab, focusNth, leaves, minimizePane, moveT
 // narrow: whether the splits have collapsed into one pane of tabs.
 type Shell = { layout: () => Layout; change: (next: Layout) => void; narrow?: () => boolean };
 let shell: Shell | null = null;
+// A terminal asked for while no shell is on the page (a page such as Settings
+// is shown); the next shell to attach shows it.
+let waitingTerminal: { id: string; folder: string } | null = null;
 
 export function attachShell(next: Shell | null): void {
   shell = next;
+  if (!next || !waitingTerminal) return;
+  const { id, folder } = waitingTerminal;
+  waitingTerminal = null;
+  next.change(openTerminal(next.layout(), id, folder));
 }
 
 // Each command is one step from a layout to the next; null leaves it alone.
@@ -34,7 +41,11 @@ function splitRight(layout: Layout): Layout | null {
 
 // For the terminal package: shows a terminal below the focused pane.
 export function showTerminal(id: string, folder: string): void {
-  if (shell) shell.change(openTerminal(shell.layout(), id, folder));
+  if (!shell) {
+    waitingTerminal = { id, folder };
+    return;
+  }
+  shell.change(openTerminal(shell.layout(), id, folder));
 }
 
 // Going forward round the focused pane's tabs, one short of a full turn.

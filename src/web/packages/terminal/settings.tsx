@@ -28,7 +28,10 @@ export function TerminalSection({ isMac = IS_MAC }: { isMac?: boolean }) {
 
   useEffect(() => {
     void deskFetch("/api/guard-rails")
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error("desk answered with an error");
+        return res.json();
+      })
       .then((answer) => setLoaded({ switches: answer.terminal ?? null }))
       .catch(() => setError("Can't read the terminal's switch."));
   }, []);
@@ -55,7 +58,15 @@ export function TerminalSection({ isMac = IS_MAC }: { isMac?: boolean }) {
     if (isYes) await save({ on: false });
   }
 
-  if (!loaded) return null;
+  if (!loaded) {
+    if (!error) return null;
+    return (
+      <section className="settings-section terminal-settings">
+        <h2>Terminal</h2>
+        <p className="error">{error}</p>
+      </section>
+    );
+  }
   const { switches } = loaded;
   if (!switches) {
     return (
@@ -89,7 +100,7 @@ export function TerminalSection({ isMac = IS_MAC }: { isMac?: boolean }) {
           <label>
             <input type="checkbox" checked={switches.inDevMode} onChange={(event) => void save({ inDevMode: event.target.checked })} /> Also while desk runs in dev mode
           </label>
-          <p className="notice">In dev mode a chat's edit under src/web/ becomes the page's code, and the page's code can type here. Off keeps a model one edit away from a shell.</p>
+          <p className="notice">On, a chat's edit under src/web/ is one reload from a shell outside the sandbox. Off, terminals stay closed in dev mode.</p>
         </>
       )}
       {isMac && <OptionAsMeta />}

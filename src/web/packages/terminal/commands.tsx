@@ -4,9 +4,8 @@
 // switch is off the palette says how to turn it on, and the other two aren't shown.
 import { useState } from "react";
 import { postJson } from "../../api.ts";
-import type { Command, CommandContext, Keybinding } from "../../slots.tsx";
-import { showTerminal } from "../panes/keys.ts";
-import { refreshTerminals, terminalIsOn, useTerminals } from "./status.tsx";
+import { registeredIds, type Command, type CommandContext, type Keybinding } from "../../slots.tsx";
+import { refreshTerminals, showInPanes, terminalIsOn, terminalOffWhy, useTerminals } from "./status.tsx";
 import "./opening.css";
 
 const NEW_TERMINAL = "terminal.new";
@@ -16,8 +15,10 @@ const FIRST_GRID = { cols: 80, rows: 24 };
 
 // An empty folder is the server's default. Throws with desk's words when it refuses.
 async function openTerminal(folder: string): Promise<void> {
+  // A shell started with no pane to show it would run with nothing on screen.
+  if (!registeredIds().includes("panes")) throw new Error("Terminals open in a pane, and the panes package is off. Turn it on in Settings, Packages.");
   const created = await postJson("/api/terminals", { folder: folder || undefined, ...FIRST_GRID });
-  showTerminal(created.id, created.folder);
+  showInPanes(created.id, created.folder);
   void refreshTerminals();
 }
 
@@ -30,7 +31,7 @@ const newTerminal: Command = {
   id: NEW_TERMINAL,
   // Read each time the palette lists its commands, so it follows the switch.
   get title() {
-    return terminalIsOn() ? "New terminal" : OFF_TITLE;
+    return terminalIsOn() ? "New terminal" : (terminalOffWhy() ?? OFF_TITLE);
   },
   run: async (ctx) => {
     if (!terminalIsOn()) {

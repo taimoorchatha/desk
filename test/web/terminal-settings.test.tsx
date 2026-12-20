@@ -82,6 +82,22 @@ test("a refused write shows desk's words and the switch stays as it was", async 
   await ui.done();
 });
 
+test("a failed read of the guard rails shows the section's error instead of dropping the section", async () => {
+  globalThis.fetch = (async () => new Response("desk answered with an error", { status: 500 })) as unknown as typeof fetch;
+  const ui = await renderInto(<TerminalSection isMac={false} />);
+  await act(async () => {});
+  expect(ui.text()).toContain("Terminal");
+  expect(ui.text()).toContain("Can't read the terminal's switch.");
+  await ui.done();
+});
+
+test("the dev-mode notice names the risk of turning it on", async () => {
+  fakeDesk({ on: true });
+  const ui = await renderInto(<TerminalSection isMac={false} />);
+  expect(ui.text()).toContain("On, a chat's edit under src/web/ is one reload from a shell outside the sandbox.");
+  await ui.done();
+});
+
 test("a section desk can't read leaves the terminal off and says so, with no switch", async () => {
   fakeDesk({ unreadable: true });
   const ui = await renderInto(<TerminalSection isMac={false} />);
