@@ -7,6 +7,7 @@
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
+import { threadOrder } from "../loop/order.ts";
 import { MEMORY_THREAD, type MemoryEventData } from "../memory/events.ts";
 import { editMemory, forgetMemory, listMemories, type Memory, type MemoryResult, restoreMemory, reviewMemory, saveMemory } from "../memory/store.ts";
 import { writePermissions } from "../permissions/file.ts";
@@ -140,8 +141,8 @@ export function createMemoryRoutes(deps: HttpDeps) {
   // the input, the tool_use and the card too), each forget of it (its card
   // shows the text), each recall result that showed it (recall prints the id
   // as "<id>, for …" above the text, and a cut list may hold the text alone),
-  // and the observer pass a kept line came from, unless an earlier redaction
-  // already took it.
+  // and the observer pass a kept line came from with the reflections that
+  // stand in for it, unless an earlier redaction already took it.
   function chatCopies(id: string): StoredEvent[] {
     const own = eventsOf(id);
     const texts = new Set(own.map((event) => (event.data as { text?: string }).text).filter((text) => text !== undefined));
@@ -166,8 +167,28 @@ export function createMemoryRoutes(deps: HttpDeps) {
     }
     const by = (own[0]?.data as MemoryEventData["memory.saved"] | undefined)?.by;
     const pass = by && "observed" in by ? eventById.get(by.observed) : null;
-    if (pass) found.push(stored(pass));
+    if (pass) found.push(stored(pass), ...reflectionsCovering(stored(pass)));
     return found.filter((event) => redactionOf.get(event.id) === null);
+  }
+
+  // A reflection made after the pass stands in for it in the observation log,
+  // and the reflector keeps high lines and the owner's words as written, so it
+  // holds the line too: each one whose `through` is the pass or a later one,
+  // in every thread whose view holds the pass. Redacted, it no longer stands
+  // in, and the passes it covered come back (observe/log.ts).
+  function reflectionsCovering(pass: StoredEvent): StoredEvent[] {
+    const covering = new Map<string, StoredEvent>();
+    for (const holder of sharedBy(db, pass.thread, pass.id)) {
+      const view = threadOrder(branchView((each) => threadEvents(db, each), holder.id));
+      const passes = view.filter((event) => event.type === "om.observed");
+      const fromPass = passes.slice(passes.findIndex((each) => each.id === pass.id));
+      const reached = new Set(fromPass.map((each) => each.id));
+      for (const event of view) {
+        const covers = event.type === "om.reflected" && reached.has((event.data as { through: string }).through);
+        if (covers) covering.set(event.id, event);
+      }
+    }
+    return [...covering.values()];
   }
 
   // Delete for good: forgotten first, so no chat recalls it, then every one of

@@ -327,6 +327,31 @@ test("Delete for good also redacts a cut recall list that may hold the text with
   expect((untouched!.data as EventData["tool.ended"]).output).toContain("Unrelated.");
 });
 
+// The reflector keeps high lines as written, so a reflection made after the
+// pass stands in for it holding the line.
+test("Delete for good also redacts each reflection that stands in for the kept line's pass", async () => {
+  const text = "Ship builds from the green-otter branch only.";
+  const chat = chatPinning("t-purge-reflected", []);
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+  const append = (type: string, data: unknown) => appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: chat, type, data });
+  const line = `- (10:00) [high] ${text} (lasting, owner)`;
+  const content = [{ type: "text", text: line, citations: null }];
+  const earlier = append("om.observed", { from: null, through: "a", model: "fake", content: [{ type: "text", text: "- (09:00) [low] Hello.", citations: null }], usage, tokens: 1 });
+  const before = append("om.reflected", { through: earlier.id, model: "fake", content: [{ type: "text", text: "- (09:00) [low] Hello.", citations: null }], usage });
+  const pass = append("om.observed", { from: "a", through: "b", model: "fake", content, usage, tokens: 1 });
+  const reflection = append("om.reflected", { through: pass.id, model: "fake", content, usage });
+  const later = append("om.observed", { from: "b", through: "c", model: "fake", content: [{ type: "text", text: "- (11:00) [low] Bye.", citations: null }], usage, tokens: 1 });
+  const laterReflection = append("om.reflected", { through: later.id, model: "fake", content, usage });
+  const saved = saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text, scope: "owner", by: { thread: chat, observed: pass.id, line: 1, asked: "suggested" }, reviewed: true });
+  if ("refused" in saved) throw new Error(saved.refused);
+
+  expect((await json(`/api/memory/${saved.memory.id}/purge`, {})).body).toEqual({ ok: true });
+  const redacted = eventsOfTypes(desk.db, ["event.redacted"], chat).map((event) => (event.data as EventData["event.redacted"]).target);
+  expect(redacted.sort()).toEqual([pass.id, reflection.id, laterReflection.id].sort());
+  expect(redacted).not.toContain(before.id);
+  expect(JSON.stringify(threadEvents(desk.db, chat))).not.toContain("green-otter");
+});
+
 // An open tab, as a page load makes one: the log replayed from the start, then every live frame.
 async function openTab() {
   const store = createStore();
