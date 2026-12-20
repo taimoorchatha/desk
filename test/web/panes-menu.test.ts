@@ -226,6 +226,14 @@ test("Split moves the tab to that side of its pane, and is disabled on the only 
   expect(rowOf(rowsFor(tab("a")), "Split").disabled).toBe("This is the pane's only tab.");
 });
 
+test("too narrow for side-by-side panes, as in a phone's list, Split is disabled with the reason", () => {
+  // b's pane holds b and c, so only the width disables Split.
+  current = openThread(current, "c");
+  expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBeNull();
+  narrow = true;
+  expect(rowOf(rowsFor(tab("b")), "Split").disabled).toBe("The window is too narrow for panes side by side.");
+});
+
 test("Minimize pane minimizes the tab's pane, and is gone where the pane's – button is", async () => {
   await choose(rowOf(rowsFor(tab("a")), "Minimize pane"));
   expect(leaves(current.root).find((leaf) => leaf.id === leafOf("a"))!.minimized).toBe(true);

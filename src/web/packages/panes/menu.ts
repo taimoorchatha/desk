@@ -144,7 +144,9 @@ function cannotMinimize(leaf: string): boolean {
 }
 
 // A pane's only tab moves the pane past its neighbour; with no other pane it has nowhere to go.
+// Under 700 px, the list a phone shows included, the panes a split makes don't show.
 function cannotSplit(): string | null {
+  if (attachedShell()?.narrow?.()) return TOO_NARROW;
   const root = layoutNow().root;
   const isLoneTab = root?.type === "leaf" && root.tabs.length === 1;
   return isLoneTab ? "This is the pane's only tab." : null;
