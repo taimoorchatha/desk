@@ -62,7 +62,8 @@ test("with no memory changes the section says so", () => {
   expect(renderToStaticMarkup(<MemorySection store={s} />)).toContain("No memory has been saved or changed yet.");
 });
 
-test("the Activity page shows the section, and a change that arrives while it is open", async () => {
+// That a change reaches an open tab over the socket is test/http/memory.test.ts's; this is only the page redrawing.
+test("the Activity page shows the section, and redraws when the page's copy of the memory thread gains an event", async () => {
   const realFetch = globalThis.fetch;
   const dom = installDom();
   const { createRoot } = await import("react-dom/client");

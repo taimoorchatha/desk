@@ -156,7 +156,7 @@ export function createReplies(deps: ReplyDeps) {
     // An execution the owner started is its own origin.
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
-    const base = { thread, signal: reply.controller.signal, threads, peer, log: { db: deps.db, node: deps.node, clock: deps.clock } };
+    const base = { thread, signal: reply.controller.signal, threads, peer, log: { db: deps.db, node: deps.node, clock: deps.clock, publish: (event: StoredEvent) => deps.bus.publish({ type: "event", event }) } };
     const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
     // A side question runs no tools, and the owner caps its steps on their own.
     const sideQuestion = data.kind === "btw";

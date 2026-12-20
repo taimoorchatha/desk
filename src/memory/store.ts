@@ -7,6 +7,7 @@ import type { Database } from "bun:sqlite";
 import { scanSecrets } from "../import/secrets.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { isInside, realish } from "../tools/paths.ts";
+import type { StoredEvent } from "../types.ts";
 import { MEMORY_THREAD, type MemoryBy, type MemoryEventData, type MemoryScope } from "./events.ts";
 
 export const MAX_MEMORY_CHARS = 500;
@@ -22,8 +23,11 @@ export type Memory = {
   savedAt: string;
 };
 
-// What a write gives back: the memory as it now is, or why nothing was written.
-export type MemoryResult = { memory: Memory } | { refused: string };
+// What a write gives back: the memory as it now is and the event that changed
+// it, or why nothing was written. The caller publishes the event, in the same
+// turn, so open tabs hold every memory change: a reconnect replays only what
+// comes after a tab's cursor, so an unpublished event is lost to that tab.
+export type MemoryResult = { memory: Memory; event: StoredEvent } | { refused: string };
 
 type Clock = { tick(): string };
 
@@ -96,13 +100,10 @@ function scopeIsFull(memories: Memory[], scope: MemoryScope): string | undefined
   return `${where} already has ${MAX_PER_SCOPE} memories; forget some in Settings → Memory.`;
 }
 
-function append<T extends keyof MemoryEventData>(db: Database, node: string, clock: Clock, type: T, data: MemoryEventData[T]): void {
-  appendEvent(db, node, clock, { thread: MEMORY_THREAD, type, data });
-}
-
-// The memory as the fold now has it, after a write.
-function current(db: Database, id: string): MemoryResult {
-  return { memory: listMemories(db).find((memory) => memory.id === id)! };
+// Appends one change and gives back the memory as the fold now has it.
+function append<T extends keyof MemoryEventData>(db: Database, node: string, clock: Clock, id: string, type: T, data: MemoryEventData[T]): MemoryResult {
+  const event = appendEvent(db, node, clock, { thread: MEMORY_THREAD, type, data });
+  return { memory: listMemories(db).find((memory) => memory.id === id)!, event };
 }
 
 export type NewMemory = { text: string; scope: MemoryScope; by: MemoryBy; reviewed: boolean };
@@ -117,8 +118,7 @@ export function saveMemory(db: Database, node: string, clock: Clock, input: NewM
   if (full) return { refused: full };
   let id = newMemoryId();
   while (memories.some((memory) => memory.id === id)) id = newMemoryId();
-  append(db, node, clock, "memory.saved", { id, text: input.text, scope, by: input.by, reviewed: input.reviewed });
-  return current(db, id);
+  return append(db, node, clock, id, "memory.saved", { id, text: input.text, scope, by: input.by, reviewed: input.reviewed });
 }
 
 // The owner's own changes to one memory. Each refuses an id that isn't
@@ -129,24 +129,21 @@ export function editMemory(db: Database, node: string, clock: Clock, id: string,
   if (memory.forgotten) return { refused: "This memory is forgotten; restore it first." };
   const problem = textProblem(text);
   if (problem) return { refused: problem };
-  append(db, node, clock, "memory.edited", { id, text });
-  return current(db, id);
+  return append(db, node, clock, id, "memory.edited", { id, text });
 }
 
 export function reviewMemory(db: Database, node: string, clock: Clock, id: string): MemoryResult {
   const memory = listMemories(db).find((memory) => memory.id === id);
   if (!memory) return { refused: `No memory has the id ${id}.` };
   if (memory.reviewed) return { refused: "This memory is already kept." };
-  append(db, node, clock, "memory.reviewed", { id });
-  return current(db, id);
+  return append(db, node, clock, id, "memory.reviewed", { id });
 }
 
 export function forgetMemory(db: Database, node: string, clock: Clock, id: string, by: MemoryEventData["memory.forgotten"]["by"]): MemoryResult {
   const memory = listMemories(db).find((memory) => memory.id === id);
   if (!memory) return { refused: `No memory has the id ${id}.` };
   if (memory.forgotten) return { refused: "This memory is already forgotten." };
-  append(db, node, clock, "memory.forgotten", { id, by });
-  return current(db, id);
+  return append(db, node, clock, id, "memory.forgotten", { id, by });
 }
 
 // A restore counts against the cap too, or forgetting one, saving another
@@ -158,6 +155,5 @@ export function restoreMemory(db: Database, node: string, clock: Clock, id: stri
   if (!memory.forgotten) return { refused: "This memory isn't forgotten." };
   const full = scopeIsFull(memories, memory.scope);
   if (full) return { refused: full };
-  append(db, node, clock, "memory.restored", { id });
-  return current(db, id);
+  return append(db, node, clock, id, "memory.restored", { id });
 }

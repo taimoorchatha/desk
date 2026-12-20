@@ -103,6 +103,7 @@ export const rememberTool: ToolDef<RememberInput> = {
     const by = { thread: ctx.thread, call: ctx.call ?? "", model: chat.model, asked: skipsCard ? ("rule" as const) : ("card" as const) };
     const result = saveMemory(log.db, log.node, log.clock, { text: input.text, scope, by, reviewed: !skipsCard });
     if ("refused" in result) return { output: result.refused, isError: true };
+    log.publish(result.event);
     const { id } = result.memory;
     if (skipsCard) {
       return {
@@ -145,6 +146,7 @@ export const forgetTool: ToolDef<ForgetInput> = {
     if (!allowed) return { output: "The owner didn't forget this.", isError: true };
     const result = forgetMemory(log.db, log.node, log.clock, input.id, { thread: ctx.thread, call: ctx.call ?? "" });
     if ("refused" in result) return { output: result.refused, isError: true };
+    log.publish(result.event);
     return { output: `Forgot ${input.id}. New chats won't see it; the owner can restore it in Settings → Memory.` };
   },
 };

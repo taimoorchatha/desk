@@ -6,8 +6,10 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createBus } from "../../src/bus.ts";
 import { config } from "../../src/config.ts";
 import { listMemories, saveMemory } from "../../src/memory/store.ts";
+import type { ServerFrame } from "../../src/types.ts";
 import { expectEachExtendsTheLast, peerDesk, readIt, workspaceDir } from "../peers/desk.ts";
 
 const savedHome = config.home;
@@ -52,6 +54,32 @@ test("remember shows one card, desk's own, the save leaves the chat's prompt as 
   const requests = desk.requestsOf("a");
   expect(requests.map((request) => request.system)).toEqual(["a", "a", "a"]);
   expectEachExtendsTheLast(requests);
+});
+
+// An open tab holds the memory thread in its own copy and a reconnect replays
+// nothing before its cursor, so a save and a forget must reach the bus.
+test("a save and a forget by the model are published to open tabs", async () => {
+  const bus = createBus();
+  const published: string[] = [];
+  bus.subscribe((frame: ServerFrame) => {
+    if (frame.type === "event" && frame.event.thread === "memory") published.push(frame.event.type);
+  });
+  const desk = peerDesk({ ownerRules: () => [], bus });
+  desk.chat("a", workspaceDir());
+  desk.script("a", remember({ text: TEXT }));
+  desk.say("a", "remember it");
+  await desk.until(() => desk.events("a", "perm.asked").length === 1);
+  desk.replies().answer("a", desk.events("a", "perm.asked")[0].askId, "allow_once");
+  await desk.allIdle("a");
+  expect(published).toEqual(["memory.saved"]);
+
+  const id = listMemories(desk.db)[0]!.id;
+  desk.script("a", { text: "", toolCalls: [{ name: "forget", input: { id } }] });
+  desk.say("a", "forget it");
+  await desk.until(() => desk.events("a", "perm.asked").length === 2);
+  desk.replies().answer("a", desk.events("a", "perm.asked")[1].askId, "allow_once");
+  await desk.allIdle("a");
+  expect(published).toEqual(["memory.saved", "memory.forgotten"]);
 });
 
 test("with the owner's switch on for the chat's folder, a folder save shows no card and one for every chat still does", async () => {

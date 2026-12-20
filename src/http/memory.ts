@@ -30,13 +30,17 @@ const switchBody = z.object({ folder: folderPath, on: z.boolean() });
 const MEMORY_TYPES = ["memory.saved", "memory.edited", "memory.reviewed", "memory.forgotten", "memory.restored"];
 const PURGE_REASON = "Deleted for good in Settings → Memory";
 
-function answer(result: MemoryResult): Response {
-  if ("refused" in result) return new Response(result.refused, { status: 409 });
-  return Response.json(result.memory);
-}
-
 export function createMemoryRoutes(deps: HttpDeps) {
   const { db } = deps;
+
+  // Every change is published as it is appended: an open tab keeps its own
+  // copy of the memory thread, and a reconnect replays only from its cursor.
+  function answer(result: MemoryResult): Response {
+    if ("refused" in result) return new Response(result.refused, { status: 409 });
+    deps.bus.publish({ type: "event", event: result.event });
+    return Response.json(result.memory);
+  }
+
   // Beside settings.json, as the connectors' routes find it, so a test's temp home holds both.
   const permissionsFile = () => join(dirname(settingsFile(deps)), "permissions.json");
 
@@ -120,15 +124,10 @@ export function createMemoryRoutes(deps: HttpDeps) {
   // Delete for good: forgotten first, so no chat recalls it, then every one of
   // its events redacted (M3's one exception to append-only history). Chats
   // whose system prompt pinned it keep that line; the list names them.
-  // Every appended event is published: an open tab replayed the memory's text
-  // and blanks its copy only when the event.redacted reaches it live, since a
-  // reconnect replays from after its cursor.
+  // Every appended event is published: an open tab blanks its copy of the
+  // memory's text only when the event.redacted reaches it live.
   function postPurge(id: string): Response {
-    if (!findMemory(id)!.forgotten) {
-      forgetMemory(db, deps.node, deps.clock, id, "owner");
-      const forgotten = eventsOf(id).findLast((event) => event.type === "memory.forgotten")!;
-      deps.bus.publish({ type: "event", event: forgotten });
-    }
+    if (!findMemory(id)!.forgotten) answer(forgetMemory(db, deps.node, deps.clock, id, "owner"));
     // No copies: a memory's text reaches chats only as their pinned index.
     for (const event of eventsOf(id)) {
       for (const redaction of redact(db, deps.node, deps.clock, event, PURGE_REASON, [])) deps.bus.publish({ type: "event", event: redaction });

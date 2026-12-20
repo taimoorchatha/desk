@@ -418,8 +418,9 @@ export type ToolCtx = {
   moveWorkspace?: (folder: string, callId?: string) => string | undefined;
   // desk's event log, for a tool that keeps a package's own system thread, as
   // memory's tools keep `memory` (docs/spec/memory.md, decision 6). Absent
-  // where no reply loop runs the call.
-  log?: { db: Database; node: string; clock: { tick(): string } };
+  // where no reply loop runs the call. publish sends an event the tool just
+  // appended to the open tabs, as the loop does for its own.
+  log?: { db: Database; node: string; clock: { tick(): string }; publish: (event: StoredEvent) => void };
 };
 
 // An image a tool returns, such as a screenshot (docs/spec/browser.md, CP-B1).

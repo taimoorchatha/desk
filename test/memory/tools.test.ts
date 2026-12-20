@@ -16,7 +16,7 @@ import { forgetTool, memoryTools, recallTool, rememberTool } from "../../src/mem
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, coreMigrations, threadEvents } from "../../src/store/events.ts";
-import type { EventData, OwnerAsk, ToolCtx, ToolDef } from "../../src/types.ts";
+import type { EventData, OwnerAsk, StoredEvent, ToolCtx, ToolDef } from "../../src/types.ts";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-memory-tools-")));
 const repo = join(base, "repo");
@@ -36,7 +36,9 @@ let db: Database;
 const clock = createClock();
 let asked: OwnerAsk[];
 let answer: boolean;
+let published: StoredEvent[];
 beforeEach(() => {
+  published = [];
   db = openDb(":memory:");
   migrate(db, coreMigrations);
   asked = [];
@@ -59,7 +61,7 @@ function replied(thread: string, model: string) {
 
 function ctxFor(thread: string, workspace: string): ToolCtx {
   const ask = async (request: OwnerAsk) => (asked.push(request), answer);
-  return { workspace, thread, call: "call-1", signal: new AbortController().signal, seen: new Map(), ask, log: { db, node: "node-a", clock } };
+  return { workspace, thread, call: "call-1", signal: new AbortController().signal, seen: new Map(), ask, log: { db, node: "node-a", clock, publish: (event) => published.push(event) } };
 }
 
 function run<T>(tool: ToolDef<T>, input: unknown, ctx: ToolCtx) {
@@ -77,6 +79,26 @@ test("remember asks with the full text, once, and an allowed save is reviewed an
   const [memory] = listMemories(db);
   expect(memory).toMatchObject({ text: TEXT, scope: { folder: repo }, reviewed: true, by: { thread: "t1", call: "call-1", model: "claude-x", asked: "card" } });
   expect(result).toEqual({ output: `Saved as ${memory!.id} for chats in ${repo}. New chats will see it; this chat already has it.` });
+});
+
+// An open tab reads the memory thread from its own copy, and a reconnect never replays what its cursor has passed.
+test("a save and a forget are published to open tabs", async () => {
+  chat("t1", repo);
+  await run(rememberTool, { text: TEXT }, ctxFor("t1", repo));
+  const [memory] = listMemories(db);
+  expect(published.map((event) => event.type)).toEqual(["memory.saved"]);
+  expect(published[0]!.data).toMatchObject({ id: memory!.id, text: TEXT });
+  await run(forgetTool, { id: memory!.id }, ctxFor("t1", repo));
+  expect(published.map((event) => event.type)).toEqual(["memory.saved", "memory.forgotten"]);
+  expect(published).toEqual(threadEvents(db, MEMORY_THREAD));
+});
+
+test("a refused or unallowed save publishes nothing", async () => {
+  chat("t1", repo);
+  answer = false;
+  await run(rememberTool, { text: TEXT }, ctxFor("t1", repo));
+  await run(rememberTool, { text: "x".repeat(501) }, ctxFor("t1", repo));
+  expect(published).toEqual([]);
 });
 
 test("a save for every chat says so on the card", async () => {

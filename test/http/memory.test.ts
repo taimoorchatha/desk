@@ -10,6 +10,7 @@ import { MEMORY_THREAD } from "../../src/memory/events.ts";
 import { listMemories, memoriesFor, saveMemory } from "../../src/memory/store.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
 import type { EventData, ServerFrame } from "../../src/types.ts";
+import { memoryChanges } from "../../src/web/packages/memory/activity.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { startDesk } from "./server.ts";
 
@@ -276,6 +277,51 @@ test("Delete for good reaches an open tab: its copy of the text is blanked, with
     await until(() => live().some((event) => event.type === "event.redacted"));
     await until(() => !held().includes("blue whale"));
     expect(live().some((event) => event.type === "memory.forgotten" && (event.data as { id: string }).id === memory.id)).toBe(true);
+  } finally {
+    tab.ws.close();
+  }
+});
+
+const typesIn = (tab: Awaited<ReturnType<typeof openTab>>, id: string) =>
+  (tab.store.get().events.get(MEMORY_THREAD) ?? []).filter((event) => (event.data as { id?: string }).id === id).map((event) => event.type);
+
+// A tab keeps its own copy of the memory thread, and a reconnect replays only
+// from its cursor, so a change that isn't published live is lost to that tab.
+test("every owner change reaches an open tab, and a reconnect from its cursor holds the same history as a fresh tab", async () => {
+  const tab = await openTab();
+  const { id } = await add("Prefers short commits.");
+  await json(`/api/memory/${id}/edit`, { text: "Prefers short commit messages." });
+  await json(`/api/memory/${id}/forget`, {});
+  await json(`/api/memory/${id}/restore`, {});
+  await until(() => typesIn(tab, id).length === 4);
+  expect(typesIn(tab, id)).toEqual(["memory.saved", "memory.edited", "memory.forgotten", "memory.restored"]);
+  expect(memoryChanges(tab.store.get().events.get(MEMORY_THREAD)!)[0]).toMatchObject({ id, verb: "restored", text: "Prefers short commit messages." });
+
+  // Any later published event moves the cursor past the memory events.
+  await json("/api/threads", {});
+  await until(() => tab.store.get().threads.size > 0);
+  tab.ws.close();
+  const reconnect = new WebSocket(`ws://${desk.host}/api/live`, { headers: desk.headers } as unknown as string[]);
+  reconnect.onmessage = (e) => tab.store.apply(JSON.parse(e.data as string) as ServerFrame);
+  await new Promise((resolve) => (reconnect.onopen = resolve));
+  reconnect.send(JSON.stringify({ type: "hello", after: tab.store.get().cursor }));
+  await Bun.sleep(50);
+  const fresh = await openTab();
+  try {
+    expect(tab.store.get().events.get(MEMORY_THREAD)).toEqual(fresh.store.get().events.get(MEMORY_THREAD));
+  } finally {
+    reconnect.close();
+    fresh.ws.close();
+  }
+});
+
+test("Delete for good leaves no row for the memory in an open tab's Activity list", async () => {
+  const { id } = await add("The staging hint is a blue whale.");
+  const tab = await openTab();
+  try {
+    await json(`/api/memory/${id}/purge`, {});
+    await until(() => (tab.store.get().events.get(MEMORY_THREAD) ?? []).some((event) => event.type === "event.redacted"));
+    expect(memoryChanges(tab.store.get().events.get(MEMORY_THREAD)!).filter((change) => change.id === id)).toEqual([]);
   } finally {
     tab.ws.close();
   }
