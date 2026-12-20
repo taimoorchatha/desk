@@ -17,7 +17,7 @@ Status: **proposed, 2026-12-20, for the owner's approval.** Nothing here is buil
 
 ## How others do it (from issue #80)
 
-- **Claude Code: output styles.** Built-ins Default, Explanatory, Learning, and newer ones such as Concise. A custom style is a markdown file in `~/.claude/output-styles/` or a project's `.claude/output-styles/`, with frontmatter `name`, `description` and `keep-coding-instructions`. The body is the instructions. `keep-coding-instructions` defaults to false: a custom style *replaces* Claude Code's coding instructions unless it is true. Picked with `/config` or `outputStyle` in settings. It takes effect after `/clear` or in the next session, because it changes the system prompt. [S1]
+- **Claude Code: output styles.** Built-ins Default, Proactive, Concise, Explanatory and Learning. A custom style is a markdown file in `~/.claude/output-styles/` or a project's `.claude/output-styles/`, with frontmatter `name`, `description` and `keep-coding-instructions`, plus `force-for-plugin` for a style a plugin ships. The body is the instructions. `keep-coding-instructions` defaults to false: a custom style *replaces* Claude Code's coding instructions unless it is true. Picked with `/output-style`, `/config` or `outputStyle` in settings. A switch mid-session applies from the next message: Claude Code sends the new style's instructions as a message in the conversation, so that request still reads the system prompt and the earlier conversation from the cache. Before v2.1.251 a switch applied only after `/clear` or in a new session. [S1] [S4]
 - **Codex CLI: `personality`.** `none`, `friendly` or `pragmatic` in `~/.codex/config.toml`, and a `/personality` command. Only some models take it. [S2]
 - **opencode: no style setting.** A custom agent carries its own prompt, so a style is in effect a new agent. [S3]
 
@@ -29,7 +29,7 @@ Status: **proposed, 2026-12-20, for the owner's approval.** Nothing here is buil
 - **Mid-chat changes are notes, not prompt edits.** A model switch appends `thread.model_changed` and a `msg.system` note ("The owner switched this chat's model. From here on: …"). Instructions' Reload appends a `msg.system` with its own `instructions` field ("From here on, they are: …"). The request builder puts a note right after the next owner message, so request N stays a prefix of request N+1 (invariant 3). Model and effort change only while the chat is idle (`postSettings`, 409 while replying).
 - **A compaction drops the notes it summarised** (compaction.md, decision 4: "If that message was summarised, the note went with it").
 - **A child chat on its parent's model and folder copies the parent's `system`** so it reads the parent's cache (`keepsSystem` in `children/create.ts`). Otherwise it composes a fresh prompt.
-- **An agent (ACP) chat pins `system: ""`.** desk sends the agent only the owner's messages and shown notes, as text (`agents/turn.ts`).
+- **An agent (ACP) chat's system prompt is stored but never sent.** acp.md (decision 2) says an agent chat pins `system: ""`, but on main `POST /api/threads` runs `builtinSections` for every chat (`http/threads.ts` has no agent case), so an agent chat stores a full composed prompt. desk sends the agent only the owner's messages and shown notes, as text (`agents/turn.ts`), so that prompt never reaches it.
 - **Slash commands** are `command` contributions with a `slash` word. Only the composer parses them, from the owner's typing (`chat-view/composer.tsx`).
 - **desk's data folder is hidden from every sandboxed command and file tool** (`hiddenPaths()`), so a chat can't read or write anything under `~/.desk/`.
 - **`src/types.ts` is 507 lines,** already over the 500-line rule.
@@ -46,7 +46,7 @@ Recommendation: three sources, one shape.
 | owner | `$DESK_HOME/styles/<id>.md` (`~/.desk/styles/`) | the owner, in Settings → Styles or an editor | none: the folder is hidden from chats |
 | project | `<repo>/.desk/styles/<id>.md` and `<repo>/.claude/output-styles/<id>.md`, at the instructions' stop point (the nearest `.git` folder) | anyone who can write the repository | the owner approves the exact text (decision 9) |
 
-- **A style file is markdown with optional frontmatter,** as Claude Code's is: `name`, `description`, `keep-coding-instructions`. The body is the style's text. desk reads only those three keys, one `key: value` per line between `---` lines, with no YAML library. Other keys are ignored. Without frontmatter, the name is the file name.
+- **A style file is markdown with optional frontmatter,** as Claude Code's is: `name`, `description`, `keep-coding-instructions`. The body is the style's text. desk reads only those three keys, one `key: value` per line between `---` lines, with no YAML library. Other keys are ignored, Claude Code's plugin-only `force-for-plugin` included: desk loads no Claude Code plugins. Without frontmatter, the name is the file name.
 - **The id is the file name** without `.md`: 1 to 40 of `a-z`, `0-9` and `-`. Other names are skipped, with the reason in Settings.
 - **Caps.** A style's text is at most **8 KB** (about 2,000 tokens). It rides every request, and a style is short; the instructions cap is 16 KB per file. A longer file is not loaded, and Settings says "over 8 KB". It is never cut: half a style is worse than none. The same checks as instruction files apply: UTF-8, no NUL byte, not empty, at most 256 KB read, and for a project file, a link that stays in its folder and isn't hidden from chats (`find.ts`'s `readText` rules).
 - **Clashes.** An owner file with a built-in's id replaces that built-in, so the owner can rewrite Concise. A project style never shadows another: one whose id is taken shows as "Name (project)" with the id `project/<id>`.
@@ -61,12 +61,12 @@ style?: { id: string; name: string; source: "builtin" | "owner" | "project"; has
 
 | Id | Name | Text (sent as written) |
 |---|---|---|
-| `default` | Default | nothing: the chat's prompt is exactly today's |
+| `default` | Default | nothing: no style section |
 | `concise` | Concise | "Lead with the answer. Use as few words as the task allows: no preamble, no recap of what you did, no closing offers. Prefer a short list or one code block to paragraphs. Explain only when asked, or when a choice isn't obvious." |
 | `explanatory` | Explanatory | "Explain as you work. Before a change, say in a sentence or two why this approach. After reading code, say briefly what it does and how it fits. Name the trade-offs you saw. Keep explanations about this code and this task, not general tutorials." |
 | `learning` | Learning | "The owner wants to learn while you build. Work in small steps, and say what each step does and why. When a small, well-defined piece is left (a condition, a short function, a test), you may leave it to the owner: say exactly what it must do, mark the place with TODO(owner), and wait for them. Leave at most one such piece at a time." |
 
-- **Default adds nothing,** so a new chat on Default gets the same `system`, byte for byte, as a chat made before this package. Its `thread.created` has no `style` field.
+- **Default adds no style section and pins nothing; the package's awareness note adds one line, as every package's note does** (from SYG, `activeNotes` keeps a note unless its package is off). Its `thread.created` has no `style` field.
 - **The built-in texts are only defaults.** The owner rewrites any of them with an owner file of the same id.
 
 ### 3. Where the text sits in the request
@@ -90,9 +90,9 @@ The style is system text, and `thread.created.system` is fixed (invariant 2). Th
 
 | Option | Cache | Invariants | Notes |
 |---|---|---|---|
-| A. Fixed at the chat's start only | kept | kept | What Claude Code does. A change means a new chat. |
+| A. Fixed at the chat's start only | kept | kept | What Claude Code did before v2.1.251. A change means a new chat. |
 | B. An event that rewrites the system prompt from the next request | the whole chat is cached again, once, at the cache-write price; a long chat pays most | breaks 2 and 3; needs an owner-approved exception, as compaction got | |
-| C. A note from the next message on | kept: the note is new text after everything sent | kept | How model switches and instructions' Reload work today |
+| C. A note from the next message on | kept: the note is new text after everything sent | kept | How model switches and instructions' Reload work today, and what Claude Code does since v2.1.251 [S4] |
 
 Recommendation: **A for the start, C for a change.**
 
@@ -106,8 +106,10 @@ Recommendation: **A for the start, C for a change.**
 
   Its text: "The owner changed this chat's output style to "Explanatory". From here on, it replaces the style in your system prompt: …", or for Default: "The owner turned this chat's output style off. From here on, ignore the style in your system prompt and in earlier notes." The request builder places it after the owner's next message, as it places a model switch's note. The request builder is untouched.
 - **Only while idle,** as model and effort: 409 "Wait for the reply to end before changing its style." Also 409 while a compaction or rewind holds the chat, and on an imported record (`importedRefusal`).
-- **The chat's current style** is `thread.created.style`, then each later style note in its view, the last one winning. A branch includes the notes it inherited. One pure function, `currentStyle(view)`.
-- **After a compaction.** A compaction drops the notes it summarised, which would lose a mid-chat change. The styles package listens on the bus for `context.compacted`, as `prepare.ts` and `report.ts` do. When the chat's current style differs from its pinned one and the latest style note is now summarised, it appends the same note again. It rides the owner's next message. A compaction never touches `system`, so a chat that never changed style needs nothing.
+- **The chat's current style** is `thread.created.style`, then each later style note in its view, the last one winning. A branch includes the notes it inherited, and its own `thread.created` carries the root's `style`, because SYB copies it in `createdFor` (`http/branches.ts`), as that copies `connectors`. One pure function, `currentStyle(view)`.
+- **After a compaction.** A compaction drops the notes it summarised, which would lose a mid-chat change. The styles package listens on the bus for `context.compacted`, as `prepare.ts` does. When the chat's current style differs from its pinned one and the latest style note is now summarised, it appends the same note again. It rides the owner's next message. A compaction never touches `system`, so a chat that never changed style needs nothing.
+  - **A tick later, never inside the bus callback,** as `budget.ts`'s `later()` and `prepare.ts`'s `setTimeout(…, 0)` do. An append inside the callback publishes the note before the open tabs get `context.compacted` (the live socket subscribes to the bus after the startup listeners), and the page drops an event whose cursor is at or below the newest it holds, so the tab would lose the compaction until a full reload. At that later tick the listener reads the view again and re-checks the condition, and appends nothing if a style note already follows the compaction.
+  - **If desk stops between the compaction and that tick,** the restate is lost (Risk 5). Picking the current style again then restates it: the route appends nothing for the current style only while its latest note is still in the model's context.
 - **Why not B.** The cache miss grows with the chat. It needs an exception to two invariants for a choice the owner can already make with a note or a new chat. Not worth it.
 
 ### 5. Picking a style: Settings, the new-chat panel, the composer, `/style`
@@ -125,12 +127,14 @@ Recommendation: **A for the start, C for a change.**
   - **Started by the owner** ("New chat under this one"): the panel's Style select starts on the parent's current style. The owner can pick another.
 - **When the child copies the parent's prompt** (`keepsSystem`, same model and folder, for the cache), it also copies `thread.created.style`. If the parent's current style differs from its pinned one, the child also gets the parent's latest style note, stored before its task message, so it goes out with it.
 - **When the child composes a fresh prompt,** the style section uses the parent's current style.
-- **Branches and side questions** run on their chat's view, notes included, so they keep its style with no work.
+- **Branches and side questions** run on their chat's view, notes included. Every fork (a branch, `/btw`, a rewind fork) is made by `createdFor` in `http/branches.ts`, which today copies only model, effort, system, tools, provider and connectors. SYB adds `style` there, so a branch of a Concise chat reports Concise, picking Default in it appends the off note, a `keepsSystem` child of the branch pins Concise, and Continue from the branch keeps it.
 - **Continue in a new chat** (compaction.md, decision 11) pins the old chat's current style in the new chat's prompt. It is the same conversation. **Continuing an import** uses Settings' default: the record has no desk style.
 
 ### 7. Agent (ACP) chats
 
 Recommendation: **no style on an agent chat.** An agent such as Claude Code, Codex or Kiro writes its own system prompt, and desk sends it only the owner's messages (acp.md, decision 2). Claude Code and Codex have their own style settings.
+
+- `POST /api/threads` passes no style to the sections for an agent provider (`agentName(provider)` from `src/agents/names.ts`), whatever the body or `defaults.style` say, so the style section adds nothing and pins nothing: an agent chat's `thread.created` has no `style` field.
 
 - The picker is disabled, with the reason as its title: "This chat runs on Kiro, which sets its own style. Change it in Kiro's settings."
 - `/style` answers the same words. The route answers 409 with them.
@@ -185,7 +189,7 @@ G595 to G602 are mobile.md's, so this spec takes G603 to G614. Run each on a fre
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
-| G603 | Default is today | Make a chat on Default. Then set `disabledPackages: ["styles"]`, reload, make another. Compare their `thread.created` in `/api/log`. | Both `system` texts are equal; neither has a `style` field. |
+| G603 | Default is today | Make a chat on Default. Then set `disabledPackages: ["styles"]`, reload, make another. Compare their `thread.created` in `/api/log`. | The two `system` texts differ by exactly one line, the styles package's awareness note ("- Output styles: the owner picks how chats write …"), present only in the Default chat; neither has a `style` field. |
 | G604 | Settings default | Settings → Defaults → Style: Concise. One-click New thread. | The picker shows Concise. `system` ends with the fixed "Output style" line and Concise's text; `style` is `{id: "concise", source: "builtin", …}`. |
 | G605 | One chat's pick | Open the new-chat panel, pick Explanatory, send. Then one-click New thread. | The first chat is Explanatory; the second is Concise, Settings' default. |
 | G606 | Mid-chat change keeps the cache | In G604's chat, after two replies, pick Explanatory in the composer. Send "next". | A row "Style: Explanatory from here on". The fake model's request log shows the new request starts with the last one, byte for byte, with the note after "next". `system` is unchanged. |
@@ -205,7 +209,7 @@ The prefix **SY** is free: OS is the operating system and OSC is a terminal esca
 | Key | Needs | Commits | Owns |
 |---|---|---|---|
 | SYA: style files | nothing | 1: `builtin.ts` (the four texts); `files.ts`: read the owner folder and a project's two folders, the frontmatter, ids, caps, clashes, hashes, skip reasons. Pure except for reads | new `src/styles/{builtin,files}.ts`; new `test/styles/files.test.ts` |
-| SYB: the section and the pick at the start | SYA; the owner's yes on the core lines | 1: `section.ts` (the fixed line, the text, the pinned ref); one line in `builtinSections`; `style?` in `NewChatOptions`; `thread.created.style` in `types.ts`; `defaults.style` in `settings/file.ts`; `style` in `POST /api/threads`. 2: children and Continue pass the parent's current style; `keepsSystem` copies the ref and the latest note | new `src/styles/section.ts`, `src/prompt/sections.ts`, `src/types.ts` (two lines), `src/settings/file.ts`, `src/http/threads.ts`, `src/children/create.ts`, `src/compaction/continue.ts`; new `test/styles/section.test.ts`, tests beside the existing ones |
+| SYB: the section and the pick at the start | SYA; the owner's yes on the core lines | 1: `section.ts` (the fixed line, the text, the pinned ref); one line in `builtinSections`; `style?` in `NewChatOptions`; `thread.created.style` in `types.ts`; `defaults.style` in `settings/file.ts`; `style` in `POST /api/threads`. 2: children and Continue pass the parent's current style; `keepsSystem` copies the ref and the latest note; `createdFor` copies `style` for every fork | new `src/styles/section.ts`, `src/prompt/sections.ts`, `src/types.ts` (two lines), `src/settings/file.ts`, `src/http/threads.ts`, `src/http/branches.ts`, `src/children/create.ts`, `src/compaction/continue.ts`; new `test/styles/section.test.ts`, tests beside the existing ones |
 | SYC: changing mid-chat | SYB | 1: `current.ts` (`currentStyle(view)`); `POST /api/threads/:id/style` (idle, held, imported, agent refusals; the note). 2: the compaction listener that restates a summarised note | new `src/styles/{current,restate}.ts`, new `src/http/styles.ts`, one line in `src/http/routes.ts`; new `test/http/styles.test.ts`, `test/styles/restate.test.ts` |
 | SYD: the page | SYC | 1: the composer picker, `/style` with its hint, the palette items, the timeline row, disabled on agent chats. 2: the new-chat panel's Style select | new `src/web/packages/styles/{index,picker,commands,row}.ts*`, one line in `src/web/packages/index.ts`, `threads/new-thread.tsx`; new `test/web/styles.test.tsx` |
 | SYE: Settings | SYC | 1: the routes for the list, one file, write and delete with versions. 2: Settings → Styles; Defaults' Style select | `src/http/styles.ts`, new `src/web/packages/settings/styles.tsx`, `settings/defaults.tsx`, `settings/index.tsx`; `test/http/styles.test.ts`, new `test/web/settings-styles.test.tsx` |
@@ -217,11 +221,12 @@ The prefix **SY** is free: OS is the operating system and OSC is a terminal esca
 **Tests (offline):**
 - Files: frontmatter with and without; unknown keys ignored; `keep-coding-instructions` read and flagged; bad ids skipped; over 8 KB refused, not cut; NUL, non-UTF-8, empty and unreadable files skipped with reasons; an owner file replaces a built-in; a project id clash becomes `project/<id>`; a project link that leaves its folder is skipped.
 - Section: Default adds nothing and no `pinned`; any other style is last, after a fixed line; the project line differs; the package off adds nothing; the hash is of the bytes read.
-- Pick at the start: the body's `style` wins over `defaults.style`; an unknown id is a 400; a missing default falls back to Default.
+- Pick at the start: the body's `style` wins over `defaults.style`; an unknown id is a 400; a missing default falls back to Default; an agent chat made with `defaults.style` set (and with a `style` in the body) has no `style` field.
 - Current style: pinned, then notes, last wins; a branch includes inherited notes; Default turns it off.
-- Route: 409 while replying, while held, on an imported record, on an agent chat; picking the current style appends nothing; the note's text and field.
+- Branches (SYB, beside the existing branch tests): a branch of a Concise chat reports Concise; picking Default in that branch appends the off note; a `keepsSystem` child of a branch pins Concise; Continue from a branch keeps the style.
+- Route: 409 while replying, while held, on an imported record, on an agent chat; picking the current style appends nothing, unless a compaction summarised its latest note; the note's text and field.
 - Prefix: with the fake model, request N+1 after a change starts with request N, byte for byte (the test that fails if the style ever edits `system`).
-- Restate: a compaction that summarises the latest style note gets one new note; one that doesn't, none; a chat that never changed, none.
+- Restate: a compaction that summarises the latest style note gets one new note; one that doesn't, none; a chat that never changed, none; a live socket receives `context.compacted` before the restated note, and the page's store keeps both; picking the current style after a compaction summarised its note (the lost-restate case) restates it.
 - Children: model-started and owner-started inherit; `keepsSystem` copies ref and note; `start_chat` with a `style` field is unchanged.
 - Page: the picker's options and disabled states; `/style` parsing and hints; a peer message "/style x" runs nothing; the panel's select; the row.
 - Settings: write, version, delete, restore; built-in "Copy to edit"; approve only a file the walk finds, by its current hash.
@@ -241,16 +246,16 @@ Made in SYG.
 | memory.md | Decision 2's section list gains "5. style (output-styles.md), last". Decision 4: `trust.json` also holds approved project styles. |
 | child-chats.md | A child inherits its parent's current style. |
 | compaction.md | Decision 11: Continue in a new chat keeps the old chat's style. Decision 4: the styles package restates a summarised style note. |
-| acp.md | Agent chats take no style; the picker says why. |
+| acp.md | Agent chats take no style; the picker says why. Decision 2's "pins `system: ""`" is not what main does: the route stores a composed prompt that is never sent to the agent; say so. |
 | awareness.md | The styles package's note: "Output styles: the owner picks how chats write (Default, Concise, Explanatory, Learning, or their own) beside Model and Effort, or with /style. You can't change it; say where it is." |
 | docs/uat/golden-path.md | G603 to G614, in a new section "Output styles (packages SYA to SYG)". |
 
 ## Open questions for the owner
 
-1. **Mid-chat change: a note, or a new chat only?** Recommendation: **a note** (decision 4, option C), as model switches and Reload work, so the picker beside Model and Effort works the same way they do. The other choice is Claude Code's: the style is fixed per chat, and changing it starts a new chat. Simpler, and the style always sits in the system prompt, but the picker would only work before the first message.
+1. **Mid-chat change: a note, or a new chat only?** Recommendation: **a note** (decision 4, option C), as model switches and Reload work, so the picker beside Model and Effort works the same way they do. It is also what Claude Code does today: a switch applies from the next message, sent as a message in the conversation, and the cache is kept. The other choice is option A, Claude Code's behaviour before v2.1.251: the style is fixed per chat, and changing it starts a new chat. Simpler, and the style always sits in the system prompt, but the picker would only work before the first message.
 2. **Project styles in v0.1 of this feature?** Recommendation: **yes, last (SYF),** with approval by exact text. They let a team share a style. If you'd rather keep the first cut small, SYF can wait, and nothing else depends on it.
 3. **Does the built-in line "Answer plainly and concisely…" stay when a style is picked?** Recommendation: **yes.** It is the owner's prompt, and the style's fixed line says it wins on writing. The other choice is to drop the built-in line (never the owner's own `defaults.system`) when a style other than Default is picked: the owner section would skip the line when it equals `config.defaults.system`, reading `config.ts`, not editing it. That removes one conflicting line, but makes one section depend on another's choice.
-4. **Which built-ins?** Recommendation: **Default, Concise, Explanatory and Learning,** with the texts in decision 2. Each is a few lines you can rewrite.
+4. **Which built-ins?** Recommendation: **Default, Concise, Explanatory and Learning,** with the texts in decision 2. Each is a few lines you can rewrite. Claude Code also has Proactive (start work without asking about routine choices). desk leaves it out: it is about when to act, not how to write, and the style's fixed line limits a style to writing. An owner file can still add one.
 5. **Remember the last style picked, like the last model?** Recommendation: **no.** The default is Settings'. A style is a choice per chat; a sticky one would surprise you in the next chat.
 
 ## Risks
@@ -259,6 +264,7 @@ Made in SYG.
 2. **A compaction in the middle of a reply** drops a summarised note until the owner's next message, because notes ride owner messages. The restated note waits for it. Rare, and the next message fixes it.
 3. **A style is the owner's text, but it steers the model.** A style copied from the web could say "never ask before running commands". It can't change what the sandbox or the cards do. Project styles need approval for this reason.
 4. **Style and the owner's prompt may disagree.** The fixed line settles writing in the style's favour. A style that says more than how to write ("always use Python") is still followed; that is the owner's text.
+5. **desk stops between a compaction and the deferred restate.** The restate is lost: the header still shows the changed style, but the model no longer sees it. Picking that style again restates it (decision 4). Rare: the window is one tick.
 
 ## Later
 
@@ -272,3 +278,4 @@ Made in SYG.
 - [S1] Claude Code output styles: https://code.claude.com/docs/en/output-styles
 - [S2] Codex CLI configuration (`personality`): https://developers.openai.com/codex/config-basic
 - [S3] opencode agents: https://opencode.ai/docs/agents/
+- [S4] Claude Code prompt caching, "Changing output style" (added in review, 2026-12-20): https://code.claude.com/docs/en/prompt-caching
