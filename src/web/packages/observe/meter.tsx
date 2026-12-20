@@ -16,13 +16,24 @@ const CHARS_PER_TOKEN = 3.5;
 const DATED_LINE = /^\s*- \(\d{1,2}:\d{2}\) \[(high|medium|low|done)\]/;
 
 // Read from the events the page holds, so the hover needs no request. Only a
-// chat with notes has the line.
+// chat with notes has the line. The Composer re-renders the meter on every
+// keystroke while the page's events array stays the same, so the log is
+// folded once per array rather than once per keystroke. The length is kept
+// too: before the first sync the store appends to the same array in place.
+const linesOf = new WeakMap<StoredEvent[], { length: number; lines: string[] }>();
+
 export function hoverLines(events: StoredEvent[]): string[] {
-  if (!events.some((event) => event.type === "om.observed")) return [];
-  const text = logText(observationLog(events));
-  const observations = text.split("\n").filter((line) => DATED_LINE.test(line)).length;
-  const tokens = Math.ceil(text.length / CHARS_PER_TOKEN);
-  return [`Observational memory: ${countOf(observations)} (${formatTokens(tokens)} tokens).`];
+  const cached = linesOf.get(events);
+  if (cached?.length === events.length) return cached.lines;
+  let lines: string[] = [];
+  if (events.some((event) => event.type === "om.observed")) {
+    const text = logText(observationLog(events));
+    const observations = text.split("\n").filter((line) => DATED_LINE.test(line)).length;
+    const tokens = Math.ceil(text.length / CHARS_PER_TOKEN);
+    lines = [`Observational memory: ${countOf(observations)} (${formatTokens(tokens)} tokens).`];
+  }
+  linesOf.set(events, { length: events.length, lines });
+  return lines;
 }
 
 // A chat set to observational memory that was condensed with a summary

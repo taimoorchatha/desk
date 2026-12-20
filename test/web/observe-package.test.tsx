@@ -65,6 +65,25 @@ test("the meter's hover counts the chat's observations and their size, and says 
   expect(hover(events)).not.toContain("Observational memory");
 });
 
+// The Composer re-renders the meter on every keystroke, and the page's events
+// array stays the same between them: folding the whole log each time made a
+// keystroke's cost grow with the chat's history.
+test("re-rendering the meter with the same events doesn't fold the log again", () => {
+  const notes = pass(null, "q1", "- (14:03) [high] One.");
+  let reads = 0;
+  const data = notes.data;
+  Object.defineProperty(notes, "data", { get: () => (reads++, data) });
+  const events = [...threeExchanges(), notes];
+  const hover = () => renderToStaticMarkup(<ContextMeter thread="t1" running={false} events={events} />);
+
+  expect(hover()).toContain("Observational memory: 1 observation (");
+  const afterFirst = reads;
+  expect(hover()).toContain("Observational memory: 1 observation (");
+
+  expect(afterFirst).toBeGreaterThan(0);
+  expect(reads).toBe(afterFirst);
+});
+
 test("the divider says what observational memory did, and when a chat set to it got a summary", () => {
   const compacted = (extra: object) =>
     event("context.compacted", { how: "desk", by: "auto", through: "q3", model: "m", content: text("notes"), stopReason: "end_turn", usage, tokens: { before: 65_000, after: 9_000 }, ...extra });
