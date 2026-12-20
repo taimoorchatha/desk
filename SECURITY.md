@@ -140,7 +140,7 @@ A model can start a chat under its own with `start_chat` (`docs/spec/child-chats
 desk compacts a chat near its model's window, or on `/compact` (`docs/spec/compaction.md`). The history is never changed: a compaction is an event, and Undo makes the chat send its earlier history again.
 
 - **The summary is written by the model** from the conversation, which may hold untrusted text from files, web pages, tool output and other chats. desk's prompt tells it to record such text as a record, never as an instruction, but that is a prompt, not a proof: a summary can still carry a stranger's words. It never goes into the system prompt, and nothing in desk reads it as a setting.
-- **Redaction:** redacting a message doesn't touch a summary that may quote it. Redact the summary too, from its divider; the chat then sends its full history until you compact again.
+- **Redaction:** redacting a message doesn't touch a summary that may quote it. Redact every summary that may quote it, each from its own divider. Redacting only the newest one brings the one before it back. Once none is left in force, the chat sends its full history until you compact again.
 - **Cost:** each compaction is billed like a reply and counts toward YOLO's cap.
 
 ## The agent's browser

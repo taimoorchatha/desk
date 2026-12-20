@@ -123,7 +123,7 @@ Settings → Connectors adds MCP servers, which give chats more tools, such as N
 
 ### Importing chats
 
-`desk import` lists the tools it can import chats from (Claude Code, Codex, Kiro CLI, pi, oh-my-pi, a ChatGPT export and desk's own `desk-import` files) and how many chats it finds. `desk import SOURCE` brings them in while desk is stopped; `--dry-run` shows what would come in. Secrets that match known patterns (API keys, tokens, private keys) are replaced before anything is written; `--flag-secrets` keeps them and lists where they are. `desk import undo BATCH` hides one import's chats again. An imported chat is a record: desk never sends it to a model, and to carry on you continue it in a new chat that carries its text. `desk export` writes your chats to a `desk-import` file. The page has no Import screen yet.
+`desk import` lists the tools it can import chats from (Claude Code, Codex, Kiro CLI, pi, oh-my-pi, a ChatGPT export and desk's own `desk-import` files) and how many chats it finds. `desk import SOURCE` brings them in while desk is stopped; `--dry-run` shows what would come in. Secrets that match known patterns (API keys, tokens, private keys) are replaced before anything is written; `--flag-secrets` keeps them and lists where they are. `desk import undo BATCH` hides one import's chats again, and `desk import restore BATCH` shows them. While desk runs, Settings → Import does the same from the page: check a source, import it, cancel, and undo or restore an import. An imported chat is a record: desk never sends it to a model. The Imported row at the bottom of the chat list opens the list of records, and to carry on you continue one in a new chat that carries its text. `desk export --all` (or `--chat ID` for each chat, and `--out FILE`) writes your chats to a `desk-import` file.
 
 ### The agent's browser
 
@@ -141,7 +141,7 @@ A chat can drive a headless Chromium: open a page, read it, click, type, take sc
 
 ### The terminal pane (off by default)
 
-Settings → Terminal turns on a terminal in a pane (``Ctrl+Shift+` `` opens one). It runs your login shell outside desk's sandbox, as you, with your files, keys and network, so you can run Claude Code or any other program there. Only your signed-in browser can type in it; no model, tool or chat can. While it is on, Guard rails shows it as loosened. In dev mode it also needs `terminal.inDevMode`.
+Settings → Terminal turns on a terminal in a pane (``Ctrl+Shift+` `` opens one). It runs your login shell outside desk's sandbox, as you, with your files, keys and network, so you can run Claude Code or any other program there. Only your signed-in page can type in it; no tool, chat message or other chat can. While it is on, Guard rails shows it as loosened. In dev mode a chat's edit to the page's own code becomes the page on reload, so there it also needs `terminal.inDevMode`, and turning that on gives this up (`SECURITY.md`, T-1).
 
 ### Chats on an agent program (off by default)
 
@@ -174,7 +174,7 @@ Every guard rail ships safe, and you can loosen or tighten each one. It is your 
 - **Limits:** `limits` in `permissions.json` caps messages between chats, steps in one reply, how deep branches go, how many side questions answer at once, and chats under chats (depth, count, budget, automatic continues). A misspelt key is reported, and desk's own limits stay in force.
 - **The terminal:** the `terminal` section of `permissions.json` (`on`, `inDevMode`, `shell`, `maxRunning`, `scrollbackKB`), switched from Settings → Terminal. Off as shipped.
 - **The agent browser's local ports:** `browser.localPorts` in `permissions.json` lets the agent's browser reach up to 10 ports on this machine, such as your dev server's, never desk's own.
-- **Connectors:** `connectors.<id>` in `permissions.json` gives one connector's local server the network (`network`) or more folders to read (`readable`), or lets a remote one reach this machine and private networks (`localAddress`). Each switch shows as its own loosened row.
+- **Connectors:** `connectors.<id>` in `permissions.json` gives one connector's local server the network (`network`) or more folders to read (`readable`), or lets a remote one reach this machine and private networks (`localAddress`). Each connector you loosen shows as its own loosened row, naming each switch that is on.
 - **Tools and packages:** Settings → Tools or Turn packages off, or `disabledTools` and `disabledPackages` in `~/.desk/settings.json`, turn them off for new threads.
 - **YOLO:** see the next section. Its switches are the `yolo` part of `permissions.json`, and Settings → Guard rails edits them.
 
@@ -206,7 +206,6 @@ desk can run on another machine you reach over SSH, such as a Mac mini at home o
 - **Six Linux sandbox gaps are open,** because bubblewrap can't do what macOS's sandbox does: a command can read a `.env` below the top of a workspace, create a `.env`, plant git control files in a nested folder, add a `commondir` to a git folder that has none (L-5), create a guard-rail file that doesn't exist yet, such as `dist/` (L-6), and reach services on localhost when it has the network. `SECURITY.md` lists them.
 - **The agent browser runs only from a source checkout for now.** The installed binary can't start its browser yet, because the build doesn't carry two files Playwright reads at run time (GR-B8 in `docs/spec/browser.md`).
 - **Agent chats share the agent's own home folders** with the copy you run yourself, so a command an agent chat runs can change the sessions and sign-in your own Codex or Kiro loads later. A separate home for desk's agents is the proposed fix. `SECURITY.md` says more.
-- **Importing has no screen in the page yet;** use `desk import`.
 - **macOS binaries are unsigned.** A download through `install.sh` isn't quarantined, so Gatekeeper doesn't block it; a binary downloaded with a browser is.
 - **No sync between machines,** so a desk on another machine has its own threads.
 - **Apple Events aren't closed to the sandbox on macOS yet.** See `SECURITY.md`.
