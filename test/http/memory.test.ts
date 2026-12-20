@@ -125,6 +125,38 @@ test("the list names the chats that pinned each memory", async () => {
   ]);
 });
 
+// G509's list is read when Settings opens, but the handler is synchronous, so
+// while it runs every other chat's request waits. Each thread.created carries
+// a system prompt and tools (about 29 KB), and the list must not parse them all
+// or copy each memory's list of chats once per chat.
+test("the list of pinning chats stays fast with thousands of chats", async () => {
+  // Its own desk, so the other tests don't carry 4,000 chats.
+  const many = startDesk();
+  try {
+    const ids = ["Fast 1.", "Fast 2."].map((text) => {
+      const saved = saveMemory(many.db, many.deps.node, many.deps.clock, { text, scope: "owner", by: { owner: true }, reviewed: true });
+      if ("refused" in saved) throw new Error(saved.refused);
+      return saved.memory.id;
+    });
+    const system = "x".repeat(29_000);
+    many.db.transaction(() => {
+      for (let i = 0; i < 4000; i++) {
+        const data: EventData["thread.created"] = { title: `Many ${i}`, model: "fake", effort: "medium", system, memory: { ids, unreviewed: 0 } };
+        appendEvent(many.db, many.deps.node, many.deps.clock, { thread: `t-many-${i}`, type: "thread.created", data });
+      }
+    })();
+    const started = performance.now();
+    const { memories } = await (await many.api("/api/memory")).json();
+    const took = performance.now() - started;
+    expect(memories[0].chats).toHaveLength(4000);
+    expect(memories[0].chats[3999]).toEqual({ id: "t-many-3999", title: "Many 3999" });
+    // About 0.2 s on a loaded Mac; 2.2 s when every thread.created was parsed.
+    expect(took).toBeLessThan(1000);
+  } finally {
+    many.stop();
+  }
+});
+
 test("Tell them appends one shown note to each chat that pinned a forgotten memory, once, and starts no reply (G509)", async () => {
   const memory = await add("Never push to main.");
   const first = chatPinning("t-tell-1", [memory.id]);

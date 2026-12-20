@@ -38,7 +38,6 @@ export function createMemoryRoutes(deps: HttpDeps) {
   const { db } = deps;
   // Beside settings.json, as the connectors' routes find it, so a test's temp home holds both.
   const permissionsFile = () => join(dirname(settingsFile(deps)), "permissions.json");
-  const titleOf = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?");
 
   // A memory's own events, in log order. Their data keeps the id after a redaction.
   function eventsOf(id: string) {
@@ -66,14 +65,24 @@ export function createMemoryRoutes(deps: HttpDeps) {
     return false;
   }
 
-  // Chats whose system prompt pinned each memory (thread.created.memory.ids).
-  // Read when Settings opens, never on a chat's request path.
-  function pinnedChats(): Map<string, string[]> {
-    const byMemory = new Map<string, string[]>();
-    for (const event of eventsOfTypes(db, ["thread.created"])) {
-      const pinned = (event.data as EventData["thread.created"]).memory;
-      if (!pinned || !("ids" in pinned)) continue;
-      for (const id of pinned.ids) byMemory.set(id, [...(byMemory.get(id) ?? []), event.thread]);
+  // Chats whose system prompt pinned each memory (thread.created.memory.ids),
+  // in the order they started. Read when Settings opens, but synchronously, so
+  // it blocks every chat while it runs: SQLite pulls out just the ids, since
+  // each thread.created also holds a system prompt and tools of about 29 KB.
+  const pinsOfChats = db.query<{ chat: string; title: string; ids: string }, []>(
+    `SELECT events.thread AS chat, threads.title AS title, json_extract(events.raw, '$.data.memory.ids') AS ids
+     FROM events JOIN threads ON threads.id = events.thread
+     WHERE events.type = 'thread.created' AND json_extract(events.raw, '$.data.memory.ids') IS NOT NULL ORDER BY events.cursor`,
+  );
+  type PinningChat = { id: string; title: string };
+  function pinnedChats(): Map<string, PinningChat[]> {
+    const byMemory = new Map<string, PinningChat[]>();
+    for (const row of pinsOfChats.all()) {
+      for (const id of JSON.parse(row.ids) as string[]) {
+        const chats = byMemory.get(id) ?? [];
+        chats.push({ id: row.chat, title: row.title });
+        byMemory.set(id, chats);
+      }
     }
     return byMemory;
   }
@@ -83,10 +92,7 @@ export function createMemoryRoutes(deps: HttpDeps) {
     const pinned = pinnedChats();
     const memories = listMemories(db)
       .filter((memory) => !purged.has(memory.id))
-      .map((memory) => {
-        const chats = (pinned.get(memory.id) ?? []).map((id) => ({ id, title: titleOf.get(id)?.title ?? "" }));
-        return { ...memory, chats };
-      });
+      .map((memory) => ({ ...memory, chats: pinned.get(memory.id) ?? [] }));
     return Response.json({ memories, ...loadMemorySwitch(permissionsFile()) });
   }
 
@@ -135,7 +141,7 @@ export function createMemoryRoutes(deps: HttpDeps) {
   // chat, so a double click or a retry adds nothing.
   function postTell(id: string): Response {
     if (!findMemory(id)!.forgotten) return new Response("Forget this memory before telling the chats that started with it.", { status: 409 });
-    const chats = pinnedChats().get(id) ?? [];
+    const chats = (pinnedChats().get(id) ?? []).map((chat) => chat.id);
     const isAnyBusy = chats.some((thread) => isBusy(thread));
     if (isAnyBusy) return new Response("Wait for the replies in the chats that started with this memory to end.", { status: 409 });
     const text = `The owner forgot the memory ${id}; don't rely on it.`;
