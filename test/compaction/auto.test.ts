@@ -247,3 +247,56 @@ test("after an Undo or a redacted summary, the size counts the history the summa
     expect(ofType("context.compacted")).toHaveLength(2);
   }
 });
+
+// The check runs before every step, so its work must follow what was added
+// since the last step, not the chat's whole history (invariant 5).
+test("the check before each step reads only the events added since the last one", async () => {
+  const visitsAfterGrowing = async (exchanges: number) => {
+    let visits = 0;
+    const events: StoredEvent[] = [];
+    const view = new Proxy(events, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) visits++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const compactions = createCompactions({ llm: createFakeLlm([]), bus: createBus(), append: () => {}, eventsOf: () => view, settings: () => ({ windows: { fake: 10_000_000 } }) });
+    const step = () => compactions.beforeStep("t1", { executionId: "e1" }, new AbortController().signal);
+    const chat = createChat();
+    for (let i = 0; i < exchanges; i++) chat.exchange(`question ${i}`, 100);
+    events.push(...chat.view());
+    await step();
+    chat.exchange("one more", 100);
+    events.push(...chat.view().slice(events.length));
+    visits = 0;
+    await step();
+    return visits;
+  };
+
+  const short = await visitsAfterGrowing(10);
+  const long = await visitsAfterGrowing(300);
+  expect(long).toBe(short);
+});
+
+test("the window follows a model change, and the newest choice wins by thread order on a copy", async () => {
+  const changed = setup({ windows: { other: 1000 } });
+  changed.chat.append("thread.model_changed", { model: "other" });
+  changed.chat.exchange("one", 900);
+  await changed.beforeStep();
+  expect(changed.ofType("context.compacted")).toHaveLength(1);
+
+  // A copy may store the owner's later choice first.
+  const chat = createChat();
+  chat.append("compaction.chat_set", { auto: false });
+  chat.append("compaction.chat_set", { auto: true });
+  chat.exchange("one", 900);
+  const view = chat.view();
+  const [off, on] = [view[1]!, view[2]!];
+  view[1] = on;
+  view[2] = off;
+  const append = (...inputs: AppendInput[]) => {
+    for (const input of inputs) chat.append(input.type, input.data, input.parent);
+  };
+  const compactions = createCompactions({ llm: createFakeLlm(() => ({ text: "<summary>S.</summary>" })), bus: createBus(), append, eventsOf: () => view, settings: () => small });
+  expect(await compactions.beforeStep("t1", { executionId: "e1" }, new AbortController().signal)).toEqual({ stored: true });
+});

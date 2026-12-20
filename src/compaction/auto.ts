@@ -8,11 +8,9 @@ import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
 import { listModelsQuickly } from "../http/thread-provider.ts";
 import { providerOf } from "../llm/providers.ts";
-import { threadOrder } from "../loop/order.ts";
-import { threadProvider, threadSettings } from "../loop/request.ts";
 import { readSettings, type Settings } from "../settings/file.ts";
 import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
-import { chatSettings } from "./chat.ts";
+import { chatFacts } from "./chat.ts";
 import { estimateTokens, repliesUnderWithdrawnCompactions } from "./cut.ts";
 import { builtinFlavours, type Flavour, findFlavour } from "./flavours.ts";
 import { runCompaction } from "./run.ts";
@@ -55,17 +53,6 @@ const NOTHING: BeforeStep = { stored: false };
 
 export function triggerTokens(window: number, settings: CompactionSettings): number {
   return Math.floor(Math.min((settings.at ?? AT) * window, settings.maxTokens ?? MAX_TOKENS));
-}
-
-// After Undo, auto waits until the owner compacts again, or it would redo at
-// once what was just undone. events: in thread order.
-function pausedByUndo(events: StoredEvent[]): boolean {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const { type } = events[i]!;
-    if (type === "context.compaction_undone") return true;
-    if (type === "context.compacted") return false;
-  }
-  return false;
 }
 
 // The chat's size now. Right after a compaction, before any reply, the newest
@@ -131,22 +118,21 @@ export function createCompactions(deps: AutoDeps) {
     if (tally.failed) return NOTHING;
 
     const settings = settingsOf();
-    const events = threadOrder(deps.eventsOf(thread));
-    const created = events.find((event) => event.type === "thread.created");
+    const chat = chatFacts(deps.eventsOf(thread));
     // A side question has at most a few steps and is never compacted.
-    if ((created?.data as EventData["thread.created"] | undefined)?.kind === "btw") return NOTHING;
-    const chat = chatSettings(events);
+    if (chat.kind === "btw") return NOTHING;
     if (!(chat.auto ?? settings.auto ?? true)) return NOTHING;
-    const isPaused = (settings.pauseAfterUndo ?? true) && pausedByUndo(events);
+    // After Undo, auto waits until the owner compacts again, or it would redo
+    // at once what was just undone.
+    const isPaused = (settings.pauseAfterUndo ?? true) && chat.undone;
     if (isPaused) return NOTHING;
 
-    const { model } = threadSettings(events);
-    const window = settings.windows?.[model] ?? (await windowOf(threadProvider(events), model));
+    const window = settings.windows?.[chat.model] ?? (await windowOf(chat.provider, chat.model));
     if (window <= 0) return NOTHING;
-    const estimate = sizeNow(events);
+    const estimate = sizeNow(chat.ordered);
     const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
     const isOver = estimate >= triggerTokens(window, settings);
-    const flavourWantsIt = flavour.due !== undefined && flavour.due(events, estimate) !== false;
+    const flavourWantsIt = flavour.due !== undefined && flavour.due(chat.ordered, estimate) !== false;
     if (!isOver && !flavourWantsIt) return NOTHING;
     if (tally.compactions >= AUTO_PER_EXECUTION) return { stored: false, error: THRASHING };
 
