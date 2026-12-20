@@ -280,7 +280,7 @@ test("restore into a full scope says which memories stay forgotten and why, rath
 
   const restore = capture();
   await runImportCommand({ verb: "restore", batch }, home, false, restore.io);
-  const full = "Every chat already has 200 memories; forget some in Settings → Memory.";
+  const full = "Every chat already has 150 memories, the most an import fills; forget some in Settings → Memory.";
   expect(restore.out).toEqual([`2 memories of batch ${batch} stay forgotten: ${full}`]);
   const json = capture();
   await runImportCommand({ verb: "restore", batch }, home, true, json.io);
@@ -335,3 +335,36 @@ test("a memory write that fails ends the import failed, rather than reporting me
   expect(job.progress.status).toBe("failed");
   expect(job.progress.error).toContain("readonly");
 });
+
+// Audit 2, MEMA-6: "/" or the home folder would reach nearly every chat while
+// Settings files it under a folder, and a long file could fill a scope's cap.
+test("an imported memory may not take / or a folder holding home as its scope", async () => {
+  const inside = join(fakeHome, "code");
+  const path = writeFile("wide.jsonl", [
+    { desk_import: 1, source: "other-desk" },
+    { type: "memory", id: "mem-00dd01", text: "Everywhere.", scope: { folder: "/" } },
+    { type: "memory", id: "mem-00dd02", text: "All of home.", scope: { folder: fakeHome } },
+    { type: "memory", id: "mem-00dd03", text: "Above home.", scope: { folder: scratch } },
+    { type: "memory", id: "mem-00dd04", text: "One project.", scope: { folder: inside } },
+  ]);
+  const deps = jobDeps();
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(listMemories(deps.db).map((memory) => [memory.id, memory.scope])).toEqual([["mem-00dd04", { folder: inside }]]);
+  const problems = job.progress.problems.first.map(({ line }) => line);
+  expect(problems).toEqual([2, 3, 4]);
+  expect(job.progress.problems.first[0]!.problem).toBe("memory mem-00dd01 is left out: its folder holds the home folder; an imported memory is for every chat or a folder inside home.");
+});
+
+test("an import fills a scope only to 150, leaving the owner room for 50", async () => {
+  const lines = Array.from({ length: MAX_PER_SCOPE }, (_, i) => ({ type: "memory", id: `mem-${i.toString(16).padStart(6, "0")}`, text: `Imported note ${i}`, scope: "owner" }));
+  const path = writeFile("filling.jsonl", [{ desk_import: 1, source: "other-desk" }, ...lines]);
+  const deps = jobDeps();
+  const job = startJob(deps, { reader: "desk-import", path, write: true });
+  await job.done;
+  expect(job.progress.memories).toEqual({ new: 150, same: 0 });
+  expect(job.progress.problems.count).toBe(50);
+  expect(job.progress.problems.first[0]!.problem).toBe("memory mem-000096 is left out: Every chat already has 150 memories, the most an import fills.");
+  const own = saveMemory(deps.db, "node-a", createClock(), { text: "The owner's own note.", scope: "owner", by: { owner: true }, reviewed: true });
+  expect("memory" in own).toBe(true);
+}, 20_000);

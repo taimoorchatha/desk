@@ -11,7 +11,8 @@ import type { Bus } from "../bus.ts";
 import { checkLine, headerLine, type ReadProblem, tidyFields } from "../import/form.ts";
 import { readLines, type SourceLine } from "../import/lines.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
-import { realish } from "../tools/paths.ts";
+import { userHome } from "../config.ts";
+import { isInside, realish } from "../tools/paths.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 import { MEMORY_THREAD, type MemoryEventData, type MemoryScope } from "./events.ts";
 import { listMemories, MAX_PER_SCOPE, type Memory, textProblem } from "./store.ts";
@@ -43,6 +44,10 @@ export function exportableMemories(db: Database): Memory[] {
   return listMemories(db).filter((memory) => !memory.forgotten && !purged.has(memory.id));
 }
 
+// An import fills a scope only this far, so a file, however many lines it
+// holds, always leaves the owner's own saves, remember and Keep room for 50.
+export const MAX_IMPORTED_PER_SCOPE = MAX_PER_SCOPE - 50;
+
 const scopeKey = (scope: MemoryScope) => (scope === "owner" ? "owner" : `folder:${scope.folder}`);
 
 // How many memories each scope keeps, against the store's cap.
@@ -54,8 +59,8 @@ function keptPerScope(memories: Memory[]): Map<string, number> {
 
 // The memory lines of a desk-import file, after a valid header, saved
 // unreviewed under `batch`. writer: absent in a check, which only counts.
-// A memory refused (a secret, too long, a full scope, a folder desk can't
-// resolve) is a problem on its line; a line that fails its check, and a file
+// A memory refused (a secret, too long, a scope filled as far as an import
+// may, a folder desk can't resolve or one holding the home folder) is a problem on its line; a line that fails its check, and a file
 // desk can't read, are the reader's to report, not this. A failed write
 // throws, so the import ends failed rather than claiming memories it never wrote.
 export async function importMemories(db: Database, path: string, batch: string, options: { writer?: MemoryWriter; signal?: AbortSignal; onProblem?: (problem: ReadProblem) => void } = {}): Promise<MemoryTally> {
@@ -67,6 +72,7 @@ export async function importMemories(db: Database, path: string, batch: string, 
   const memories = listMemories(db);
   const known = new Set(memories.map((memory) => memory.id));
   const inScope = keptPerScope(memories);
+  const home = realish(userHome());
 
   const lines = readLines(path, options.signal);
   let hasHeader = false;
@@ -113,9 +119,15 @@ export async function importMemories(db: Database, path: string, batch: string, 
           leftOut("desk can't resolve its folder.");
           continue;
         }
+        // "/" or the home folder would reach nearly every chat, yet Settings
+        // files it under a folder, not with the notes for every chat.
+        if (isInside(scope.folder, home)) {
+          leftOut("its folder holds the home folder; an imported memory is for every chat or a folder inside home.");
+          continue;
+        }
       }
-      const isFull = (inScope.get(scopeKey(scope)) ?? 0) >= MAX_PER_SCOPE;
-      const fullText = `${scope === "owner" ? "Every chat" : "This folder"} already has ${MAX_PER_SCOPE} memories.`;
+      const isFull = (inScope.get(scopeKey(scope)) ?? 0) >= MAX_IMPORTED_PER_SCOPE;
+      const fullText = `${scope === "owner" ? "Every chat" : "This folder"} already has ${MAX_IMPORTED_PER_SCOPE} memories, the most an import fills.`;
       const refusal = textProblem(line.text) ?? (isFull ? fullText : undefined);
       if (refusal !== undefined) {
         leftOut(refusal);
@@ -157,7 +169,7 @@ function forgottenByUndo(db: Database): Map<string, string> {
 
 // Undo of an import batch forgets the memories it saved; restore brings back
 // only those that undo forgot and that are still forgotten, while their scope
-// has room. One the owner or a chat forgot stays forgotten. Returns how many
+// has room an import may fill. One the owner or a chat forgot stays forgotten. Returns how many
 // the batch saved, how many changed, and how many a full scope kept forgotten,
 // with the store's words for why.
 export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: string, hidden: boolean): { total: number; changed: number; full: number; reason?: string } {
@@ -182,10 +194,10 @@ export function hideBatchMemories(db: Database, writer: MemoryWriter, batch: str
     } else {
       if (byUndo.get(memory.id) !== batch) continue;
       const key = scopeKey(memory.scope);
-      if ((inScope.get(key) ?? 0) >= MAX_PER_SCOPE) {
+      if ((inScope.get(key) ?? 0) >= MAX_IMPORTED_PER_SCOPE) {
         full++;
         const where = memory.scope === "owner" ? "Every chat" : `The folder ${memory.scope.folder}`;
-        reason ??= `${where} already has ${MAX_PER_SCOPE} memories; forget some in Settings → Memory.`;
+        reason ??= `${where} already has ${MAX_IMPORTED_PER_SCOPE} memories, the most an import fills; forget some in Settings → Memory.`;
         continue;
       }
       inScope.set(key, (inScope.get(key) ?? 0) + 1);

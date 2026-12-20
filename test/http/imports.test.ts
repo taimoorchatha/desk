@@ -278,7 +278,7 @@ test("a file of memories alone imports them unreviewed; undo forgets them, and t
   // Restoring into a full scope says why the memory stays forgotten.
   await hide(true);
   for (let i = 0; i < MAX_PER_SCOPE; i++) saveMemory(desk.db, desk.deps.node, desk.deps.clock, { text: `Owner note ${i}`, scope: "owner", by: { owner: true }, reviewed: true });
-  const full = "Every chat already has 200 memories; forget some in Settings → Memory.";
+  const full = "Every chat already has 150 memories, the most an import fills; forget some in Settings → Memory.";
   expect(await (await hide(false)).json()).toEqual({ batch, hidden: false, chats: 0, memories: 0, full: 1, reason: full });
 });
 
