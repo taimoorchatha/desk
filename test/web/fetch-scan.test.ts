@@ -35,5 +35,7 @@ test("deskFetch passes the path and init through to fetch", async () => {
   const init = { method: "POST", body: "{}" };
   const res = await deskFetch("/api/x", init);
   expect(await res.text()).toBe("ok");
-  expect(calls).toEqual([["/api/x", init]]);
+  const [path, sent] = calls[0] as [string, RequestInit];
+  expect([path, sent.method, sent.body]).toEqual(["/api/x", "POST", "{}"]);
+  expect(new Headers(sent.headers).get("content-type")).toBe("application/json");
 });

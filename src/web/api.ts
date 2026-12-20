@@ -10,10 +10,18 @@ export function deskFetch(path: string, init?: RequestInit): Promise<Response> {
   // browser reads "//" or "/\" as the start of another host. A page with no
   // token sends none, and desk's 401 brings up the signed-out page.
   const isDeskPath = path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\");
-  if (token === null || !isDeskPath) return fetch(path, init);
+  if (!isDeskPath) return fetch(path, init);
   const headers = new Headers(init?.headers);
+  // desk's guard refuses a request other than GET or HEAD unless it says it is
+  // JSON, even one with no body, and checks that before the session, so a page
+  // with no token still needs it to reach the 401. A body of another kind (a
+  // file, a form) keeps the type the browser gives it.
+  const method = (init?.method ?? "GET").toUpperCase();
+  const sendsJsonOrNothing = init?.body === undefined || init?.body === null || typeof init.body === "string";
+  const needsType = method !== "GET" && method !== "HEAD" && sendsJsonOrNothing && !headers.has("content-type");
+  if (needsType) headers.set("content-type", "application/json");
   // A caller that names a token keeps it: the check of a sign-in link's does.
-  if (!headers.has("x-desk-session")) headers.set("x-desk-session", token);
+  if (token !== null && !headers.has("x-desk-session")) headers.set("x-desk-session", token);
   return fetch(path, { ...init, headers });
 }
 
