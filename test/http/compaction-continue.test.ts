@@ -182,3 +182,17 @@ test("while the summary is written the chat is held; Stop ends it with nothing w
   expect(replies.hold("t1")).toBe(true);
   replies.release("t1");
 });
+
+test("a secret the summary quotes can be redacted from the old chat, focus and all", async () => {
+  summaryTurn = () => ({ text: "<summary>The owner's key is sk-live-SECRET-123.</summary>" });
+  loopDesk();
+  await say("my key is sk-live-SECRET-123");
+  await continueChat({ instructions: "keep sk-live-SECRET-123" });
+  const [summarised] = ofType("t1", "context.summarised");
+
+  const res = await desk.api("/api/threads/t1/redact", { eventId: summarised.id, reason: "a key leaked" });
+  expect(res.status).toBe(200);
+  const [after] = ofType("t1", "context.summarised");
+  expect(JSON.stringify(after.data)).not.toContain("SECRET");
+  expect(after.data).toMatchObject({ through: summarised.data.through, continuedIn: summarised.data.continuedIn, instructions: "[redacted]" });
+});
