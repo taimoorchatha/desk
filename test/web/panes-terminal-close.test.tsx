@@ -91,6 +91,9 @@ async function mounted(check: (container: any) => Promise<void>) {
     await check(dom.container);
     await act(async () => root.unmount());
   } finally {
+    // Closing a tab queues a focus move on a timer; let it run while the fake
+    // DOM is still here, or it throws into whichever test runs next.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     dom.uninstall();
   }
 }
