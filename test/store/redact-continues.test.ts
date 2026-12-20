@@ -180,3 +180,52 @@ test("redacting a summary chat's reply blanks the note of a chat continued from 
   expect(redactionsIn(chat)).toEqual([noteOf(chat).id]);
   expect(nextRequest(chat)).not.toContain(CODENAME);
 });
+
+// n messages of 1,000 characters after one holding the secret.
+function longRecord(thread: string, n: number): void {
+  const items: ChatItem[] = [{ kind: "message", role: "user", text: `my key is ${SECRET}` }];
+  for (let i = 1; i <= n; i++) items.push({ kind: "message", role: i % 2 ? "assistant" : "user", text: `message ${i} `.padEnd(1_000, "."), model: "m" } as ChatItem);
+  record(thread, items);
+}
+const windowOf = (contextWindow: number) => {
+  desk.deps.models = async () => [{ id: "fake", name: "fake", contextWindow, efforts: ["low", "medium", "high"] }];
+};
+const continuesOf = (thread: string) => (threadEvents(desk.db, thread)[0]!.data as EventData["thread.created"]).continues!;
+const indexOf = (thread: string, id: string | undefined) => messagesOf(thread).findIndex((event) => event.id === id);
+
+test("a 'recent' note that left the message out keeps its transcript; one that carried it is blanked", async () => {
+  longRecord("rec", 30);
+  windowOf(10_000);
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "recent", text: "Go on", clientId: "c-1" });
+  const chat = ((await res.json()) as { id: string }).id;
+  const before = noteText(chat);
+  const first = indexOf("rec", continuesOf(chat).from);
+  expect(first).toBeGreaterThan(1);
+  expect(before).toContain(`message ${first} `);
+  expect(before).not.toContain(`message ${first - 1} `);
+
+  expect((await redactIn("rec", messagesOf("rec")[0]!.id)).status).toBe(200);
+  expect((await redactIn("rec", messagesOf("rec")[first - 1]!.id)).status).toBe(200);
+  expect(noteText(chat)).toBe(before);
+  expect(redactionsIn(chat)).toEqual([]);
+  expect((await redactIn("rec", messagesOf("rec")[first]!.id)).status).toBe(200);
+  expect(noteText(chat)).toBe(CONTINUATION_REDACTED);
+});
+
+test("a 'summary' note goes when its summary chat's transcript held the message, though its own didn't", async () => {
+  longRecord("rec", 80);
+  windowOf(30_000);
+  const { summary } = await summarized("rec", "We planned the launch.");
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "summary", summary, text: "Go on", clientId: "c-2" });
+  const chat = ((await res.json()) as { id: string }).id;
+  const summaryFirst = indexOf("rec", continuesOf(summary).from);
+  const chatFirst = indexOf("rec", continuesOf(chat).from);
+  expect(summaryFirst).toBeGreaterThan(0);
+  expect(chatFirst).toBeGreaterThan(summaryFirst);
+  const notes = [summary, chat].map(noteText);
+
+  expect((await redactIn("rec", messagesOf("rec")[0]!.id)).status).toBe(200);
+  expect([summary, chat].map(noteText)).toEqual(notes);
+  expect((await redactIn("rec", messagesOf("rec")[summaryFirst]!.id)).status).toBe(200);
+  expect([summary, chat].map(noteText)).toEqual([CONTINUATION_REDACTED, CONTINUATION_REDACTED]);
+});

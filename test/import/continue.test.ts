@@ -239,7 +239,8 @@ test("continue from this summary: once its reply is done, a chat carrying the su
   const res = await fromSummary({});
   expect(res.status).toBe(200);
   const { id } = (await res.json()) as { id: string };
-  expect(created(id).continues).toEqual({ record: "long", through: messagesOf("long").at(-1)!.id, how: "summary", summary });
+  const continues = created(id).continues!;
+  expect(continues).toEqual({ record: "long", through: messagesOf("long").at(-1)!.id, how: "summary", summary, from: expect.any(String) });
   expect(created(id).tools!.length).toBeGreaterThan(0);
   const note = (threadEvents(desk.db, id)[1]!.data as EventData["msg.system"]).text;
   expect(note).toContain(`[summary of the conversation, written in desk chat ${summary}]\n  We added a retry.\n  The flaky test passes.\n\nThe first `);
@@ -248,6 +249,10 @@ test("continue from this summary: once its reply is done, a chat carrying the su
   const carried = note.slice(note.indexOf("not carried here."));
   expect(carried.length).toBeLessThanOrEqual(20_000 * 3.5);
   expect(carried.length).toBeGreaterThan(20_000 * 3.5 - 2_000);
+  // from: the first message the note carries.
+  const first = messagesOf("long").findIndex((event) => event.id === continues.from);
+  expect(carried).toContain(`message ${first} `);
+  expect(carried).not.toContain(`message ${first - 1} `);
 });
 
 test("a summary whose reply failed can't be continued from", async () => {

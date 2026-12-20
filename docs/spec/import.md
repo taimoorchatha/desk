@@ -144,10 +144,10 @@ Continuing makes a **new, ordinary desk chat** on the model and provider the own
 
 ```ts
 // on thread.created
-continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string };
+continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string; from?: string };
 ```
 
-`through` is the last `import.message` id the chat carries. The record's header says "Continued in <chat>"; the new chat's header says "Continues <title>, imported from Codex (open)".
+`through` is the last `import.message` id the chat carries. `from`, present only when the transcript left older messages out, is the first it carries: redacting a message before it leaves the note alone (`src/store/redact.ts`). The record's header says "Continued in <chat>"; the new chat's header says "Continues <title>, imported from Codex (open)".
 
 **Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, because records live in their own Imported list and a child would be folded away there (child-chats.md, question 7: recommendation no, kept).
 

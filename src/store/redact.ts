@@ -330,21 +330,35 @@ function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
   return notes;
 }
 
+type ContinuedChat = { thread: string; through: string | null; from: string | null; summary: string | null };
+
+// Whether a chat's transcript may hold the target: it carries the record's
+// messages from `from` (the first, when absent) through `through`. A chat
+// made before `from` was recorded has none, and an id this log doesn't hold
+// proves nothing, so either way the note counts as holding it.
+function mayHold(chat: ContinuedChat, target: StoredEvent): boolean {
+  const isAfterCopy = chat.through !== null && isBefore(JSON.parse(chat.through) as DeskEvent, target);
+  const isBeforeCopy = chat.from !== null && isBefore(target, JSON.parse(chat.from) as DeskEvent);
+  return !isAfterCopy && !isBeforeCopy;
+}
+
 // A chat continued from an imported record carries a transcript of the
-// record's messages through `continues.through` (src/import/continue.ts),
-// and so does a summary chat of it. A "recent" transcript may have left the
-// target out, but telling that would mean rebuilding it with the budget of
-// the model picked then, so any chat whose record held the target when it
-// was read is returned.
+// record's messages (src/import/continue.ts), and so does a summary chat of
+// it. A "summary" note also holds its summary, which may quote anything its
+// summary chat's transcript held.
 function chatsCopyingMessage(db: Database, target: StoredEvent): string[] {
-  const sql = `SELECT c.thread AS thread, t.raw AS through FROM events c
+  const sql = `SELECT c.thread AS thread, t.raw AS through, f.raw AS "from",
+      json_extract(c.raw, '$.data.continues.summary') AS summary FROM events c
       LEFT JOIN events t ON t.id = json_extract(c.raw, '$.data.continues.through')
+      LEFT JOIN events f ON f.id = json_extract(c.raw, '$.data.continues.from')
     WHERE c.type = 'thread.created' AND json_extract(c.raw, '$.data.continues.record') = ?`;
-  const chats = db.query<{ thread: string; through: string | null }, [string]>(sql).all(target.thread);
-  // A message imported after the chat read the record isn't in its copy.
-  // A `through` this log doesn't hold can't prove that, so the note goes.
-  const isAfterCopy = (through: string | null) => through !== null && isBefore(JSON.parse(through) as DeskEvent, target);
-  return chats.filter((chat) => !isAfterCopy(chat.through)).map((chat) => chat.thread);
+  const chats = db.query<ContinuedChat, [string]>(sql).all(target.thread);
+  const summaryMayHold = (chat: ContinuedChat) => {
+    if (chat.summary === null) return false;
+    const summaryChat = chats.find((each) => each.thread === chat.summary);
+    return summaryChat === undefined || mayHold(summaryChat, target);
+  };
+  return chats.filter((chat) => mayHold(chat, target) || summaryMayHold(chat)).map((chat) => chat.thread);
 }
 
 // A "summary" continuation's note copies its summary chat's newest reply

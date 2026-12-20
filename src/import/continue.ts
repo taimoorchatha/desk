@@ -218,6 +218,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
       return new Response("This model's window leaves no room for even the newest message beside a summary. Pick a model with a larger window.", { status: 409 });
     }
     const continues: Continues = { record, through: carried.through, how };
+    if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
     const created = summaryCreated(deps, pick, checked.folder, found.facts.title, continues);
     return startChat(deps, record, created, carried.text, { text: SUMMARY_ASK, clientId });
   }
@@ -246,6 +247,8 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     return new Response(`The newest message alone is over this model's ${tokensText(budget)}, so the recent part would carry nothing. Summarize it first, or pick a model with a larger window.`, { status: 409 });
   }
   const continues: Continues = { record, through: carried.through, how };
+  // Redaction reads it: a message before it isn't in the note (src/store/redact.ts).
+  if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
   if (how === "summary") continues.summary = body.summary;
   const created = chatCreated(deps, pick, checked.folder, found.facts.title, continues);
   return startChat(deps, record, created, carried.text, { text: body.text, clientId });
