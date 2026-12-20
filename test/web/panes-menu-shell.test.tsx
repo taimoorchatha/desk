@@ -153,3 +153,35 @@ test("narrow with Layout: Panes, each tab in the one strip is marked with its ow
     expect(holder?.id).toBe(leafB);
   });
 });
+
+// A phone's list: no tab strip, so the row itself asks before a running shell ends.
+test("in the list, Close tab and the row's ⋯ Close on a running terminal ask on its row, and Yes ends it", async () => {
+  (globalThis as any).matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  const store = storeWith("a");
+  await mounted(openTerminal(openThread(EMPTY_LAYOUT, "a"), "x1", "/work/desk"), store, async (page) => {
+    const row = () => findAll(page, (node) => node.attributes?.["data-row"] === "terminal:x1")[0];
+    const asks = () => findAll(row(), (node) => node.attributes?.["aria-label"] === "End terminal desk?");
+    const open = () => leaves(attachedShell()!.layout().root).flatMap((leaf) => leaf.tabs.map(itemKey));
+    const head = marked(row(), "tab")[0];
+    const target = { kind: "tab" as const, key: "terminal:x1", leaf: head.attributes["data-leaf"] };
+    const rows = buildMenu({ target, element: head }, { store, thread: "a" }, registryNow(), true);
+    const close = rows.find((each): each is ItemRow => each.kind === "item" && each.title === "Close tab")!;
+    await act(async () => void (await (close.item.run ?? commandById(close.item.command!)!.run)(close.ctx, "")));
+    expect(asks().length).toBe(1);
+    expect(deleted).toEqual([]);
+    expect(open()).toContain("terminal:x1");
+
+    const no = findAll(asks()[0], (node) => node.tagName?.toLowerCase() === "button" && node.textContent === "No")[0];
+    await act(async () => propsOf(no).onClick());
+    expect(asks().length).toBe(0);
+    const menuClose = findAll(row(), (node) => node.tagName?.toLowerCase() === "button" && node.textContent === "Close")[0];
+    await act(async () => propsOf(menuClose).onClick());
+    expect(asks().length).toBe(1);
+    expect(open()).toContain("terminal:x1");
+
+    const yes = findAll(asks()[0], (node) => node.tagName?.toLowerCase() === "button" && node.textContent === "Yes")[0];
+    await act(async () => propsOf(yes).onClick());
+    expect(open()).not.toContain("terminal:x1");
+    expect(deleted.length).toBe(1);
+  });
+});
