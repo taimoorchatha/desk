@@ -99,6 +99,7 @@ export type ChildOf = {
 ### 2. The owner starts one
 
 - **⋯ menu, "New chat under this one".** It opens the new-chat composer, titled "New chat under "<parent>"", with the parent's current folder, model, provider and effort chosen. Nothing exists until the owner sends, as with any new chat.
+- **The right-click menu, New chat › Under this chat** (`docs/spec/context-menu.md`): a second way in, on a chat's row and on a chat's tab. It opens the same panel for the same chat, so it has the same choices and the same refusal on send (the route's, when `children.maxDepth` is reached). It is disabled on an imported record ("Imported chats can't have chats under them.") and not listed on an archived chat. The other five items under New chat (Right, Left, Above, Below, As a tab) make an ordinary chat with no parent.
 - **`POST /api/threads`** takes `parent?: string`. The route checks the parent exists, is a `chat` (not a `btw`, an imported record or a workflow thread), and that `depth` stays within `children.maxDepth`, else 409 "Chats nest at most 3 deep. Start this one under a chat higher up." It writes `parent: {thread, by: "owner", depth}`; the rest is `postThread` as today.
 - **No budget, no inherited rules, YOLO as usual.** It is the owner's own new chat, placed under another one. The per-chat and at-once caps don't apply: they are brakes on models.
 - **"Carry this conversation"**, a box under the composer, off by default, adds decision 10's transcript.

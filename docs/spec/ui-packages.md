@@ -53,6 +53,12 @@ export default definePackage({
 });
 ```
 
+**Slots packages define today.**
+
+| Slot | Defined by | Kind | Contribution | For |
+|---|---|---|---|---|
+| `context.menu` | `context` | many, keyed by `on` (the kind of thing right-clicked: `chat`, `tab`, `pane`, `message`, `tool`, `selection` or `link`) | a `MenuItem` from `src/web/packages/context/item.ts`: `{on, id, title, group?, under?, submenu?, command?, run?, ask?, hidden?, disabled?}`, exactly one of `command`, `run` or `submenu` | an item in desk's own right-click menu (`docs/spec/context-menu.md`). Items are data, never UI: no `render`, so no package draws into the menu. `command` runs a command and shows its key. A package marks what it draws with `data-menu` attributes and contributes its items from its own files. With `context` off, the slot and every item sleep and the browser's menu returns |
+
 **Placement belongs to the user.** Panes are a layout tree saved in config. Any panel or page can be placed in any pane: as a tab, a split, or floating.
 
 **Not supported:** overriding arbitrary functions or components by name. That would turn internals into an API every refactor breaks, and it would let a package replace the guard. Slots plus a replaceable shell give the same reach safely.

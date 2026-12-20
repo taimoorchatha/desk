@@ -1,6 +1,6 @@
 # Context menu: desk's own right-click menu
 
-Status: **approved, 2026-12-19, with the recommendations** (see "Owner's decisions"). Nothing here is built. The owner, the same day: "we will probably need a right click menu that we make our own. so we can create chats (to whichever direction, or as a tab), and other things." It is built as packages CMA to CMH. **No core file and no guard-rail file changes,** and no new dependency. Whether it lands in v0.1 or right after is open question 1.
+Status: **built, 2026-12-20** (packages CMA to CMH; see "As built" for what differs from this text). Approved 2026-12-19 with the recommendations (see "Owner's decisions"); the owner then moved it up ("we can do the right click menu now"). The owner, 2026-12-19: "we will probably need a right click menu that we make our own. so we can create chats (to whichever direction, or as a tab), and other things." **No core file and no guard-rail file changed,** and no new dependency. **Not yet done:** the UAT run of G580 to G594 (`docs/uat/golden-path.md`), and the checks on Firefox, Safari, a PC keyboard and real phones that G591 and G593 hold for the owner's devices. The text below is the design as approved; where the code differs, "As built" says so and the code wins.
 
 **Read first:** `docs/principles.md` (1, 2, 6), `CLAUDE.md` (invariant 6), `docs/spec/ui-packages.md` ("Package-defined slots"), `docs/spec/tonight.md` ("Rules for every package"), `docs/spec/child-chats.md` (decision 2). On main: `src/web/slots.tsx`, `src/web/keys.ts`, `src/web/packages/index.ts`, `src/web/packages/panes/{layout,keys,shell}.ts*`, `src/web/packages/threads/{thread-row,sidebar,new-thread}.tsx`, `src/web/packages/palette/`, `src/web/packages/branches/actions.tsx`, `src/web/packages/tangents/{commands,keys,selection}.ts`, `src/web/packages/safety/redact.tsx`, `src/web/hover-actions.tsx`.
 
@@ -14,7 +14,7 @@ Status: **approved, 2026-12-19, with the recommendations** (see "Owner's decisio
 - **It works from the keyboard** (Shift+F10 or the menu key) and with a screen reader, and by long-press on a touch screen.
 - **It is a package.** Turn `context` off and the browser's menu is back everywhere. Every ⋯ menu and button still works, because nothing lives only in this menu.
 
-## What exists today (checked on main, 2026-12-19)
+## What existed before it was built (checked on main, 2026-12-19)
 
 - **No `contextmenu` handler anywhere** in `src/`. Right-click shows the browser's menu.
 - **Slots.** `src/web/slots.tsx` keeps the registry. A package may define its own slots, named `<its id>.<something>`; `register` refuses any other name. A contribution to a slot nobody defines is stored and ignored, so contributors don't break when the slot's owner is off. `contributionsOf(name)` reads a slot's contributions without rendering them, as `keys.ts` does for keybindings.
@@ -234,6 +234,23 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 - **Destructive items keep their confirmations.** Redact (message, step, title) opens the same reason and confirm step as its button. Archive has no confirm today and gets none, because Restore undoes it. Branch from here keeps its files form.
 - **No new route.** Every item uses a route or command that exists, behind the same guard, or a pure layout step.
 
+## As built (2026-12-20)
+
+CMA to CMG are on main; CMH is this documentation. Everything in "The first items" is built. What differs from the text above, or goes past it:
+
+- **Files.** The contributions are `panes/menu.ts`, `threads/menu.ts`, `branches/menu.ts`, `tangents/menu.ts`, `safety/redact-menu.ts`, `chat-menu.ts` and `tools-menu.ts`; the package is `context/{index,item,build,targets,place,keys,touch}.ts`, `menu.tsx` and `context.css`. Marks: `thread-row.tsx` (chat), `panes/shell.tsx` and `panes/row.tsx` (tab and pane; the row-head of the one-column list on a phone is a tab), `chat.tsx` (a `display: contents` `.msg-mark`) and `tools.tsx` (`.step-mark`). Other files touched beside those: `markdown.tsx`, `branches/actions.tsx`, `safety/redact.tsx`, `threads/sidebar.tsx`, `panes/keys.ts`, `panes/menu.css`. No core file (`slots.tsx`, `keys.ts`, `store.ts`, `hover-actions.tsx`, `src/types.ts`, the server) and no guard-rail file changed.
+- **Signals.** `requestBranch(element, event, how)` and Redact's `addCard` registry replace the spec's `requestRedact(event, part)`: a mounted redaction card adds itself while it can redact, and the item opens the card drawn inside the right-clicked message or step, so a message shown in two tabs opens the right one. Threads' Redact title… and Under this chat go through `useMenuRequests` in `threads/menu.ts`.
+- **Key beside an item.** Split ▸ Right, Minimize pane and Close tab are each two items: one runs the key's command and shows its key when the right-clicked tab is the pane's shown tab (or the pane the focused one), the other, `…-here`, does the same to the target itself and shows no key. After Shift+F10 or a long-press, which select nothing, the second shows, so a key never looks like it acts on a tab it won't.
+- **Focus.** A right-click focuses the menu itself, and a key focuses its first item, as decision 6 says for keys. The open menu takes every key (`stopPropagation`), so no desk shortcut runs behind it.
+- **More hidden or disabled cases than the tables list.** Rename… and Under this chat are hidden on a terminal tab and inside a side question's thread, and a tab of a branch acts on its chat. Redact title… is also hidden once the title is blanked. Redact message… is hidden when no redaction card is drawn for the message. Redact command… and Redact output… are disabled "The step hasn't finished." while running and "Open the steps to redact it." while the step's line is closed, as their buttons are drawn only then; both are hidden once redacted. Minimize pane is hidden under 700 px and on the only open pane. Split is also disabled under 700 px with the panes' narrow reason.
+- **Ask on the side about the selection** shows only when the selection began inside the right-clicked message (the command reads the selection back and quotes the message where it starts) and that message has text the server accepts a quote of. Its key shows because the item names the command `tangents.selection`.
+- **Copy.** Copy reads the message's `[data-copy]` element's `innerText` with the code blocks' language-and-Copy bars hidden for the read. Copy command is a shell step's `command`; Copy input is any other step's input, as indented JSON. A selection counts only if it was already there when the right button went down: some browsers select the word under the pointer on a right-click, and that is no selection.
+- **Links.** Only an absolute http or https `href` is a link target. desk's own `#t-` and relative links are not, so a chat link in a reply gives the chat's items only.
+- **Palette.** The five commands are titled "New chat on the right", "…on the left", "…above", "…below" and "New chat as a tab", ids `panes.new-right`, `-left`, `-above`, `-below`, `-tab`, with no key.
+- **Touch.** `context.css` removes iOS's callout on chats, tabs, steps and panes; `panes/menu.css` puts it back on a message inside a pane, so a long-press there still selects text.
+- **CMB's findings** are recorded in decision 6 ("What the browsers do"), with what was read in Chromium's source and what is not checked: Firefox, Safari, a PC keyboard, iOS and Android.
+- **Tests.** `test/web/context-{targets,build,place,menu,keys,touch}.test.ts*`, `panes-menu{,-shell}.test.ts*`, `threads-menu.test.tsx`, `chat-menu.test.tsx`, `branches-menu.test.tsx`, `tangents-menu.test.tsx`, `redact-menu.test.tsx`. The spec's "Off" test is in `context-menu.test.tsx`.
+
 ## The desk invariants, checked
 
 1. **The event log is the truth.** The menu writes no events itself. Rename, archive, branch, side questions, redaction and new chats go through their routes, which append as today.
@@ -245,7 +262,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 
 ## Golden paths (G580 to G594)
 
-G560 to G577 are observational-memory.md's, so this spec takes G580 to G594. Run each on a fresh `DESK_HOME` with `DESK_NO_OPEN=1` and the fake model, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, in Chrome unless the flow names another browser.
+G560 to G577 are observational-memory.md's, so this spec takes G580 to G594. **The runnable, corrected steps are in `docs/uat/golden-path.md`, "v0.1 desk's own right-click menu";** this table is the design's first draft. Run each on a fresh `DESK_HOME` with `DESK_NO_OPEN=1` and the fake model, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, in Chrome unless the flow names another browser.
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
@@ -278,7 +295,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: one feature st
 | CME: messages and tool steps | CMA | 1: the message mark in `chat.tsx`, Copy and Copy as Markdown; the step mark in `tools.tsx`, Copy command or input, Copy output | `src/web/packages/{chat,tools}.tsx`, new `packages/chat-menu.ts`, `packages/tools-menu.ts`; `test/web/chat-menu.test.tsx` |
 | CMF: branches and side questions | CMA | 1: `requestBranch` and the branch items. 2: Ask on the side about this, and about the selection, with tangents' refusal | `src/web/packages/branches/{actions.tsx,index.ts}`, new `branches/menu.ts`; `src/web/packages/tangents/index.ts`, new `tangents/menu.ts`; tests beside the existing ones |
 | CMG: redaction | CMA | 1: `requestRedact` and Redact message…, Redact command…, Redact output… | `src/web/packages/safety/redact.tsx`, new `safety/redact-menu.ts`; `test/web/redact-menu.test.tsx` |
-| CMH: docs and UAT | all | 1: G580 to G594 into `docs/uat/golden-path.md`; the changes below in other specs; the CMB browser findings; `show-docs` | docs only |
+| CMH: docs and UAT | all | 1: G580 to G594 into `docs/uat/golden-path.md`; the changes below in other specs; the CMB browser findings; `show-docs` (run after the merge, so the artifact shows the merged docs) | docs only (done) |
 
 **Order.** Wave 1: CMA. Wave 2: CMB to CMG in parallel; no two own the same file. Under this chat (CMD) sits under panes' New chat (CMC) by id only, so the two are built apart and checked together in G583. Wave 3: CMH, then the UAT run. The menu is useful after CMA plus any one of CMC to CMG.
 
@@ -298,7 +315,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: one feature st
 
 ## Changes this spec asks of other specs
 
-Made in CMH.
+Made in CMH (2026-12-20).
 
 | Spec | Change |
 |---|---|
@@ -329,7 +346,7 @@ Made in CMH.
 
 ## Risks
 
-1. **Browsers differ** on the menu key, Shift+F10 and long-press. CMB checks each on Chrome, Safari and Firefox and on a phone, and writes what it found here.
+1. **Browsers differ** on the menu key, Shift+F10 and long-press. CMB checked Chrome 159 on macOS and wrote what it found in decision 6. Firefox, Safari, Chrome on Windows and Linux, and the phones are still open, and G591 and G593 check them on the owner's devices.
 2. **The owner may want the browser's menu more often than expected,** such as for Inspect while desk edits itself. Shift+right-click is always there, and the package turns off.
 3. **Two places to keep in step:** the ⋯ menus and this one. Every item calls the same route, command or signal as its button, and the tests check that.
 4. **Empty chats.** New chat made at once leaves an empty chat if the owner changes their mind, as New thread does today.
@@ -341,3 +358,4 @@ Made in CMH.
 - Settings → Menu: hide or reorder items, and widen the menu to unmarked places.
 - More targets: a branch in the tree, a side-question chip, a file path in a tool step (Open in the editor), a model in the picker.
 - Terminal items on a pane: Open terminal here.
+- **Improve desk** (the owner, 2026-12-20, in issue #75; **not built**, and not part of CMA to CMH): an item that appears when right-clicking any part of desk's own UI, which starts a chat to change that part. It is self-editing with undo (M7, `docs/spec/m7.md`), scoped to the package under the cursor. It would be one more contribution to `context.menu`, from the package that owns self-editing, so it needs no change to this one. Open: today's marks name a kind of thing (`message`, `tab`) and not the package that drew it, so a mark would have to say which package it belongs to; which part of a nested mark counts (a message inside a pane inside the shell); what the new chat is told about the target; and whether the ⋯ menus offer it too.
