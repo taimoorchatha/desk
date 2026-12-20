@@ -72,6 +72,23 @@ function sh(command: string): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => child.once("close", (code) => resolve({ code, output })));
 }
 
+// C/ and 0/ beside T/ are owner-only and list every app's caches and state (audit SBX-5).
+describe.skipIf(noSeatbelt)("seatbelt and the per-user folders", () => {
+  test("T/, C/, 0/ and the folder above them can't be listed", async () => {
+    for (const name of ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR", "DARWIN_USER_DIR"]) {
+      const run = await sh(`ls "$(getconf ${name})"`);
+      expect(run.output).toContain("Operation not permitted");
+      expect(run.code).not.toBe(0);
+    }
+    expect((await sh('ls "$(getconf DARWIN_USER_TEMP_DIR)/.."')).code).not.toBe(0);
+  });
+
+  test("the thread's own temp folder inside T/ stays usable", async () => {
+    const run = await sh(`echo kept > "${tmp}/f" && cat "${tmp}/f"`);
+    expect(run.output).toBe("kept\n");
+  });
+});
+
 // POSIX shared memory has one namespace per machine (audit SBX-4).
 const python = Bun.which("python3");
 describe.skipIf(noSeatbelt || python === null)("seatbelt and POSIX shared memory", () => {

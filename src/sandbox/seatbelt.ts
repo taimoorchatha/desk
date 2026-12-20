@@ -102,6 +102,14 @@ function userTempDir(): string {
   return userTemp;
 }
 
+// The per-user folder above T/. Its siblings C/ (every app's caches) and 0/
+// (the user's own state) are owner-only like T/, and list every installed app
+// (audit SBX-5), so commands may read none of the three.
+function userFoldersRoot(): string {
+  if (process.platform !== "darwin") return realish(tmpdir());
+  return dirname(userTempDir());
+}
+
 // The owner's local ports for the browser (docs/spec/browser.md, "The owner's local ports").
 export function isBrowserPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
@@ -138,10 +146,10 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   const reachable = [...inWorkspace, ...policy.readable];
   const caches = cacheFilters(policy.readable, homes, param);
   const outsideCaches = reachable.filter((path) => !caches.covered.includes(path));
-  // Folders every program shares: other programs' temp files, every thread's
-  // temp folder, and mounted disks. Real paths, because the rules match real
-  // paths; denying the /tmp symlink itself would also block /tmp/<workspace>.
-  const shared = [...new Set([userTempDir(), ...[tmpdir(), "/tmp", "/var/tmp", "/Volumes"].map(realish)])];
+  // Folders every program shares: other programs' temp files and caches, every
+  // thread's temp folder, and mounted disks. Real paths, because the rules match
+  // real paths; denying the /tmp symlink itself would also block /tmp/<workspace>.
+  const shared = [...new Set([userFoldersRoot(), ...[tmpdir(), "/tmp", "/var/tmp", "/Volumes"].map(realish)])];
 
   const rules = [
     "(version 1)",
