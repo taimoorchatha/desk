@@ -5,7 +5,30 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "../..");
-const PATTERNS = [/\bspawn\(/, /Bun\.spawn/, /Bun\.spawnSync/, /Bun\.\$/, /child_process/, /\bexecSync?\(/, /\bexecFile(Sync)?\(/];
+const PATTERNS = [
+  /\bspawn\(/,
+  /Bun\.spawn/,
+  /Bun\.spawnSync/,
+  /Bun\.\$/,
+  /child_process/,
+  /\bexecSync?\(/,
+  /\bexecFile(Sync)?\(/,
+  // The ways around the call shapes above (audit 2, SBX-6): a value imported
+  // from "bun" under any name ($, spawn as run), Bun indexed or handed on
+  // whole (Bun["spawn"], `const { spawn: go } = Bun`), the editor opener, a
+  // native module, and an import or require of anything but one plain string,
+  // which could spell child_process in pieces.
+  /^(?!\s*import type\b).*\bfrom\s*["']bun["']/,
+  /\bBun\s*(\?\.)?\[/,
+  /=\s*Bun\s*(;|$)/,
+  /[(,]\s*Bun\s*[,)]/,
+  /\bopenInEditor\b/,
+  /\bprocess\s*\.\s*(binding|_linkedBinding|dlopen)\b/,
+  /\b(import|require)\s*\((?!\s*(["'])[^"'`]*\2\s*[,)])/,
+];
+// Native code can call posix_spawn itself, so bun:ffi is for these files only:
+// each reads or signals processes through libSystem, and each is a guard rail.
+const FFI_FILES = ["src/sandbox/processes.ts", "src/http/client-process.ts", "src/browser/host-pids.ts", "src/pool/procs.ts", "src/pool/probe/macos.ts"];
 // dev.ts starts desk itself; the checkpoint runner has its own policy.
 // Remote machines (cloud.md, Increment 2, approved by the owner): ssh.ts runs
 // ssh and ssh-keygen with a fixed argv the model never writes.
@@ -45,7 +68,9 @@ function spawnSites(): string[] {
     const path = join("src", file);
     const lines = readFileSync(join(root, path), "utf8").split("\n");
     lines.forEach((line, i) => {
-      if (PATTERNS.some((pattern) => pattern.test(line))) sites.push(`${path}:${i + 1}: ${line.trim()}`);
+      // A line that is all comment starts nothing, and prose says "import (".
+      const isComment = line.trim().startsWith("//");
+      if (!isComment && PATTERNS.some((pattern) => pattern.test(line))) sites.push(`${path}:${i + 1}: ${line.trim()}`);
     });
   }
   return sites;
@@ -70,6 +95,47 @@ test("only src/sandbox/ spawns processes for the model", () => {
   const sites = spawnSites();
   expect(sites.some((site) => site.startsWith("src/sandbox/index.ts"))).toBe(true);
   expect(sites.filter((site) => !isAllowed(site))).toEqual([]);
+});
+
+// Each line here started a program, or could, and passed the call-shape
+// patterns before audit 2 (SBX-6).
+test("the audit sees a process started under another name", () => {
+  const evasions = [
+    'import { $ } from "bun";',
+    'import { spawnSync as run } from "bun";',
+    "} from \"bun\";",
+    'const { spawn: go } = Bun; go(["sh"]);',
+    "const runtime = Bun",
+    "use(Bun);",
+    'const proc = Bun["spawn"](["sh"]);',
+    'const cp = await import("node:" + "child" + "_process");',
+    "const cp = require(`node:${name}`);",
+    "const cp = await import(name);",
+    'Bun.openInEditor("/tmp/x");',
+    'process.dlopen(module, "/tmp/evil.node");',
+    'process.binding("spawn_sync");',
+  ];
+  for (const line of evasions) expect(PATTERNS.some((pattern) => pattern.test(line))).toBe(true);
+  const harmless = ['import type { Server } from "bun";', 'const page = await import("./page.tsx");', 'type T = typeof import("./a.ts").b;', '"desk runs Bun with " +'];
+  for (const line of harmless) expect(PATTERNS.some((pattern) => pattern.test(line))).toBe(false);
+});
+
+test("only the listed files load native code", () => {
+  const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
+  const loaders = files.map((file) => join("src", file)).filter((path) => {
+    const code = readFileSync(join(root, path), "utf8").split("\n").filter((line) => !line.trim().startsWith("//"));
+    return code.some((line) => /bun:ffi|\bdlopen\(/.test(line));
+  });
+  expect(loaders.sort()).toEqual([...FFI_FILES].sort());
+});
+
+// The audit reads src/ alone, so nothing may point an import in src/ at a
+// file elsewhere (audit 2, SBX-2 and SBX-6).
+test("tsconfig.json can't send an import somewhere else", () => {
+  const options = JSON.parse(readFileSync(join(root, "tsconfig.json"), "utf8"));
+  expect(options.extends).toBeUndefined();
+  expect(options.compilerOptions.paths).toBeUndefined();
+  expect(options.compilerOptions.baseUrl).toBeUndefined();
 });
 
 // Quality checks (quality.md, DB 3, owner-approved in v0.1-plan.md) run code
