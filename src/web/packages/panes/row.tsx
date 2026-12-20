@@ -11,6 +11,7 @@ import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import { buildTree, type Tree } from "../children/tree.ts";
 import { terminalName } from "./layout.ts";
 import type { Row } from "./list.ts";
+import { EndPrompt } from "./tabs.tsx";
 
 // ask: the unanswered ask's words; ended: the last execution.ended's id; reply: the last reply's first line.
 export type RowSummary = { ask: string | null; failed: boolean; ended: string | null; reply: string };
@@ -108,14 +109,17 @@ type Props = {
   row: Row;
   expanded: boolean;
   seen: string | undefined;
+  isAsking: boolean;
   onToggle: () => void;
   onClose: () => void;
+  onEnd: () => void;
+  onKeep: () => void;
   onSeen: (ended: string) => void;
   onFocus: () => void;
   nodeRef: Ref<HTMLElement>;
 };
 
-export function ListRow({ store, row, expanded, seen, onToggle, onClose, onSeen, onFocus, nodeRef }: Props) {
+export function ListRow({ store, row, expanded, seen, isAsking, onToggle, onClose, onEnd, onKeep, onSeen, onFocus, nodeRef }: Props) {
   const { key, item } = row;
   // A hook can't be skipped, so a terminal asks about no thread and ignores the answer.
   const thread = item.kind === "chat" ? item.thread : "";
@@ -152,7 +156,7 @@ export function ListRow({ store, row, expanded, seen, onToggle, onClose, onSeen,
           {WORDS[state] && <span className="row-words">, {WORDS[state]}</span>}
           {snippet && <span className="row-snippet">{snippet}</span>}
         </button>
-        <RowMenu title={title} expanded={expanded} onToggle={onToggle} onClose={onClose} />
+        {isAsking ? <EndPrompt name={name} onEnd={onEnd} onKeep={onKeep} /> : <RowMenu title={title} expanded={expanded} onToggle={onToggle} onClose={onClose} />}
       </div>
       {expanded && (
         <div id={boxId} className="row-box" role="region" aria-labelledby={headId} onFocus={onFocus}>

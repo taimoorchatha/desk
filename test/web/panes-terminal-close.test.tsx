@@ -210,3 +210,22 @@ test("a layout saved by another browser tab without the terminal ends nothing he
 test("the terminal package contributes the closer, so the panes never import terminal code", () => {
   expect((terminalPackage.slots as any)["panes.tab-close"]).toBe(terminalCloser);
 });
+
+test("in the list layout a terminal row's Close asks too: No keeps the shell, Yes ends it", async () => {
+  (globalThis as any).matchMedia = (query: string) => ({ matches: query === "(max-width: 699px)", addEventListener() {}, removeEventListener() {} });
+  await mounted(async (page) => {
+    // The row's ⋯ menu is the touch route to Close.
+    const inTerminalRow = (node: any): boolean => node && (node.attributes?.["data-row"] === "terminal:a1" || inTerminalRow(node.parentNode));
+    const menuClose = () => propsOf(page, (node) => buttonSaying("Close")(node) && inTerminalRow(node))[0].onClick();
+    await act(async () => menuClose());
+    expect(propsOf(page, labelled("End terminal desk?")).length).toBe(1);
+    expect(deleted()).toEqual([]);
+    await act(async () => propsOf(page, buttonSaying("No"))[0].onClick());
+    expect(propsOf(page, labelled("End terminal desk?")).length).toBe(0);
+    expect(tabsLeft()).toEqual([["t1"], ["a1"]]);
+    await act(async () => menuClose());
+    await act(async () => propsOf(page, buttonSaying("Yes"))[0].onClick());
+  });
+  expect(deleted()).toEqual(["DELETE /api/terminals/a1"]);
+  expect(tabsLeft()).toEqual([["t1"]]);
+});

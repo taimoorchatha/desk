@@ -2,14 +2,17 @@
 // list (docs/spec/mobile.md). It reads the pane layout and changes it only as
 // a tab does, by selecting or closing; expanding and folding are the list's
 // own state. So widening the window brings back the same panes and splits.
-import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Store } from "../../store.ts";
-import { activeKey, closeThread, selectThread, type Layout } from "./layout.ts";
+import { activeKey, selectThread, type Layout } from "./layout.ts";
 import { dropGone, expand, fold, loadList, markSeen, rows, saveList, type ListState } from "./list.ts";
 import { ListRow, rowNeedsYou } from "./row.tsx";
+import type { Ctx } from "./shell.tsx";
 import "./list.css";
 
-type Props = { store: Store; layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
+// The shell's own close, so a row asks before ending what its tab holds
+// (a terminal's shell, through panes.tab-close) exactly as a tab does.
+type Props = { ctx: Ctx };
 
 // The focused tab shows expanded when the list first opens, unless the saved list already expands some.
 function initialList(layout: Layout): ListState {
@@ -38,7 +41,8 @@ function isOffScreen(row: Rect, view: Rect): boolean {
   return row.bottom <= view.top || row.top >= view.bottom;
 }
 
-export function ListArea({ store, layout, setLayout }: Props) {
+export function ListArea({ ctx }: Props) {
+  const { store, layout, setLayout, asking, close, cancelClose } = ctx;
   const [list, setList] = useState(() => initialList(layout));
   const [offScreen, setOffScreen] = useState<string[]>([]);
   const area = useRef<HTMLDivElement>(null);
@@ -99,9 +103,6 @@ export function ListArea({ store, layout, setLayout }: Props) {
   function focusRow(key: string) {
     setLayout((now) => (activeKey(now) === key ? now : selectThread(now, key)));
   }
-  function close(key: string) {
-    setLayout((now) => closeThread(now, key));
-  }
   function keep(key: string, node: HTMLElement | null) {
     if (node) nodes.current.set(key, node);
     else nodes.current.delete(key);
@@ -125,7 +126,10 @@ export function ListArea({ store, layout, setLayout }: Props) {
               expanded={list.expanded.includes(row.key)}
               seen={list.seen[row.key]}
               onToggle={() => toggle(row.key)}
+              isAsking={asking === row.key}
               onClose={() => close(row.key)}
+              onEnd={() => close(row.key, true)}
+              onKeep={cancelClose}
               onSeen={(ended) => setList((now) => markSeen(now, row.key, ended))}
               onFocus={() => focusRow(row.key)}
               nodeRef={(node) => keep(row.key, node)}

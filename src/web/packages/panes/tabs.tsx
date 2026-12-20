@@ -59,7 +59,7 @@ export function TerminalTabLabel({ id, folder, selected, onSelect, onClose, isAs
 
 // Closing a running terminal ends its shell, so the tab asks once. The caret
 // starts on No, so a stray Enter keeps the shell.
-function EndPrompt({ name, onEnd, onKeep }: { name: string; onEnd: () => void; onKeep: () => void }) {
+export function EndPrompt({ name, onEnd, onKeep }: { name: string; onEnd: () => void; onKeep: () => void }) {
   const keepOnEsc = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();

@@ -56,7 +56,7 @@ import "./panes.css";
 import "./tab-close.css";
 
 // asking: the tab whose "End? Yes, No" is showing. close(key, true) is the Yes.
-type Ctx = Pick<ShellProps, "store"> & {
+export type Ctx = Pick<ShellProps, "store"> & {
   layout: Layout;
   setLayout: Dispatch<SetStateAction<Layout>>;
   asking: string | null;
@@ -231,7 +231,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
       <main className="chat" onDragOver={layout.root ? undefined : acceptChatDrag} onDrop={layout.root ? undefined : openDroppedChat}>
         {banner}
         {!layout.root && <p className="empty">Pick a thread or start a new one.</p>}
-        {layout.root && (showsList ? <ListArea store={store} layout={layout} setLayout={setLayout} /> : <PaneArea ctx={ctx} narrow={narrow} />)}
+        {layout.root && (showsList ? <ListArea ctx={ctx} /> : <PaneArea ctx={ctx} narrow={narrow} />)}
       </main>
     </div>
   );
