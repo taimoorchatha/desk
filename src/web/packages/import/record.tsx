@@ -37,14 +37,20 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
   const [next, setNext] = useState<number | null>(0);
   const [error, setError] = useState<string | null>(null);
   const isLoading = useRef(false);
+  // Where the next load must start, kept beside isLoading: a scroll that lands
+  // after a load but before React draws it still holds the old `next`, and
+  // would load that page twice.
+  const cursor = useRef<number | null>(0);
 
   async function loadAfter(after: number) {
-    if (isLoading.current) return;
+    const isStale = after !== cursor.current;
+    if (isLoading.current || isStale) return;
     isLoading.current = true;
     try {
       const page = await getJson(`/api/imports/records/${encodeURIComponent(thread)}/messages?after=${after}`);
       setMessages((now) => [...now, ...page.messages]);
       setNext(page.next);
+      cursor.current = page.next;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -60,7 +66,9 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
   useEffect(() => {
     const isAllLoaded = next === null && messages.length > 0;
     const hasGrown = (facts.messages ?? 0) > messages.length;
-    if (isAllLoaded && hasGrown && !isLoading.current) void loadAfter(messages.at(-1)!.cursor);
+    if (!isAllLoaded || !hasGrown || isLoading.current) return;
+    cursor.current = messages.at(-1)!.cursor;
+    void loadAfter(cursor.current);
   }, [facts.messages, next, messages.length]);
 
   function onScroll(e: UIEvent<HTMLDivElement>) {

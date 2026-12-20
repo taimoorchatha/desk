@@ -280,3 +280,24 @@ test("a record that grows while its first page loads still loads what was added"
   expect(desk.reads()).toHaveLength(2);
   await view.done();
 });
+
+test("a scroll that lands before React draws a page doesn't load that page again", async () => {
+  const desk = slowPages();
+  const view = await open(storeWith([record(), complete(5)]));
+  await act(async () => desk.waiting[0]!({ messages: page.slice(0, 2), next: 101 }));
+  const scroller = find(view.dom.container, (node) => String(node.attributes?.class ?? "").includes("record-messages"));
+  const nearBottom = { currentTarget: { scrollHeight: 1000, scrollTop: 700, clientHeight: 200 } };
+  // The handler React holds until its next commit, which still says next = 101.
+  const onScroll = reactProps(scroller).onScroll;
+  await act(async () => onScroll(nearBottom));
+  await act(async () => {
+    desk.waiting[1]!({ messages: page.slice(2), next: null });
+    // The load finishes before React renders it, and a scroll lands in that gap.
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    onScroll(nearBottom);
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(desk.reads()).toEqual(["after=0", "after=101"]);
+  expect(view.text().split("1 failing")).toHaveLength(2);
+  await view.done();
+});
