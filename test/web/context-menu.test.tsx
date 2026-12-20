@@ -264,7 +264,7 @@ test("Esc closes the menu and is taken, so it never stops a reply, and focus goe
   const focused = spyOn(before, "focus");
   (document as any).activeElement = before;
   await view.open(chatRow());
-  const e = { key: "Escape", defaultPrevented: false, preventDefault: () => void (e.defaultPrevented = true) };
+  const e = { key: "Escape", defaultPrevented: false, preventDefault: () => void (e.defaultPrevented = true), stopPropagation() {} };
   await act(async () => propsOf(find(view.page, (node) => node.attributes?.class === "context-root")).onKeyDown(e));
   expect(e.defaultPrevented).toBe(true);
   expect(view.menus()).toEqual([]);

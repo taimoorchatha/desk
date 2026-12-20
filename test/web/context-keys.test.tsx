@@ -56,8 +56,15 @@ beforeAll(() => {
     slots: {
       "context.menu": items,
       // Stands for the palette's Esc, which stops a running reply.
-      command: { id: "test.stop", title: "Stop", run: async () => void ran.push("stop") },
-      keybinding: { keys: "Escape", command: "test.stop" },
+      command: [
+        { id: "test.stop", title: "Stop", run: async () => void ran.push("stop") },
+        { id: "test.panel", title: "Side panel", run: async () => void ran.push("panel") },
+      ],
+      keybinding: [
+        { keys: "Escape", command: "test.stop" },
+        // Stands for a desk shortcut, such as Alt+/ for the side panel.
+        { keys: "Alt+/", command: "test.panel" },
+      ],
     },
   });
 });
@@ -100,6 +107,11 @@ async function mount(store: Store = createStore()) {
     for (let each = node; each; each = each.parentNode) if (each === this) return true;
     return false;
   };
+  // The shared fake answers only [name="value"] and would put every menu item in a terminal.
+  const realClosest = proto.closest;
+  proto.closest = function (this: any, selector: string) {
+    return selector === "[data-desk-terminal]" ? null : realClosest.call(this, selector);
+  };
   // As in Chrome, an element with visibility: hidden takes no focus, and one that takes it hears of it.
   const realFocus = proto.focus;
   proto.focus = function (this: any) {
@@ -122,24 +134,28 @@ async function mount(store: Store = createStore()) {
       await act(async () => onPageKey(e, store, false));
       return e.defaultPrevented as boolean;
     },
-    // A key on the focused element, bubbling through React's handlers and then to the page's listener.
+    // A key on the focused element, bubbling through React's handlers and then
+    // to the page's listener, unless a handler stopped it on the way.
     async press(key: string, extra: object = {}) {
       const target = focused();
       const e: any = { key, code: key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, target, defaultPrevented: false, ...extra };
+      let isStopped = false;
       e.preventDefault = () => void (e.defaultPrevented = true);
+      e.stopPropagation = () => void (isStopped = true);
       await act(async () => {
-        for (let node = target; node; node = node.parentNode) {
+        for (let node = target; node && !isStopped; node = node.parentNode) {
           const handler = propsOf(node)?.onKeyDown;
           e.currentTarget = node;
           if (handler) handler(e);
         }
-        onPageKey(e, store, false);
+        if (!isStopped) onPageKey(e, store, false);
       });
       return e.defaultPrevented as boolean;
     },
     async unmount() {
       await act(async () => root.unmount());
       proto.focus = realFocus;
+      proto.closest = realClosest;
       dom.uninstall();
     },
   };
@@ -311,6 +327,17 @@ test("Esc closes the menu, returns the focus to the row, and never reaches Stop"
   expect(focused()).toBe(row);
   expect(row.focused).toBe(1);
   expect(ran).toEqual([]);
+  await view.unmount();
+});
+
+test("the open menu takes every key, so no desk shortcut runs behind it", async () => {
+  const view = await mount();
+  await view.pageKey(chatRow(), "F10", true);
+  const first = focused();
+  await view.press("/", { code: "Slash", altKey: true });
+  expect(ran).toEqual([]);
+  expect(focused()).toBe(first);
+  expect(view.menus().length).toBe(1);
   await view.unmount();
 });
 

@@ -192,9 +192,12 @@ function MenuRoot({ shown }: { shown: Shown }) {
     run(row, "");
   }
 
-  // What no level of the menu took: Esc in the ask line closes the menu, and
-  // Tab there stays in it, as the menu keeps the page behind out of reach.
+  // The open menu takes every key, as a native menu does: stopped here, a key
+  // never reaches desk's listener on window (keys.ts), so no shortcut such as
+  // Alt+/ or Mod+K moves the focus out of a menu that stays open. Of what no
+  // level took, Esc in the ask line closes the menu and Tab there stays in it.
   function onKeyDown(e: KeyboardEvent) {
+    e.stopPropagation();
     if (e.defaultPrevented) return;
     if (e.key === "Tab") return e.preventDefault();
     if (e.key !== "Escape") return;
