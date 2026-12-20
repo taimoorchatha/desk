@@ -210,6 +210,8 @@ test("the drawer, the Commands button and the bar start below 700 px, where the 
   expect(narrowRules(own)).toContain(".sidebar .commands-button { display: block;");
   expect(narrowRules(own)).toContain(".sidebar .hide-sidebar { display: none; }");
   expect(narrowRules(own)).toContain(".sidebar .drawer { display: none;");
+  // mobile.md: targets are at least 44 px.
+  expect(narrowRules(own)).toContain(".sidebar .drawer-toggle, .sidebar .commands-button { min-height: 44px; }");
   expect(narrowRules(core)).toContain(".app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }");
 });
 
