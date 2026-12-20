@@ -258,3 +258,21 @@ test("a summary whose reply failed can't be continued from", async () => {
   expect(res.status).toBe(409);
   expect(await res.text()).toContain("isn't finished");
 });
+
+test("an agent isn't offered as a target: its turns send only shown notes, so it would never see the record", async () => {
+  record("rec", SHORT);
+  // The agent as the picker lists it (src/llm/connection.ts, agentModels).
+  desk.deps.models = async () => [
+    { id: "fake", name: "fake", contextWindow: 200_000, efforts: ["low", "medium", "high"] },
+    { id: "codex", name: "Codex", provider: "codex", efforts: [], contextWindow: 0, tools: "native" },
+  ];
+  const estimate = await desk.api("/api/imports/records/rec/continue?provider=codex&model=codex");
+  expect(estimate.status).toBe(409);
+  expect(await estimate.text()).toContain("Pick a model");
+  for (const how of ["whole", "recent", "summarize"]) {
+    const res = await continueRecord("rec", { how, provider: "codex", model: "codex", clientId: `c-${how}` });
+    expect(res.status).toBe(409);
+  }
+  expect(desk.db.query("SELECT COUNT(*) AS n FROM threads").get()).toEqual({ n: 1 });
+  expect(desk.started).toEqual([]);
+});

@@ -10,6 +10,7 @@
 // makes the continuation, carrying the summary and the newest messages.
 import { dirname } from "node:path";
 import { z } from "zod";
+import { agentName } from "../agents/names.ts";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { badRequest, type HttpDeps, readBody } from "../http/routes.ts";
@@ -90,12 +91,17 @@ type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[
 
 // The model and provider as a new chat chooses them: the owner's pick, else
 // the defaults. The list is always read, since only it knows the window.
+// An ACP agent is refused: its turns send only shown notes, and the
+// transcript note isn't shown, so the agent would never see the record.
 async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: string }): Promise<ModelPick | Response> {
   const listed = await listModelsQuickly(deps.models);
   const lastFile = lastModelFile(settingsFile(deps));
   const defaults = withLastModel(newThreadDefaults(deps), listedPick(readLastModel(lastFile), listed));
   const start = chooseStart(listed, wanted, defaults);
   if ("problem" in start) return badRequest(start.problem);
+  if (agentName(start.provider)) {
+    return new Response("An agent keeps its own history, so an imported chat can't be continued on one yet. Pick a model.", { status: 409 });
+  }
   const info = listed?.find((each) => each.id === start.model && providerOf(each) === (start.provider ?? ANTHROPIC));
   return { start, info, listed, defaults };
 }
