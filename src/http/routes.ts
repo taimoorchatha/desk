@@ -18,6 +18,7 @@ import { redact, redactableTypes } from "../store/redact.ts";
 import type { Effort, EventData, Llm, ModelInfo, ServerFrame, StoredEvent } from "../types.ts";
 import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "./branches.ts";
 import { type BrowserRouteOptions, createBrowserRoutes } from "./browser.ts";
+import { createChildrenRoutes } from "./children.ts";
 import { createCompactionRoutes } from "./compaction.ts";
 import { createConnectorRoutes } from "./connectors.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
@@ -327,6 +328,7 @@ export function createRoutes(deps: HttpDeps) {
     "/api/threads/:id/permissions/:askId": { POST: guarded(postAnswer) },
     ...createRewindRoutes(deps),
     ...createBranchRoutes(deps),
+    ...createChildrenRoutes(deps),
     ...createCompactionRoutes(deps),
     // Last of the workspace-change work on purpose: served only now that the
     // loop, checkpoints, permissions and peers all read where a chat works.
