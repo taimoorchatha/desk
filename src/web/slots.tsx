@@ -73,6 +73,9 @@ export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };
 export type ComposerActionProps = { thread: string; running: boolean; events: StoredEvent[] };
 // Beside a thread in the sidebar, such as a mark that messages wait there.
 export type ThreadMarkProps = { thread: string };
+// Rows at the foot of the thread list, above Settings, such as Imported.
+// onPick closes the list's drawer on a narrow screen.
+export type ThreadsFooterProps = { store: Store; onPick: () => void };
 // Above a chat's messages: what belongs to that chat, such as its switches.
 export type ChatHeaderProps = { thread: string };
 // A panel names its kind: "threads" is the thread list, "chat" one thread's chat.
@@ -100,6 +103,7 @@ const slotDefs = new Map<string, SlotDef>([
   ["status", { kind: "many" }],
   ["composer.action", { kind: "many" }],
   ["thread.mark", { kind: "many" }],
+  ["threads.footer", { kind: "many" }],
   ["chat.header", { kind: "many" }],
   ["settings.section", { kind: "many" }],
   ["message.renderer", { kind: "many", keyedBy: "type" }],

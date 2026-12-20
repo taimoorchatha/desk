@@ -11,3 +11,10 @@
 .import-progress { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .import-progress progress { flex: 1; }
 .import-batches li { margin: 4px 0; font-size: 13px; }
+
+/* Imported: the sidebar row and the list page (imported.tsx). */
+.sidebar .imported-link { margin-top: 8px; }
+.imported-filters { display: flex; gap: 8px; margin: 12px 0; }
+.imported-filters input { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.imported-list { list-style: none; margin: 0; padding: 0; }
+.imported-list li { margin: 0 0 10px; overflow-wrap: anywhere; }

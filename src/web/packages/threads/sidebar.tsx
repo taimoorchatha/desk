@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
 import { Logo } from "../../logo.tsx";
-import type { ThreadsPanelProps } from "../../slots.tsx";
+import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
 import { FamilyLine } from "../children/line.tsx";
 import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.ts";
@@ -38,7 +38,8 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     onThreadClick?.(thread, e);
   };
   // Archiving a chat hides it with all its branches and the chats under it.
-  const tree = useMemo(() => buildTree(threads), [threads]);
+  // Imported records have their own list (docs/spec/import.md, decision 9).
+  const tree = useMemo(() => buildTree(threads.filter((thread) => thread.kind !== "imported")), [threads]);
   const activeSummary = threads.find((thread) => thread.id === active);
   const activeChat = activeSummary?.chat ?? active;
   const activeChatSummary = threads.find((thread) => thread.id === activeChat);
@@ -107,6 +108,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
             <ul>{tree.archived.map((thread) => row(thread))}</ul>
           </details>
         )}
+        <Slot name="threads.footer" props={{ store, onPick: () => setDrawerOpen(false) }} />
         <a className="settings-link" href="#settings" onClick={() => setDrawerOpen(false)}>Settings</a>
         {version && <footer className="version">desk {version}</footer>}
       </div>
