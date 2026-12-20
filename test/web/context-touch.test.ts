@@ -8,7 +8,7 @@ import { context } from "../../src/web/packages/context/index.ts";
 import type { Picked } from "../../src/web/packages/context/item.ts";
 import { closeMenu, onContextMenu } from "../../src/web/packages/context/menu.tsx";
 import { clickAfterPress, isLongPressHeld, keepsBrowserMenu, LONG_PRESS_MS, pressEnded, pressMoved, pressStarted } from "../../src/web/packages/context/touch.ts";
-import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
+import { contributorsOf, packageDefinition, putBack, register, registeredIds, unregister, type DeskPackage } from "../../src/web/slots.tsx";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -40,8 +40,15 @@ let opened: { picked: Picked; x: number; y: number }[] = [];
 const open = (picked: Picked, x: number, y: number) => (opened.push({ picked, x, y }), true);
 
 // Turned on here only if the package list hasn't, so later files still find it on.
+// Other packages' items (a chat row's Archive) are set aside while this file runs
+// and put back after, so the menu holds this file's items alone.
 let isOurs = false;
+let setAside: DeskPackage[] = [];
 beforeAll(() => {
+  const contributors = new Set(contributorsOf("context.menu").map((each) => each.packageId));
+  contributors.delete("context");
+  setAside = [...contributors].map((id) => packageDefinition(id)!);
+  for (const pkg of setAside) unregister(pkg.id);
   isOurs = !registeredIds().includes("context");
   if (isOurs) register(context);
   register({ id: "test-context-touch", slots: { "context.menu": [{ on: "chat", id: "test.open", title: "Open", run: () => {} }, { on: "message", id: "test.copy", title: "Copy", run: () => {} }] } });
@@ -49,6 +56,7 @@ beforeAll(() => {
 afterAll(() => {
   unregister("test-context-touch");
   if (isOurs) unregister("context");
+  for (const pkg of setAside) putBack(pkg);
 });
 beforeEach(() => {
   opened = [];
