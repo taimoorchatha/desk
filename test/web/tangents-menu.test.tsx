@@ -74,3 +74,11 @@ test("a selection's menu lists the message's items after its own", () => {
   const rows = rowsOf(store, selection(message("a1")));
   expect(rows.map((row) => (row.kind === "item" ? row.title : "-"))).toEqual(["Ask on the side about the selection", "-", "Ask on the side about this"]);
 });
+
+test("a selection inside a message the chat doesn't hold, or one with no words, is not offered a quote", () => {
+  const store = createStore();
+  mainChat(store);
+  expect(rowsOf(store, selection(message("missing")))).toEqual([]);
+  feed(store, [event("t1", "msg.user", { text: "from a peer", clientId: "c7", from: { peer: "t9" } }, "peer1")]);
+  expect(rowsOf(store, selection(message("peer1")))).toEqual([]);
+});

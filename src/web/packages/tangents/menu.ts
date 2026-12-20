@@ -45,7 +45,12 @@ const aboutSelection: MenuItem = {
   title: "Ask on the side about the selection",
   group: "ask",
   command: "tangents.selection",
-  hidden: (ctx) => ctx.picked.within?.target.kind !== "message" || isSideQuestion(ctx),
+  hidden: (ctx) => {
+    const { within } = ctx.picked;
+    if (within?.target.kind !== "message" || isSideQuestion(ctx)) return true;
+    // The server refuses a quote of a message it doesn't hold, as the item above does.
+    return !quotableText({ ...ctx, picked: within })?.trim();
+  },
   disabled: (ctx) => agentChatRefusal(ctx.store, ctx.thread) ?? null,
 };
 
