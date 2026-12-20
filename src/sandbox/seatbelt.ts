@@ -160,6 +160,11 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
     // SBX-4). Only Python multiprocessing's names are allowed: its locks,
     // pools and shared_memory need them, and each name ends in random hex.
     '(allow ipc-posix-sem* ipc-posix-shm* (ipc-posix-name-prefix "/mp-") (ipc-posix-name-prefix "/psm_"))',
+    // libnotify's page, read-only and holding no owner data; Apple's own
+    // profiles allow it to every sandboxed process. Without it libc's
+    // notify-backed caches fail, so localtime() re-reads the zone file on every
+    // call and ls -l, Python logging and getpwuid slow 25 to 40-fold.
+    '(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))',
     "(allow signal (target same-sandbox))",
     // The pasteboard holds whatever the owner copied, passwords included.
     '(allow mach-lookup (require-not (global-name "com.apple.pasteboard.1")))',

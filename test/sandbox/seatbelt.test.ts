@@ -112,6 +112,14 @@ describe.skipIf(noSeatbelt || python === null)("seatbelt and POSIX shared memory
     const script = "import multiprocessing as m; from multiprocessing import shared_memory as s; m.Lock().acquire(); x = s.SharedMemory(create=True, size=8); x.close(); x.unlink(); print(\"ok\")";
     expect((await sh(`${python} -I -c '${script}'`)).output).toBe("ok\n");
   });
+
+  // libnotify maps this read-only page; without it libc re-reads the zone
+  // file on every localtime(), and ls -l or Python logging slow 40-fold.
+  test("libnotify's notification page opens read-only, and only read-only", async () => {
+    const open = (flag: string) => `_posixshmem.shm_open("apple.shm.notification_center", os.${flag}, 0)`;
+    const script = `import _posixshmem, os\n${open("O_RDONLY")}\nprint("read")\ntry:\n    ${open("O_RDWR")}\nexcept PermissionError:\n    print("no write")`;
+    expect((await sh(`${python} -I -c '${script}'`)).output).toBe("read\nno write\n");
+  });
 });
 
 // macOS 15 and 26 let a command reach a local server with the network on
