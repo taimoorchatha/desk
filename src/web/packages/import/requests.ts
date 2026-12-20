@@ -1,8 +1,10 @@
-// What the import package reads from desk (src/http/imports.ts), and the
-// words it shows for counts. Every request goes through deskFetch.
+// What the import package reads from desk (src/http/imports.ts) and from a
+// record's own events, and the words it shows for counts. Every request goes
+// through deskFetch.
 import { useEffect, useState } from "react";
 import type { ImportedRecordView } from "../../../http/imports.ts";
 import type { JobProgress } from "../../../import/job.ts";
+import type { EventData, StoredEvent } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
 
 export type { ImportedRecordView, JobProgress };
@@ -67,4 +69,13 @@ export function useSources(): SourceRow[] {
     getJson("/api/imports/sources").then((answer) => setRows(Array.isArray(answer) ? answer : []), () => {});
   }, []);
   return rows;
+}
+
+// What a record's small events say: where it came from, how many messages it
+// has once finished, and whether its import was undone.
+export function recordFacts(events: StoredEvent[]) {
+  const created = events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+  const complete = events.findLast((event) => event.type === "import.complete")?.data as EventData["import.complete"] | undefined;
+  const hidden = events.findLast((event) => event.type === "import.hidden")?.data as EventData["import.hidden"] | undefined;
+  return { imported: created?.imported, messages: complete?.messages, isHidden: hidden?.hidden === true };
 }

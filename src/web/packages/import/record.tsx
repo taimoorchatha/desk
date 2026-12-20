@@ -10,18 +10,12 @@ import { Slot, type ChatPanelProps } from "../../slots.tsx";
 import { useThread } from "../../store.ts";
 import { ContinueComposer } from "./continue.tsx";
 import "./import.css";
-import { countText, dateText, getJson, useSources } from "./requests.ts";
+import { ContinuedIn } from "./continues.tsx";
+import { countText, dateText, getJson, recordFacts, useSources } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 // How near the bottom, in pixels, the next page starts loading.
 const NEAR_BOTTOM = 400;
-
-export function recordFacts(events: StoredEvent[]) {
-  const created = events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
-  const complete = events.findLast((event) => event.type === "import.complete")?.data as EventData["import.complete"] | undefined;
-  const hidden = events.findLast((event) => event.type === "import.hidden")?.data as EventData["import.hidden"] | undefined;
-  return { imported: created?.imported, messages: complete?.messages, isHidden: hidden?.hidden === true };
-}
 
 // A message redacted since its page loaded is blanked here as the log blanked it.
 function withRedactions(messages: StoredEvent[], redactions: StoredEvent[]): StoredEvent[] {
@@ -84,6 +78,7 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
     <>
       <div className="record-header">
         <p className="notice">{header.filter(Boolean).join(" · ")}</p>
+        <ContinuedIn store={store} record={thread} />
         {facts.isHidden && <p className="notice">This chat's import was undone. Restore it in Settings, Import, to continue it.</p>}
         {facts.messages === undefined && <p className="notice">This chat is still being imported.</p>}
       </div>

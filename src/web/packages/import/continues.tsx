@@ -1,0 +1,113 @@
+// The links between a record and the chats that continue it (docs/spec/
+// import.md, decision 4): a continued chat's header says "Continues
+// "<title>", imported from Codex", the record says "Continued in <chat>",
+// and a summary chat, once its reply is done, offers "Continue from this
+// summary". Titles are the records' and chats' own words: text only.
+import { useMemo, useState } from "react";
+import type { EventData, StoredEvent } from "../../../types.ts";
+import { postJson } from "../../api.ts";
+import type { ChatHeaderProps } from "../../slots.tsx";
+import { useRunning, useStore, useThread, useThreadLabel, useThreads, type Store } from "../../store.ts";
+import { recordFacts, useSources } from "./requests.ts";
+import { sourceName } from "./settings.tsx";
+
+type Continues = NonNullable<EventData["thread.created"]["continues"]>;
+
+function createdOf(events: StoredEvent[]): EventData["thread.created"] | undefined {
+  return events.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+}
+
+function ChatLink({ store, thread }: { store: Store; thread: string }) {
+  const label = useThreadLabel(store, thread);
+  return <a href={`#t-${thread}`}>{label ?? "a chat"}</a>;
+}
+
+// The record's own line: every chat that continues it or summarizes it, oldest first.
+export function ContinuedIn({ store, record }: { store: Store; record: string }) {
+  const threads = useThreads(store);
+  const chats = useMemo(() => {
+    const continuing = threads.filter((thread) => createdOf(store.get().events.get(thread.id) ?? [])?.continues?.record === record);
+    return continuing.reverse().map((thread) => thread.id);
+  }, [threads, record]);
+  if (chats.length === 0) return null;
+  return (
+    <p className="notice">
+      Continued in{" "}
+      {chats.map((chat, i) => (
+        <span key={chat}>
+          {i > 0 && ", "}
+          <ChatLink store={store} thread={chat} />
+        </span>
+      ))}
+    </p>
+  );
+}
+
+// A continued chat's header line, and a summary chat's way on.
+export function ContinuesHeader({ thread }: ChatHeaderProps) {
+  const store = useStore();
+  const continues = createdOf(useThread(store, thread))?.continues;
+  if (!continues) return null;
+  return <ContinuesLine store={store} thread={thread} continues={continues} />;
+}
+
+function ContinuesLine({ store, thread, continues }: { store: Store; thread: string; continues: Continues }) {
+  const sources = useSources();
+  const recordEvents = useThread(store, continues.record);
+  const title = useThreadLabel(store, continues.record) ?? "an imported chat";
+  const facts = recordFacts(recordEvents);
+  const source = facts.imported ? sourceName(facts.imported.source, sources) : "another tool";
+  const verb = continues.how === "summarize" ? "Summarizes" : "Continues";
+  return (
+    <div className="record-header">
+      <p className="notice">
+        {verb} "{title}", imported from {source} · <a href={`#t-${continues.record}`}>Open</a>
+        {facts.isHidden && " · its import was undone"}
+      </p>
+      {continues.how === "summarize" && <FromSummary store={store} thread={thread} record={continues.record} />}
+    </div>
+  );
+}
+
+function isSummaryDone(events: StoredEvent[]): boolean {
+  const ended = events.findLast((event) => event.type === "execution.ended")?.data as EventData["execution.ended"] | undefined;
+  return ended?.outcome === "done";
+}
+
+// Continuing from a summary carries the summary and the newest messages, on
+// the summary chat's own model.
+function FromSummary({ store, thread, record }: { store: Store; thread: string; record: string }) {
+  const events = useThread(store, thread);
+  const running = useRunning(store, thread);
+  const [isOpen, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [clientId] = useState(() => crypto.randomUUID());
+  if (running || !isSummaryDone(events)) return null;
+  if (!isOpen) return <button type="button" className="link" onClick={() => setOpen(true)}>Continue from this summary</button>;
+
+  async function send() {
+    const message = text.trim();
+    if (message === "") return;
+    const created = createdOf(events);
+    setBusy(true);
+    setError(null);
+    try {
+      const body = { how: "summary", summary: thread, text: message, clientId, model: created?.model, provider: created?.provider };
+      const { id } = await postJson(`/api/imports/records/${encodeURIComponent(record)}/continue`, body);
+      location.hash = `#t-${id}`;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="from-summary">
+      {error && <p className="error">{error}</p>}
+      <textarea aria-label="Continue from this summary" placeholder="Your first message in the new chat" value={text} onChange={(e) => setText(e.target.value)} disabled={busy} />
+      <button type="button" disabled={busy || text.trim() === ""} onClick={() => void send()}>Continue</button>{" "}
+      <button type="button" className="link" onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
