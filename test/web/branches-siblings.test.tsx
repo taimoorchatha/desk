@@ -58,7 +58,7 @@ function run(thread: string, x: string, call: string, text: string, ids: string[
   return [
     event(thread, "execution.started", { executionId: x }),
     event(thread, "msg.assistant", toolStep(x, call), ids[0]),
-    event(thread, "tool.started", { executionId: x, callId: call, name: "list_files", input: {} }),
+    event(thread, "tool.started", { executionId: x, callId: call, name: "list_files", input: {}, title: "list files", kind: "read" }),
     event(thread, "tool.ended", { executionId: x, callId: call, output: "a.txt", isError: false }, ids[1]),
     event(thread, "msg.assistant", answer(x, text), ids[2]),
     event(thread, "execution.ended", { executionId: x, outcome: "done" }),
