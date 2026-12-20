@@ -6,7 +6,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { StoredEvent } from "../../../types.ts";
 import type { ChatHeaderProps, MessageRendererProps, ThreadMarkProps } from "../../slots.tsx";
-import { threadLabel, useStore, useThread, type ClientState } from "../../store.ts";
+import { threadLabel, useStore, useThread, type ClientState, type Store } from "../../store.ts";
 import { topRowOf } from "./tree.ts";
 
 // The children package's event on the parent, written by the triage worker
@@ -76,6 +76,17 @@ function marksOf(state: ClientState): Map<string, string> {
   return byRow;
 }
 
+// A mark changes with the list or the log, and with a notice being seen,
+// which never touches the store.
+function subscribeToMarks(store: Store, fn: () => void): () => void {
+  seenListeners.add(fn);
+  const unsubscribe = store.subscribe("threads", fn);
+  return () => {
+    seenListeners.delete(fn);
+    unsubscribe();
+  };
+}
+
 // Drawn on every row, it shows only on a top-level row, the one that is
 // always in view, so a folded family never hides it. That row holds the
 // chats under it and their branches, and its own branches and the chats
@@ -83,18 +94,19 @@ function marksOf(state: ClientState): Map<string, string> {
 // finished, since opening that chat is what clears it.
 export function FinishedMark({ thread }: ThreadMarkProps) {
   const store = useStore();
-  const subscribe = (fn: () => void) => {
-    seenListeners.add(fn);
-    const unsubscribe = store.subscribe("threads", fn);
-    return () => {
-      seenListeners.delete(fn);
-      unsubscribe();
-    };
-  };
+  const subscribe = (fn: () => void) => subscribeToMarks(store, fn);
   const holder = () => marksOf(store.get()).get(thread) ?? "";
   const chat = useSyncExternalStore(subscribe, holder, holder);
   if (!chat) return null;
   return <a className="child-finished" href={`#t-${chat}`} title="A chat under this one finished">↳ finished</a>;
+}
+
+// Whether any chat has a notice the owner has not seen, for the strip that
+// stands in for a hidden list, which draws no row to carry "↳ finished".
+export function useAnyFinished(store: Store): boolean {
+  const subscribe = (fn: () => void) => subscribeToMarks(store, fn);
+  const anyMark = () => marksOf(store.get()).size > 0;
+  return useSyncExternalStore(subscribe, anyMark, anyMark);
 }
 
 // In the header of every open chat: opening a chat sees its notices.

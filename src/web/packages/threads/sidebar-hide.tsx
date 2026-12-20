@@ -19,9 +19,19 @@ export function setSidebarHidden(hidden: boolean): void {
   for (const listener of listeners) listener();
 }
 
+// Another tab writes the same key, and the browser tells this one by a storage
+// event; without it this tab would show a stale list until its next re-render.
 function subscribe(listener: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    const isOurKey = e.key === STORAGE_KEY || e.key === null;
+    if (isOurKey) listener();
+  };
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  globalThis.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    globalThis.removeEventListener("storage", onStorage);
+  };
 }
 
 export function useSidebarHidden(): boolean {
@@ -59,18 +69,21 @@ export function HideControl() {
 }
 
 // What stands in for the list: a slim strip with one button. A dot on it says
-// a chat is waiting on the owner, which must never stay out of sight.
-export function CollapsedSidebar({ needsYou }: { needsYou: boolean }) {
+// a chat is waiting on the owner or a chat under another finished, which must
+// never stay out of sight.
+export function CollapsedSidebar({ needsYou, finished }: { needsYou: boolean; finished: boolean }) {
   const show = () => {
     setSidebarHidden(false);
     focusControl(HIDE_LABEL);
   };
-  const label = needsYou ? `${SHOW_LABEL} (a chat needs you)` : SHOW_LABEL;
+  const reasons = [needsYou && "a chat needs you", finished && "a chat under another finished"].filter(Boolean);
+  const hasReason = reasons.length > 0;
+  const label = hasReason ? `${SHOW_LABEL} (${reasons.join("; ")})` : SHOW_LABEL;
   return (
     <nav className="sidebar collapsed" aria-label="Threads">
       <button className="show-sidebar" data-sidebar-control={SHOW_LABEL} aria-label={label} aria-expanded={false} title={`${label} (Mod+B)`} onClick={show}>
         <span aria-hidden="true">»</span>
-        {needsYou && <span className="needs-you-dot" aria-hidden="true" />}
+        {hasReason && <span className="needs-you-dot" aria-hidden="true" />}
       </button>
     </nav>
   );

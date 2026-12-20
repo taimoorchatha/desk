@@ -7,6 +7,7 @@ import type { ThreadSummary } from "../../../types.ts";
 import { Logo } from "../../logo.tsx";
 import { Slot, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
+import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
 import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.ts";
 import { underChoices } from "../children/under.ts";
@@ -28,6 +29,7 @@ function lastBranchOf(store: Store, chat: string): string {
 export function Sidebar({ store, active, defaultWorkspace, version, onThreadClick }: ThreadsPanelProps) {
   const threads = useThreads(store);
   const isHidden = useSidebarHidden();
+  const anyFinished = useAnyFinished(store);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   // Chats whose chats are unfolded, and the New chat under this one asked for.
@@ -93,7 +95,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   // Hidden, the list stays mounted so it keeps remembering the chat you are in.
   if (isHidden) {
     const needsYou = threads.some((thread) => !thread.archived && thread.kind !== "imported" && hasOpenAsk(store.get().events.get(thread.id)));
-    return <CollapsedSidebar needsYou={needsYou} />;
+    return <CollapsedSidebar needsYou={needsYou} finished={anyFinished} />;
   }
   return (
     <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">

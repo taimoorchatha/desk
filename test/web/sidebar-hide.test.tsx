@@ -10,7 +10,8 @@ import { isSidebarHidden, setSidebarHidden, sidebarCommand } from "../../src/web
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { commandById } from "../../src/web/keys.ts";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
-import { answered, asked, childOf, created, find, findAll, reactProps } from "./children-kit.tsx";
+import { markSeen } from "../../src/web/packages/children/finished.tsx";
+import { answered, asked, childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
 
 const realFetch = globalThis.fetch;
@@ -116,12 +117,47 @@ test("a hidden list says so with a dot while a chat waits on the owner, and not 
   expect(hasDot()).toBe(false);
 });
 
+test("a hidden list shows a dot for a finished chat's notice, until its parent is seen", async () => {
+  setSidebarHidden(true);
+  await mount();
+  const label = () => reactProps(control("Show sidebar"))["aria-label"];
+  const hasDot = () => findAll(dom.container, (node) => node.attributes?.class === "needs-you-dot").length === 1;
+  expect(hasDot()).toBe(false);
+  const triaged = event("a", "child.triaged", { child: "b", task: "t1", by: "worker", choice: "notify" });
+  await act(async () => store.apply({ type: "event", event: triaged }));
+  expect(label()).toBe("Show sidebar (a chat under another finished)");
+  expect(hasDot()).toBe(true);
+  // Seeing a notice never reaches the store, so the strip listens for it itself.
+  await act(async () => markSeen("a", triaged.cursor));
+  expect(label()).toBe("Show sidebar");
+  expect(hasDot()).toBe(false);
+});
+
+test("another tab hiding the list hides it here at once, and one Mod+B shows it", async () => {
+  await mount();
+  expect(list()).toBeDefined();
+  saved.set("desk.sidebar", "hidden");
+  await act(async () => void globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "desk.sidebar" })));
+  expect(list()).toBeUndefined();
+  await press("KeyB", { nodeName: "TEXTAREA" });
+  expect(list()).toBeDefined();
+});
+
+test("a storage event for another key leaves the list alone", async () => {
+  await mount();
+  saved.set("desk.sidebar", "hidden");
+  await act(async () => void globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "desk.session" })));
+  expect(list()).toBeDefined();
+});
+
 test("searching threads brings a hidden list back first", async () => {
   setSidebarHidden(true);
   await mount();
   await act(async () => void searchCommand.run({ store, thread: "" }, ""));
   expect(isSidebarHidden()).toBe(false);
   expect(list()).toBeDefined();
+  // The command focuses the box in a timer, which must fire before the fake page goes.
+  await act(async () => new Promise((done) => setTimeout(done, 5)));
 });
 
 test("a hidden list still remembers which branch of a chat you are in", async () => {
