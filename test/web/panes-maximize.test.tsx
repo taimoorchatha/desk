@@ -3,6 +3,7 @@ import { act } from "react";
 import { App } from "../../src/web/app.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { activeKey, EMPTY_LAYOUT, openAt, openBeside, openThread, selectThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { expand } from "../../src/web/packages/panes/list.ts";
 import { createStore, openThreadFrom, type Store } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
@@ -237,6 +238,25 @@ test("Back from a row maximized from the ⋯ menu, not the focused one, leaves t
     expect(activeKey(savedLayout())).toBe("t1");
     expect(fakeLocation.hash).toBe("#t-t1");
   });
+});
+
+test("Forward onto a maximized entry after its row was folded shows the row's chat and composer", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    await click(labelled(container, "Maximize Title t3"));
+    await click(labelled(container, "Back to the list"));
+    await click(toggleOf(container, "t3"));
+    expect(find(row(container, "t3"), (node) => node.attributes?.role === "region")).toHaveLength(0);
+    await act(async () => fakeHistory.forward());
+    expect(isMaximized(container, "t3")).toBe(true);
+    const box = find(row(container, "t3"), (node) => node.attributes?.role === "region")[0];
+    expect(find(box, (node) => node.tagName === "textarea")).toHaveLength(1);
+  });
+});
+
+test("expanding a fourth row never folds the maximized one", () => {
+  const list = { expanded: ["a", "b", "c"], maximized: "a", seen: {} };
+  expect(expand(list, "d").expanded).toEqual(["a", "c", "d"]);
+  expect(expand({ ...list, maximized: null }, "d").expanded).toEqual(["b", "c", "d"]);
 });
 
 test("everything but the maximized row is inert, and all of it comes back", async () => {

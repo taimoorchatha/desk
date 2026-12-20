@@ -33,14 +33,20 @@ function urlOf(row: Row): string | undefined {
   return `${location.pathname}${location.search}#t-${row.item.thread}`;
 }
 
-// The focused tab shows expanded when the list first opens, unless the saved
-// list already expands some. Whether a row fills the screen is this browser
-// tab's history entry, so a reload keeps it and a fresh page starts at the list.
-function initialList(layout: Layout): ListState {
-  const saved = maximize(dropGone(loadList(), layout), null);
+// Whether a row fills the screen is this browser tab's history entry, so a
+// reload keeps it, a fresh page starts at the list, and Back and Forward move
+// between the two. The marked row shows expanded, as it was when maximized.
+function followHistory(list: ListState, layout: Layout): ListState {
   const marked = historyMark();
   const isMarkedOpen = marked !== null && rows(layout).some((row) => row.key === marked);
-  const restored = isMarkedOpen ? maximize(expand(saved, marked), marked) : saved;
+  if (!isMarkedOpen) return maximize(list, null);
+  return maximize(expand(list, marked), marked);
+}
+
+// The focused tab shows expanded when the list first opens, unless the saved
+// list already expands some.
+function initialList(layout: Layout): ListState {
+  const restored = followHistory(dropGone(loadList(), layout), layout);
   const active = activeKey(layout);
   if (restored.expanded.length > 0 || !active) return restored;
   return expand(restored, active);
@@ -151,10 +157,10 @@ export function ListArea({ ctx }: Props) {
     history.pushState({ [MARK]: maximizedRow.key }, "", url);
   }, [maximizedRow?.key]);
   useEffect(() => {
-    const onPop = () => setList((now) => maximize(now, historyMark()));
+    const onPop = () => setList((now) => followHistory(now, layout));
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [layout]);
   // A chat's branch switcher, /fork or a subtask's Open shows another chat in
   // the same tab (the shell's switchThread), so a maximized row stays
   // maximized on the chat that took its place.

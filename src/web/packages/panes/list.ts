@@ -25,11 +25,14 @@ export function rows(layout: Layout): Row[] {
   return leaves(layout.root).flatMap((leaf) => leaf.tabs.map((item) => ({ key: itemKey(item), item, leaf: leaf.id })));
 }
 
-// Expanding a fourth row folds the one expanded longest ago.
+// Expanding a fourth row folds the one expanded longest ago, but never the
+// maximized one: a maximized row that isn't expanded has no chat to show.
 export function expand(list: ListState, key: string): ListState {
   if (list.expanded.includes(key)) return list;
-  const expanded = [...list.expanded, key].slice(-MAX_EXPANDED);
-  return { ...list, expanded };
+  const grown = [...list.expanded, key];
+  if (grown.length <= MAX_EXPANDED) return { ...list, expanded: grown };
+  const oldest = grown.find((each) => each !== list.maximized);
+  return { ...list, expanded: grown.filter((each) => each !== oldest) };
 }
 
 export function fold(list: ListState, key: string): ListState {
