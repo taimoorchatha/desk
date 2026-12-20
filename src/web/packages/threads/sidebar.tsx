@@ -73,6 +73,15 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     if (branch !== chat) e.preventDefault();
     pick(branch, e);
   };
+  // From a page (#settings, #imported) a cleared hash brings the shell back,
+  // and the pane shell reopens the layout it saved. On the chats view the
+  // link does nothing, so it never drops the chat in focus.
+  const goHome = (e: MouseEvent) => {
+    e.preventDefault();
+    setDrawerOpen(false);
+    const isOnPage = location.hash !== "" && !location.hash.startsWith("#t-");
+    if (isOnPage) location.hash = "";
+  };
   const row = (thread: ThreadSummary, level = 0, needsYou = false) => (
     <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={(chat) => lastBranchOf(store, chat)} />
   );
@@ -99,9 +108,13 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   }
   return (
     <nav className={drawerOpen || isSearching ? "sidebar open" : "sidebar"} aria-label="Threads">
+      {/* The hide button sits beside the link, not in it: a button inside a link is
+          invalid, and its click would also take you home. */}
       <div className="brand">
-        <Logo />
-        <span>desk</span>
+        <a className="brand-home" href="#" aria-label="desk home" onClick={goHome}>
+          <Logo />
+          <span>desk</span>
+        </a>
         <HideControl />
       </div>
       <NewThread defaultWorkspace={defaultWorkspace} under={under} />
