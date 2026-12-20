@@ -9,7 +9,7 @@
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
-import { type Connectors, createConnectors, editServers, NOTION_URL, notionFake, toggledOff, useConnectors } from "../connectors/index.ts";
+import { type Connectors, createConnectors, editServers, heldOffAbove, NOTION_URL, notionFake, toggledOff, useConnectors } from "../connectors/index.ts";
 import { createMcpClient } from "../connectors/mcp/client.ts";
 import { createHttpTransport, Unauthorized } from "../connectors/mcp/http.ts";
 import { type AuthContext, type AuthServer, authorizeUrl, ConnectorAuthError, discoverAuth, exchangeCode, newSecrets, registerClient } from "../connectors/oauth.ts";
@@ -338,6 +338,20 @@ export function createConnectorRoutes(deps: HttpDeps) {
     return Response.json({ ...manager.detail(id)!, confirmed });
   }
 
+  // What a call in this chat gets, for each connector it started with. The
+  // page asks rather than working it out from the chat's own events, because
+  // a fork and a child take the state of chats the page may not have loaded.
+  function getToggles(req: IdRequest): Response {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return text("No such thread", 404);
+    const created = eventsOfTypes(db, ["thread.created"], thread)[0]?.data as EventData["thread.created"] | undefined;
+    const connectors = (created?.connectors ?? []).map((pinned) => {
+      const heldAbove = heldOffAbove(db, thread, pinned.id);
+      return { id: pinned.id, off: heldAbove || toggledOff(db, thread, pinned.id), heldAbove };
+    });
+    return Response.json({ connectors });
+  }
+
   function guarded<R extends Request>(handler: (req: R) => Response | Promise<Response>) {
     return async (req: R, server: Server) => withSecurityHeaders(deps.guard.check(req, server) ?? (await handler(req)));
   }
@@ -351,7 +365,7 @@ export function createConnectorRoutes(deps: HttpDeps) {
     "/api/connectors/:id/tools": { POST: guarded(postTools) },
     "/api/connectors/:id/accept": { POST: guarded(postAccept) },
     "/api/connectors/:id/on": { POST: guarded(postOn) },
-    "/api/threads/:id/connectors": { POST: guarded(postToggle) },
+    "/api/threads/:id/connectors": { GET: guarded(getToggles), POST: guarded(postToggle) },
     ...signIns.routes,
   };
 }

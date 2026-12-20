@@ -21,14 +21,23 @@ const realFetch = globalThis.fetch;
 let posted: { url: string; body: any }[];
 let listed: object[];
 let refuse: string | null;
+let asked: string[];
+// What the server says each connector's state is in this chat; the menu shows this.
+let states: { id: string; off: boolean; heldAbove: boolean }[];
 beforeEach(() => {
   posted = [];
+  asked = [];
+  states = [{ id: "notion", off: false, heldAbove: false }];
   listed = [];
   refuse = null;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (init?.body) {
       posted.push({ url, body: JSON.parse(String(init.body)) });
       if (refuse) return new Response(refuse, { status: 409 });
+    }
+    if (url === "/api/threads/t1/connectors") {
+      asked.push(url);
+      return Response.json({ connectors: states });
     }
     return Response.json(url === "/api/connectors" ? { servers: listed } : { ok: true });
   }) as typeof fetch;
@@ -57,7 +66,8 @@ async function mount(events: StoredEvent[], running = false) {
     await act(async () => root.unmount());
     dom.uninstall();
   };
-  return { text: () => dom.container.textContent as string, find, props, openMenu, done };
+  const rerender = (next: StoredEvent[]) => act(async () => root.render(<ConnectorsMenu thread="t1" events={next} running={running} />));
+  return { text: () => dom.container.textContent as string, find, props, openMenu, rerender, done };
 }
 
 test("a chat with no connector, and none connected, shows no menu", async () => {
@@ -67,22 +77,44 @@ test("a chat with no connector, and none connected, shows no menu", async () => 
   await ui.done();
 });
 
-test("each connector the chat started with is a switch, on until the owner's last switch says off", async () => {
+test("each connector the chat started with is a switch showing the server's answer", async () => {
   const ui = await mount([created(pinned)]);
   await ui.openMenu();
   expect(ui.text()).toContain("Notion");
   expect(ui.props(ui.find((node) => node.tagName === "input")[0]).checked).toBe(true);
   await ui.done();
 
-  const off = await mount([created(pinned), toggled("notion", false)]);
+  states = [{ id: "notion", off: true, heldAbove: false }];
+  const off = await mount([created(pinned)]);
   await off.openMenu();
   expect(off.props(off.find((node) => node.tagName === "input")[0]).checked).toBe(false);
   await off.done();
+});
 
-  const back = await mount([created(pinned), toggled("notion", false), toggled("notion", true)]);
-  await back.openMenu();
-  expect(back.props(back.find((node) => node.tagName === "input")[0]).checked).toBe(true);
-  await back.done();
+// A fork made after the parent's switch has no toggle of its own, and a
+// model-started child is held off by a chat above it.
+test("a connector held off in the chat above shows off, says so, and can't be switched here", async () => {
+  states = [{ id: "notion", off: true, heldAbove: true }];
+  const ui = await mount([created(pinned)]);
+  await ui.openMenu();
+  const box = ui.props(ui.find((node) => node.tagName === "input")[0]);
+  expect(box.checked).toBe(false);
+  expect(box.disabled).toBe(true);
+  expect(ui.text()).toContain("Off in the chat above");
+  await ui.done();
+});
+
+test("the menu asks the server when it opens, and again after a switch lands in the chat", async () => {
+  const events = [created(pinned)];
+  const ui = await mount(events);
+  expect(asked.length).toBe(0);
+  await ui.openMenu();
+  expect(asked.length).toBe(1);
+  states = [{ id: "notion", off: true, heldAbove: false }];
+  await ui.rerender([...events, toggled("notion", false)]);
+  expect(asked.length).toBe(2);
+  expect(ui.props(ui.find((node) => node.tagName === "input")[0]).checked).toBe(false);
+  await ui.done();
 });
 
 test("a switch posts the chat's own connector route", async () => {

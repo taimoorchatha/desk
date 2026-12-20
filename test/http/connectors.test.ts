@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NOTION_URL, useConnectors } from "../../src/connectors/index.ts";
 import { readSettings } from "../../src/settings/file.ts";
-import { threadEvents } from "../../src/store/events.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { runnableTools } from "../../src/tools/registry.ts";
 import type { EventData, ToolCtx } from "../../src/types.ts";
 import { fakeMcpHttp } from "../connectors/fake-mcp.ts";
@@ -191,6 +191,28 @@ test("a branch or subtask made after the owner turned a connector off keeps it o
   expect((await search(id)).output).toContain("off in this chat");
 });
 
+test("GET a chat's connectors answers what its calls get: a fork made after the switch is off, a child under a chat that is off is held there", async () => {
+  await send("/api/connectors", wiki());
+  const { id, created } = await newChat();
+  const state = async (thread: string) => (await (await desk.api(`/api/threads/${thread}/connectors`)).json()).connectors;
+  expect(await state(id)).toEqual([{ id: "wiki", off: false, heldAbove: false }]);
+
+  await send(`/api/threads/${id}/messages`, { text: "first", clientId: "c1" });
+  await send(`/api/threads/${id}/connectors`, { id: "wiki", on: false });
+  expect(await state(id)).toEqual([{ id: "wiki", off: true, heldAbove: false }]);
+
+  const first = threadEvents(desk.db, id).find((event) => event.type === "msg.user")!;
+  const branch = (await (await send(`/api/threads/${id}/branch`, { at: first.id, how: "after", clientId: "b1" })).json()).thread;
+  expect(await state(branch)).toEqual([{ id: "wiki", off: true, heldAbove: false }]);
+  await send(`/api/threads/${branch}/connectors`, { id: "wiki", on: true });
+  expect(await state(branch)).toEqual([{ id: "wiki", off: false, heldAbove: false }]);
+
+  const child = Bun.randomUUIDv7();
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: child, type: "thread.created", data: { ...created, parent: { thread: id, by: "model", call: "c1", depth: 1 } } });
+  expect(await state(child)).toEqual([{ id: "wiki", off: true, heldAbove: true }]);
+  expect((await desk.api("/api/threads/nope/connectors")).status).toBe(404);
+});
+
 test("remove takes the server out of settings and its secrets out of credentials.json", async () => {
   await send("/api/connectors", wiki());
   const res = await send("/api/connectors/wiki", {}, "DELETE");
@@ -209,6 +231,7 @@ test("every route refuses a browser with no session", async () => {
       expect(res.status).toBe(401);
     }
     expect((await outsider.api("/api/connectors")).status).toBe(401);
+    expect((await outsider.api("/api/threads/x/connectors")).status).toBe(401);
   } finally {
     outsider.stop();
   }

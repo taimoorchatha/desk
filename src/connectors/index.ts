@@ -263,7 +263,7 @@ export function createConnectors(opts: ConnectorsOpts) {
   // Off in this chat, or in any chat a model started it under (decision 5):
   // a child never has a connector its parent turned off.
   function isOff(thread: string, id: string): boolean {
-    return [thread, ...startedAbove(opts.db, thread)].some((chat) => toggledOff(opts.db, chat, id));
+    return toggledOff(opts.db, thread, id) || heldOffAbove(opts.db, thread, id);
   }
 
   const live: LiveConnectors = {
@@ -430,6 +430,12 @@ export function toggledOff(db: Database, thread: string, id: string): boolean {
     madeAt = created.cursor;
   }
   return false;
+}
+
+// Off because a chat above it, one a model started it under, has it off
+// (decision 5). Nothing the owner does in the child lifts that.
+export function heldOffAbove(db: Database, thread: string, id: string): boolean {
+  return startedAbove(db, thread).some((chat) => toggledOff(db, chat, id));
 }
 
 // Changes the servers in settings.json through its versioned writer. A broken
