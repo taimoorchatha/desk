@@ -277,6 +277,24 @@ test("the list's scroll comes back, and '! 1 other needs you' goes back to the l
   });
 });
 
+test("after ‹ All, a row that came to need you while another was maximized shows the chip when it's off screen", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  const ask = { executionId: "x", callId: "c", askId: "k", tool: "run_command", reason: "r", summary: "ls", asks: [] };
+  await mounted(twoPanes(), store, async (container) => {
+    const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+    area.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+    // With t3 out of the list's flow, t1 sits on screen; back in the flow, t3 pushes it below.
+    let t1Top = 100;
+    row(container, "t1").getBoundingClientRect = () => ({ top: t1Top, bottom: t1Top + 44 });
+    await click(labelled(container, "Maximize Title t3"));
+    await act(async () => store.apply({ type: "event", event: event("t1", "perm.asked", ask) }));
+    t1Top = 900;
+    await click(labelled(container, "Back to the list"));
+    const chip = find(container, (node) => node.attributes?.class === "needs-chip")[0];
+    expect(chip?.textContent).toBe("! 1 needs you");
+  });
+});
+
 test("the maximized header has Stop while the chat replies", async () => {
   const store = storeWith("t1", "t2", "t3");
   await mounted(twoPanes(), store, async (container) => {

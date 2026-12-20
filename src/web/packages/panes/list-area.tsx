@@ -169,7 +169,9 @@ export function ListArea({ ctx }: Props) {
   }, []);
 
   // The row that fills the screen leaves the list's flow, so the list's scroll
-  // is put back by hand when it returns.
+  // is put back by hand when it returns. Rows that came to need you meanwhile
+  // were measured without it, and putting the same scroll back fires no
+  // scroll event, so the chip is measured again here.
   const wasMaximized = useRef(maximizedRow !== undefined);
   useEffect(() => {
     const isMaximized = maximizedRow !== undefined;
@@ -180,6 +182,7 @@ export function ListArea({ ctx }: Props) {
     const key = showOnReturn.current;
     showOnReturn.current = null;
     if (key) nodes.current.get(key)?.scrollIntoView({ block: "nearest" });
+    measure();
   }, [maximizedRow?.key]);
   useEffect(() => {
     const node = maximizedRow && nodes.current.get(maximizedRow.key);
