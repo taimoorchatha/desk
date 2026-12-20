@@ -264,7 +264,10 @@ function Ask({ row, onAnswer }: { row: ItemRow; onAnswer: (args: string) => void
 // takeFocus: what is focused once the menu is placed: the menu itself after a
 // right-click, its first item after a key, nothing for a submenu the pointer opened.
 type ListProps = { rows: Row[]; anchor: Rect; shared: Shared; takeFocus: "menu" | "first" | null; close: () => void; foot?: ReactNode; menuRef?: RefObject<HTMLDivElement | null> };
-type Child = { id: string; anchor: Rect; button: HTMLElement; byKey: boolean };
+// opening: counts each time the submenu opens. It keys the submenu, so a key
+// pressed on its item while it is open already draws it afresh, and its first
+// item takes the focus again, as after the pointer took the focus back to the item.
+type Child = { id: string; anchor: Rect; button: HTMLElement; byKey: boolean; opening: number };
 
 // Letters typed within this long of each other make one word.
 const TYPEAHEAD_MS = 500;
@@ -309,7 +312,8 @@ function MenuList({ rows, anchor, shared, takeFocus, close, foot, menuRef }: Lis
     const isOpen = child?.id === row.item.id;
     if (isOpen && !byKey) return;
     const box = button.getBoundingClientRect();
-    setChild({ id: row.item.id, anchor: { left: box.left, right: box.right, top: box.top, bottom: box.bottom }, button, byKey });
+    const opening = (child?.opening ?? 0) + 1;
+    setChild({ id: row.item.id, anchor: { left: box.left, right: box.right, top: box.top, bottom: box.bottom }, button, byKey, opening });
   }
 
   function closeChild() {
@@ -413,7 +417,7 @@ function MenuList({ rows, anchor, shared, takeFocus, close, foot, menuRef }: Lis
                 </span>
               )}
             </button>
-            {isOpen && <MenuList rows={row.children} anchor={child!.anchor} shared={shared} takeFocus={child!.byKey ? "first" : null} close={closeChild} />}
+            {isOpen && <MenuList key={child!.opening} rows={row.children} anchor={child!.anchor} shared={shared} takeFocus={child!.byKey ? "first" : null} close={closeChild} />}
           </div>
         );
       })}

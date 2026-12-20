@@ -340,6 +340,25 @@ test("a menu opened under a resting pointer keeps its first item focused until t
   await view.unmount();
 });
 
+test("Right on a submenu's item that is open already, after the pointer took the focus back to it, enters the submenu", async () => {
+  const view = await mount();
+  await view.pageKey(chatRow(), "F10", true);
+  await view.press("ArrowDown");
+  await view.press("ArrowRight");
+  expect(titleOf(focused())).toBe("Right");
+  const parent = view.item("New chat");
+  await act(async () => propsOf(parent).onPointerMove({ movementX: 2, movementY: 0, currentTarget: parent }));
+  expect(focused()).toBe(parent);
+  expect(view.menus().length).toBe(2);
+  for (const key of ["ArrowRight", "Enter", " "]) {
+    await act(async () => propsOf(parent).onPointerMove({ movementX: 2, movementY: 0, currentTarget: parent }));
+    await view.press(key);
+    expect(titleOf(focused())).toBe("Right");
+    expect(view.menus().length).toBe(2);
+  }
+  await view.unmount();
+});
+
 test("Enter and Space run an item, in a submenu too", async () => {
   const view = await mount();
   await view.pageKey(chatRow(), "F10", true);
