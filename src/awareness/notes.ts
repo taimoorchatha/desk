@@ -10,6 +10,7 @@ import { branchesNote } from "../web/packages/branches/about.ts";
 import { childChatsNote } from "../web/packages/children/about.ts";
 import { longChatsNote } from "../web/packages/compaction/about.ts";
 import { instructionsNote } from "../web/packages/instructions/about.ts";
+import { memoryNote } from "../web/packages/memory/about.ts";
 import { observationalMemoryNote } from "../web/packages/observe/about.ts";
 import { otherChatsNote } from "../web/packages/peers/about.ts";
 import { approvalsNote, rewindNote } from "../web/packages/safety/about.ts";
@@ -39,6 +40,7 @@ export const builtinNotes: FeatureNote[] = [
   yoloNote,
   foldersNote,
   instructionsNote,
+  memoryNote,
   activityNote,
   settingsNote,
   longChatsNote,
@@ -68,6 +70,8 @@ export function activeNotes(settings: Settings, notes: FeatureNote[], isYoloOn: 
   return notes.filter((note) => {
     if (offPackages.has(note.package)) return false;
     if (note.package === "yolo" && !isYoloOn) return false;
+    // settings.json's "memory": false switches memory off for new chats while the package stays on
+    if (note.package === "memory" && settings.memory === false) return false;
     if (!note.tools) return true;
     return note.tools.some((tool) => !offTools.has(tool));
   });
