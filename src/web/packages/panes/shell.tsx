@@ -48,6 +48,7 @@ import {
   type Split,
 } from "./layout.ts";
 import { ListArea } from "./list-area.tsx";
+import { newChatCommands } from "./menu.ts";
 import { MinimizedBar } from "./minimized.tsx";
 import { useListLayout } from "./mode.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
@@ -426,5 +427,5 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
 export const panes = definePackage({
   id: "panes",
   defines: { "panes.tab-close": { kind: "many", keyedBy: "kind" } },
-  slots: { shell: { render: PaneShell }, command: paneCommands, keybinding: paneKeys },
+  slots: { shell: { render: PaneShell }, command: [...paneCommands, ...newChatCommands], keybinding: paneKeys },
 });

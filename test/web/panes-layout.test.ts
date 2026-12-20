@@ -9,6 +9,7 @@ import {
   itemKey,
   leaves,
   moveThread,
+  openAt,
   openBeside,
   openThread,
   resize,
@@ -173,4 +174,39 @@ test("switching to a thread that is open elsewhere focuses it, and from a tab th
   expect(shape(switchThread(layout, left!.id, "a", "b").root)).toBe(shape(layout.root));
   expect(activeThread(switchThread(layout, left!.id, "a", "b"))).toBe("b");
   expect(shape(switchThread(layout, right!.id, "gone", "c").root)).toBe("row(a,*c | *b)");
+});
+
+// openAt places a chat that isn't open yet, as the right-click menu's New chat does.
+test("openAt splits a new chat off each edge of a pane of one tab, and focuses it", () => {
+  const layout = open("a");
+  const pane = layout.main;
+  const expected = { right: "row(*a | *n)", left: "row(*n | *a)", top: "column(*n | *a)", bottom: "column(*a | *n)" } as const;
+  for (const [edge, drawn] of Object.entries(expected)) {
+    const next = openAt(layout, "n", pane, edge as keyof typeof expected);
+    expect(shape(next.root)).toBe(drawn);
+    expect(activeThread(next)).toBe("n");
+    expect(next.main).toBe(pane);
+    expectValid(next);
+  }
+});
+
+test("openAt in a pane of many tabs splits that pane alone, or adds a tab to it", () => {
+  const layout = openBeside(open("a", "b"), "c");
+  const pane = leafOf(layout, "a");
+  const below = openAt(layout, "n", pane, "bottom");
+  expect(shape(below.root)).toBe("row(column(a,*b | *n) | *c)");
+  expectValid(below);
+  const tab = openAt(layout, "n", pane, "middle");
+  expect(shape(tab.root)).toBe("row(a,b,*n | *c)");
+  expect(tab.focused).toBe(pane);
+  expect(activeThread(tab)).toBe("n");
+  expectValid(tab);
+});
+
+test("openAt with nothing open makes the first pane, on any edge", () => {
+  for (const edge of ["right", "middle"] as const) {
+    const next = openAt(EMPTY_LAYOUT, "n", "", edge);
+    expect(shape(next.root)).toBe("*n");
+    expectValid(next);
+  }
 });

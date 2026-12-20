@@ -30,6 +30,12 @@ export function attachShell(next: Shell | null): void {
   next.change(openTerminal(next.layout(), id, folder));
 }
 
+// For panes' New chat commands and menu items (menu.ts), which act on the
+// mounted layout as the keys do; null while no pane shell is on the page.
+export function attachedShell(): Shell | null {
+  return shell;
+}
+
 // Each command is one step from a layout to the next; null leaves it alone.
 function paneCommand(id: string, title: string, step: (layout: Layout) => Layout | null): Command {
   const run = async () => {
