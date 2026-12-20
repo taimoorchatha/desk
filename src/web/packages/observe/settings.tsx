@@ -17,6 +17,10 @@ const KEEP_RAW = 0.2;
 const REFLECT_AT = 40_000;
 const CHEAPEST = "";
 
+// The fields this section writes. Settings → Suggested memories writes
+// `promote` into the same block, and both stay mounted.
+const OWN_FIELDS = ["observeEvery", "condenseAt", "keepRaw", "reflectAt", "model"] as const;
+
 const keyOf = (model: { provider: string; model: string }) => `${model.provider} ${model.model}`;
 
 export function ObservationalSection() {
@@ -59,9 +63,21 @@ export function ObservationalSection() {
     change("model", picked ? { provider: providerOf(picked), model: picked.id } : undefined);
   }
 
+  // The PUT replaces the whole block, so the block is read fresh and only
+  // this section's fields change: `promote` and any other key stay as saved.
   async function save() {
-    // Only this key is sent; the server keeps every other top-level key as it is.
-    const body = JSON.stringify({ settings: { observational: draft } });
+    const res = await deskFetch("/api/settings").catch(() => null);
+    if (!res?.ok) {
+      setSaved(false);
+      setError(res ? await res.text() : "Can't reach desk.");
+      return;
+    }
+    const block: Record<string, unknown> = { ...(await res.json()).file?.observational };
+    for (const field of OWN_FIELDS) {
+      delete block[field];
+      if (draft![field] !== undefined) block[field] = draft![field];
+    }
+    const body = JSON.stringify({ settings: { observational: block } });
     setSaved(await send({ method: "PUT", headers: { "content-type": "application/json" }, body }));
   }
 

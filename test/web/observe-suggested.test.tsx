@@ -6,6 +6,7 @@ import { act } from "react";
 import { builtinPackages } from "../../src/web/packages/index.ts";
 import { ContextMeter } from "../../src/web/packages/compaction/meter.tsx";
 import { ObservationsHeader, openObservations } from "../../src/web/packages/observe/panel.tsx";
+import { ObservationalSection } from "../../src/web/packages/observe/settings.tsx";
 import { SuggestedSection } from "../../src/web/packages/observe/suggested.tsx";
 import { answerWith, click, fakeFetch, mount, propsOf, realFetchBack, requests, storeWith, threeExchanges } from "./compaction-kit.tsx";
 
@@ -100,6 +101,36 @@ test("turning suggestions off writes promote into the observational block, keepi
 
   expect(wasOn).toBe(true);
   expect(posts()).toEqual([{ url: "/api/settings", method: "PUT", body: { settings: { observational: { condenseAt: 30_000, promote: "never" } } } }]);
+});
+
+// Settings keeps every section mounted, and both write settings.json's
+// `observational` block, which the PUT replaces whole.
+test("saving Observational memory after turning suggestions off keeps them off", async () => {
+  let file: any = { observational: { condenseAt: 30_000 } };
+  answerWith((request) => {
+    const body = request.body as { settings: object } | undefined;
+    if (request.url === "/api/settings" && request.method === "PUT") file = { ...file, ...body!.settings };
+    if (request.url === "/api/settings") return Response.json({ file });
+    if (request.url === "/api/memory/suggested") return Response.json({ promote: file.observational?.promote ?? "ask", chats: [] });
+    if (request.url === "/api/models") return Response.json([]);
+    return undefined;
+  });
+  const { page, done } = await mount(
+    storeWith([]),
+    <>
+      <ObservationalSection />
+      <SuggestedSection />
+    </>,
+  );
+  await settle();
+  const box = propsOf(page, (node) => node.tagName === "input" && propsOf(node, () => true)?.type === "checkbox");
+  await act(async () => box.onChange({ target: { checked: false } }));
+  await settle();
+  await click(page, "Save");
+  await settle();
+  await done();
+
+  expect(file.observational).toEqual({ condenseAt: 30_000, promote: "never" });
 });
 
 test("with none waiting, the section says where suggestions come from", async () => {
