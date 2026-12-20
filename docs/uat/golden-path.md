@@ -520,3 +520,107 @@ Source: `docs/spec/connectors.md`. **Set-up:** a fresh `DESK_HOME`, `DESK_NO_OPE
 | G495 | A legacy server and a child | Start the fake with `--legacy` (2025-11-25 only). Connect, search. Then have the chat start a child chat to search. | The fake's log shows a modern request, then `initialize` and `mcp-session-id` echoed. The child has the same Notion tools, asks the same way, and an off toggle in the parent holds in the child. |
 | G496 | The real Notion (owner) | On the owner's machine, real Notion: G480, G483, a create in a test page the owner names, Disconnect, Connect again. Then stop desk and run `DESK_REAL_NOTION_TEST=1 DESK_REAL_NOTION_HOME=<the DESK_HOME> bun test test/connectors/notion-real.test.ts` (add `DESK_REAL_NOTION_WRITE=<page id>` to let it add one child page, and `DESK_REAL_NOTION_OUT=<file>` to choose where the record goes). | As on the fake. The workspace name shows. Notion's settings list desk as a connected app. The test refuses to run while a desk answers on that home. It calls `notion-get-self` and one `notion-search`, refreshes once, and records each tool's annotations and description sizes in its output file, which goes into the spec; with no page id it writes nothing to Notion. |
 | G497 | Narrow and clean | Settings, Connectors at 375 px in both themes with three servers, one in error. | Each row one line, the error in words, actions behind ⋯, nothing hidden that needs the owner. |
+
+## v0.1 importing chats from other tools (packages IMA to IMN)
+
+Source: `docs/spec/import.md`, "Golden paths". The ids are the spec's, G420 to G437. **Set-up:** a fresh `DESK_HOME` for each run, `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, and `HOME` pointed at a fake home that holds only synthetic chats. The spec's `test/import/home/` doesn't exist: the fixtures under `test/import/fixtures/` are laid out by source, so the block below builds the fake home from them, adds what a fixture file can't hold (made-up secrets, a compressed Codex session and its state database, a Kiro database, a ChatGPT zip with a hostile entry). Run it from the repo root:
+
+```
+export FAKE_HOME=$(mktemp -d)/home
+cat > "$FAKE_HOME.setup.ts" <<'EOF'
+import { Database } from "bun:sqlite";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { zstdCompressSync } from "bun";
+
+const repo = process.cwd();
+const fixtures = join(repo, "test/import/fixtures");
+const home = process.env.FAKE_HOME!;
+const { makeZip } = await import(join(repo, "test/import/make-zip.ts"));
+
+mkdirSync(home, { recursive: true });
+// The fixtures, laid out the way each tool keeps its own.
+cpSync(join(fixtures, "claude-code"), join(home, ".claude"), { recursive: true });
+cpSync(join(fixtures, "codex"), join(home, ".codex"), { recursive: true });
+cpSync(join(fixtures, "pi/agent"), join(home, ".pi/agent"), { recursive: true });
+cpSync(join(fixtures, "oh-my-pi/agent"), join(home, ".omp/agent"), { recursive: true });
+
+// A Claude Code chat holding four made-up secrets, and one line that isn't JSON.
+// The keys are built in pieces so this file never holds one whole.
+const fakeAnthropic = "sk-ant-" + "api03-" + "A".repeat(40);
+const fakeAws = "AKIA" + "IOSFODNN7EXAMPLE";
+const fakePem = ["-----BEGIN RSA " + "PRIVATE KEY-----", "MIIEfakefakefakefakefake", "-----END RSA " + "PRIVATE KEY-----"].join("\n");
+const record = (type: string, uuid: string, parent: string | null, message: object) =>
+  JSON.stringify({ type, uuid, parentUuid: parent, cwd: "/work/secrets", timestamp: "2026-05-01T10:00:00Z", message });
+const secretsDir = join(home, ".claude/projects/-work-secrets");
+mkdirSync(secretsDir, { recursive: true });
+writeFileSync(
+  join(secretsDir, "44444444-dddd-4ddd-8ddd-000000000004.jsonl"),
+  [
+    record("user", "s1", null, { role: "user", content: `My key is ${fakeAnthropic} and the AWS one is ${fakeAws}.` }),
+    record("assistant", "s2", "s1", { id: "ms1", role: "assistant", model: "model-a", content: [{ type: "tool_use", id: "t1", name: "bash", input: { command: "cat .env" } }] }),
+    "{this line is not JSON",
+    record("user", "s3", "s2", { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: `PASSWORD=hunter2hunter2\n${fakePem}` }] }),
+    record("assistant", "s4", "s3", { id: "ms2", role: "assistant", model: "model-a", content: [{ type: "text", text: "Those are secrets; keep them out of chats." }] }),
+  ].join("\n") + "\n",
+);
+
+// Codex: the archived rollout compressed, as Codex does to idle ones, and a state
+// database that titles the other.
+const rollouts = join(home, ".codex/archived_sessions");
+const [archived] = [...new Bun.Glob("rollout-*.jsonl").scanSync(rollouts)];
+writeFileSync(join(rollouts, archived + ".zst"), zstdCompressSync(readFileSync(join(rollouts, archived!))));
+rmSync(join(rollouts, archived!));
+const state = new Database(join(home, ".codex/state_5.sqlite"), { create: true });
+state.run("CREATE TABLE threads (id TEXT, title TEXT)");
+state.run("INSERT INTO threads VALUES ('019a0000-0000-7000-8000-000000000001', 'Titled by the database')");
+state.close();
+
+// Kiro CLI: one folder's conversation, and an auth table the reader must never open.
+const kiroDir = join(home, ".local/share/kiro-cli");
+mkdirSync(kiroDir, { recursive: true });
+const kiro = new Database(join(kiroDir, "data.sqlite3"), { create: true });
+kiro.run("CREATE TABLE conversations (key TEXT PRIMARY KEY, value TEXT)");
+kiro.run("CREATE TABLE auth_kv (key TEXT PRIMARY KEY, value TEXT)");
+kiro.run("INSERT INTO auth_kv VALUES ('token', 'NOT-A-REAL-TOKEN')");
+const askedAndAnswered = [
+  { additional_context: "", env_context: {}, content: { Prompt: { prompt: "Why do retries double-charge?" } }, images: null },
+  { Response: { message_id: "k1", content: "The retry has no idempotency key." } },
+];
+kiro.run("INSERT INTO conversations VALUES (?, ?)", ["/work/billing", JSON.stringify({ conversation_id: "k-1", history: [askedAndAnswered], model_info: { model_name: "model-k" } })]);
+kiro.close();
+
+// A ChatGPT export as a zip: the fixture, plus an entry that tries to leave the folder.
+const chatgpt = join(fixtures, "chatgpt");
+const entries = [...new Bun.Glob("*").scanSync(chatgpt)].map((name) => ({ name, data: readFileSync(join(chatgpt, name)) }));
+writeFileSync(join(home, "chatgpt-export.zip"), makeZip([...entries, { name: "../escape.txt", data: "outside" }]));
+console.log("fake home ready:", home);
+EOF
+bun "$FAKE_HOME.setup.ts"
+export DESK_HOME=$(mktemp -d) DESK_NO_OPEN=1 DESK_LLM=fake DESK_PORT=4317
+HOME=$FAKE_HOME bun src/main.ts import     # lists what the fake home holds
+HOME=$FAKE_HOME bun src/main.ts            # the desk the flows use (its own terminal)
+```
+
+The list should read: Claude Code 3 chats, Codex 2, pi 1, oh-my-pi 1, Kiro CLI 1, and rows that ask for a path for ChatGPT and desk-import. The path-taking ones use `$FAKE_HOME/chatgpt-export.zip` and `test/import/fixtures/desk-import/work-harness.jsonl`. G434 and G436 use `bun test/import/make-big.ts "$FAKE_HOME/big.jsonl"` (1,500 chats, 494,000 items, about 130 MB, about 20 s); G428 uses `bun test/import/make-big.ts "$FAKE_HOME/long.jsonl" --chats 1 --items 20000`, one chat far over any model's budget. Each file's chats hold a word like `needle1400`, so a search can prove a late chat was indexed. **Not yet:** Claude.ai's reader (IMF 2) isn't built, so there is no Claude.ai row and no flow for it; the screens (Settings, Import; the Imported list; the record view) are IML, merging beside this package, and the screen steps below describe them as the spec does. Every flow's CLI half runs today: the same list, check, import, undo and restore as `desk import`.
+
+| Id | Flow | Steps | Expected |
+|---|---|---|---|
+| G420 | Sources found | Open Settings, Import. | Claude Code, Codex, pi, oh-my-pi and Kiro CLI rows with the fake home's counts (3, 2, 1, 1, 1); ChatGPT and desk-import rows with a path field. No file under the fake home was opened (counted with the test's open hook; `desk import` lists by counting file names only). |
+| G421 | Dry run | Check on Claude Code. | The line of counts ("3 new · 17 messages · 5 secrets will be replaced"), the preview, secrets counted by kind ("anthropic key 2 · aws access key 1 · secret assignment 1 · private key 1"), each masked and never the value, and two read problems, each naming its file and line (the fixture's line 15 and the made-up chat's line 3). The log's newest cursor is unchanged, and `desk import claude-code --dry-run` prints "Nothing was written." |
+| G422 | Import | Import. | Progress, then "Imported 3 chats". The main list is unchanged; **Imported (3)** lists them by original date. A record shows user and assistant messages, a tool card with input and output, thinking collapsed, the header line. DevTools: the live socket carried no `import.message`. |
+| G423 | Again, grown, changed | Import again. Append two lines to a fixture session (a user line and an assistant line with the last record's uuid as `parentUuid`); import. Rewrite an early line of another; import. | "0 new · 3 already here". Then "1 grew": the same record shows the two new messages. Then "1 changed": a second record "(changed since ...)". |
+| G424 | Undo and restore | Undo the batch from Recent imports. Search a word from a record. Restore. | The records leave Imported and search finds nothing; the log still holds every event. Restore brings them back. |
+| G425 | Secrets | Import Claude Code (the made-up chat holds an `sk-ant-` key, an `AKIA` key, a PEM block and `PASSWORD=` in tool output). Then again with "Flag secrets only" into a fresh `DESK_HOME`. | First: each shows `[redacted: <kind>]`, a search for the key finds nothing, and `desk.db`, its WAL and the search file don't contain it (`grep -c` each: 0). Second: text as it was, each match listed with its chat and message. |
+| G426 | Continue a small chat | Open a short record. Type "What did we decide?" and Send. | A new chat opens, "Continues <title>, imported from Claude Code". The fake model's request: the pinned system prompt and tools, one user turn holding the owner's text then the transcript, exactly as decision 4 shows. The record says "Continued in <chat>". A second message's request starts with the first's bytes. |
+| G427 | Continue on another provider | Pick an OpenAI-compatible fake endpoint (`bun test/llm/openai/fake-server.ts`, added as an Other provider), continue a Codex record. | The Responses body holds the same transcript as `input_text`; no `function_call` from the record appears. |
+| G428 | A long chat | Import `long.jsonl` and open its record (over the budget). Before choosing, `GET /api/imports/records/<id>/continue` in DevTools. | No composer; two buttons with estimates, matching the estimate's `tokens`, `budget`, `fits: false` and `summarizeTokens`. "Recent part": the note starts with the left-out line. "Summarize, then continue": a "Summary of ..." chat runs one request, its cost shows in Activity, then "Continue from this summary" makes a chat whose note is the summary plus the recent messages. |
+| G429 | ChatGPT export | Check, then import `$FAKE_HOME/chatgpt-export.zip`, which has a regenerated branch, an image, an SVG and a code run. | Only the current branch; "1 branch left out"; the PNG shows inline; the SVG is a download; the code run is a call and its result. Unzip ran in the sandbox: the entry named `../escape.txt` is refused ("this entry names a place outside the zip, so it is left out") and no `escape.txt` exists beside the temp folder or in `$FAKE_HOME`. |
+| G430 | Codex | Import Codex (a `.jsonl` and a `.jsonl.zst`, with a `state_5.sqlite` that titles one). | The titled chat shows "Titled by the database", the other its first user line; injected context as one collapsed note; reasoning summaries as thinking; no duplicate messages from `event_msg`; the `.zst` chat reads as the plain one would. |
+| G431 | pi and oh-my-pi | Import both fixtures, each with a branch and a compaction. | The leaf's branch only; the compaction summary as a note; oh-my-pi's title line stripped and its blob image shown. |
+| G432 | Kiro CLI | Import the Kiro database. | One record for the folder row; tool uses and results paired. Nothing from `auth_kv` (its row says `NOT-A-REAL-TOKEN`) is in `/api/log` or a search, and the database was opened read-only. |
+| G433 | From another machine, and desk to desk | Import `test/import/fixtures/desk-import/work-harness.jsonl`. Then `desk export --all --out "$FAKE_HOME/out.jsonl"` from this desk and import that file into a second fresh `DESK_HOME`. | The work-harness chats with their tool calls. The second desk has the same records, each with its original source; importing the file again there adds nothing. |
+| G434 | 1,500 chats while a reply streams | Write `big.jsonl` with `make-big.ts`. Start a long fake reply in one chat, then import the file from Settings. | The reply streams throughout; the longest event-loop stall stays under 100 ms (isolation.md's meter). The import finishes; the time is recorded in the UAT run. A new tab loads in about the time it did before; a search for `needle1400` finds chat 1,400. |
+| G435 | The CLI | With desk running, `desk import claude-code`. Stop desk; run it again; `desk import undo <batch>`. | First: "desk is running: import from Settings, Import, or stop desk first", and nothing written. Then "Imported 3 chats. To undo: desk import undo <batch>", and the undo, as on the screen. |
+| G436 | Cancel and resume | Cancel the G434 import halfway. Import again. | Finished chats listed; the half-written one not. The second run counts it "to finish", and "already here" plus "new" plus "to finish" add up to 1,500. |
+| G437 | Redact a record | In a record, Redact a message. | It shows `[redacted]`, search no longer finds it, and a continuation made afterwards doesn't carry it. |
