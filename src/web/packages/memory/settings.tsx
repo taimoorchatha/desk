@@ -38,7 +38,8 @@ export function MemorySection() {
       <YourInstructions />
       <ApprovedFolders />
       <h3>Memories</h3>
-      {isMemoryOff && <p className="notice">Memory is off: new chats start with no memories, and chats can't save, forget or recall any.</p>}
+      {/* Open chats' tools were pinned when they started, so the switch reaches new chats only (decision 1). */}
+      {isMemoryOff && <p className="notice">Memory is off: new chats start with no memories and without remember, forget or recall. Chats already open keep theirs.</p>}
       {file && <MemoryList readOnly={isMemoryOff} />}
       <h3>Switches</h3>
       {error && <p className="error">{error}</p>}

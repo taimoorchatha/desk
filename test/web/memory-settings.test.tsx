@@ -238,7 +238,8 @@ test("the two switches write settings.json; with memory off the list is read-onl
   expect(readJson("settings.json").instructions).toBe(false);
   await ui.settle(() => props(memories).onChange({ target: { checked: false } }));
   expect(readJson("settings.json").memory).toBe(false);
-  expect(ui.dom.container.textContent).toContain("Memory is off");
+  // Tools are pinned at thread.created, so open chats keep remember, forget and recall (decision 1).
+  expect(ui.dom.container.textContent).toContain("Memory is off: new chats start with no memories and without remember, forget or recall. Chats already open keep theirs.");
   expect(ui.labelled("Add a memory for every chat")).toEqual([]);
   expect(ui.inRow(ui.rowOf("Read only note"), "Forget")).toBeUndefined();
   expect(ui.inRow(ui.rowOf("Read only note"), "Read only note")).toBeUndefined();
