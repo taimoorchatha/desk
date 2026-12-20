@@ -13,7 +13,8 @@ import { SUMMARY_HEADER, summaryText } from "../loop/compacted.ts";
 import { compareEvents, threadOrder } from "../loop/order.ts";
 import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
 import type { ObserveEventData } from "./events.ts";
-import { observe, observerFailing } from "./observe.ts";
+import { logReach, observationLog } from "./log.ts";
+import { observe, observerFailing, observerRefusal } from "./observe.ts";
 import { reflect } from "./reflect.ts";
 
 export const OBSERVATIONAL = "observational";
@@ -39,11 +40,13 @@ const CHARS_PER_TOKEN = 3.5;
 // `through` (start), or the whole chat with none. base: the tokens every
 // request sends that aren't word for word, the pinned system prompt and tools
 // and the compaction's turn. passes: the usable passes inside it, oldest
-// first. ends: each request end inside it and the reply that answered it.
+// first. reachesStart: a usable pass ends at `start`. newestEnd: the
+// newest request end inside it.
 export type Stretch = {
   start: string | null;
   base: number;
   passes: StoredEvent[];
+  reachesStart: boolean;
   newestEnd?: string;
   sizeAt(end: string | null): number | undefined;
 };
@@ -108,11 +111,10 @@ export function rawStretch(ordered: StoredEvent[]): Stretch {
     ends.set(event.parent, event);
     newestEnd = event.parent;
   }
-  const passes = stretch.filter((event) => {
-    if (event.type !== "om.observed" || redacted.has(event.id)) return false;
-    const { through } = event.data as ObserveEventData["om.observed"];
-    return through !== start && ends.has(through);
-  });
+  const usable = stretch.filter((event) => event.type === "om.observed" && !redacted.has(event.id));
+  const throughOf = (pass: StoredEvent) => (pass.data as ObserveEventData["om.observed"]).through;
+  const passes = usable.filter((pass) => throughOf(pass) !== start && ends.has(throughOf(pass)));
+  const reachesStart = usable.some((pass) => throughOf(pass) === start);
 
   function sizeAt(end: string | null): number | undefined {
     if (end === null || end === start) return 0;
@@ -125,7 +127,7 @@ export function rawStretch(ordered: StoredEvent[]): Stretch {
     return atStart ? requestTokens(reply) - requestTokens(atStart) : undefined;
   }
 
-  return { start, base, passes, newestEnd, sizeAt };
+  return { start, base, passes, reachesStart, newestEnd, sizeAt };
 }
 
 // Chats nobody observes: side questions, records, agent chats and Ultracode's
@@ -148,14 +150,22 @@ function flavourOf(ordered: StoredEvent[], fallback: string | undefined): string
 }
 
 // The stretch a pass should read now, or nothing: from the newest pass's
-// `through` (or the active compaction's, or the start) to the newest request
-// end, once it holds at least observeEvery tokens.
+// `through` to the newest request end, once it holds at least observeEvery
+// tokens. When the passes stop short of the active compaction's `through`
+// (a summary condensed what they hadn't reached: the window's fallback, or
+// a chat that was on Summary), the next pass starts where they stop, at once,
+// or the next condense point would drop what only that summary held.
 export function unobserved(ordered: StoredEvent[], observeEvery: number): { from: string | null; through: string } | undefined {
   const stretch = rawStretch(ordered);
-  const newest = stretch.passes.at(-1)?.data as ObserveEventData["om.observed"] | undefined;
-  const from = newest?.through ?? stretch.start;
   const through = stretch.newestEnd;
-  if (through === undefined || through === from) return undefined;
+  if (through === undefined) return undefined;
+  const newest = stretch.passes.at(-1)?.data as ObserveEventData["om.observed"] | undefined;
+  const isShortOfStart = newest === undefined && !stretch.reachesStart && stretch.start !== null;
+  // Rare, and over once a pass lands, so only then is the whole log folded.
+  if (isShortOfStart) return { from: logReach(observationLog(ordered), ordered) ?? null, through };
+
+  const from = newest?.through ?? stretch.start;
+  if (through === from) return undefined;
   const tokens = (stretch.sizeAt(through) ?? 0) - (stretch.sizeAt(from) ?? 0);
   return tokens >= observeEvery ? { from, through } : undefined;
 }
@@ -220,10 +230,11 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
     if (isNeverObserved(ordered)) return;
     // Three failures in a row pause passes until the next condense point.
     if (observerFailing(ordered) !== undefined) return;
+    const chosen = settings.observational?.model;
+    if (observerRefusal(deps.llm, ordered, chosen)) return;
     const range = unobserved(ordered, settings.observational?.observeEvery ?? OBSERVE_EVERY);
     if (!range) return;
     const observeDeps = { llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf, observeMs: deps.observeMs, retryDelaysMs: deps.retryDelaysMs };
-    const chosen = settings.observational?.model;
     const observed = await observe(observeDeps, { thread, view: ordered, ...range, chosen });
     if ("failed" in observed) return;
     // In the same slot, so a chat has one call at a time, reflections included.

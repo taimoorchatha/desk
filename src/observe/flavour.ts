@@ -13,7 +13,7 @@ import { readSettings } from "../settings/file.ts";
 import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
 import { type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
 import type { ObserveEventData } from "./events.ts";
-import { type ObservationLog, observationLog, renderLog } from "./log.ts";
+import { logReach, observationLog, renderLog } from "./log.ts";
 import { observe, observerFailing, observerRefusal } from "./observe.ts";
 
 const CONDENSE_AT = 60_000;
@@ -35,16 +35,6 @@ function fromSettingsFile(): BackgroundSettings {
 }
 
 const throughOf = (pass: StoredEvent) => (pass.data as ObserveEventData["om.observed"]).through;
-
-// The request end the log reaches: its newest pass's, or the reflection's.
-function reachedBy(log: ObservationLog, view: StoredEvent[]): string | undefined {
-  const newest = log.passes.at(-1);
-  if (newest) return throughOf(newest);
-  if (!log.reflection) return undefined;
-  const named = (log.reflection.data as ObserveEventData["om.reflected"]).through;
-  const pass = view.find((event) => event.id === named);
-  return pass ? throughOf(pass) : undefined;
-}
 
 export function createObservationalFlavour(settingsOf: () => BackgroundSettings = fromSettingsFile): Flavour {
   // The runner gives write no way to append, so each desk's start leaves its
@@ -85,7 +75,7 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     const wiring = wired.get(run.llm);
     if (!wiring) return { failed: NOT_RUNNING };
     let log = observationLog(run.view, run.through);
-    const reached = reachedBy(log, run.view);
+    const reached = logReach(log, run.view);
     if (reached !== run.through) {
       const refusal = observerRefusal(run.llm, run.view, settingsOf().observational?.model);
       if (refusal) return { failed: refusal, unavailable: true };

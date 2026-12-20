@@ -84,6 +84,8 @@ test("after a compaction, the stretch starts at its cut and sizes the new chain 
   const first = desk.exchange("a", "one", 5000);
   const text = "Notes.";
   const compacted = { how: "desk", by: "auto", through: first.parent, model: "fake", content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tokens: { before: 5010, after: 100 } };
+  // The passes reached its cut, as an OM condense point leaves them.
+  desk.one("a", "om.observed", { from: null, through: first.parent, model: "fake", content: [{ type: "text", text: "- (12:00) [medium] One.", citations: null }], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tokens: 5000 });
   desk.one("a", "context.compacted", compacted);
   // Every request in the new chain sends the pinned system prompt and the
   // compaction's turn before anything word for word.
@@ -94,6 +96,29 @@ test("after a compaction, the stretch starts at its cut and sizes the new chain 
   expect(unobserved(desk.view("a"), 2000)).toBeUndefined();
   const latest = desk.exchange("a", "three", base + 2500);
   expect(unobserved(desk.view("a"), 2000)).toEqual({ from: first.parent!, through: latest.parent! });
+});
+
+test("after a summary the passes hadn't reached, the next pass starts where they stop, at once", () => {
+  const desk = setup();
+  desk.chat("a");
+  const first = desk.exchange("a", "one", 3000);
+  desk.one("a", "om.observed", { from: null, through: first.parent, model: "fake", content: [{ type: "text", text: "- (12:00) [medium] One.", citations: null }], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tokens: 3000 });
+  desk.exchange("a", "two", 6000);
+  const third = desk.exchange("a", "three", 9000);
+  const summary = { how: "desk", by: "auto", through: third.parent, model: "fake", content: [{ type: "text", text: "S.", citations: null }], stopReason: "end_turn", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, tokens: { before: 9010, after: 100 } };
+  desk.one("a", "context.compacted", summary);
+
+  // Far under observeEvery since the summary's cut, yet due.
+  const fourth = desk.exchange("a", "four", 200);
+  expect(unobserved(desk.view("a"), 2000)).toEqual({ from: first.parent!, through: fourth.parent! });
+
+  // With no pass at all, from the chat's start.
+  const fresh = setup();
+  fresh.chat("b");
+  const answer = fresh.exchange("b", "one", 3000);
+  fresh.one("b", "context.compacted", { ...summary, through: answer.parent });
+  const next = fresh.exchange("b", "two", 200);
+  expect(unobserved(fresh.view("b"), 2000)).toEqual({ from: null, through: next.parent! });
 });
 
 test("one pass per chat at a time, two across desk, and a reply during a pass is looked at after it", async () => {

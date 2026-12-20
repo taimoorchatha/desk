@@ -74,6 +74,17 @@ export function observationLog(view: StoredEvent[], cut?: string): ObservationLo
   return reflection ? { reflection, passes } : { passes };
 }
 
+// The request end the log reaches: its newest pass's, or the reflection's.
+export function logReach(log: ObservationLog, view: StoredEvent[]): string | undefined {
+  const throughOf = (pass: StoredEvent) => (pass.data as Observed).through;
+  const newest = log.passes.at(-1);
+  if (newest) return throughOf(newest);
+  if (!log.reflection) return undefined;
+  const named = (log.reflection.data as Reflected).through;
+  const pass = view.find((event) => event.id === named);
+  return pass ? throughOf(pass) : undefined;
+}
+
 // The log's lines, oldest first. Only the newest piece keeps its
 // "Current task:" line: older ones are out of date.
 export function logText(log: ObservationLog): string {

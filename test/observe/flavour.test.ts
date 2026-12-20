@@ -9,7 +9,7 @@ import { runCompaction } from "../../src/compaction/run.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { SUMMARY_HEADER, summaryText } from "../../src/loop/compacted.ts";
 import { buildRequest } from "../../src/loop/request.ts";
-import type { BackgroundSettings } from "../../src/observe/background.ts";
+import { type BackgroundSettings, startBackground } from "../../src/observe/background.ts";
 import type { ObserveEventData } from "../../src/observe/events.ts";
 import { createObservationalFlavour } from "../../src/observe/flavour.ts";
 import { LOG_HEADER, observationLog, renderLog } from "../../src/observe/log.ts";
@@ -152,6 +152,46 @@ test("a failing observer at the window's trigger falls back to the summary, and 
   const types = chat.view().map((event) => event.type).filter((type) => type.startsWith("context.") || type.startsWith("om."));
   expect(types).toEqual(["om.failed", "context.compaction_failed", "context.compacted"]);
   expect(chat.view().at(-1)!.data).not.toHaveProperty("flavour");
+});
+
+test("after the fallback summary, the next condense's log still covers what only the summary held", async () => {
+  let observerDown = false;
+  const flaky = (llm: Llm): Llm => ({
+    listModels: llm.listModels,
+    stream: (req, onEvent, signal) => (observerDown && req.system.startsWith("desk observer") ? Promise.reject(new Error("observer down")) : llm.stream(req, onEvent, signal)),
+  });
+  const { chat, llm, seen, flavour, append } = setup(flaky);
+  const bus = createBus();
+  const background = startBackground({ bus, llm, append, eventsOf: () => chat.view(), settings: () => ({ flavour: "observational", observational: { observeEvery: 2000 } }), retryDelaysMs: [] });
+  const say = async (text: string, input: number) => {
+    bus.publish({ type: "event", event: chat.exchange(text, input) });
+    await background.idle();
+  };
+  const deps = { llm, bus: createBus(), append, eventsOf: () => chat.view(), flavours: [summaryFlavour, flavour], retryDelaysMs: [] };
+  const condense = () => runCompaction(deps, { thread: "t1", by: "auto", flavour: "observational", signal: new AbortController().signal });
+
+  await say("one, observed", 3000);
+  observerDown = true;
+  for (const [k, text] of ["two", "three, only the summary holds it", "four"].entries()) await say(text, 6000 + 3000 * k);
+  await condense();
+  expect(chat.view().at(-1)!.data).not.toHaveProperty("flavour");
+
+  observerDown = false;
+  for (let k = 1; k <= 4; k++) await say(`after ${k}`, 5000 + 3000 * k);
+  await condense();
+
+  const compacted = chat.view().at(-1)!.data as EventData["context.compacted"];
+  expect(compacted.flavour).toBe("observational");
+  // The passes in its log run from the chat's start to its cut with no hole.
+  let reached: string | null = null;
+  for (const used of observationLog(chat.view(), compacted.through).passes) {
+    const data = used.data as ObserveEventData["om.observed"];
+    expect(data.from).toBe(reached);
+    reached = data.through;
+  }
+  expect(reached).toBe(compacted.through);
+  const observerRead = seen.filter((req) => req.system.startsWith("desk observer")).map((req) => JSON.stringify(req.messages));
+  expect(observerRead.some((read) => read.includes("three, only the summary holds it"))).toBe(true);
 });
 
 test("an early condense whose observer fails stores its failure, and no summary is written in its place", async () => {
