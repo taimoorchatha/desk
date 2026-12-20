@@ -295,7 +295,7 @@ Run on a fresh `DESK_HOME` with `DESK_NO_OPEN=1` and without `DESK_LLM=fake`, wh
 
 ## Later
 
-- "Continue in a new chat" with another provider, carrying the visible transcript as its first message.
+- "Continue in a new chat" with another provider, carrying the visible transcript as its first message: specified in `docs/spec/compaction.md` (decision 11, package CPJ), which carries a summary of the chat instead of the transcript.
 - OpenAI's `none` and `minimal` effort levels.
 - Explicit cache options (`prompt_cache_options`, a 12-hour lifetime) for chats that sit idle.
 - Typing a model id the list doesn't show.
