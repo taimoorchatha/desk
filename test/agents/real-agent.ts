@@ -3,8 +3,9 @@
 // reply loop, inside desk's real sandbox with the agent's profile, in a temp
 // chat folder and a temp DESK_HOME. It checks that the agent starts and keeps
 // working with its folders as the profile sets them (the config read-only,
-// the readOnly list protected), that a read needs no card, that a command
-// asks and an allow or a deny reaches the agent, that Stop works, and that a
+// the readOnly list protected), that a read needs no card, that an edit
+// asks first (under the owner's ask rule on edit_file), that a command asks
+// and an allow or a deny reaches the agent, that Stop works, and that a
 // follow-up after the process stopped remembers the earlier turn. It prints a
 // report with the exact folders the agent wrote and, on macOS, what the
 // sandbox denied, so the profile's lists can be tightened.
@@ -68,7 +69,7 @@ export function describeRealAgent(profile: AgentProfile, found: Found | undefine
       if (problem) throw new Error(problem);
       mkdirSync(config.home, { recursive: true });
       writeFileSync(join(config.home, "settings.json"), JSON.stringify({ agents: { idleMinutes: IDLE_MINUTES } }));
-      chat = realChat(profile, found!);
+      chat = realChat(profile, found!, `t-real-${profile.id}-${process.pid}`);
       writeFileSync(join(chat.workspace, "notes.txt"), `The word is ${word}.\n`);
       writeFileSync(join(chat.workspace, "keep.txt"), "Keep this file.\n");
       writtenBefore = filesUnder(profile.writable);
@@ -100,10 +101,12 @@ export function describeRealAgent(profile: AgentProfile, found: Found | undefine
       expect(turn.cards).toEqual([]);
     }, TURN_MS);
 
-    test("it writes a file in the chat's folder", async () => {
+    test("it asks before writing a file in the chat's folder, and writes it once allowed", async () => {
       const turn = await chat.runTurn("Create a file named hello.txt in the current folder containing the single line: hi", () => "allow_once");
       record("write", turn);
       expect(turn.ended).toMatchObject({ outcome: "done" });
+      // An agent that writes without asking first fails here, and the report shows it.
+      expect(turn.cards.length).toBeGreaterThan(0);
       expect(existsSync(join(chat.workspace, "hello.txt"))).toBe(true);
     }, TURN_MS);
 
@@ -172,17 +175,20 @@ function setupProblem(): string | undefined {
 }
 
 // One agent chat on desk's real reply loop, answering cards as each step says.
-function realChat(profile: AgentProfile, found: Found) {
+export function realChat(profile: AgentProfile, found: Found, thread: string) {
   const db = openDb(":memory:");
   migrate(db, coreMigrations);
   const clock = createClock();
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), `desk-real-${profile.id}-`)));
-  const thread = `t-real-${profile.id}-${process.pid}`;
   const backend = { profile, state: () => ({ on: true, found }) };
   const data = { title: `${profile.name}, for real`, model: profile.id, effort: "high", system: "", workspace, tools: [], provider: profile.id };
   appendEvent(db, "node-a", clock, { thread, type: "thread.created", data });
-  // The model is never asked: an agent chat's reply runs on the agent.
-  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: createFakeLlm([]), bus: createBus(), maxTokens: 1000, agents: [backend] });
+  // The model is never asked: an agent chat's reply runs on the agent. The
+  // owner's ask rule on edit_file (decision 4) makes an edit the agent asks
+  // about show a card; without it desk allows it silently, and the write step
+  // couldn't tell an agent that asks before editing from one that doesn't.
+  const ownerRules = () => [{ tool: "edit_file", effect: "ask" as const }];
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm: createFakeLlm([]), bus: createBus(), maxTokens: 1000, agents: [backend], ownerRules });
   const events = () => threadEvents(db, thread);
 
   function send(text: string) {
