@@ -137,9 +137,20 @@ async function checkStart(server: ConnectorServer, options: ConnectorCheckOption
     return { name, ok: true, detail: `started, ${listed.tools.length} tools in ${seconds.toFixed(1)} s` };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { name, ok: false, detail: store.secrets(server.id).reduce(scrubKey, message) };
+    return { name, ok: false, detail: scrubCutSecrets(message, store.secrets(server.id)) };
   } finally {
     clearTimeout(timer);
     local.stopAll();
   }
+}
+
+// local.ts cuts the server's last stderr line at a fixed length before this
+// runs, so a secret that crosses the cut survives as a prefix that scrubKey no
+// longer matches. The cut is always at the end, so a trailing prefix of a
+// secret is dropped too.
+function scrubCutSecrets(message: string, secrets: string[]): string {
+  const scrubbed = secrets.reduce(scrubKey, message);
+  const cutPrefixes = secrets.flatMap((secret) => [...secret].map((_, i) => secret.slice(0, i + 1)));
+  const longest = cutPrefixes.filter((prefix) => scrubbed.endsWith(prefix)).sort((a, b) => b.length - a.length)[0];
+  return longest ? `${scrubbed.slice(0, -longest.length)}[key]` : scrubbed;
 }

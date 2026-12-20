@@ -159,6 +159,21 @@ test.skipIf(noSandbox)("a server that fails with its own secret on stderr is sho
   expect(JSON.stringify(start)).not.toContain("hunter2-secret");
 });
 
+test.skipIf(noSandbox)("a secret that crosses the 500-character cut of the last stderr line is shown without its first half", async () => {
+  const id = `cc${process.pid}`;
+  ids.push(id);
+  const secret = "hunter2-SECRET-abcdefghijklmnop";
+  // local.ts cuts the line at 500 characters before doctor scrubs, so the key starts at 485 and ends past the cut.
+  const script = "console.error('x'.repeat(480) + ' key=' + process.env.NOTES_KEY); process.exit(3)";
+  const notes = { id, name: "Notes", kind: "local", command: [process.execPath, "-e", script], secretEnv: ["NOTES_KEY"] };
+  const home = deskHome([notes], { "credentials.json": { connectors: { [id]: { env: { NOTES_KEY: secret } } } } });
+  const [, start] = await checkConnectors({ home, start: true });
+  expect(start!.ok).toBe(false);
+  expect(start!.detail).toContain("exited (code 3)");
+  expect(start!.detail).toEndWith(" key=[key]");
+  expect(start!.detail).not.toContain("hunter2");
+});
+
 test.skipIf(noSandbox)("a start that doesn't answer in time is a failure naming the time", async () => {
   const id = `ct${process.pid}`;
   ids.push(id);
