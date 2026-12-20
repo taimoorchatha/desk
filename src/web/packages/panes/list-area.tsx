@@ -2,11 +2,11 @@
 // list (docs/spec/mobile.md). It reads the pane layout and changes it only as
 // a tab does, by selecting or closing; expanding and folding are the list's
 // own state. So widening the window brings back the same panes and splits.
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { Store } from "../../store.ts";
-import { activeKey, selectThread, type Layout } from "./layout.ts";
-import { dropGone, expand, fold, loadList, rows, saveList, type ListState } from "./list.ts";
-import { ListRow } from "./row.tsx";
+import { activeKey, closeThread, selectThread, type Layout } from "./layout.ts";
+import { dropGone, expand, fold, loadList, markSeen, rows, saveList, type ListState } from "./list.ts";
+import { ListRow, needsYou, rowSummary } from "./row.tsx";
 import "./list.css";
 
 type Props = { store: Store; layout: Layout; setLayout: Dispatch<SetStateAction<Layout>> };
@@ -19,9 +19,31 @@ function initialList(layout: Layout): ListState {
   return expand(saved, active);
 }
 
+// The chats that need the owner, in the list's order, as one string so
+// other threads' events and live text re-render nothing.
+function useNeeding(store: Store, threads: string[]): string {
+  const subscribe = (fn: () => void) => {
+    const unsubscribes = threads.map((thread) => store.subscribe(`thread:${thread}`, fn));
+    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
+  };
+  const snapshot = () => threads.filter((thread) => needsYou(rowSummary(store.get().events.get(thread) ?? []))).join("\n");
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+type Rect = { top: number; bottom: number };
+
+function isOffScreen(row: Rect, view: Rect): boolean {
+  return row.bottom <= view.top || row.top >= view.bottom;
+}
+
 export function ListArea({ store, layout, setLayout }: Props) {
   const [list, setList] = useState(() => initialList(layout));
+  const [offScreen, setOffScreen] = useState<string[]>([]);
+  const area = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, HTMLElement>());
+  const shown = rows(layout);
+  const chats = shown.flatMap((row) => (row.item.kind === "chat" ? [row.key] : []));
+  const needingKey = useNeeding(store, chats);
   const active = activeKey(layout);
   const shownActive = useRef(active);
 
@@ -41,6 +63,19 @@ export function ListArea({ store, layout, setLayout }: Props) {
     nodes.current.get(active)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  // The chip counts only rows that need you and are scrolled out of sight.
+  function measure() {
+    const needing = needingKey === "" ? [] : needingKey.split("\n");
+    if (needing.length === 0 || !area.current) return setOffScreen((now) => (now.length === 0 ? now : []));
+    const view = area.current.getBoundingClientRect();
+    const hidden = needing.filter((key) => {
+      const node = nodes.current.get(key);
+      return node !== undefined && isOffScreen(node.getBoundingClientRect(), view);
+    });
+    setOffScreen((now) => (now.join("\n") === hidden.join("\n") ? now : hidden));
+  }
+  useEffect(measure, [needingKey, layout, list.expanded]);
+
   // Tapping a folded row does what tapping its tab does, then expands it.
   function toggle(key: string) {
     if (list.expanded.includes(key)) return setList((now) => fold(now, key));
@@ -51,21 +86,32 @@ export function ListArea({ store, layout, setLayout }: Props) {
   function focusRow(key: string) {
     setLayout((now) => (activeKey(now) === key ? now : selectThread(now, key)));
   }
+  function close(key: string) {
+    setLayout((now) => closeThread(now, key));
+  }
   function keep(key: string, node: HTMLElement | null) {
     if (node) nodes.current.set(key, node);
     else nodes.current.delete(key);
   }
 
   return (
-    <div className="list-area">
+    <div ref={area} className="list-area" onScroll={measure}>
       <div className="list">
-        {rows(layout).map((row) => (
+        {offScreen.length > 0 && (
+          <button className="needs-chip" onClick={() => nodes.current.get(offScreen[0]!)?.scrollIntoView({ block: "nearest" })}>
+            ! {offScreen.length} {offScreen.length === 1 ? "needs" : "need"} you
+          </button>
+        )}
+        {shown.map((row) => (
           <ListRow
             key={row.key}
             store={store}
             row={row}
             expanded={list.expanded.includes(row.key)}
+            seen={list.seen[row.key]}
             onToggle={() => toggle(row.key)}
+            onClose={() => close(row.key)}
+            onSeen={(ended) => setList((now) => markSeen(now, row.key, ended))}
             onFocus={() => focusRow(row.key)}
             nodeRef={(node) => keep(row.key, node)}
           />

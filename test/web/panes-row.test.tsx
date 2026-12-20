@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { act } from "react";
+import { Profiler, act } from "react";
 import { App } from "../../src/web/app.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
 import { EMPTY_LAYOUT, leaves, openAt, openBeside, openThread, selectThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { loadMode, saveMode, showsList } from "../../src/web/packages/panes/mode.ts";
+import { rowSummary } from "../../src/web/packages/panes/row.tsx";
 import { createStore, type Store } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
@@ -80,6 +81,9 @@ async function mounted(layout: Layout, store: Store, check: (container: any) => 
   saved.set("desk.panes", JSON.stringify(layout));
   const dom = installDom();
   (document as any).querySelector = () => null;
+  // Every element sits at the top until a test places it, as the fake DOM draws nothing.
+  const element = Object.getPrototypeOf(dom.container);
+  element.getBoundingClientRect = () => ({ top: 0, bottom: 0 });
   try {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(dom.container);
@@ -87,6 +91,7 @@ async function mounted(layout: Layout, store: Store, check: (container: any) => 
     await check(dom.container);
     await act(async () => root.unmount());
   } finally {
+    delete element.getBoundingClientRect;
     dom.uninstall();
   }
 }
@@ -158,5 +163,109 @@ test("a tab that becomes focused elsewhere, such as a sidebar pick, shows expand
     });
     expect(leaves(savedLayout().root)[1]!.active).toBe(0);
     expect(header(container, "t2").attributes["aria-expanded"]).toBe("true");
+  });
+});
+
+const row = (root: any, key: string) => find(root, (node) => node.attributes?.["data-row"] === key)[0];
+const glyph = (root: any, key: string) => find(row(root, key), (node) => node.attributes?.class === "row-glyph")[0].textContent;
+const snippet = (root: any, key: string) => find(row(root, key), (node) => node.attributes?.class === "row-snippet")[0]?.textContent ?? "";
+const apply = (store: Store, thread: string, type: string, data: unknown) => act(async () => store.apply({ type: "event", event: event(thread, type, data) }));
+const ask = (askId: string) => ({ executionId: "x", callId: "c", askId, tool: "run_command", reason: "r", summary: "ls", asks: [] });
+const reply = (text: string) => ({ executionId: "x", model: "m", content: [{ type: "text", text }], stopReason: "end_turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } });
+
+test("a folded row mounts no chat, streaming in its thread renders nothing, and a reply that ends shows ● until it is expanded", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  let commits = 0;
+  saved.set("desk.panes", JSON.stringify(twoPanes()));
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<Profiler id="app" onRender={() => void (commits += 1)}><App store={store} /></Profiler>));
+    const container = dom.container;
+    expect(composers(row(container, "t1"))).toBe(0);
+    await apply(store, "t1", "execution.started", { executionId: "x" });
+    expect(glyph(container, "t1")).toBe("◐");
+    commits = 0;
+    for (let i = 0; i < 200; i++) await act(async () => store.apply({ type: "live.text", thread: "t1", executionId: "x", delta: "word " }));
+    expect(commits).toBe(0);
+    expect(snippet(container, "t1")).toBe("");
+    await apply(store, "t1", "msg.assistant", reply("All done here.\nMore below."));
+    await apply(store, "t1", "execution.ended", { executionId: "x", outcome: "done" });
+    expect(glyph(container, "t1")).toBe("●");
+    expect(snippet(container, "t1")).toBe("All done here.");
+    expect(find(header(container, "t1"), (node) => node.attributes?.class === "row-words")[0].textContent).toBe(", new reply");
+    await act(async () => propsOf(header(container, "t1")).onClick());
+    await act(async () => propsOf(header(container, "t1")).onClick());
+    expect(glyph(container, "t1")).toBe("");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test("a row's summary is worked out again only when its thread gains an event", () => {
+  const events = [event("t1", "execution.ended", { executionId: "x", outcome: "done" })];
+  const first = rowSummary(events);
+  expect(rowSummary(events)).toBe(first);
+  events.push(event("t1", "perm.asked", ask("k")));
+  expect(rowSummary(events)).not.toBe(first);
+  expect(rowSummary(events).ask).toBe("Allow run_command?");
+});
+
+test("needs you wins over replying, the ask is the snippet, and an ask expands nothing", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  await mounted(twoPanes(), store, async (container) => {
+    const before = savedList();
+    await apply(store, "t1", "execution.started", { executionId: "x" });
+    await apply(store, "t1", "perm.asked", ask("k"));
+    expect(glyph(container, "t1")).toBe("!");
+    expect(snippet(container, "t1")).toBe("Allow run_command?");
+    expect(header(container, "t1").attributes["aria-expanded"]).toBe("false");
+    expect(savedList().expanded).toEqual(before.expanded);
+    await apply(store, "t1", "perm.answered", { askId: "k", decision: "allow" });
+    expect(glyph(container, "t1")).toBe("◐");
+  });
+});
+
+test("the needs-you chip counts only rows scrolled out of sight, and takes you to the first", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  await mounted(twoPanes(), store, async (container) => {
+    const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+    area.getBoundingClientRect = () => ({ top: 0, bottom: 500 });
+    row(container, "t1").getBoundingClientRect = () => ({ top: -100, bottom: -56 });
+    row(container, "t2").getBoundingClientRect = () => ({ top: 10, bottom: 54 });
+    let scrolledTo = "";
+    row(container, "t1").scrollIntoView = () => void (scrolledTo = "t1");
+    await apply(store, "t2", "perm.asked", ask("k2"));
+    expect(find(container, (node) => node.attributes?.class === "needs-chip")).toHaveLength(0);
+    await apply(store, "t1", "perm.asked", ask("k1"));
+    const chip = () => find(container, (node) => node.attributes?.class === "needs-chip")[0];
+    expect(chip().textContent).toBe("! 1 needs you");
+    await act(async () => propsOf(chip()).onClick());
+    expect(scrolledTo).toBe("t1");
+    row(container, "t1").getBoundingClientRect = () => ({ top: 60, bottom: 104 });
+    await act(async () => propsOf(area).onScroll());
+    expect(chip()).toBeUndefined();
+  });
+});
+
+test("each row carries the tab mark, its buttons are labelled, and its menu folds, expands and closes", async () => {
+  const layout = twoPanes();
+  await mounted(layout, storeWith("t1", "t2", "t3"), async (container) => {
+    const head = row(container, "t1").childNodes[0];
+    expect(head.attributes).toMatchObject({ "data-menu": "tab", "data-tab": "t1", "data-leaf": leaves(layout.root)[0]!.id });
+    for (const button of find(container, (node) => node.tagName === "button" && node.attributes?.class === "row-toggle")) expect(button.textContent).not.toBe("");
+    const summary = find(head, (node) => node.tagName === "summary")[0];
+    expect(summary.attributes["aria-label"]).toBe("Menu for Title t1");
+    const item = (words: string) => find(head, (node) => node.tagName === "button" && node.textContent === words)[0];
+    await act(async () => propsOf(item("Expand")).onClick());
+    expect(header(container, "t1").attributes["aria-expanded"]).toBe("true");
+    await act(async () => propsOf(item("Fold")).onClick());
+    expect(header(container, "t1").attributes["aria-expanded"]).toBe("false");
+    await act(async () => propsOf(item("Close")).onClick());
+    expect(rowKeys(container)).toEqual(["t2", "t3"]);
+    expect(JSON.stringify(savedLayout())).not.toContain('"t1"');
   });
 });
