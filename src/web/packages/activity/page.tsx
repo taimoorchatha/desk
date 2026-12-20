@@ -7,6 +7,7 @@ import type { Activity } from "../../../pool/activity.ts";
 import { deskFetch } from "../../api.ts";
 import { type Store, usePool, useStore } from "../../store.ts";
 import "./activity.css";
+import { MemorySection } from "../memory/activity.tsx";
 import { HourSection } from "./hour.tsx";
 import { chatRows, serviceRows } from "./rows.ts";
 import { UsageSection, usageLines } from "./usage.tsx";
@@ -57,6 +58,7 @@ export function ActivityPage() {
       <UsageSection lines={usageLines(state, activity)} />
       <ServicesSection rows={serviceRows(state, activity, now)} />
       <RateLimitsSection activity={activity} />
+      <MemorySection store={store} />
     </div>
   );
 }
