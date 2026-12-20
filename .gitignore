@@ -15,3 +15,5 @@ plan-page/
 PLAN.md
 .claude/worktrees/
 .claude/settings.local.json
+CLAUDE.local.md
+.claude/skills/show-docs/

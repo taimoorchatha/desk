@@ -40,8 +40,5 @@ When you build a feature, write it as if it were already a package: its own file
 - `bun src/main.ts doctor` (`desk doctor` when installed): check the sandbox, model, port, data folder and toolchain
 - `bun run build [target]`: build the binaries and `SHASUMS256.txt` into `dist/`
 
-## The living docs artifact
-The private "Desk docs" artifact (https://claude.ai/artifact/MgmSLsr7iAWRv9Tr58QrJF) is the owner's live view of `docs/principles.md`, this file, the specs, the UAT flows and runs, and the GitHub issues. Whenever any of those change, or a batch of work is merged, run the `show-docs` skill so the artifact matches the repo. A change to these docs isn't finished until the artifact shows it.
-
 ## Commits
 Conventional commits (`feat(store): ...`), the why in the body. Run tests and typecheck first.
