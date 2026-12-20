@@ -5,8 +5,14 @@
 .context-meter .context-fill { stroke: currentColor; }
 .composer-bar button.context-meter[data-level="amber"] { color: var(--text); background: var(--warn-bg); border-radius: 6px; padding: 0 4px; }
 .composer-bar button.context-meter[data-level="red"] { color: var(--danger); }
-.context-meter-menu { position: relative; display: inline-flex; }
-.compact-menu { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; max-width: 320px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
+/* The menu hangs from the composer bar, not from the meter, and is never wider
+   than the bar. The bar wraps in a narrow column and the meter can sit at
+   either end of a row, so a menu opening leftwards from it ran off a phone's
+   screen, or under the sidebar beside a narrow chat, where its rows couldn't
+   be tapped. */
+.composer .composer-bar { position: relative; }
+.context-meter-menu { display: inline-flex; }
+.compact-menu { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: max-content; max-width: min(320px, 100%); box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
 .composer-bar .compact-menu button { margin: 0; padding: 2px 0; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
 .composer-bar .compact-menu button:hover { color: var(--accent); }
 .compact-menu .compact-oldest { display: inline-flex; align-items: center; gap: 6px; }
