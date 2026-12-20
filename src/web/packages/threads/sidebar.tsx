@@ -11,6 +11,7 @@ import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
 import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.ts";
 import { underChoices } from "../children/under.ts";
+import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
 import { SearchBox, SearchResults } from "./search.tsx";
 import { CollapsedSidebar, HideControl, useSidebarHidden } from "./sidebar-hide.tsx";
@@ -67,6 +68,11 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     setDrawerOpen(false);
     setUnder({ ...underChoices(store, parent), request: (under?.request ?? 0) + 1 });
   };
+  // The right-click menu's Under this chat asks for the same panel as the row's ⋯.
+  useMenuRequests("under", (chat) => {
+    const parent = threads.find((thread) => thread.id === chat);
+    if (parent) askNewUnder(parent);
+  });
   const pickChat = (chat: string, e: MouseEvent) => {
     const branch = lastBranchOf(store, chat);
     // The link would open the chat's first thread, whatever this click opens.

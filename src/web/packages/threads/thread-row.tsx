@@ -1,5 +1,6 @@
 // One row of the thread list: the label and folder, the running dot, other
-// packages' marks, and a menu to rename, archive, restore or redact the title. A
+// packages' marks, and a menu to rename, archive, restore or redact the title (also asked for by
+// the right-click menu, threads/menu.ts). A
 // double-click on the label renames it in place: Enter saves, Esc cancels.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { REDACTED } from "../../../store/redact.ts";
@@ -9,6 +10,7 @@ import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { Slot } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
 import { indentOf, NeedsYouMark } from "../children/line.tsx";
+import { useMenuRequests } from "./menu.ts";
 
 // level: how many chats it sits under. needsYou: it, or a chat folded under it,
 // asks the owner. onNewUnder: the menu's New chat under this one.
@@ -31,6 +33,14 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
   const [confirmingRedact, setConfirmingRedact] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLLIElement>(null);
+
+  // The right-click menu's Redact title… opens this row's confirm, as its ⋯ does.
+  useMenuRequests("redact-title", (chat) => {
+    if (chat !== thread.id) return;
+    setError(null);
+    setConfirmingRedact(true);
+    setMenuOpen(true);
+  });
 
   // A click outside closes the menu.
   useEffect(() => {
@@ -141,7 +151,7 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
     </div>
   );
   return (
-    <li ref={rowRef} className={active ? "active" : undefined} style={level > 0 ? { paddingLeft: indentOf(level) } : undefined}>
+    <li ref={rowRef} data-menu="chat" data-thread={thread.id} className={active ? "active" : undefined} style={level > 0 ? { paddingLeft: indentOf(level) } : undefined}>
       {level > 0 && <span className="child-arrow" aria-hidden="true">↳</span>}
       {name}
       {needsYou && <NeedsYouMark />}
