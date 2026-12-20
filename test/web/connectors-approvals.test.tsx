@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { check } from "../../src/permissions/rules.ts";
 import { App } from "../../src/web/app.tsx";
 import { EMPTY_LAYOUT, openThread } from "../../src/web/packages/panes/layout.ts";
 import { createStore, type Store } from "../../src/web/store.ts";
@@ -78,6 +79,32 @@ test("long arguments show 4,000 characters, and Show all shows the call's whole 
       expect(pre()).toBe(JSON.stringify(input, null, 2));
       expect(pre()).toContain("THE-END");
       expect(walk(dom.container, (node) => node.tagName === "button" && node.textContent === "Show all").length).toBe(0);
+      await act(async () => root.unmount());
+    } finally {
+      dom.uninstall();
+    }
+  }));
+
+// The server's summary is indented only while the input is shallow, because
+// each level indents every line inside it. Show all must not indent it again.
+test("Show all prints the server's summary whole, so deep input is not indented again", () =>
+  withLayout(async () => {
+    const tool = "notion__notion-create-pages";
+    let content: unknown = "THE-END";
+    for (let level = 0; level < 1000; level++) content = { a: content };
+    const input = { content };
+    const { summary } = check([], [], tool, input, "/tmp");
+    expect(summary.length).toBeGreaterThan(4000);
+    const store = createStore();
+    asking(store, tool, input, summary);
+    const dom = installDom();
+    try {
+      const { createRoot } = await import("react-dom/client");
+      const root = createRoot(dom.container);
+      await act(async () => root.render(<App store={store} />));
+      const showAll = walk(dom.container, (node) => node.tagName === "button" && node.textContent === "Show all")[0];
+      await act(async () => propsOf(showAll).onClick({}));
+      expect(walk(dom.container, (node) => node.tagName === "pre")[0].textContent).toBe(summary);
       await act(async () => root.unmount());
     } finally {
       dom.uninstall();

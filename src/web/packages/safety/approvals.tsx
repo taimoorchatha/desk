@@ -37,19 +37,18 @@ function isTyping(): boolean {
 // text; past this many characters the rest waits behind "Show all".
 const SHOWN_CHARS = 4000;
 
-function Arguments({ asked, events }: { asked: Asked; events: StoredEvent[] }) {
+function Arguments({ asked }: { asked: Asked }) {
   const [showAll, setShowAll] = useState(false);
   const isLong = asked.summary.length > SHOWN_CHARS;
   if (!isLong) return <pre><Shown text={asked.summary} /></pre>;
-  // The call's own input, never a copy cut short; an ask without one shows its summary.
-  const started = events.find((event) => event.type === "tool.started" && (event.data as EventData["tool.started"]).callId === asked.callId);
-  const full = started ? JSON.stringify((started.data as EventData["tool.started"]).input, null, 2) : asked.summary;
+  // The summary is already the call's whole arguments, indented only while
+  // shallow. Indenting the input again here would grow deep input squared.
   // Not through a half of a surrogate pair, which would show as a broken character.
   const isSplitPair = /[\uD800-\uDBFF]/.test(asked.summary[SHOWN_CHARS - 1]!);
   const first = asked.summary.slice(0, isSplitPair ? SHOWN_CHARS - 1 : SHOWN_CHARS);
   return (
     <>
-      <pre><Shown text={showAll ? full : first} /></pre>
+      <pre><Shown text={showAll ? asked.summary : first} /></pre>
       {!showAll && <button type="button" className="link" onClick={() => setShowAll(true)}>Show all</button>}
     </>
   );
@@ -117,7 +116,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   return (
     <div className={isOpen ? "msg approval" : "msg approval closed"}>
       <div className="approval-why"><Shown text={asked.tool} /> needs your approval. <Shown text={asked.reason} /></div>
-      {isConnectorCall ? <Arguments asked={asked} events={events} /> : <pre><Shown text={asked.summary} /></pre>}
+      {isConnectorCall ? <Arguments asked={asked} /> : <pre><Shown text={asked.summary} /></pre>}
       <HiddenNote texts={[asked.tool, asked.reason, asked.summary]} />
       <div className="approval-answers">
         <button disabled={disabled} onClick={() => void answer("allow_once")}>{allowLabel}</button>
