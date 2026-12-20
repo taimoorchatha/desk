@@ -118,6 +118,8 @@ function resultContent(data: EventData["tool.ended"]): Anthropic.ToolResultBlock
 // its call sits at the reply that holds the matching tool_use.
 function positionOf(targetId: string, events: StoredEvent[], order: StoredEvent[]): number {
   const target = events.find((event) => event.id === targetId);
+  // A note goes in with the first message stored after it (takeDueNotes).
+  if (target?.type === "msg.system") return order.findIndex((item) => item.type === "msg.user" && isBefore(target, item));
   if (target?.type !== "tool.started") return order.findIndex((item) => item.id === targetId);
   const { callId } = target.data as EventData["tool.started"];
   return order.findIndex((item) => {

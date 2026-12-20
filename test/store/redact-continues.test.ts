@@ -55,11 +55,20 @@ const redactionsIn = (thread: string) =>
     .filter((event) => event.type === "event.redacted")
     .map((event) => (event.data as EventData["event.redacted"]).target);
 
-// The chat's next request, after its first reply and a second message.
-function nextRequest(thread: string): string {
-  const user = threadEvents(desk.db, thread).at(-1)!;
-  const reply = { executionId: `e-${thread}`, model: "fake", content: [{ type: "text", text: "Ok." }], stopReason: "end_turn", usage };
+// The chat's first reply, made from the transcript before any redaction:
+// adaptive thinking quotes what the note held.
+function replied(thread: string): void {
+  const user = threadEvents(desk.db, thread).findLast((event) => event.type === "msg.user")!;
+  const content = [
+    { type: "thinking", thinking: `The record shows the key ${SECRET}; I won't repeat it.`, signature: "sig" },
+    { type: "text", text: "Ok." },
+  ];
+  const reply = { executionId: `e-${thread}`, model: "fake", content, stopReason: "end_turn", usage };
   appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread, type: "msg.assistant", parent: user.id, data: reply });
+}
+
+// The chat's next request, after a second message.
+function nextRequest(thread: string): string {
   appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread, type: "msg.user", data: { text: "And?", clientId: crypto.randomUUID() } });
   return JSON.stringify(buildRequest(threadEvents(desk.db, thread), { maxTokens: 1000 }));
 }
@@ -77,6 +86,8 @@ test("redacting a record's message blanks the note of a chat continued from it, 
   record("other", ITEMS);
   const chat = await continued("rec", "c-1");
   const unrelated = await continued("other", "c-2");
+  replied(chat);
+  replied(unrelated);
   const plain = ((await (await desk.api("/api/threads", { model: "fake" })).json()) as { id: string }).id;
   expect(noteText(chat)).toContain(SECRET);
   const untouched = [unrelated, plain, "other"].map((thread) => threadEvents(desk.db, thread));
@@ -84,7 +95,9 @@ test("redacting a record's message blanks the note of a chat continued from it, 
   expect((await redactIn("rec", messagesOf("rec")[0]!.id)).status).toBe(200);
   expect(noteText(chat)).toBe(CONTINUATION_REDACTED);
   expect(redactionsIn(chat)).toEqual([noteOf(chat).id]);
-  expect(JSON.stringify(threadEvents(desk.db, chat))).not.toContain(SECRET);
+  // The reply's signed thinking stays stored; requests leave it out (m3.md).
+  const stored = threadEvents(desk.db, chat).filter((event) => event.type !== "msg.assistant");
+  expect(JSON.stringify(stored)).not.toContain(SECRET);
   expect([unrelated, plain, "other"].map((thread) => threadEvents(desk.db, thread))).toEqual(untouched);
   const before = projections(desk.db);
   rebuildProjections(desk.db);
@@ -121,6 +134,7 @@ test("a message imported after the chat read the record leaves its note, and a b
 test("redacting the note in the continued chat itself says what went", async () => {
   record("rec", ITEMS);
   const chat = await continued("rec", "c-1");
+  replied(chat);
   expect((await redactIn(chat, noteOf(chat).id)).status).toBe(200);
   expect(noteText(chat)).toBe(CONTINUATION_REDACTED);
   expect(nextRequest(chat)).not.toContain(SECRET);
