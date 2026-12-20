@@ -13,7 +13,7 @@ import { postJson } from "../../api.ts";
 import { WithActions } from "../../hover-actions.tsx";
 import { CopyButton } from "../../markdown.tsx";
 import { modelValue, useModels } from "../../models.ts";
-import { Slot, type EventActionProps, type MessageRendererProps } from "../../slots.tsx";
+import { contributionsOf, Slot, type EventActionProps, type MessageRendererProps } from "../../slots.tsx";
 import { openThreadFrom, TabThreadContext } from "../../store.ts";
 import { formatTokens } from "../yolo/info.ts";
 import { startCompact } from "./commands.ts";
@@ -80,6 +80,15 @@ function replyAfterCut(events: StoredEvent[], through: string): StoredEvent | un
   return events.find((each) => each.type === "msg.assistant" && each.parent === through);
 }
 
+// A flavour's own words for what it did (compaction.flavour), if one has them.
+function flavourWords(event: StoredEvent, events: StoredEvent[]): string | undefined {
+  for (const each of contributionsOf("compaction.flavour")) {
+    const words = typeof each.divider === "function" ? (each.divider(event, events) as string | undefined) : undefined;
+    if (words) return words;
+  }
+  return undefined;
+}
+
 function CompactionDivider({ event, events }: MessageRendererProps) {
   const data = event.data as Compacted;
   const tab = useContext(TabThreadContext) ?? event.thread;
@@ -89,7 +98,7 @@ function CompactionDivider({ event, events }: MessageRendererProps) {
   const redacted = isRedacted(events, event.id);
 
   const modelName = models.find((model) => modelValue(model) === modelValue({ id: data.model, provider: data.provider }))?.name ?? data.model;
-  let what = data.percent === undefined ? "Compacted" : `Compacted the oldest ${data.percent}%`;
+  let what = flavourWords(event, events) ?? (data.percent === undefined ? "Compacted" : `Compacted the oldest ${data.percent}%`);
   if (undone) what += ", then undone";
   const parts = [what];
   if (data.percent !== undefined) {

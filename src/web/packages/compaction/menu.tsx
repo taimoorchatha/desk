@@ -1,6 +1,7 @@
 // The meter is also a button: its short menu compacts now, or condenses only
 // the oldest share (docs/spec/compaction.md, decisions 7 and 15).
 import { useContext, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Slot } from "../../slots.tsx";
 import { StoreContext } from "../../store.ts";
 import { AutoCompactionSwitch } from "./chat.tsx";
 import { compactHint, startCompact } from "./commands.ts";
@@ -53,6 +54,7 @@ export function MeterMenu({ thread, hover, level, children }: Props) {
             </select>
           </span>
           <AutoCompactionSwitch thread={thread} />
+          <Slot name="compaction.flavour" props={{ thread, close: () => setOpen(false) }} />
           <button role="menuitem" onClick={() => { setOpen(false); openContinue(thread); }}>Continue in a new chat with a summary</button>
           <p className="compact-hint">{compactHint(store.viewOf(thread), `${percent}%`)}</p>
           {error && <p className="error">{error}</p>}

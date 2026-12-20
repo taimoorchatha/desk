@@ -2,7 +2,7 @@ import { threadOrder } from "../../../loop/order.ts";
 import { threadProvider, threadSettings } from "../../../loop/request.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { modelValue, useModels } from "../../models.ts";
-import type { ComposerActionProps } from "../../slots.tsx";
+import { type ComposerActionProps, contributionsOf } from "../../slots.tsx";
 import { formatTokens } from "../yolo/info.ts";
 import { MeterMenu } from "./menu.tsx";
 import "./meter.css";
@@ -38,6 +38,12 @@ function levelOf(tokens: number, window: number): Level {
   return tokens >= trigger * AMBER_FROM ? "amber" : "ok";
 }
 
+// What each flavour adds to the hover (compaction.flavour), one line each.
+function flavourLines(events: StoredEvent[]): string {
+  const lines = contributionsOf("compaction.flavour").flatMap((each) => (typeof each.hover === "function" ? (each.hover(events) as string[]) : []));
+  return lines.map((line) => `\n${line}`).join("");
+}
+
 export function ContextMeter({ thread, events: arrived }: ComposerActionProps) {
   const models = useModels();
   // The web store keeps arrival order; "newest reply" means thread order.
@@ -51,12 +57,12 @@ export function ContextMeter({ thread, events: arrived }: ComposerActionProps) {
   const window = models.find((model) => modelValue(model) === current)?.contextWindow ?? 0;
   const used = tokens.toLocaleString("en-US");
   if (window <= 0) {
-    const hover = `Context: ${used} tokens, from the last reply. This model's window isn't known.`;
+    const hover = `Context: ${used} tokens, from the last reply. This model's window isn't known.${flavourLines(events)}`;
     return <MeterMenu thread={thread} hover={hover}>{formatTokens(tokens)}</MeterMenu>;
   }
 
   const share = tokens / window;
-  const hover = `Context: ${used} of ${window.toLocaleString("en-US")} tokens, from the last reply.`;
+  const hover = `Context: ${used} of ${window.toLocaleString("en-US")} tokens, from the last reply.${flavourLines(events)}`;
   const filled = RING_LENGTH * Math.min(share, 1);
   return (
     <MeterMenu thread={thread} hover={hover} level={levelOf(tokens, window)}>

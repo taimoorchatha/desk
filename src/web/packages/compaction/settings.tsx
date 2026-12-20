@@ -3,6 +3,7 @@
 // the owner never set stays out of the file, so desk's own default applies.
 import { useEffect, useState } from "react";
 import { deskFetch } from "../../api.ts";
+import { contributionsOf, useRegistry } from "../../slots.tsx";
 import { SettingRow } from "../settings/row.tsx";
 import "./settings.css";
 
@@ -13,12 +14,20 @@ type WindowRow = { model: string; tokens: string };
 const DEFAULT_AT = 0.8;
 const DEFAULT_MAX_TOKENS = 400_000;
 const DEFAULT_PREPARE_AT = 0.7;
-const FLAVOURS = [{ id: "summary", label: "Summary" }];
+const SUMMARY = { id: "summary", label: "Summary" };
+
+// Summary, then each flavour a package adds (compaction.flavour).
+function flavours(): { id: string; label: string }[] {
+  const added = contributionsOf("compaction.flavour").filter((each) => typeof each.id === "string" && typeof each.label === "string");
+  return [SUMMARY, ...added.map((each) => ({ id: each.id as string, label: each.label as string }))];
+}
 
 const toRows = (windows: Block["windows"]): WindowRow[] => Object.entries(windows ?? {}).map(([model, tokens]) => ({ model, tokens: String(tokens) }));
 const percentOf = (share: number) => String(Math.round(share * 100));
 
 export function LongChatsSection() {
+  useRegistry();
+  const known = flavours();
   const [file, setFile] = useState<Record<string, unknown> | null>(null);
   const [draft, setDraft] = useState<Block>({});
   const [rows, setRows] = useState<WindowRow[]>([]);
@@ -69,7 +78,7 @@ export function LongChatsSection() {
 
   if (!file) return error ? <section className="settings-section"><h2>Long chats</h2><p className="error">{error}</p></section> : null;
   const isAuto = draft.auto !== false;
-  const flavourUnknown = draft.flavour !== undefined && !FLAVOURS.some((flavour) => flavour.id === draft.flavour);
+  const flavourUnknown = draft.flavour !== undefined && !known.some((flavour) => flavour.id === draft.flavour);
   return (
     <section className="settings-section">
       <h2>Long chats</h2>
@@ -93,7 +102,7 @@ export function LongChatsSection() {
       </SettingRow>
       <SettingRow label="How to condense" help={flavourUnknown ? `Desk has no "${draft.flavour}" flavour, so chats use Summary.` : undefined}>
         <select value={flavourUnknown ? "summary" : (draft.flavour ?? "summary")} onChange={(e) => change("flavour", e.target.value)}>
-          {FLAVOURS.map((flavour) => <option key={flavour.id} value={flavour.id}>{flavour.label}</option>)}
+          {known.map((flavour) => <option key={flavour.id} value={flavour.id}>{flavour.label}</option>)}
         </select>
       </SettingRow>
       <SettingRow label="What summaries should keep" wide>

@@ -10,6 +10,7 @@ import { branchesNote } from "../web/packages/branches/about.ts";
 import { childChatsNote } from "../web/packages/children/about.ts";
 import { longChatsNote } from "../web/packages/compaction/about.ts";
 import { instructionsNote } from "../web/packages/instructions/about.ts";
+import { observationalMemoryNote } from "../web/packages/observe/about.ts";
 import { otherChatsNote } from "../web/packages/peers/about.ts";
 import { approvalsNote, rewindNote } from "../web/packages/safety/about.ts";
 import { settingsNote } from "../web/packages/settings/about.ts";
@@ -41,6 +42,7 @@ export const builtinNotes: FeatureNote[] = [
   activityNote,
   settingsNote,
   longChatsNote,
+  observationalMemoryNote,
 ];
 
 // As /api/yolo decides it (src/http/yolo.ts): only with the sandbox on and

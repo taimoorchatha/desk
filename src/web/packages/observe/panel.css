@@ -1,0 +1,8 @@
+.observations-panel { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 13px; }
+.observations-head { display: flex; align-items: baseline; gap: 8px; }
+.observations-status { color: var(--muted); font-size: 12px; }
+.observations-panel p { margin: 0; }
+.observations-panel button.observations-close { margin: 0 0 0 auto; padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; opacity: 0; }
+.observations-panel:hover button.observations-close, .observations-panel:focus-within button.observations-close { opacity: 1; }
+.observations-text { max-height: 40vh; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; }
+@media (hover: none) { .observations-panel button.observations-close { opacity: 1; } }
