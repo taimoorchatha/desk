@@ -266,3 +266,62 @@ test("Layout: list / panes flips what shows now and keeps it in this browser", a
     leaveBrowser();
   }
 });
+
+// The real list at desktop width with Layout: List, so the keys reach the
+// rows the mounted list lends, as they do in the running app.
+test("in the List layout the mounted list folds on Ctrl+M and maximizes and restores on the command", async () => {
+  attachShell(null);
+  const saved = new Map([
+    ["desk.panes", JSON.stringify(twoPanes())],
+    ["desk.layout.mode", "list"],
+  ]);
+  const dom = installDom();
+  const realFetch = globalThis.fetch;
+  // Maximizing pushes a history entry and restoring goes back from it.
+  let state: unknown = null;
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    localStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) },
+    fetch: async () => new Response("{}", { status: 500 }),
+    history: {
+      get state() {
+        return state;
+      },
+      pushState: (next: unknown) => void (state = next),
+      replaceState: (next: unknown) => void (state = next),
+      back: () => void (state = null),
+    },
+  });
+  (document as any).querySelector = () => null;
+  const element = Object.getPrototypeOf(dom.container);
+  element.getBoundingClientRect = () => ({ top: 0, bottom: 0 });
+  // A maximized row looks for its composer to focus; there is none to find here.
+  element.querySelector = () => null;
+  const row = (key: string) => find(dom.container, (node) => node.attributes?.["data-row"] === key);
+  const toggleOf = (key: string) => find(row(key), (node) => node.attributes?.class === "row-toggle");
+  const maximized = () => JSON.parse(saved.get("desk.list")!).maximized;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(createElement(App, { store: createStore() })));
+    expect(toggleOf("c").attributes["aria-expanded"]).toBe("true");
+    const e = Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyM", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false });
+    await act(async () => void window.dispatchEvent(e));
+    expect(toggleOf("c").attributes["aria-expanded"]).toBe("false");
+
+    await act(async () => void (await runCommand("panes.maximize")));
+    expect(maximized()).toBe("c");
+    await act(async () => void (await runCommand("panes.maximize")));
+    expect(maximized()).toBeNull();
+    await act(async () => root.unmount());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    globalThis.fetch = realFetch;
+    delete element.getBoundingClientRect;
+    delete element.querySelector;
+    delete (globalThis as any).matchMedia;
+    delete (globalThis as any).localStorage;
+    delete (globalThis as any).history;
+    dom.uninstall();
+  }
+});

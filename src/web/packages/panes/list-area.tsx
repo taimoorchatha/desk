@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent } fr
 import { OPEN_THREAD, type OpenThread, type Store } from "../../store.ts";
 import { activeKey, selectThread, type Layout } from "./layout.ts";
 import { dropGone, expand, fold, loadList, markSeen, maximize, rows, saveList, type ListState, type Row } from "./list.ts";
+import { attachList } from "./keys.ts";
 import { ListRow, rowNeedsYou } from "./row.tsx";
 import type { Ctx } from "./shell.tsx";
 import { trackViewport } from "./viewport.ts";
@@ -247,6 +248,19 @@ export function ListArea({ ctx }: Props) {
     if (node) nodes.current.set(key, node);
     else nodes.current.delete(key);
   }
+
+  // The pane keys act on rows while the list shows: Ctrl+M folds the focused
+  // row, and "Maximize or restore row" goes through the same handlers as the
+  // row's own buttons, so the history entry follows. Lent again after every
+  // render, so the keys always reach the handlers that see the current list.
+  useEffect(() => {
+    attachList({
+      fold: (key) => setList((now) => fold(now, key)),
+      maximized: () => maximizedRow?.key ?? null,
+      maximize: (key) => (key === null ? restore() : maximizeRow(key)),
+    });
+    return () => attachList(null);
+  });
 
   // The chip floats over the list rather than in it, so its coming or going moves no row.
   return (
