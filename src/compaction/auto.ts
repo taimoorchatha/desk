@@ -156,7 +156,9 @@ export function createCompactions(deps: AutoDeps) {
     }
     const runDeps = { llm: deps.llm, bus: deps.bus, append: deps.append, eventsOf: deps.eventsOf, flavours, retryDelaysMs: deps.retryDelaysMs };
     const run = { thread, by: "auto" as const, executionId: execution.executionId, keep: settings.instructions, flavour: flavour.id, signal };
-    const result = await runCompaction(runDeps, run);
+    const compacting = runCompaction(runDeps, run);
+    prepared.holdWhile(thread, compacting);
+    const result = await compacting;
     // Refused (nothing new since the last compaction): the step goes on as it is.
     if ("refused" in result) return NOTHING;
     if (result.outcome === "failed") tally.failed = true;

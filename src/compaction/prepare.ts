@@ -114,6 +114,8 @@ function untilSettled(done: Promise<void>, signal: AbortSignal): Promise<void> {
   });
 }
 
+const noop = () => {};
+
 function preparedEvent(thread: string, through: string, flavour: Flavour, written: Written, tokens: { before: number; after: number }): AppendInput {
   const data: EventData["context.prepared"] = {
     through,
@@ -131,8 +133,9 @@ function preparedEvent(thread: string, through: string, flavour: Flavour, writte
 
 export function createPrepared(deps: PrepareDeps) {
   // One summary in flight per chat. Its controller stops it when the chat
-  // changes under it; a stopped one writes nothing, as Stop never does.
-  const inFlight = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  // changes under it; a stopped one writes nothing, as Stop never does. A
+  // fresh compaction at the trigger has none: the reply's own signal stops it.
+  const inFlight = new Map<string, { controller?: AbortController; done: Promise<void> }>();
   // Chats whose summary failed in a way that was billed: not tried again
   // until the chat compacts, or a model that can't summarise it bills each reply.
   const gaveUp = new Set<string>();
@@ -140,11 +143,11 @@ export function createPrepared(deps: PrepareDeps) {
   deps.bus.subscribe((frame) => {
     if (frame.type !== "event") return;
     const { event } = frame;
-    if (discards(event)) inFlight.get(event.thread)?.controller.abort();
+    if (discards(event)) inFlight.get(event.thread)?.controller?.abort();
     // A branch's view takes in its parent's later redactions, but the event
     // names the parent, so a branch's summary would quote the redacted text.
     // Redactions are rare: every summary in flight is stopped.
-    if (event.type === "event.redacted") for (const writing of inFlight.values()) writing.controller.abort();
+    if (event.type === "event.redacted") for (const writing of inFlight.values()) writing.controller?.abort();
     if (event.type === "context.compacted") gaveUp.delete(event.thread);
     // Later, so the step that stored the reply goes on first.
     if (event.type === "msg.assistant") setTimeout(() => void consider(event.thread), 0);
@@ -239,5 +242,13 @@ export function createPrepared(deps: PrepareDeps) {
     return true;
   }
 
-  return { apply };
+  // A fresh compaction at the trigger takes the chat's slot too. A step whose
+  // tools finish without I/O reaches the trigger before the listener's
+  // setTimeout, and the listener would then pay for a second summary.
+  function holdWhile(thread: string, compacting: Promise<unknown>) {
+    const done = compacting.then(noop, noop).finally(() => inFlight.delete(thread));
+    inFlight.set(thread, { done });
+  }
+
+  return { apply, holdWhile };
 }

@@ -335,3 +335,28 @@ test("in a reply loop, the summary prepared after one step goes in at a later st
   const first = requests.at(-1)!.messages[0]!.content as { text: string }[];
   expect(first[0]!.text.startsWith(SUMMARY_HEADER)).toBe(true);
 });
+
+test("in a reply loop, a step that jumps past the trigger with a tool that ends at once pays for one summary", async () => {
+  const probe: ToolDef = { name: "probe", description: "probe", inputSchema: { type: "object" }, parse: (input) => input, kind: "read", parallel: true, title: () => "probe", run: async () => ({ output: "ok" }) };
+  const call = (input: number): FakeTurn => ({ text: "working", toolCalls: [{ name: "probe", input: {} }], usage: { input, output: 5, cacheRead: 0, cacheWrite: 0 } });
+  // Under the mark (560), then straight over the trigger (800) in one step.
+  const steps = [call(100), call(900), { text: "Done." }];
+  const requests: LlmRequest[] = [];
+  const isSummary = (request: LlmRequest) => (request.messages.at(-1)!.content as { text?: string }[]).some((block) => block.text?.startsWith(SUMMARY_PROMPT));
+  let summaries = 0;
+  // A summary takes a while, as a real one does, so the listener's timer fires during it.
+  const llm = createFakeLlm((request) => (isSummary(request) ? (summaries++, { text: "<summary>S.</summary>", delayMs: 20 }) : steps[requests.push(request) - 1]!));
+  const db = openDb(":memory:");
+  migrate(db, coreMigrations);
+  const clock = createClock();
+  const created = { title: "T", model: "fake", effort: "medium", system: "s", workspace: home, tools: toApiTools([probe]) };
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "thread.created", data: created });
+  appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "go", clientId: "go" } });
+  const replies = createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, tools: [probe], ownerRules: () => [{ tool: "*", effect: "allow" as const }], retryDelaysMs: [] });
+  replies.start("t1");
+  await until(() => !replies.isRunning("t1"));
+  await Bun.sleep(50);
+
+  expect(summaries).toBe(1);
+  expect(threadEvents(db, "t1").filter((event) => event.type === "context.compacted")).toHaveLength(1);
+});
