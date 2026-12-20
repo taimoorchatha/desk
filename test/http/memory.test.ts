@@ -8,7 +8,8 @@ import { savesWithoutAsking } from "../../src/memory/consent.ts";
 import { MEMORY_THREAD } from "../../src/memory/events.ts";
 import { listMemories, memoriesFor, saveMemory } from "../../src/memory/store.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
-import type { EventData } from "../../src/types.ts";
+import type { EventData, ServerFrame } from "../../src/types.ts";
+import { createStore } from "../../src/web/store.ts";
 import { startDesk } from "./server.ts";
 
 let desk: ReturnType<typeof startDesk>;
@@ -167,6 +168,47 @@ test("Delete for good redacts each of the memory's events, and it is gone from t
   expect(memoriesFor(desk.db, repo).map((each) => each.id)).not.toContain(memory.id);
   for (const action of ["restore", "purge", "tell", "edit"]) {
     expect((await json(`/api/memory/${memory.id}/${action}`, { text: "back" })).status).toBe(404);
+  }
+});
+
+// An open tab, as a page load makes one: the log replayed from the start, then every live frame.
+async function openTab() {
+  const store = createStore();
+  // Bun's WebSocket accepts headers; its types only describe the browser constructor.
+  const ws = new WebSocket(`ws://${desk.host}/api/live`, { headers: desk.headers } as unknown as string[]);
+  const frames: ServerFrame[] = [];
+  ws.onmessage = (e) => {
+    const frame = JSON.parse(e.data as string) as ServerFrame;
+    frames.push(frame);
+    store.apply(frame);
+  };
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
+  ws.send(JSON.stringify({ type: "hello", after: 0 }));
+  await until(() => frames.some((frame) => frame.type === "synced"));
+  return { ws, frames, store };
+}
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
+  expect(check()).toBe(true);
+}
+
+test("Delete for good reaches an open tab: its copy of the text is blanked, with no reload", async () => {
+  const memory = await add("The staging password hint is a blue whale.");
+  const tab = await openTab();
+  const held = () => JSON.stringify(tab.store.get().events.get(MEMORY_THREAD) ?? []);
+  expect(held()).toContain("blue whale");
+  try {
+    expect((await json(`/api/memory/${memory.id}/purge`, {})).body).toEqual({ ok: true });
+    const live = () => tab.frames.flatMap((frame) => (frame.type === "event" ? [frame.event] : []));
+    await until(() => live().some((event) => event.type === "event.redacted"));
+    await until(() => !held().includes("blue whale"));
+    expect(live().some((event) => event.type === "memory.forgotten" && (event.data as { id: string }).id === memory.id)).toBe(true);
+  } finally {
+    tab.ws.close();
   }
 });
 

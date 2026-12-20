@@ -113,10 +113,19 @@ export function createMemoryRoutes(deps: HttpDeps) {
   // Delete for good: forgotten first, so no chat recalls it, then every one of
   // its events redacted (M3's one exception to append-only history). Chats
   // whose system prompt pinned it keep that line; the list names them.
+  // Every appended event is published: an open tab replayed the memory's text
+  // and blanks its copy only when the event.redacted reaches it live, since a
+  // reconnect replays from after its cursor.
   function postPurge(id: string): Response {
-    if (!findMemory(id)!.forgotten) forgetMemory(db, deps.node, deps.clock, id, "owner");
+    if (!findMemory(id)!.forgotten) {
+      forgetMemory(db, deps.node, deps.clock, id, "owner");
+      const forgotten = eventsOf(id).findLast((event) => event.type === "memory.forgotten")!;
+      deps.bus.publish({ type: "event", event: forgotten });
+    }
     // No copies: a memory's text reaches chats only as their pinned index.
-    for (const event of eventsOf(id)) redact(db, deps.node, deps.clock, event, PURGE_REASON, []);
+    for (const event of eventsOf(id)) {
+      for (const redaction of redact(db, deps.node, deps.clock, event, PURGE_REASON, [])) deps.bus.publish({ type: "event", event: redaction });
+    }
     return Response.json({ ok: true });
   }
 
