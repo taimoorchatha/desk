@@ -1,6 +1,6 @@
 # Memory: project instructions, notes kept across chats, and long chats
 
-Status: **MI approved for v0.1, 2026-12-19; MM superseded by `docs/spec/observational-memory.md` (2026-12-19).** Memory across chats is now observational memory's memory layer: decisions 6 to 12 below are kept as its rules and its packages MMA to MMH are built there, with the changes that spec lists (its decisions 9 and 10). Long chats are `docs/spec/compaction.md` (v1) and observational memory as an opt-in flavour of it; decision 13 below is superseded by those two. Nothing here is built yet. The owner asked, 2026-12-19: "is the agents aware of it's harness? and do we have any concept of memory yet?" The first half is AWARE (`docs/spec/awareness.md`, built). The answer to the second is no: desk loads no AGENTS.md or CLAUDE.md (M5's loader was never built; `docs/spec/m5a.md` said its trust decision would cover it), keeps nothing from one chat to the next, and has no compaction (#62) or observational memory (#50). Skills (m5a) aren't built either.
+Status: **built, 2026-12-20** (MIA to MIE on 2026-12-19; MMA to MMH, as observational memory's memory layer, on 2026-12-20; the golden paths G500 to G514 are in `docs/uat/golden-path.md`, written from what was built). "As built" below lists what differs from the decisions. **MI approved for v0.1, 2026-12-19; MM superseded by `docs/spec/observational-memory.md` (2026-12-19).** Memory across chats is now observational memory's memory layer: decisions 6 to 12 below are kept as its rules and its packages MMA to MMH are built there, with the changes that spec lists (its decisions 9 and 10). Long chats are `docs/spec/compaction.md` (v1) and observational memory as an opt-in flavour of it; decision 13 below is superseded by those two. The owner asked, 2026-12-19: "is the agents aware of it's harness? and do we have any concept of memory yet?" The first half is AWARE (`docs/spec/awareness.md`, built). The answer to the second is no: desk loads no AGENTS.md or CLAUDE.md (M5's loader was never built; `docs/spec/m5a.md` said its trust decision would cover it), keeps nothing from one chat to the next, and has no compaction (#62) or observational memory (#50). Skills (m5a) aren't built either.
 
 This spec designs memory as three layers, each its own package:
 1. **Project instructions** (package key **MI**): AGENTS.md or CLAUDE.md files from the chat's folder up to its repository root, plus the owner's own file, pinned into a new chat's system prompt once the owner approves them.
@@ -277,6 +277,23 @@ Layers 1 and 2 are about what a chat **starts** with. Layer 3 is about a chat th
 
 MI and MM don't depend on #62 or #50, and those don't depend on MI or MM, apart from decision 13's requirement to keep `system` pinned.
 
+## As built (MIA to MIE, MMA to MMH, merged 2026-12-19 to 2026-12-20)
+
+Everything in "Decisions" and "Routes" is built, with `docs/spec/observational-memory.md`'s changes to MM (memories suggested from observations, OMI), except what follows. Where this list and a decision disagree, this list is what the code does, and `docs/uat/golden-path.md` (G500 to G514, "Project instructions and saved memories") is written from it. The sections above keep the spec as it was approved.
+
+**Not as decided**
+- **Your instructions are capped at 16 KB,** the most a chat loads from one file, not 32 KB: `PUT /api/instructions/home` refuses more ("Your instructions are at most 16 KB"), and the row's help counts "… of 16 KB".
+- **A changed file** asks "AGENTS.md changed since you approved it. Use the new one · Review · Not now", without counting the changed lines, and Review shows the whole file without marking them.
+- **No per-chat checkboxes in the new-chat panel.** `POST /api/threads` takes `instructions: false` and `memory: false` (decision 1), but no "More" row offers them; Settings → Memory → Switches turns either layer off for new chats.
+- **The cards' words:** "Save this memory for chats in <folder>? New chats will read it, word for word." (or "for every chat") with the note's text, and "Forget this memory for chats in <folder>? New chats won't see it; you can restore it in Settings → Memory." Neither has Always.
+- **Forget always asks.** No switch skips a chat's `forget`, and another chat's message can't run it. Settings' own Forget is the owner's, with Undo.
+- **The folder switch is for that exact folder.** A subfolder is its own scope with its own switch, so turning one on never reaches another. Since OMI it also covers the observer's lasting lines: with it on, every lasting line a pass writes in a chat in that folder is saved there unreviewed, with no card, lines a chat read from files included (observational-memory.md, "As built"). Settings' warning and Guard rails' row say "a memory a chat saves"; `SECURITY.md` says what it means, and `docs/security/audit.md` (MEM-3) tracks the wording.
+- **The index's closing lines** read "And N more: recall lists them." and "N notes saved without the owner's check: recall lists them."
+- **Settings → Memory** is in the Chats group and marked as holding a guard rail. It has a group for every folder a chat works in, even with no memory yet, so the switch can be set before the first save. Suggested memories is a section of its own, not part of this one.
+- **Imported memories** in a folder this desk doesn't have are listed under that path, with no "folder not found" mark and no "⋯ → Move to…".
+- **Find memories** is a button in an imported record's composer, "Find memories · …" with the tokens it carries, not under "⋯". It opens a chat titled "Memories from <title>" with the record's newest part that fits and the fixed task, pinned `memory.askAlways`; a chat started under it asks for every save too. It is not the observer, which observational-memory.md decision 9 planned.
+- **Secrets** are found by import's patterns in `src/import/secrets.ts`, not a shared `src/secrets/patterns.ts`. A refusal names the kind as the patterns do: "This looks like a secret (aws access key). desk never saves secrets in memory."
+
 ## The desk invariants, checked
 
 | Invariant | How this spec keeps it |
@@ -310,7 +327,7 @@ All behind the guard, in new `src/http/instructions.ts` and `src/http/memory.ts`
 
 ## Golden paths (G500 to G514)
 
-G480 to G497 are connectors.md's. This spec takes G500 to G514. Run each on a fresh `DESK_HOME`, with `DESK_NO_OPEN=1`, on a port other than 4141, never with `~/.desk` or `~/.desk-dev`, on the fake model. Paths where the model calls a memory tool use the fake model's scripted turns (`createFakeLlm`), in the loop test named beside them, and in the browser where the dev fake can script them.
+G480 to G497 are connectors.md's. This spec takes G500 to G514. The flows as built, which differ from these in places, are in `docs/uat/golden-path.md` ("Project instructions and saved memories"); run those. Run each on a fresh `DESK_HOME`, with `DESK_NO_OPEN=1`, on a port other than 4141, never with `~/.desk` or `~/.desk-dev`, on the fake model. Paths where the model calls a memory tool use the fake model's scripted turns (`createFakeLlm`), in the loop test named beside them, and in the browser where the dev fake can script them.
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
