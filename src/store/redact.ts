@@ -334,22 +334,39 @@ function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
 // record's messages through `continues.through` (src/import/continue.ts),
 // and so does a summary chat of it. A "recent" transcript may have left the
 // target out, but telling that would mean rebuilding it with the budget of
-// the model picked then, so any note whose record held the target when it
-// was read goes. Blanked in its own thread, by its own event.redacted. Read
-// only when redacting, never on the request path.
-function continuingNotes(db: Database, target: StoredEvent): StoredEvent[] {
-  if (target.type !== "import.message") return [];
+// the model picked then, so any chat whose record held the target when it
+// was read is returned.
+function chatsCopyingMessage(db: Database, target: StoredEvent): string[] {
   const sql = `SELECT c.thread AS thread, t.raw AS through FROM events c
       LEFT JOIN events t ON t.id = json_extract(c.raw, '$.data.continues.through')
     WHERE c.type = 'thread.created' AND json_extract(c.raw, '$.data.continues.record') = ?`;
   const chats = db.query<{ thread: string; through: string | null }, [string]>(sql).all(target.thread);
+  // A message imported after the chat read the record isn't in its copy.
+  // A `through` this log doesn't hold can't prove that, so the note goes.
+  const isAfterCopy = (through: string | null) => through !== null && isBefore(JSON.parse(through) as DeskEvent, target);
+  return chats.filter((chat) => !isAfterCopy(chat.through)).map((chat) => chat.thread);
+}
+
+// A "summary" continuation's note copies its summary chat's newest reply
+// (finishedSummary in src/import/continue.ts), so a chat continued from that
+// summary after the reply was stored may hold it.
+function chatsCopyingSummary(db: Database, target: StoredEvent): string[] {
+  const sql = "SELECT raw FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.continues.summary') = ?";
+  const created = db.query<{ raw: string }, [string]>(sql).all(target.thread).map((row) => JSON.parse(row.raw) as DeskEvent);
+  return created.filter((event) => isBefore(target, event)).map((event) => event.thread);
+}
+
+// The transcript notes of the continued chats that copied the target: an
+// imported message, or a summary chat's reply. Each is blanked whole in its
+// own thread, by its own event.redacted. Read only when redacting, never on
+// the request path.
+function continuingNotes(db: Database, target: StoredEvent): StoredEvent[] {
+  let chats: string[] = [];
+  if (target.type === "import.message") chats = chatsCopyingMessage(db, target);
+  if (target.type === "msg.assistant") chats = chatsCopyingSummary(db, target);
   const notes: StoredEvent[] = [];
   for (const chat of chats) {
-    // A message imported after the chat read the record isn't in its copy.
-    // A `through` this log doesn't hold can't prove that, so the note goes.
-    const isAfterCopy = chat.through !== null && isBefore(JSON.parse(chat.through) as DeskEvent, target);
-    if (isAfterCopy) continue;
-    const [note] = eventsOfTypes(db, ["msg.system"], chat.thread);
+    const [note] = eventsOfTypes(db, ["msg.system"], chat);
     if (!note || (note.data as EventData["msg.system"]).text === CONTINUATION_REDACTED) continue;
     notes.push(note);
   }

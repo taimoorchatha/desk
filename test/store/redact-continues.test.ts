@@ -150,3 +150,33 @@ test("a record's message isn't redacted while a chat continued from it is replyi
   desk.running.delete(chat);
   expect((await redactIn("rec", message)).status).toBe(200);
 });
+
+// A summary chat of `thread` whose reply is done, as the reply loop stores it.
+async function summarized(thread: string, text: string): Promise<{ summary: string; reply: StoredEvent }> {
+  const res = await desk.api(`/api/imports/records/${thread}/continue`, { how: "summarize", clientId: crypto.randomUUID() });
+  const summary = ((await res.json()) as { id: string }).id;
+  const append = (type: string, data: unknown, parent?: string) => appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: summary, type, data, parent });
+  const user = threadEvents(desk.db, summary).at(-1)!;
+  append("execution.started", { executionId: "es" });
+  const reply = append("msg.assistant", { executionId: "es", model: "fake", content: [{ type: "text", text }], stopReason: "end_turn", usage }, user.id);
+  append("execution.ended", { executionId: "es", outcome: "done" });
+  return { summary, reply };
+}
+
+test("redacting a summary chat's reply blanks the note of a chat continued from that summary", async () => {
+  const CODENAME = "PROJECT-NIGHTJAR-7731";
+  record("rec", [
+    { kind: "message", role: "user", text: "plan the launch" },
+    { kind: "message", role: "assistant", text: "Planned.", model: "gpt-5.5-codex" },
+  ]);
+  const { summary, reply } = await summarized("rec", `Launch plan for ${CODENAME}.`);
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "summary", summary, text: "Go on", clientId: "c-2" });
+  const chat = ((await res.json()) as { id: string }).id;
+  expect(noteText(chat)).toContain(CODENAME);
+  replied(chat);
+
+  expect((await redactIn(summary, reply.id)).status).toBe(200);
+  expect(noteText(chat)).toBe(CONTINUATION_REDACTED);
+  expect(redactionsIn(chat)).toEqual([noteOf(chat).id]);
+  expect(nextRequest(chat)).not.toContain(CODENAME);
+});
