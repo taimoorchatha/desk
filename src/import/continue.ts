@@ -174,7 +174,7 @@ function finishedSummary(deps: HttpDeps, record: string, chat: string | undefine
 function startChat(deps: HttpDeps, record: string, created: EventData["thread.created"], note: string, user: EventData["msg.user"]): Response {
   const earlierSql = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
     WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
-  const thread = Bun.randomUUIDv7();
+  const thread = crypto.randomUUID();
   const store = deps.db.transaction((): { id: string; events: StoredEvent[] } => {
     const earlier = deps.db.query<{ thread: string }, [string, string, string]>(earlierSql).get(user.clientId, record, created.continues!.how);
     if (earlier) return { id: earlier.thread, events: [] };

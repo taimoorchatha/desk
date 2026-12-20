@@ -1,7 +1,7 @@
 // Continuing an imported record in a new desk chat: the route, whole and
 // recent, in one transaction; the record itself stays as it was.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
@@ -275,4 +275,12 @@ test("an agent isn't offered as a target: its turns send only shown notes, so it
   }
   expect(desk.db.query("SELECT COUNT(*) AS n FROM threads").get()).toEqual({ n: 1 });
   expect(desk.started).toEqual([]);
+});
+
+test("src/import calls no Bun API: those stay in src/store, src/http and process-spawning code (CLAUDE.md)", () => {
+  const folder = join(import.meta.dir, "../../src/import");
+  const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
+  expect(files.length).toBeGreaterThan(10);
+  const usingBun = files.filter((name) => /\bBun\./.test(readFileSync(join(folder, name), "utf8")));
+  expect(usingBun).toEqual([]);
 });
