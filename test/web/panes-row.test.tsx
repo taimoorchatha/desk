@@ -291,3 +291,10 @@ test("live text and new events in an expanded row scroll only its own messages, 
     }
   });
 });
+
+test("an expanded row is the box its chat's floating parts sit in, as a pane is", async () => {
+  const css = await Bun.file(new URL("../../src/web/packages/panes/list.css", import.meta.url)).text();
+  const rowBox = css.match(/\.row-box \{([^}]*)\}/)![1]!;
+  expect(rowBox).toContain("position: relative");
+  expect(rowBox).toContain("overflow: clip");
+});
