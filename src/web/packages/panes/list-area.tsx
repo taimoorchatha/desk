@@ -26,7 +26,7 @@ function historyMark(): string | null {
   return history.state?.[MARK] ?? null;
 }
 
-// The entry keeps the chat's URL, so the shell, which follows the focused
+// The mark keeps the chat's URL, so the shell, which follows the focused
 // chat in the URL, has no entry of its own to add on top of it.
 function urlOf(row: Row): string | undefined {
   if (row.item.kind !== "chat") return undefined;
@@ -141,9 +141,14 @@ export function ListArea({ ctx }: Props) {
       return;
     }
     if (marked === maximizedRow.key) return;
-    const state = { [MARK]: maximizedRow.key };
-    if (marked === null) history.pushState(state, "", urlOf(maximizedRow));
-    else history.replaceState(state, "", urlOf(maximizedRow));
+    // The entry under the mark names the same chat, as selecting its tab
+    // would, so leaving the mark changes no hash and the shell moves no focus.
+    const url = urlOf(maximizedRow);
+    const here = `${location.pathname}${location.search}${location.hash}`;
+    const isOtherChat = url !== undefined && url !== here;
+    if (marked !== null) history.replaceState(null, "", url);
+    else if (isOtherChat) history.pushState(null, "", url);
+    history.pushState({ [MARK]: maximizedRow.key }, "", url);
   }, [maximizedRow?.key]);
   useEffect(() => {
     const onPop = () => setList((now) => maximize(now, historyMark()));

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { App } from "../../src/web/app.tsx";
 import { attachShell } from "../../src/web/packages/panes/keys.ts";
-import { EMPTY_LAYOUT, openAt, openBeside, openThread, selectThread, type Layout } from "../../src/web/packages/panes/layout.ts";
+import { activeKey, EMPTY_LAYOUT, openAt, openBeside, openThread, selectThread, type Layout } from "../../src/web/packages/panes/layout.ts";
 import { createStore, openThreadFrom, type Store } from "../../src/web/store.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { installDom } from "./dom.ts";
@@ -188,7 +188,8 @@ test("maximizing moves the caret to the row's composer, and only one row is maxi
     expect(savedLayout()).toEqual(selectThread(layout, "t2"));
     await click(saying(row(container, "t2"), "Restore"));
     expect(isMaximized(container, "t2")).toBe(false);
-    expect(entries[at]!.state).toBeNull();
+    expect(entries[at]).toEqual({ state: null, url: "/#t-t2" });
+    expect(activeKey(savedLayout())).toBe("t2");
   });
 });
 
@@ -214,6 +215,27 @@ test("a chat shown in place in the maximized row's tab (/fork, the branch switch
     expect(tabsOf(savedLayout())).toEqual(["t1", "t2", "t4"]);
     expect(isMaximized(container, "t4")).toBe(true);
     expect(entries[at]).toEqual({ state: { deskListMaximized: "t4" }, url: "/#t-t4" });
+    // Back goes to the list with the new chat in the tab, not to the one it replaced.
+    await back();
+    expect(isMaximized(container, "t4")).toBe(false);
+    expect(tabsOf(savedLayout())).toEqual(["t1", "t2", "t4"]);
+    expect(activeKey(savedLayout())).toBe("t4");
+  });
+});
+
+test("Back from a row maximized from the ⋯ menu, not the focused one, leaves the list where it was and that row focused", async () => {
+  await mounted(twoPanes(), storeWith("t1", "t2", "t3"), async (container) => {
+    const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+    area.scrollTop = 300;
+    // Bringing a row into view moves the list, as a browser does.
+    for (const key of ["t1", "t2", "t3"]) row(container, key).scrollIntoView = () => void (area.scrollTop = 60);
+    await click(saying(row(container, "t1"), "Maximize"));
+    expect(entries.map((entry) => entry.url)).toEqual(["/#t-t3", "/#t-t1", "/#t-t1"]);
+    await back();
+    expect(isMaximized(container, "t1")).toBe(false);
+    expect(area.scrollTop).toBe(300);
+    expect(activeKey(savedLayout())).toBe("t1");
+    expect(fakeLocation.hash).toBe("#t-t1");
   });
 });
 
