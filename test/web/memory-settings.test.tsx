@@ -290,7 +290,7 @@ test("a folder whose switch is on keeps its group with no memories", async () =>
   await ui.done();
 });
 
-test("Delete for good asks first, names the chats that keep its line, then blanks it", async () => {
+test("Delete for good asks first, says the chats that started with it keep its line for good, then blanks it", async () => {
   const id = save("Password hint: blue horse", "owner");
   chatPinning("t-purge-ui", [id]);
   const ui = await render();
@@ -299,6 +299,9 @@ test("Delete for good asks first, names the chats that keep its line, then blank
   await ui.settle(() => props(ui.inRow(row(), "Delete for good")).onClick());
   expect(row().textContent).toContain("Delete this note for good?");
   expect(row().textContent).toContain("Chat t-purge-ui");
+  // A thread.created event can't be redacted, and Tell them 404s a purged id.
+  expect(row().textContent).toContain("their system prompt keeps its line; desk can't take it out there, and after this Tell them can't reach them");
+  expect(row().textContent).not.toContain("until you redact it");
   expect(memoryOf(id).forgotten).toBe(false);
   await ui.settle(() => props(ui.inRow(row(), "Cancel")).onClick());
   expect(row().textContent).not.toContain("Delete this note for good?");

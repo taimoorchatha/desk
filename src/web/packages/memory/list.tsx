@@ -170,7 +170,8 @@ function MemoryRow({ memory, readOnly, run, onForget }: RowProps) {
           Delete this note for good? desk blanks its text in the log, and it can't be undone.
           {memory.chats.length > 0 && (
             <>
-              {" "}These chats started with it and keep its line until you redact it there: <ChatLinks chats={memory.chats} />.
+              {/* A thread.created event can't be redacted, and Tell them answers 404 once the id is purged. */}
+              {" "}These chats started with it, and their system prompt keeps its line; desk can't take it out there, and after this Tell them can't reach them: <ChatLinks chats={memory.chats} />.
             </>
           )}{" "}
           <button type="button" className="link" onClick={() => void run(`${base}/purge`)}>Delete</button> · <button type="button" className="link" onClick={() => setConfirmDelete(false)}>Cancel</button>
