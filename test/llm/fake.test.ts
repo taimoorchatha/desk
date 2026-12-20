@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { replyCalls } from "../../src/llm/content.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
+import { OBSERVER_PROMPT, observerMessage, REFLECTOR_PROMPT, reflectorMessage } from "../../src/observe/prompt.ts";
 import type { LlmEvent, LlmRequest } from "../../src/types.ts";
 
 const request: LlmRequest = {
@@ -178,5 +179,39 @@ describe("createFakeLlm", () => {
     const models = await createFakeLlm([]).listModels();
 
     expect(models).toEqual([{ id: "fake", name: "fake (canned)", contextWindow: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }]);
+  });
+
+  test("answers the observer with fixed dated lines and a scripted lasting line, without taking a turn", async () => {
+    const llm = createFakeLlm([{ text: "the chat's own turn" }]);
+    const transcript = "Date: 2026-12-19\n[owner · 14:03]\nAlways run bun test before committing.\n[assistant · fake · 14:04]\nI always will.";
+    const observer = { ...request, system: OBSERVER_PROMPT, messages: [{ role: "user" as const, content: observerMessage("", transcript) }] };
+
+    const result = await llm.stream(observer, () => {}, new AbortController().signal);
+
+    const notes = (result.content[0] as { text: string }).text;
+    expect(notes).toBe(
+      [
+        "Date: 2026-12-19",
+        "- (12:00) [medium] The fake observer read 2 items.",
+        "- (12:00) [high] Always run bun test before committing. (lasting, owner)",
+        "- (12:00) [high] I always will. (lasting, from a file)",
+        "Current task: carry on.",
+      ].join("\n"),
+    );
+    expect(result.usage.output).toBeGreaterThan(0);
+    const own = await llm.stream(request, () => {}, new AbortController().signal);
+    expect(own.content).toEqual([{ type: "text", text: "the chat's own turn", citations: null }]);
+  });
+
+  test("answers the reflector with a fixed line and the lasting lines kept", async () => {
+    const llm = createFakeLlm([]);
+    const log = "Date: 2026-12-19\n- (14:03) [high] Rule. (lasting, owner)\n- (14:05) [done] Fixed it.\nCurrent task: go on.";
+    const reflector = { ...request, system: REFLECTOR_PROMPT, messages: [{ role: "user" as const, content: reflectorMessage(log) }] };
+
+    const result = await llm.stream(reflector, () => {}, new AbortController().signal);
+
+    expect((result.content[0] as { text: string }).text).toBe(
+      "Date: 2026-12-19\n- (12:00) [medium] The fake reflector condensed 2 lines.\n- (14:03) [high] Rule. (lasting, owner)\nCurrent task: carry on.",
+    );
   });
 });

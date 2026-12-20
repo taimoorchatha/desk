@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { createFakeLlm, type FakeTurn } from "../../src/llm/fake.ts";
 import type { ObserveEventData } from "../../src/observe/events.ts";
 import { observe, observerFailing, observerModel } from "../../src/observe/observe.ts";
-import type { AppendInput, LlmRequest, ModelInfo } from "../../src/types.ts";
+import type { AppendInput, Llm, LlmRequest, ModelInfo } from "../../src/types.ts";
 import { createChat } from "../compaction/chat.ts";
 
 const NOTES = "Date: 2026-12-19\n- (14:03) [high] The owner asked. (lasting, owner)\nCurrent task: answer.";
@@ -13,10 +13,16 @@ const usage = { input: 50, output: 20, cacheRead: 0, cacheWrite: 0 };
 function setup(turn: (req: LlmRequest) => FakeTurn) {
   const chat = createChat();
   const requests: LlmRequest[] = [];
-  const llm = createFakeLlm((req) => {
-    requests.push(req);
-    return turn(req);
-  });
+  // The fake answers the observer's prompt itself (OMC); under another
+  // system prompt it plays this test's script instead.
+  const scripted = createFakeLlm(turn);
+  const llm: Llm = {
+    listModels: scripted.listModels,
+    stream(req, onEvent, signal) {
+      requests.push(req);
+      return scripted.stream({ ...req, system: "scripted observer" }, onEvent, signal);
+    },
+  };
   const stored: AppendInput[] = [];
   const append = (...inputs: AppendInput[]) => {
     for (const input of inputs) {
