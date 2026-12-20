@@ -269,3 +269,25 @@ test("each row carries the tab mark, its buttons are labelled, and its menu fold
     expect(JSON.stringify(savedLayout())).not.toContain('"t1"');
   });
 });
+
+test("live text and new events in an expanded row scroll only its own messages, never the list", async () => {
+  const store = storeWith("t1", "t2", "t3");
+  await mounted(twoPanes(), store, async (container) => {
+    const area = find(container, (node) => node.attributes?.class === "list-area")[0];
+    // As in a browser, scrollIntoView scrolls every scrolling ancestor, the list included.
+    const element = Object.getPrototypeOf(container);
+    const realScroll = element.scrollIntoView;
+    element.scrollIntoView = function (this: any) {
+      for (let node = this.parentNode; node; node = node.parentNode) node.scrollTop = 600;
+    };
+    try {
+      area.scrollTop = 0;
+      await apply(store, "t3", "execution.started", { executionId: "x" });
+      for (let i = 0; i < 5; i++) await act(async () => store.apply({ type: "live.text", thread: "t3", executionId: "x", delta: "word " }));
+      await apply(store, "t3", "msg.assistant", reply("done"));
+      expect(area.scrollTop).toBe(0);
+    } finally {
+      element.scrollIntoView = realScroll;
+    }
+  });
+});

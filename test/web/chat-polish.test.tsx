@@ -49,9 +49,9 @@ async function mounted(events: StoredEvent[], check: (chat: Mounted) => Promise<
     );
     await act(async () => root.render(chat));
     const messages = find(dom.container, (node) => node.attributes.class === "messages");
-    // The empty div at the end of the list is what the chat scrolls into view.
+    // The chat scrolls to the end by setting the message box's own scrollTop.
     let scrolled = 0;
-    messages.childNodes.at(-1).scrollIntoView = () => (scrolled += 1);
+    Object.defineProperty(messages, "scrollTop", { set: () => void (scrolled += 1), get: () => 0 });
     // The fake DOM has no layout, so each added event grows the list unless told it draws nothing.
     messages.scrollHeight = 5000;
     const onScroll = (top: number) => reactProps(messages).onScroll({ currentTarget: { scrollHeight: 5000, scrollTop: top, clientHeight: 500 } });

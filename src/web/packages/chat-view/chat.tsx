@@ -43,7 +43,6 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
     return { shown, index: timelineIndex(shown) };
   }, [events]);
   const list = useRef<HTMLDivElement>(null);
-  const bottom = useRef<HTMLDivElement>(null);
   // Measured on scroll, before new content arrives, so reading it after a render
   // tells whether the reader was at the bottom rather than whether they still are.
   const atBottom = useRef(true);
@@ -58,8 +57,12 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
     atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
     if (atBottom.current) setHasNew(false);
   }
-  // Braces matter: newer browsers return a Promise from scrollIntoView, and an
-  // effect that returns anything but a function crashes React on cleanup.
+  // Only the message box scrolls. scrollIntoView would also scroll every
+  // scrolling ancestor, such as the list a row of the list layout sits in.
+  function scrollToEnd() {
+    const box = list.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }
   const onGrow = useCallback(() => {
     const height = list.current?.scrollHeight ?? 0;
     const grew = height > seenHeight.current;
@@ -68,12 +71,12 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
       if (grew) setHasNew(true);
       return;
     }
-    bottom.current?.scrollIntoView({ block: "end" });
+    scrollToEnd();
   }, []);
   function jumpToLatest() {
     atBottom.current = true;
     setHasNew(false);
-    bottom.current?.scrollIntoView({ block: "end" });
+    scrollToEnd();
   }
   // The newest finished reply that arrived while this chat was open: the only
   // thing a screen reader announces. Making the whole list a live region read
@@ -137,7 +140,6 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
         ))}
         <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
-        <div ref={bottom} />
       </div>
       {!agent && <ConnectorsMenu thread={thread} events={events} running={running} />}
       <ComposerOrNotice store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
