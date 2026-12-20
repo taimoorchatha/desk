@@ -125,6 +125,12 @@ function MenuRoot({ shown }: { shown: Shown }) {
     running.current = true;
     setBusy(row.item.id);
     setSaid(null);
+    // A slow item may finish after its menu closed and another opened; it
+    // closes only the menu it was chosen from.
+    const opening = openings;
+    const closeOwnMenu = () => {
+      if (openings === opening) closeMenu();
+    };
     // Called with no await before it: the browser allows a clipboard write
     // only inside the click itself, and Safari refuses it after an await.
     let result: unknown;
@@ -134,7 +140,7 @@ function MenuRoot({ shown }: { shown: Shown }) {
       result = Promise.reject(error);
     }
     Promise.resolve(result).then(
-      (answer) => (typeof answer === "string" && answer ? setSaid({ text: answer, isError: false }) : closeMenu()),
+      (answer) => (typeof answer === "string" && answer ? setSaid({ text: answer, isError: false }) : closeOwnMenu()),
       (error) => setSaid({ text: error instanceof Error ? error.message : String(error), isError: true }),
     ).finally(() => {
       running.current = false;

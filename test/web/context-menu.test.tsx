@@ -197,6 +197,21 @@ test("what an item says, or its error, stays at the menu's foot", async () => {
   await view.unmount();
 });
 
+test("a slow item that finishes after its menu closed leaves the next menu open", async () => {
+  let finish = () => {};
+  const slow = () => new Promise<void>((resolve) => (finish = resolve));
+  register({ id: "test-context-slow", slots: { "context.menu": { on: "chat", id: "test.slow", title: "Slow", run: slow } } });
+  const view = await mount();
+  await view.open(chatRow());
+  await view.click("Slow");
+  await act(async () => closeMenu());
+  await view.open(chatRow());
+  await act(async () => finish());
+  expect(view.menus().length).toBe(1);
+  unregister("test-context-slow");
+  await view.unmount();
+});
+
 test("an item that asks takes one line first", async () => {
   const view = await mount();
   await view.open(chatRow("t5"));
