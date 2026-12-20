@@ -74,6 +74,15 @@ test("a pass that doesn't reach past the one before it, or whose end isn't in th
   expect(ids(observationLog(chat.view()).passes)).toEqual([second.id]);
 });
 
+test("a pass that starts before the end already reached is skipped, so no note is repeated", () => {
+  const { chat, ends, observe } = chatWithEnds();
+  const first = observe(null, ends[0]!, "- (14:03) [high] One.");
+  observe(null, ends[1]!, "- (14:03) [high] One, again. Two.");
+  const second = observe(ends[0]!, ends[1]!, "- (14:05) [medium] Two.");
+
+  expect(ids(observationLog(chat.view()).passes)).toEqual([first.id, second.id]);
+});
+
 test("a cut keeps only passes whose end is at or before it, and a reflection only if its pass is", () => {
   const { chat, ends, observe, reflect } = chatWithEnds();
   const first = observe(null, ends[0]!, "- (14:03) [high] One.");

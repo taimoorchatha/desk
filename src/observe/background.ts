@@ -183,11 +183,20 @@ export type BackgroundDeps = {
 };
 
 // idle: settles once no pass runs, waits or is about to be queued, for tests.
-export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> } {
+// whileCondensing: runs a condense point's own pass once the chat's
+// background call has landed, and starts no background pass for the chat
+// until it ends, so a chat has one observer call at a time and no stretch
+// is observed (and billed) twice.
+export type Background = { idle(): Promise<void>; whileCondensing<T>(thread: string, work: () => Promise<T>): Promise<T> };
+
+export function startBackground(deps: BackgroundDeps): Background {
   const running = new Set<string>();
   const waiting: string[] = [];
   // A reply stored while its chat's pass ran: that chat is looked at again after.
   const again = new Set<string>();
+  // Each chat's background observer call in flight.
+  const observing = new Map<string, Promise<unknown>>();
+  const condensing = new Set<string>();
   let scheduled = 0;
 
   deps.bus.subscribe((frame) => {
@@ -202,7 +211,8 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
   });
 
   function queue(thread: string) {
-    if (running.has(thread)) return void again.add(thread);
+    const isBusy = running.has(thread) || condensing.has(thread);
+    if (isBusy) return void again.add(thread);
     if (waiting.includes(thread)) return;
     waiting.push(thread);
     next();
@@ -211,6 +221,10 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
   function next() {
     while (running.size < AT_ONCE && waiting.length > 0) {
       const thread = waiting.shift()!;
+      if (condensing.has(thread)) {
+        again.add(thread);
+        continue;
+      }
       running.add(thread);
       void passFor(thread)
         .catch((err) => console.error("desk: an observer pass failed", err))
@@ -235,8 +249,12 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
     const range = unobserved(ordered, settings.observational?.observeEvery ?? OBSERVE_EVERY);
     if (!range) return;
     const observeDeps = { llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf, observeMs: deps.observeMs, retryDelaysMs: deps.retryDelaysMs };
-    const observed = await observe(observeDeps, { thread, view: ordered, ...range, chosen });
+    const pass = observe(observeDeps, { thread, view: ordered, ...range, chosen });
+    observing.set(thread, pass);
+    const observed = await pass.finally(() => observing.delete(thread));
     if ("failed" in observed) return;
+    // A condense point observing now has the chat; the notes are tidied after a later pass.
+    if (condensing.has(thread)) return;
     // In the same slot, so a chat has one call at a time, reflections included.
     await reflect(observeDeps, { thread, view: threadOrder(deps.eventsOf(thread)), reflectAt: settings.observational?.reflectAt, chosen });
   }
@@ -245,5 +263,17 @@ export function startBackground(deps: BackgroundDeps): { idle(): Promise<void> }
     while (scheduled > 0 || running.size > 0 || waiting.length > 0) await new Promise((resolve) => setTimeout(resolve, 1));
   }
 
-  return { idle };
+  async function whileCondensing<T>(thread: string, work: () => Promise<T>): Promise<T> {
+    condensing.add(thread);
+    try {
+      // Its failure is the background's own, already stored.
+      await observing.get(thread)?.catch(() => {});
+      return await work();
+    } finally {
+      condensing.delete(thread);
+      if (again.delete(thread)) queue(thread);
+    }
+  }
+
+  return { idle, whileCondensing };
 }

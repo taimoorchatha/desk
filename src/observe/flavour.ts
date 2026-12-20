@@ -9,12 +9,13 @@ import { join } from "node:path";
 import type { Failed, Flavour, FlavourRun, Written } from "../compaction/flavours.ts";
 import { config } from "../config.ts";
 import { SUMMARY_HEADER } from "../loop/compacted.ts";
+import { threadOrder } from "../loop/order.ts";
 import { readSettings } from "../settings/file.ts";
 import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
-import { type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
+import { type Background, type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
 import type { ObserveEventData } from "./events.ts";
 import { logReach, observationLog, renderLog } from "./log.ts";
-import { observe, observerFailing, observerRefusal } from "./observe.ts";
+import { type Observed, observe, observerFailing, observerRefusal } from "./observe.ts";
 
 const CONDENSE_AT = 60_000;
 const KEEP_RAW = 0.2;
@@ -26,7 +27,7 @@ const NO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const NOT_RUNNING = "observational memory isn't running in this desk";
 const NO_NOTES = "the observer wrote no notes";
 
-type Wiring = { append: (...inputs: AppendInput[]) => void; eventsOf: (thread: string) => StoredEvent[] };
+type Wiring = { append: (...inputs: AppendInput[]) => void; eventsOf: (thread: string) => StoredEvent[]; background: Background };
 
 // Read at call time, so a change to settings.json applies from the next step.
 function fromSettingsFile(): BackgroundSettings {
@@ -68,6 +69,17 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     return { through: throughOf(picked) };
   }
 
+  // From where the passes reach to the cut, read again once the chat's
+  // background pass has landed, which may have covered some or all of it.
+  async function observeGap(wiring: Wiring, run: FlavourRun): Promise<Observed> {
+    const view = threadOrder(wiring.eventsOf(run.thread));
+    const reached = logReach(observationLog(view, run.through), view);
+    if (reached === run.through) return { passes: 0 };
+    const observeDeps = { llm: run.llm, append: wiring.append, eventsOf: wiring.eventsOf };
+    const gap = { thread: run.thread, view, from: reached ?? null, through: run.through, chosen: settingsOf().observational?.model, signal: run.signal };
+    return observe(observeDeps, gap);
+  }
+
   // The log up to the cut. When the passes don't reach it (the observer is
   // behind, or the cut is /compact N%'s or the window's), the gap is observed
   // first, as one blocking pass stored before the compaction.
@@ -79,9 +91,7 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     if (reached !== run.through) {
       const refusal = observerRefusal(run.llm, run.view, settingsOf().observational?.model);
       if (refusal) return { failed: refusal, unavailable: true };
-      const observeDeps = { llm: run.llm, append: wiring.append, eventsOf: wiring.eventsOf };
-      const gap = { thread: run.thread, view: run.view, from: reached ?? null, through: run.through, chosen: settingsOf().observational?.model, signal: run.signal };
-      const observed = await observe(observeDeps, gap);
+      const observed = await wiring.background.whileCondensing(run.thread, () => observeGap(wiring, run));
       if ("failed" in observed) return { failed: observed.failed };
       log = observationLog(wiring.eventsOf(run.thread), run.through);
     }
@@ -104,8 +114,8 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
     due,
     write,
     start(deps) {
-      wired.set(deps.llm, { append: deps.append, eventsOf: deps.eventsOf });
-      startBackground({ ...deps, settings: settingsOf });
+      const background = startBackground({ ...deps, settings: settingsOf });
+      wired.set(deps.llm, { append: deps.append, eventsOf: deps.eventsOf, background });
     },
   };
 }

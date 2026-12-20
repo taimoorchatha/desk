@@ -62,12 +62,20 @@ export function observationLog(view: StoredEvent[], cut?: string): ObservationLo
   });
 
   // A pass that doesn't reach past the last one kept is covered by the
-  // reflection, or repeats a range already observed.
+  // reflection, or repeats a range already observed. One that starts before
+  // it would repeat notes already in the log. A `from` not in this view
+  // (redacted) is taken as no overlap.
   let reached = reflection ? placeOf(passById.get((reflection.data as Reflected).through)!) : -1;
+  const startOf = (pass: StoredEvent) => {
+    const { from } = pass.data as Observed;
+    return from === null ? -1 : position.get(from);
+  };
   const passes: StoredEvent[] = [];
   for (const pass of allPasses) {
     const isUsable = !redacted.has(pass.id) && counts(pass);
-    if (!isUsable || placeOf(pass) <= reached) continue;
+    const start = startOf(pass);
+    const overlaps = start !== undefined && start < reached;
+    if (!isUsable || placeOf(pass) <= reached || overlaps) continue;
     passes.push(pass);
     reached = placeOf(pass);
   }

@@ -194,6 +194,43 @@ test("after the fallback summary, the next condense's log still covers what only
   expect(observerRead.some((read) => read.includes("three, only the summary holds it"))).toBe(true);
 });
 
+test("a condense point's pass waits for the chat's background pass: one observer call at a time, no stretch twice", async () => {
+  let open = 0;
+  let most = 0;
+  const slow = (llm: Llm): Llm => ({
+    listModels: llm.listModels,
+    async stream(req, onEvent, signal) {
+      open++;
+      most = Math.max(most, open);
+      await Bun.sleep(100);
+      open--;
+      return llm.stream(req, onEvent, signal);
+    },
+  });
+  const { chat, llm, seen, append } = setup(slow);
+  const bus = createBus();
+  const flavour = createObservationalFlavour(() => ({ flavour: "observational", observational: { observeEvery: 2000 } }));
+  flavour.start!({ bus, llm, append, eventsOf: () => chat.view() });
+  const first = chat.exchange("one", 3000);
+  bus.publish({ type: "event", event: first });
+  await Bun.sleep(20);
+  const second = chat.exchange("two", 6000);
+  bus.publish({ type: "event", event: second });
+  const deps = { llm, bus: createBus(), append, eventsOf: () => chat.view(), flavours: [summaryFlavour, flavour], retryDelaysMs: [] };
+
+  expect(await runCompaction(deps, { thread: "t1", by: "owner", flavour: "observational", signal: new AbortController().signal })).toEqual({ outcome: "compacted" });
+  await Bun.sleep(50);
+  for (let i = 0; i < 100 && open > 0; i++) await Bun.sleep(10);
+
+  expect(most).toBe(1);
+  expect(seen).toHaveLength(2);
+  const passes = chat.view().filter((event) => event.type === "om.observed");
+  expect(passes.map((event) => event.data)).toMatchObject([
+    { from: null, through: first.parent },
+    { from: first.parent, through: second.parent },
+  ]);
+});
+
 test("an early condense whose observer fails stores its failure, and no summary is written in its place", async () => {
   const failing = (llm: Llm): Llm => ({
     listModels: llm.listModels,
