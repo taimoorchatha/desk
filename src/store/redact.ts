@@ -7,7 +7,7 @@ import { branchView } from "../branches/view.ts";
 import { redactedContent, replyCalls, withoutCallInput } from "../llm/content.ts";
 import { isBefore } from "../loop/order.ts";
 import { peerRedactFields } from "../peers/seam.ts";
-import type { EventData, StoredEvent } from "../types.ts";
+import type { DeskEvent, EventData, StoredEvent } from "../types.ts";
 import { appendEvent, eventsOfTypes, quotesOf, threadEvents } from "./events.ts";
 
 export const REDACTED = "[redacted]";
@@ -26,6 +26,11 @@ export const redactFields: Record<string, string[]> = {
   "om.reflected": ["content"],
 };
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
+
+// A continued chat's transcript note can't be blanked in part: a browser
+// applying the rewrite doesn't hold the record the note was built from. So
+// the whole note goes, and this tells the model, and the owner, why it's gone.
+export const CONTINUATION_REDACTED = "[redacted: the copy of the imported conversation this chat continues was removed]";
 
 type Reply = EventData["msg.assistant"];
 type Started = EventData["tool.started"];
@@ -70,6 +75,16 @@ function redactedAsk(data: Asked): Asked {
 // as alwaysRule in src/permissions/rules.ts escapes it.
 function ruleMatchFor(resource: string): string {
   return resource.replace(/[\\*]/g, "\\$&");
+}
+
+// The transcript note a chat continued from an imported record starts with:
+// its first msg.system (src/import/continue.ts, startChat).
+function isContinuationNote(target: StoredEvent, events: StoredEvent[]): boolean {
+  if (target.type !== "msg.system") return false;
+  const created = events.find((event) => event.type === "thread.created");
+  const continues = (created?.data as EventData["thread.created"] | undefined)?.continues;
+  if (!continues) return false;
+  return events.find((event) => event.type === "msg.system")?.id === target.id;
 }
 
 function callIdsOf(reply: Reply): Set<string> {
@@ -126,6 +141,7 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
   if (target.type === "tool.ended") rewrites.set(target.id, redactedResult(target.data as Ended));
   const fields = redactFields[target.type];
   if (fields) rewrites.set(target.id, blanked(target.data, fields));
+  if (isContinuationNote(target, events)) rewrites.set(target.id, { ...(target.data as object), text: CONTINUATION_REDACTED });
 
   // A compaction that applied a prepared summary holds a copy of its content,
   // and the prepared one has no place in the timeline: the two go together.
@@ -314,10 +330,37 @@ function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
   return notes;
 }
 
+// A chat continued from an imported record carries a transcript of the
+// record's messages through `continues.through` (src/import/continue.ts),
+// and so does a summary chat of it. A "recent" transcript may have left the
+// target out, but telling that would mean rebuilding it with the budget of
+// the model picked then, so any note whose record held the target when it
+// was read goes. Blanked in its own thread, by its own event.redacted. Read
+// only when redacting, never on the request path.
+function continuingNotes(db: Database, target: StoredEvent): StoredEvent[] {
+  if (target.type !== "import.message") return [];
+  const sql = `SELECT c.thread AS thread, t.raw AS through FROM events c
+      LEFT JOIN events t ON t.id = json_extract(c.raw, '$.data.continues.through')
+    WHERE c.type = 'thread.created' AND json_extract(c.raw, '$.data.continues.record') = ?`;
+  const chats = db.query<{ thread: string; through: string | null }, [string]>(sql).all(target.thread);
+  const notes: StoredEvent[] = [];
+  for (const chat of chats) {
+    // A message imported after the chat read the record isn't in its copy.
+    // A `through` this log doesn't hold can't prove that, so the note goes.
+    const isAfterCopy = chat.through !== null && isBefore(JSON.parse(chat.through) as DeskEvent, target);
+    if (isAfterCopy) continue;
+    const [note] = eventsOfTypes(db, ["msg.system"], chat.thread);
+    if (!note || (note.data as EventData["msg.system"]).text === CONTINUATION_REDACTED) continue;
+    notes.push(note);
+  }
+  return notes;
+}
+
 // Rewrites the target's stored data (and its tool call's partner) in the same
 // transaction as the event.redacted appends, which it returns: the target's
-// first, then one per side question that quoted it and one per carried note
-// that copied it. Then no copy of the old text stays on disk.
+// first, then one per side question that quoted it, one per carried note
+// that copied it and one per continued chat's transcript note that copied
+// it. Then no copy of the old text stays on disk.
 export function redact(
   db: Database,
   node: string,
@@ -325,7 +368,7 @@ export function redact(
   target: StoredEvent,
   reason: string,
 ): StoredEvent[] {
-  const targets = [target, ...quotingQuestions(db, target), ...carryingNotes(db, target)];
+  const targets = [target, ...quotingQuestions(db, target), ...carryingNotes(db, target), ...continuingNotes(db, target)];
   // Only here, not in rewriteRows: the pre-migration backup predates thread_images.
   const lowerCount = "UPDATE thread_images SET count = count - ? WHERE chat = (SELECT chat FROM threads WHERE id = ?)";
   const write = db.transaction(() =>
