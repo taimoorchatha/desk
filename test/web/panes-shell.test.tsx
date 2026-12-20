@@ -150,6 +150,8 @@ test("on a narrow screen the panes show as one pane of tabs, and the saved tree 
   for (const thread of ["t1", "t2"]) store.apply({ type: "event", event: created(thread) });
   save(sideBySide());
   narrow = true;
+  // Layout: Panes keeps the collapse; Automatic shows the list there (docs/spec/mobile.md).
+  saved.set("desk.layout.mode", "panes");
   await mounted(store, async (container) => {
     const tabs: string[] = [];
     let panes = 0;
@@ -257,6 +259,7 @@ test("drafts in every pane survive crossing the narrow-screen width both ways", 
   const layout = sideBySide();
   const [left, right] = [(layout.root as any).first.id, (layout.root as any).second.id];
   save(layout);
+  saved.set("desk.layout.mode", "panes");
   const listeners: (() => void)[] = [];
   (globalThis as any).matchMedia = () => ({ get matches() { return narrow; }, addEventListener: (_: string, on: () => void) => listeners.push(on), removeEventListener() {} });
   const resizeTo = (isNarrow: boolean) => act(async () => { narrow = isNarrow; listeners.forEach((on) => on()); });

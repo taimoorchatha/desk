@@ -47,7 +47,9 @@ import {
   type Length,
   type Split,
 } from "./layout.ts";
+import { ListArea } from "./list-area.tsx";
 import { MinimizedBar } from "./minimized.tsx";
+import { useListLayout } from "./mode.ts";
 import { loadLayout, saveLayout } from "./saved.ts";
 import { TabLabel, TabMenu, TerminalOff, TerminalTabLabel } from "./tabs.tsx";
 import "./panes.css";
@@ -105,6 +107,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
   const synced = useSynced(store);
   const current = activeThread(layout);
   const narrow = useNarrow();
+  const showsList = useListLayout();
   // The pane keys are attached once, so they read the layout through a ref.
   const latest = useRef(layout);
   latest.current = layout;
@@ -227,7 +230,8 @@ function PaneShell({ store, status, banner }: ShellProps) {
       />
       <main className="chat" onDragOver={layout.root ? undefined : acceptChatDrag} onDrop={layout.root ? undefined : openDroppedChat}>
         {banner}
-        {layout.root ? <PaneArea ctx={ctx} narrow={narrow} /> : <p className="empty">Pick a thread or start a new one.</p>}
+        {!layout.root && <p className="empty">Pick a thread or start a new one.</p>}
+        {layout.root && (showsList ? <ListArea store={store} layout={layout} setLayout={setLayout} /> : <PaneArea ctx={ctx} narrow={narrow} />)}
       </main>
     </div>
   );
