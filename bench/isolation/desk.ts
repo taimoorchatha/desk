@@ -5,11 +5,12 @@
 // measure it without sharing its event loop:
 //   bun bench/isolation/desk.ts [--src <folder>] [--sync full|normal]
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Server } from "bun";
+import type { Sessions } from "../../src/browser/sessions.ts";
 import type { FakeTurn } from "../../src/llm/fake.ts";
 import type { LlmRequest } from "../../src/types.ts";
 import { startProbe } from "./probe.ts";
@@ -131,7 +132,18 @@ export async function buildDesk(opts: DeskOptions = {}) {
   const defaults = { title: "New thread", model: "fake", effort: "medium" as const, system: "Be brief.", workspace };
   // A fake peer check: the bench signs in with guard.redeem, never through /setup.
   const checkPeer = async () => ({ ok: true as const, asker: "bench" });
-  const deps = { db, node, clock, bus, replies, checkPeer, checkpoints, guard, models: () => llm.listModels(), defaults };
+  // desk's own browser sessions keep their list of hosts in config.home, which
+  // is ~/.desk in process, as only the script sets DESK_HOME: making them would
+  // end the owner's browsers, or fail where there is no ~/.desk, as on a fresh
+  // CI runner. A src from before the browser (package BR5) has no sessions.ts.
+  const sessionsFile = join(src, "browser/sessions.ts");
+  let browser: { sessions: () => Sessions } | undefined;
+  if (existsSync(sessionsFile)) {
+    const { createSessions } = (await import(sessionsFile)) as typeof import("../../src/browser/sessions.ts");
+    const sessions = createSessions({ pidFile: join(home, "browser-hosts.json") });
+    browser = { sessions: () => sessions };
+  }
+  const deps = { db, node, clock, bus, replies, checkPeer, checkpoints, guard, models: () => llm.listModels(), defaults, browser };
   const live = createLive({ ...deps, typing });
   const probe = startProbe(2);
   // Counted from the last reset, which the bench makes once its threads are warm.

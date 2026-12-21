@@ -96,6 +96,20 @@ test("--sync sets the pragma on the bench desk's own database only; stats need a
   }
 });
 
+// On macOS, making the browser sessions rewrites the list of browser hosts
+// left from a crash, and ends them. desk's own list is in ~/.desk: a bench
+// desk that used it would end the owner's browsers, and a fresh CI runner has
+// no ~/.desk to write it in.
+test.skipIf(process.platform !== "darwin")("the bench desk keeps its list of browser hosts in its own home", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "desk-bench-")));
+  const desk = await buildDesk({ root });
+  try {
+    expect(readFileSync(join(root, "home", "browser-hosts.json"), "utf8")).toBe("[]");
+  } finally {
+    await desk.stop();
+  }
+});
+
 test("a 1 s stream run reports every metric with a nonzero count", async () => {
   await inPrivateTemp(async (temp) => {
     const run = await runScenario({ kind: "stream", n: 1, tabs: 2, secs: 1, small: true });
