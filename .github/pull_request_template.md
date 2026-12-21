@@ -13,3 +13,4 @@ Closes #
 - [ ] No new dependency, or the issue has the owner's agreement
 - [ ] No guard-rail file changed, or the issue says why (CONTRIBUTING.md lists them)
 - [ ] No file over 500 lines
+- [ ] Every commit is signed off (`git commit -s`)
