@@ -249,3 +249,15 @@ test("a missing signing secret fails the job and is named", () => {
   const all = Object.fromEntries(SIGNING_SECRETS.map((name) => [name, "set"]));
   expect(run(all).exitCode).toBe(0);
 });
+
+// A release is tested like CI: with rg installed and the sandbox required, so
+// tests that need either run instead of skipping.
+test("the release's test job installs rg and bwrap and requires the sandbox", () => {
+  const steps = release.jobs.test!.steps;
+  const install = steps.find((step) => step.name === "Install bubblewrap, zenity and ripgrep");
+  expect(install?.run).toContain("bubblewrap");
+  expect(install?.run).toContain("ripgrep");
+  const run = steps.find((step) => step.name === "Test, with the sandbox required");
+  expect(run?.env).toEqual({ DESK_REQUIRE_SANDBOX: "1" });
+  expect(run?.run).toStartWith("bun test");
+});

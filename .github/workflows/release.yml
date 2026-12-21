@@ -13,8 +13,11 @@ on:
 permissions: {}
 
 jobs:
+  # The same as ci.yml's linux test steps, so a release is tested with the
+  # sandbox required and rg present, not with them quietly skipped.
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -24,9 +27,25 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
+      - name: Install bubblewrap, zenity and ripgrep
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap zenity ripgrep
+      # ci.yml says why: Ubuntu 24.04 may stop bwrap making user namespaces.
+      - name: Let bwrap make user namespaces
+        run: |
+          key=kernel.apparmor_restrict_unprivileged_userns
+          value=$(sysctl -n "$key" 2>/dev/null || echo "not on this kernel")
+          echo "$key: $value"
+          if [ "$value" = 1 ]; then sudo sysctl -w "$key=0"; fi
+          bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net --die-with-parent --new-session -- /bin/true
+          echo "bwrap ran a command"
       - run: bun install --frozen-lockfile
-      - run: bun test
       - run: bun run typecheck
+      - name: Test, with the sandbox required
+        env:
+          DESK_REQUIRE_SANDBOX: "1"
+        run: bun test --timeout 20000 --path-ignore-patterns='test/perf/**'
 
   build:
     needs: test
