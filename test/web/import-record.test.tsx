@@ -259,11 +259,11 @@ test("a call, its result and a system note each offer Redact, as desk's own tool
   await view.done();
 });
 
-test("when desk refuses its default model (an agent), the picker stays so another can be picked", async () => {
+test("when desk refuses its default model, the picker stays so another can be picked", async () => {
   const calls = fakeDesk();
   const answer = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (url === "/api/imports/records/r/continue") return new Response("An agent keeps its own history, so an imported chat can't be continued on one yet. Pick a model.", { status: 409 });
+    if (url === "/api/imports/records/r/continue") return new Response("This chat's folder is gone. Pick a model.", { status: 409 });
     return answer(url, init);
   }) as typeof fetch;
   // The page's model list is shared, so another test file may have read it first.

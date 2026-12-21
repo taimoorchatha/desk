@@ -323,7 +323,7 @@ test("a summary whose reply failed can't be continued from", async () => {
   expect(await res.text()).toContain("isn't finished");
 });
 
-test("an agent isn't offered as a target: its turns send only shown notes, so it would never see the record", async () => {
+test("an agent is a target: the chat runs on it with the transcript note, and only summarize and Find memories are refused", async () => {
   record("rec", SHORT);
   // The agent as the picker lists it (src/llm/connection.ts, agentModels).
   desk.deps.models = async () => [
@@ -331,14 +331,21 @@ test("an agent isn't offered as a target: its turns send only shown notes, so it
     { id: "codex", name: "Codex", provider: "codex", efforts: [], contextWindow: 0, tools: "native" },
   ];
   const estimate = await desk.api("/api/imports/records/rec/continue?provider=codex&model=codex");
-  expect(estimate.status).toBe(409);
-  expect(await estimate.text()).toContain("Pick a model");
-  for (const how of ["whole", "recent", "summarize"]) {
+  expect(estimate.status).toBe(200);
+  // An agent's window is unknown, so its budget is 40% of 200,000 tokens.
+  expect(await estimate.json()).toMatchObject({ provider: "codex", model: "codex", fits: true, budget: 80_000 });
+  for (const how of ["summarize", "memories"]) {
     const res = await continueRecord("rec", { how, provider: "codex", model: "codex", clientId: `c-${how}` });
     expect(res.status).toBe(409);
   }
-  expect(desk.db.query("SELECT COUNT(*) AS n FROM threads").get()).toEqual({ n: 1 });
-  expect(desk.started).toEqual([]);
+  const res = await continueRecord("rec", { how: "whole", text: "What did we decide?", provider: "codex", model: "codex", clientId: "c-whole" });
+  expect(res.status).toBe(200);
+  const { id } = (await res.json()) as { id: string };
+  const events = threadEvents(desk.db, id);
+  expect(events.map((event) => event.type)).toEqual(["thread.created", "msg.system", "msg.user"]);
+  expect(events[0]!.data).toMatchObject({ provider: "codex", model: "codex", continues: { record: "rec", how: "whole" } });
+  expect((events[1]!.data as EventData["msg.system"]).text).toContain("Why does the upload test fail?");
+  expect(desk.started).toEqual([id]);
 });
 
 test("src/import calls no Bun API: those stay in src/store, src/http and process-spawning code (CLAUDE.md)", () => {

@@ -16,6 +16,7 @@
 import { dirname } from "node:path";
 import { z } from "zod";
 import { agentName } from "../agents/names.ts";
+import { type AgentStart, agentStart, rememberedFile } from "../agents/remembered.ts";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { badRequest, type HttpDeps, readBody } from "../http/routes.ts";
@@ -106,19 +107,25 @@ function readRecord(deps: HttpDeps, thread: string): FoundRecord | Response {
 
 type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults };
 
+// An agent names no window, and its own prompt and tools share the one its
+// model has; most of the models agents run on have at least this.
+const AGENT_WINDOW = 200_000;
+const AGENT_REFUSES = "An agent can't summarize or find memories for desk: it keeps its own history and tools. Pick a model.";
+
+function windowOf(pick: ModelPick): number | undefined {
+  // An agent lists its window as 0, as unknown.
+  return pick.info?.contextWindow || (agentName(pick.start.provider) ? AGENT_WINDOW : undefined);
+}
+
 // The model and provider as a new chat chooses them: the owner's pick, else
 // the defaults. The list is always read, since only it knows the window.
-// An ACP agent is refused: its turns send only shown notes, and the
-// transcript note isn't shown, so the agent would never see the record.
+// An ACP agent takes the transcript in its first prompt (src/agents/turn.ts).
 async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: string }): Promise<ModelPick | Response> {
   const listed = await listModelsQuickly(deps.models);
   const lastFile = lastModelFile(settingsFile(deps));
   const defaults = withLastModel(newThreadDefaults(deps), listedPick(readLastModel(lastFile), listed));
   const start = chooseStart(listed, wanted, defaults);
   if ("problem" in start) return badRequest(start.problem);
-  if (agentName(start.provider)) {
-    return new Response("An agent keeps its own history, so an imported chat can't be continued on one yet. Pick a model.", { status: 409 });
-  }
   const info = listed?.find((each) => each.id === start.model && providerOf(each) === (start.provider ?? ANTHROPIC));
   return { start, info, listed, defaults };
 }
@@ -188,7 +195,7 @@ function finishedSummary(deps: HttpDeps, record: string, chat: string | undefine
 // Writes the new chat, its transcript note and the owner's message in one
 // transaction, then starts its reply. A retry with the same clientId finds
 // the chat the first made, checked inside the transaction so two can't both write.
-function startChat(deps: HttpDeps, record: string, created: EventData["thread.created"], note: string, user: EventData["msg.user"]): Response {
+function startChat(deps: HttpDeps, record: string, created: EventData["thread.created"], note: string, user: EventData["msg.user"], agentPicked: AgentStart[] = []): Response {
   const earlierSql = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
     WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
   const thread = crypto.randomUUID();
@@ -197,10 +204,11 @@ function startChat(deps: HttpDeps, record: string, created: EventData["thread.cr
     if (earlier) return { id: earlier.thread, events: [] };
     const events = [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data: created }),
+      ...agentPicked.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: note } }),
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.user", data: user }),
     ];
-    deps.db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)").run(thread, user.clientId, events[2]!.id);
+    deps.db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)").run(thread, user.clientId, events.at(-1)!.id);
     return { id: thread, events };
   });
   const { id, events } = store.immediate();
@@ -226,7 +234,9 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (pick instanceof Response) return pick;
 
   const { how, clientId } = body;
-  const window = pick.info?.contextWindow;
+  const isAgent = agentName(pick.start.provider) !== undefined;
+  if (isAgent && (how === "summarize" || how === "memories")) return new Response(AGENT_REFUSES, { status: 409 });
+  const window = windowOf(pick);
   const budget = continueBudget(window);
   const tokensText = (tokens: number) => `${tokens.toLocaleString("en-US")} tokens`;
   if (how === "summarize") {
@@ -283,7 +293,9 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
   if (how === "summary") continues.summary = body.summary;
   const created = chatCreated(deps, pick, checked.folder, found.facts.title, continues);
-  return startChat(deps, record, created, carried.text, { text: body.text, clientId });
+  const agentPicked = isAgent ? agentStart(rememberedFile(settingsFile(deps)), pick.start.provider, undefined) : [];
+  if (typeof agentPicked === "string") return badRequest(agentPicked);
+  return startChat(deps, record, created, carried.text, { text: body.text, clientId }, agentPicked);
 }
 
 // What the record view shows before the owner types: whether the record
@@ -296,10 +308,11 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   if (found instanceof Response) return found;
   const pick = await pickModel(deps, query.data);
   if (pick instanceof Response) return pick;
-  const budget = continueBudget(pick.info?.contextWindow);
+  const window = windowOf(pick);
+  const budget = continueBudget(window);
   const tokens = transcriptTokens(found.facts, found.messages);
   // What "Summarize, then continue" sends: its note, for the button's estimate.
-  const forSummary = transcript(found.facts, found.messages, { budget: summarizeBudget(pick.info?.contextWindow), purpose: "summarize" });
+  const forSummary = transcript(found.facts, found.messages, { budget: summarizeBudget(window), purpose: "summarize" });
   const summarizeTokens = estimateTokens(SUMMARY_SYSTEM) + estimateTokens(SUMMARY_ASK) + estimateTokens(forSummary.text);
   // False when the window has no room for any message beside a summary, so summarize is refused.
   const summarizeFits = forSummary.leftOut < found.messages.length;

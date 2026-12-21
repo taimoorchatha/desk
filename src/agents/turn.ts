@@ -299,16 +299,25 @@ export function createAgentTurns(deps: AgentTurnDeps) {
 // What the agent is sent: the owner's messages it hasn't answered, and
 // desk's shown notes since its last reply (such as a rewind's), in the order
 // they were written. Text only: every agent takes text blocks.
+//
+// A chat continuing an imported record (docs/spec/import.md, decision 4)
+// also sends its transcript note, which the owner isn't shown, on its first
+// turn only: the agent's session remembers it from then on. It goes right
+// after the owner's first message, as a model chat's request places it.
 function promptOf(view: StoredEvent[], order: StoredEvent[]): { type: "text"; text: string }[] {
   const lastReply = order.findLast((item) => item.type === "msg.assistant");
   const since = lastReply ? order.slice(order.indexOf(lastReply) + 1) : order;
   const unanswered = new Set(since.filter((item) => item.type === "msg.user").map((item) => item.id));
+  const created = view.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+  const carriesRecord = !lastReply && created?.continues !== undefined;
   const texts: string[] = [];
+  const transcripts: string[] = [];
   for (const event of view) {
     const note = event.type === "msg.system" ? (event.data as EventData["msg.system"]) : undefined;
     const isNewNote = note?.shown === true && (!lastReply || isBefore(lastReply, event));
-    if (unanswered.has(event.id)) texts.push((event.data as EventData["msg.user"]).text);
+    if (unanswered.has(event.id)) texts.push((event.data as EventData["msg.user"]).text, ...transcripts.splice(0));
     else if (isNewNote) texts.push(note!.text);
+    else if (carriesRecord && note) transcripts.push(note.text);
   }
   return texts.map((text) => ({ type: "text", text }));
 }

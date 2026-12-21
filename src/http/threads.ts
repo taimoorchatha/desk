@@ -2,8 +2,7 @@
 // from its first message, and the owner renaming one.
 import { dirname } from "node:path";
 import { z } from "zod";
-import { agentOptionRefusal, modelOptionOf, optionsForModel } from "../agents/options.ts";
-import { readRemembered, rememberedFile } from "../agents/remembered.ts";
+import { agentStart, rememberedFile } from "../agents/remembered.ts";
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { branchView } from "../branches/view.ts";
@@ -31,7 +30,6 @@ const AUTO_TITLE_LENGTH = 80;
 
 const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 
-type AgentStart = { type: "agent.options"; data: EventData["agent.options"] } | { type: "agent.option_set"; data: EventData["agent.option_set"] };
 
 const newThreadBody = z.object({
   title: z.string().min(1).max(200).optional(),
@@ -161,15 +159,15 @@ export function createThreadRoutes(deps: HttpDeps) {
     };
     if (start.provider) data.provider = start.provider;
     if (parent) data.parent = parent;
-    const agentStart = agentStartOf(start.provider, body.agentPicks);
-    if (typeof agentStart === "string") return badRequest(agentStart);
+    const agentPicked = agentStart(rememberedFile(settingsFile(deps)), start.provider, body.agentPicks);
+    if (typeof agentPicked === "string") return badRequest(agentPicked);
     // Stored before the owner's first message, so it goes out right after it.
     const carried = body.carry ? carriedFrom(parent!.thread, info?.contextWindow) : undefined;
     const store = () => [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data }),
       ...defaultWhenDone(thread, settings).map((input) => appendEvent(deps.db, deps.node, deps.clock, input)),
       ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: carried })] : []),
-      ...agentStart.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
+      ...agentPicked.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
     ];
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     // A model named in the body is the owner's pick in the New thread panel;
@@ -180,26 +178,6 @@ export function createThreadRoutes(deps: HttpDeps) {
     // model's first edit only records what changed since.
     deps.checkpoints.snapshot(workspace).catch((err) => console.error(`desk: no first snapshot of ${workspace}`, err));
     return Response.json({ id: thread });
-  }
-
-  // A new chat on an agent starts with what the agent last offered on the
-  // picked model, so its composer shows them at once, and a pick for each,
-  // which reaches the agent before its first prompt.
-  function agentStartOf(provider: string | undefined, picks: Record<string, string> | undefined): AgentStart[] | string {
-    const remembered = provider ? readRemembered(rememberedFile(settingsFile(deps)))[provider] : undefined;
-    if (!remembered) return picks && Object.keys(picks).length > 0 ? "This chat's agent hasn't offered any choices yet." : [];
-    const modelId = modelOptionOf(remembered.byModel[remembered.last] ?? [])?.id;
-    const options = optionsForModel(remembered, modelId ? picks?.[modelId] : undefined);
-    // What the panel didn't pick is what the owner last ran on this model, so the chat runs on what its composer shows.
-    const chosen = { ...Object.fromEntries(options.map((option) => [option.id, option.current])), ...picks };
-    const picked: AgentStart[] = [];
-    for (const [configId, value] of Object.entries(chosen)) {
-      const refused = agentOptionRefusal(options, { configId, value });
-      if (refused) return refused;
-      // Every pick is written: a new session starts on the agent's own defaults, not on what it showed last.
-      picked.push({ type: "agent.option_set", data: { configId, value } });
-    }
-    return [{ type: "agent.options", data: { agent: provider!, options } }, ...picked];
   }
 
   // A title is only a label: no reply reads it, so a rename is fine mid-reply.

@@ -133,6 +133,21 @@ describe.skipIf(noSandbox)("an agent turn on the fake agent", () => {
     ]);
   });
 
+  test("a chat continuing an imported record sends its transcript after the owner's message, on the first turn only", async () => {
+    const continues = { record: "rec", through: "m1", how: "whole" as const };
+    const fake = chat({ prompts: [{ steps: [chunk("one")] }, { steps: [chunk("two")] }] }, { continues });
+    fake.append({ thread: fake.thread, type: "msg.system", data: { text: "TRANSCRIPT" } });
+    fake.send("What did we decide?");
+    await fake.run();
+    fake.send("And then?");
+    await fake.run();
+    const prompts = fake.received().filter((message) => message.method === "session/prompt").map((message) => message.params.prompt);
+    expect(prompts).toEqual([
+      [{ type: "text", text: "What did we decide?" }, { type: "text", text: "TRANSCRIPT" }],
+      [{ type: "text", text: "And then?" }],
+    ]);
+  });
+
   test("a permission request starts its call, and a denied one ends once with the agent told reject_once", async () => {
     const fake = chat({ prompts: [{ steps: [
       chunk("Fetching."),

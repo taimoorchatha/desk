@@ -30,8 +30,7 @@ function pickQuery(pick: Pick): string {
 type Props = { thread: string; autoFocus?: boolean };
 
 export function ContinueComposer({ thread, autoFocus }: Props) {
-  // An agent keeps its own history, so desk refuses to continue a record on one.
-  const models = useModels().filter((model) => !agentName(providerOf(model)));
+  const models = useModels();
   const [pick, setPick] = useState<Pick>(null);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [isRecent, setRecent] = useState(false);
@@ -90,8 +89,10 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
     );
   }
   const how = estimate.fits ? "whole" : isRecent ? "recent" : null;
+  // An agent keeps its own history and tools, so it can't run desk's summary or memory chats.
+  const onAgent = agentName(estimate.provider) !== undefined;
   // It carries the newest messages that fit, as the recent part does.
-  const findMemories = (
+  const findMemories = !onAgent && (
     <button type="button" disabled={busy} onClick={() => void send("memories")} title="A new chat reads this one and proposes memories to keep; each asks you first">
       Find memories · {tokensText(Math.min(estimate.tokens, estimate.budget))}
     </button>
@@ -111,11 +112,11 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
         <p className="notice">This chat is {tokensText(estimate.tokens)}, more than the {numberText(estimate.budget)} this model takes whole. It stays read-only until you choose:</p>
         <div className="composer-bar">
           <button type="button" disabled={busy} onClick={() => setRecent(true)}>Continue with the recent part</button>
-          <button type="button" disabled={busy || !estimate.summarizeFits} onClick={() => void send("summarize")}>Summarize, then continue · {tokensText(estimate.summarizeTokens)}</button>
+          {!onAgent && <button type="button" disabled={busy || !estimate.summarizeFits} onClick={() => void send("summarize")}>Summarize, then continue · {tokensText(estimate.summarizeTokens)}</button>}
           {findMemories}
           {picker}
         </div>
-        {!estimate.summarizeFits && <p className="notice">This model's window leaves no room to summarize; pick one with a larger window.</p>}
+        {!onAgent && !estimate.summarizeFits && <p className="notice">This model's window leaves no room to summarize; pick one with a larger window.</p>}
       </div>
     );
   }
