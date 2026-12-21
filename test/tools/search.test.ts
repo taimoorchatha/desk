@@ -240,7 +240,10 @@ test("long lines are clipped", async () => {
   expect(clipped).toBe(`long.txt:1: long ${"y".repeat(495)} ...`);
 });
 
-test("a line over 1 MB is left out quickly, and a match on one is counted", async () => {
+// Only rg reads a file this big: the plain scan, used when rg isn't installed
+// (macOS and GitHub's runner image ship without it), skips any file over
+// 2 MB, as its own test checks.
+test.skipIf(Bun.which("rg") === null)("a line over 1 MB is left out quickly, and a match on one is counted", async () => {
   mkdirSync(join(ws, "huge-line"));
   writeFileSync(join(ws, "huge-line", "next"), "head\n" + "y".repeat(30_000_000) + "\nhit\n");
   const started = performance.now();

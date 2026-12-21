@@ -20,6 +20,11 @@ const checkpoints = { storeRoot: join(home, ".desk-checkpoints") };
 const savedHome = process.env.HOME;
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 const allowCheck: PermissionRule[] = [{ tool: "check", effect: "allow" }];
+// The tests near a change are found with rg. rg is optional (macOS and
+// GitHub's runner image ship without it), and without it the gate runs the
+// whole suite, which its own test below covers; so the tests that need the
+// search skip there.
+const noRg = Bun.which("rg") === null;
 let runs = 0;
 
 function write(path: string, text: string) {
@@ -80,7 +85,7 @@ describe.skipIf(noSandbox)("a gate run", () => {
     expect(await gateRun(await snapshot(ws, checkpoints))).toEqual([]);
   });
 
-  test("gives each check the changed files that are left and the tests that import them", async () => {
+  test.skipIf(noRg)("gives each check the changed files that are left and the tests that import them", async () => {
     const before = await snapshot(ws, checkpoints);
     write("src/lib.ts", "export const lib = 2;\n");
     rmSync(join(ws, "src/gone.ts"));
@@ -92,7 +97,7 @@ describe.skipIf(noSandbox)("a gate run", () => {
     expect(results[3]!.summary).toBe("src/gone.ts src/lib.ts");
   });
 
-  test("says when no test covers the change, and runs the whole suite when asked", async () => {
+  test.skipIf(noRg)("says when no test covers the change, and runs the whole suite when asked", async () => {
     const before = await snapshot(ws, checkpoints);
     write("src/lonely.ts", "export const lonely = 2;\n");
     const near = await gateRun(before, { tags: ["@tests"] });

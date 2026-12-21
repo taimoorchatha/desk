@@ -102,7 +102,11 @@ test("run_command refuses a folder swapped after its check, before the sandbox i
   }
 });
 
-test("search refuses a folder swapped after its check, before rg is sandboxed", async () => {
+// The gap is in rg's sandbox policy, so it exists only where rg is installed
+// (macOS and GitHub's runner image ship without it). The plain scan's own
+// gap is checked in search.test.ts ("search without rg refuses a folder
+// swapped for a link between the walk and the read").
+test.skipIf(Bun.which("rg") === null)("search refuses a folder swapped after its check, before rg is sandboxed", async () => {
   const sub = join(base, "search-gap", "sub");
   mkdirSync(sub, { recursive: true });
   // rg must be able to read the link itself to follow it, so the owner lets
