@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkAgents } from "../../src/agents/doctor.ts";
 import { agentEnv, agentPolicy, type AgentProfile } from "../../src/agents/profile.ts";
+import type { AgentBackend } from "../../src/agents/turn.ts";
 import { sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
@@ -125,4 +127,42 @@ test.skipIf(noSandbox)("inside the agent's sandbox the CA file reads, its neighb
   expect(output).toContain("BEGIN CERTIFICATE");
   expect(output).not.toContain("not the CA");
   expect(output).toContain("refused");
+});
+
+const notFound: AgentBackend = { profile, state: () => ({ on: true }) };
+
+test("doctor --agents names what passes, never a value", async () => {
+  const checks = await withEnv(network, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  const line = checks.find((check) => check.name === "Agent network");
+  expect(line?.detail).toContain("HTTPS_PROXY");
+  expect(line?.detail).toContain("SSL_CERT_FILE");
+  expect(line?.fix).toBeUndefined();
+  const printed = JSON.stringify(checks);
+  expect(printed).not.toContain("hunter2");
+  expect(printed).not.toContain("proxy.corp.example");
+  expect(printed).not.toContain(caFile);
+});
+
+test("doctor adds no network line without --agents, with no agent on, or with nothing to pass", async () => {
+  const off: AgentBackend = { profile, state: () => ({ on: false }) };
+  const withoutStart = await withEnv(network, () => checkAgents({ agents: [notFound], fakeModel: false, start: false }));
+  const noneOn = await withEnv(network, () => checkAgents({ agents: [off], fakeModel: false, start: true }));
+  const unset = Object.fromEntries(Object.keys(network).map((name) => [name, ""]));
+  const nothingSet = await withEnv(unset, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  for (const checks of [withoutStart, noneOn, nothingSet]) expect(checks.some((check) => check.name === "Agent network")).toBe(false);
+});
+
+test("doctor says when a CA variable names nothing an agent can read", async () => {
+  const checks = await withEnv({ SSL_CERT_FILE: join(home, ".desk", "ca.pem") }, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  const line = checks.find((check) => check.name === "Agent network");
+  expect(line?.fix).toContain("SSL_CERT_FILE");
+  expect(JSON.stringify(checks)).not.toContain(join(home, ".desk"));
+});
+
+test("doctor says when the proxy is on this Mac, which an agent can't reach", async () => {
+  const checks = await withEnv({ HTTPS_PROXY: "http://bob:pw@127.0.0.1:3128" }, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  const line = checks.find((check) => check.name === "Agent network");
+  if (process.platform === "darwin") expect(line?.fix).toContain("on this Mac");
+  else expect(line?.fix).toBeUndefined();
+  expect(JSON.stringify(checks)).not.toContain("bob:pw");
 });

@@ -11,7 +11,7 @@ import type { Check } from "../cli/doctor.ts";
 import { config } from "../config.ts";
 import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { builtinAgents } from "./index.ts";
-import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.ts";
+import { agentEnv, agentPolicy, caFiles, networkEnv, PROXY_URL_ENV, type AgentProfile, type Found } from "./profile.ts";
 import { createAgentSessions } from "./sessions.ts";
 import type { AgentBackend } from "./turn.ts";
 
@@ -39,15 +39,43 @@ export async function checkAgents(options: AgentCheckOptions = {}): Promise<Chec
   const agents = options.agents ?? builtinAgents({ fakeModel });
   const start = options.start ?? process.argv.includes("--agents");
   const checks: Check[] = [];
+  let anyOn = false;
   for (const agent of agents) {
     const state = agent.state();
     if (fakeModel && !state.on) continue;
+    anyOn ||= state.on;
     const check = await checkAgent(agent.profile, state, options.timeoutMs ?? CHECK_TIMEOUT_MS);
     if (agent.profile.id === "fake") check.detail = `Test agent; ${check.detail}`;
     checks.push(check);
     if (start && state.found) checks.push(await checkStart(agent.profile, state.found, options.startTimeoutMs ?? START_TIMEOUT_MS));
   }
+  const hasNetworkEnv = Object.keys(networkEnv()).length > 0;
+  if (start && anyOn && hasNetworkEnv) checks.push(checkNetwork());
   return checks;
+}
+
+// The proxy and CA settings agents get (profile.ts, networkEnv), by name
+// only: a proxy URL can hold a password. A line only where some are set, as
+// behind a corporate network.
+function checkNetwork(): Check {
+  const name = "Agent network";
+  const detail = `passes ${Object.keys(networkEnv()).join(", ")} to agents`;
+  const { refused } = caFiles();
+  if (refused.length > 0) {
+    return { name, ok: true, detail, fix: `point ${refused.join(", ")} at the CA file itself, by its full path, outside desk's data folder: agents can't read what it names now.` };
+  }
+  // macOS's profile closes localhost to every sandboxed process (seatbelt.ts).
+  const proxyOnThisMac = process.platform === "darwin" && PROXY_URL_ENV.some((variable) => isOnThisMachine(process.env[variable]));
+  if (proxyOnThisMac) {
+    return { name, ok: true, detail, fix: "a proxy is on this Mac, which desk's sandbox keeps closed to agents; use its network address if it has one." };
+  }
+  return { name, ok: true, detail };
+}
+
+function isOnThisMachine(proxy: string | undefined): boolean {
+  if (!proxy) return false;
+  const host = URL.parse(proxy.includes("://") ? proxy : `http://${proxy}`)?.hostname ?? "";
+  return host === "localhost" || host.startsWith("127.") || host === "[::1]" || host === "0.0.0.0";
 }
 
 // A problem with an agent the owner switched on is a warning, not a failure:
