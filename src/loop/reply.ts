@@ -4,6 +4,8 @@
 // Everything it writes goes through the event log and is published on the bus;
 // streamed text lives here only while it runs.
 import type { Database } from "bun:sqlite";
+import type { AgentOption } from "../agents/options.ts";
+import { rememberOptions } from "../agents/remembered.ts";
 import { type AgentBackends, createAgentTurns } from "../agents/turn.ts";
 import { createChildren } from "../children/report.ts";
 import { createCompactions } from "../compaction/auto.ts";
@@ -66,6 +68,7 @@ export type ReplyDeps = {
   typing?: (thread: string) => boolean;
   now?: () => number;
   agents?: AgentBackends; // chats on an agent program (docs/spec/acp.md); builtinAgents by default
+  agentOptionsFile?: string; // where what each agent offered is remembered; nowhere when absent
 };
 
 const STOP_GRACE_MS = 3000;
@@ -120,7 +123,9 @@ export function createReplies(deps: ReplyDeps) {
   // Each step's folder, and what goes with it: what the model saw there, its claims.
   const contexts = createWorkspaceContexts({ db: deps.db, claims, append, wake, snapshot: deps.checkpoint });
   // A chat on an agent program runs its reply there, through this file's writer and asks.
-  const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint });
+  const optionsFile = deps.agentOptionsFile;
+  const remember = optionsFile ? (agent: string, options: AgentOption[]) => rememberOptions(optionsFile, agent, options) : undefined;
+  const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint, remember });
   // Long chats: compacts before a step when the context nears the window (docs/spec/compaction.md, decision 6).
   const compactions = createCompactions({ llm: deps.llm, bus: deps.bus, append, eventsOf: cache.viewOf, retryDelaysMs: deps.retryDelaysMs });
   const stepDeps: StepDeps = { llm: deps.llm, maxTokens: deps.maxTokens, stream, eventsOf: cache.viewOf, append, calls: { endCalls, runCall, checkpointStep }, asks, contexts, claims, isDraining: () => draining };

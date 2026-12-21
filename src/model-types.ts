@@ -1,6 +1,7 @@
 // The model side of desk's shared types, kept apart so src/types.ts stays under
 // 500 lines. src/types.ts re-exports every name, so imports go through it.
 import type Anthropic from "@anthropic-ai/sdk";
+import type { RememberedOptions } from "./agents/options.ts";
 import type { Effort, Usage } from "./types.ts";
 
 // efforts: the levels the model takes, from the model list; empty if it takes none.
@@ -20,6 +21,7 @@ export type ModelInfo = {
   thinking?: boolean;
   maxOutput?: number;
   note?: string;
+  agentOptions?: RememberedOptions; // an agent: what it offered, by model, for a new chat to pick from
 };
 
 // What a request to a model on an endpoint is shaped by: the effort levels it

@@ -145,7 +145,7 @@ const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace)
 const yoloSetting = () => loadYoloSetting(permissionsFile);
 // When the owner stops typing in a chat, it may take in another chat's message.
 const typing = createTyping((thread) => replies.wake(thread));
-const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, yoloSetting, checkpoint: snapshot, changedSince, typing: typing.isTyping };
+const replyDeps = { db, node, clock, llm, bus, maxTokens: config.maxTokens, ownerRules, peerMode, yoloSetting, checkpoint: snapshot, changedSince, typing: typing.isTyping, agentOptionsFile: join(config.home, "agent-options.json") };
 const replies = createReplies(replyDeps);
 const setupPath = join(config.home, "setup-code");
 const guard = createGuard({ port: config.port, db, setupCodeFile: setupPath });

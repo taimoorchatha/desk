@@ -48,6 +48,8 @@ export type AgentTurnDeps = {
   isDraining: () => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
   limits?: { maxLive?: number; idleMinutes?: number };
+  // Keeps what an agent offered, for the next new chat's panel (src/agents/remembered.ts).
+  remember?: (agent: string, options: AgentOption[]) => void;
 };
 
 // What desk knows of one of the agent's calls. Updates merge into it, and
@@ -139,6 +141,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const isSame = options === undefined || JSON.stringify(known) === JSON.stringify(options);
     if (isSame) return known;
     deps.append({ thread, type: "agent.options", data: { agent, options } });
+    deps.remember?.(agent, options);
     return options;
   }
 

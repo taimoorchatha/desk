@@ -65,3 +65,22 @@ export function agentOptionRefusal(options: AgentOption[], pick: { configId: str
 export function agentChoice(option: AgentOption, picks: Record<string, string>): string {
   return picks[option.id] ?? option.current;
 }
+
+// What an agent offered, by the model it was on, from its recent sessions
+// (src/agents/remembered.ts), so a new chat can pick before it starts.
+export type RememberedOptions = { last: string; byModel: Record<string, AgentOption[]> };
+
+export function modelOptionOf(options: AgentOption[]): AgentOption | undefined {
+  return options.find((option) => option.category === "model");
+}
+
+// The options a new chat on this model offers: what the agent showed on it,
+// or, on a model not seen yet, the model choice alone, since an effort may
+// not come with it.
+export function optionsForModel(remembered: RememberedOptions, model?: string): AgentOption[] {
+  const value = model ?? remembered.last;
+  const seen = remembered.byModel[value];
+  if (seen) return seen;
+  const modelOption = modelOptionOf(remembered.byModel[remembered.last] ?? []);
+  return modelOption ? [{ ...modelOption, current: value }] : [];
+}

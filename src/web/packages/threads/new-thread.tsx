@@ -3,6 +3,7 @@
 // a panel to choose them, starting from the server's defaults: Settings', or
 // the model last picked while Settings' switch is on.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { modelOptionOf, optionsForModel } from "../../../agents/options.ts";
 import type { Effort, ModelInfo } from "../../../types.ts";
 import { deskFetch, postJson } from "../../api.ts";
 import { FolderPicker } from "../../folder-picker.tsx";
@@ -21,7 +22,7 @@ const RECENT_LIMIT = 8;
 type Defaults = { model: string; provider?: string; effort: Effort; efforts?: Record<string, Effort>; workspace: string };
 // What New thread posts; anything left out is the server's default. parent and
 // carry make the chat one under another (docs/spec/child-chats.md, decision 2).
-type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string; parent?: string; carry?: true; connectors?: string[]; autoCompaction?: boolean };
+type NewBody = { workspace?: string; model?: string; provider?: string; effort?: string; parent?: string; carry?: true; connectors?: string[]; autoCompaction?: boolean; agentPicks?: Record<string, string> };
 // "New chat under this one", asked for from a row's menu. A new `request` opens
 // the panel again, even for the same parent.
 export type Under = UnderChoices & { request: number };
@@ -33,6 +34,7 @@ type Panel = {
   folder: string;
   model: string;
   effort: string;
+  agentPicks: Record<string, string>; // an agent's model and effort, picked from what it last offered
   serverPicks: boolean;
   top: number;
   under?: { id: string; title: string };
@@ -163,7 +165,7 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
     const levels = models.find((each) => modelValue(each) === model)?.efforts ?? [];
     const effort = parent && levels.includes(parent.effort as Effort) ? parent.effort : effortFor(model, defaults, models);
     const under = parent && { id: parent.id, title: parent.title };
-    setPanel({ defaults, folders, folder: wantedFolder, model, effort, serverPicks: !listed, top, under, carry: false });
+    setPanel({ defaults, folders, folder: wantedFolder, model, effort, agentPicks: {}, serverPicks: !listed, top, under, carry: false });
   }
 
   async function toggle() {
@@ -191,7 +193,8 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
     const provider = chosen?.provider === "anthropic" ? undefined : chosen?.provider;
     const parent = panel.under?.id;
     const carry = panel.under && panel.carry ? (true as const) : undefined;
-    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined, parent, carry, connectors: panel.connectors, autoCompaction: panel.autoCompaction }, folder);
+    const agentPicks = chosen?.agentOptions ? panel.agentPicks : undefined;
+    void start({ workspace: folder || undefined, model: chosen?.id, provider, effort: panel.effort || undefined, parent, carry, connectors: panel.connectors, autoCompaction: panel.autoCompaction, agentPicks }, folder);
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -214,6 +217,14 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
 
   const chosenModel = models.find((each) => modelValue(each) === panel?.model);
   const levels = chosenModel?.efforts ?? [];
+  const remembered = chosenModel?.agentOptions;
+  const agentModelId = remembered && modelOptionOf(remembered.byModel[remembered.last] ?? [])?.id;
+  const agentOptions = remembered ? optionsForModel(remembered, agentModelId ? panel?.agentPicks[agentModelId] : undefined) : [];
+
+  // A new model brings its own options, so its other picks start over.
+  function pickAgentOption(id: string, value: string) {
+    setPanel((now) => now && { ...now, agentPicks: id === agentModelId ? { [id]: value } : { ...now.agentPicks, [id]: value } });
+  }
 
   return (
     <div className="nt" ref={splitRef}>
@@ -238,9 +249,19 @@ export function NewThread({ defaultWorkspace, under }: { defaultWorkspace: strin
           />
           <label>
             Model
-            <ModelPicker label="Model" models={models} value={panel.model} empty={panel.serverPicks ? "Default" : undefined} block onChange={(value) => setPanel({ ...panel, model: value, effort: effortFor(value, panel.defaults, models) })} />
+            <ModelPicker label="Model" models={models} value={panel.model} empty={panel.serverPicks ? "Default" : undefined} block onChange={(value) => setPanel({ ...panel, model: value, effort: effortFor(value, panel.defaults, models), agentPicks: {} })} />
           </label>
           {chosenModel?.note && <p className="notice">{chosenModel.note}</p>}
+          {agentOptions.map((option) => (
+            <label key={option.id}>
+              {option.name}
+              <select value={panel.agentPicks[option.id] ?? option.current} onChange={(e) => pickAgentOption(option.id, e.target.value)}>
+                {option.values.map((choice) => (
+                  <option key={choice.value} value={choice.value}>{choice.name}</option>
+                ))}
+              </select>
+            </label>
+          ))}
           {levels.length > 0 && (
             <label>
               Effort

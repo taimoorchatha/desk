@@ -6,6 +6,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { z } from "zod";
 import { builtinAgents } from "../agents/index.ts";
+import { readRemembered, rememberedFile } from "../agents/remembered.ts";
 import type { BackgroundCause, Llm, ModelInfo } from "../types.ts";
 import { createAnthropicLlm } from "./anthropic.ts";
 import { chooseLlm, createCannedLlm, type LlmMode } from "./choose.ts";
@@ -326,7 +327,10 @@ export function createConnection(opts: ConnectionOpts) {
     });
     return usable.map(({ profile }) => {
       const note = profile.id === "fake" ? "Test agent" : `${profile.name}'s own agent, tools and history`;
-      return { id: profile.id, name: profile.name, provider: profile.id, efforts: [], contextWindow: 0, tools: "native", note };
+      const info: ModelInfo = { id: profile.id, name: profile.name, provider: profile.id, efforts: [], contextWindow: 0, tools: "native", note };
+      const remembered = readRemembered(rememberedFile(settingsFile()))[profile.id];
+      if (remembered) info.agentOptions = remembered;
+      return info;
     });
   }
   const chatgptServer = chatGptServer(opts.env);

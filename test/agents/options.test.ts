@@ -1,7 +1,11 @@
 // An agent's model and thinking-level choices: read from what it reports,
 // picked by the owner through the composer, and refused when not offered.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { agentOptionRefusal, agentPicks, readAgentOptions } from "../../src/agents/options.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentOptionRefusal, agentPicks, optionsForModel, readAgentOptions } from "../../src/agents/options.ts";
+import { readRemembered, rememberedFile, rememberOptions } from "../../src/agents/remembered.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { StoredEvent } from "../../src/types.ts";
 import { startDesk } from "../http/server.ts";
@@ -63,5 +67,63 @@ describe("the composer's pick", () => {
     add("on-model", "thread.created", { title: "M", model: "fake", effort: "high", system: "", workspace: desk.deps.defaults.workspace });
     add("on-model", "agent.options", { agent: "kiro", options: read });
     expect((await pick("on-model", "opus")).status).toBe(409);
+  });
+});
+
+describe("what agents offered, remembered for new chats", () => {
+  const effort = { id: "effortLevel", name: "Effort", category: "thought_level" as const, current: "medium", values: [{ value: "medium", name: "Medium" }, { value: "high", name: "High" }] };
+  const on = (model: string) => [{ ...read[0]!, current: model }];
+
+  test("options are kept by the model they came with, newest first, and a broken file is no memory", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "desk-remembered-")), "agent-options.json");
+    expect(readRemembered(file)).toEqual({});
+    rememberOptions(file, "kiro", [...on("opus"), effort]);
+    rememberOptions(file, "kiro", on("auto"));
+    expect(readRemembered(file).kiro).toEqual({ last: "auto", byModel: { auto: on("auto"), opus: [...on("opus"), effort] } });
+    writeFileSync(file, "{not json");
+    expect(readRemembered(file)).toEqual({});
+  });
+
+  test("a model seen before brings its effort; one not seen yet offers only the model", () => {
+    const remembered = { last: "auto", byModel: { auto: on("auto"), opus: [...on("opus"), effort] } };
+    expect(optionsForModel(remembered).map((option) => option.id)).toEqual(["model"]);
+    expect(optionsForModel(remembered, "opus").map((option) => option.id)).toEqual(["model", "effortLevel"]);
+    expect(optionsForModel(remembered, "gpt")).toEqual(on("gpt"));
+  });
+});
+
+describe("a new chat on an agent", () => {
+  let desk: ReturnType<typeof startDesk>;
+  const kiro = { id: "kiro", name: "Kiro", provider: "kiro", efforts: [], contextWindow: 0 };
+  const effort = { id: "effortLevel", name: "Effort", category: "thought_level" as const, current: "medium", values: [{ value: "medium", name: "Medium" }, { value: "high", name: "High" }] };
+  beforeEach(() => {
+    desk = startDesk();
+    desk.deps.models = async () => [kiro];
+  });
+  afterEach(() => desk.stop());
+
+  const start = async (agentPicks?: Record<string, string>) => {
+    const res = await desk.api("/api/threads", { model: "kiro", provider: "kiro", agentPicks });
+    if (!res.ok) return { status: res.status, text: await res.text() };
+    const { id } = (await res.json()) as { id: string };
+    return { status: res.status, events: threadEvents(desk.db, id).filter((event) => event.type.startsWith("agent.")).map((event) => [event.type, event.data]) };
+  };
+
+  test("with nothing remembered, starts plain, and refuses picks", async () => {
+    expect(await start()).toEqual({ status: 200, events: [] });
+    expect((await start({ model: "opus" })).status).toBe(400);
+  });
+
+  test("starts on the picked model with its effort, or on what was used last", async () => {
+    const file = rememberedFile(desk.deps.settingsFile!);
+    rememberOptions(file, "kiro", [{ ...read[0]!, current: "opus" }, effort]);
+    rememberOptions(file, "kiro", read);
+    expect(await start()).toEqual({ status: 200, events: [["agent.options", { agent: "kiro", options: read }], ["agent.option_set", { configId: "model", value: "auto" }]] });
+    const onOpus = await start({ model: "opus", effortLevel: "high" });
+    expect(onOpus.events!.slice(1)).toEqual([
+      ["agent.option_set", { configId: "model", value: "opus" }],
+      ["agent.option_set", { configId: "effortLevel", value: "high" }],
+    ]);
+    expect((await start({ model: "auto", effortLevel: "high" })).status).toBe(400);
   });
 });
