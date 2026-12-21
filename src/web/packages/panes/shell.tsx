@@ -65,6 +65,7 @@ export type Ctx = Pick<ShellProps, "store"> & {
   close: (key: string, confirmed?: boolean) => void;
   cancelClose: () => void;
   selectTab: (key: string) => void;
+  focusComposer: (pane: string) => void;
 };
 
 function threadFromHash(): string | null {
@@ -86,19 +87,6 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeToWidth, () => matchMedia(NARROW).matches, () => false);
 }
 
-// Keyboard focus moves into the pane's message box once it has rendered,
-// unless the chat just shown put it somewhere in the pane itself, such as on
-// Deny for a once-only card. A closed tab's button has left the page and a
-// pane-focus key comes from outside the pane, so both still reach the box.
-function focusComposer(pane: string) {
-  setTimeout(() => {
-    const focused = document.activeElement as HTMLElement | null;
-    const isAlreadyInPane = focused?.closest(`[data-pane="${pane}"]`) != null;
-    if (isAlreadyInPane) return;
-    document.querySelector<HTMLElement>(`[data-pane="${pane}"] textarea`)?.focus();
-  });
-}
-
 // The URL's thread opens on load, so a link to a chat still works.
 function initialLayout(): Layout {
   const thread = threadFromHash();
@@ -117,6 +105,26 @@ function PaneShell({ store, status, banner }: ShellProps) {
   const isNarrow = useRef(narrow);
   isNarrow.current = narrow;
   const [asking, setAsking] = useState<string | null>(null);
+
+  // Keyboard focus moves into the pane's message box, unless the chat just
+  // shown put it somewhere in the pane itself, such as on Deny for a once-only
+  // card. A closed tab's button has left the page and a pane-focus key comes
+  // from outside the pane, so both still reach the box.
+  // Asking for it is state, not a timer: a timer could fire after the page had
+  // gone, as it did once a test had taken its fake page down. The effect runs
+  // once the pane has rendered, after the effects of the chat in it, so a Deny
+  // card has already taken the caret. A new object each time, so asking twice
+  // for the same pane still moves it.
+  const [composerWanted, setComposerWanted] = useState<{ pane: string } | null>(null);
+  const focusComposer = (pane: string) => setComposerWanted({ pane });
+  useEffect(() => {
+    if (!composerWanted) return;
+    const pane = composerWanted.pane;
+    const focused = document.activeElement as HTMLElement | null;
+    const isAlreadyInPane = focused?.closest(`[data-pane="${pane}"]`) != null;
+    if (isAlreadyInPane) return;
+    document.querySelector<HTMLElement>(`[data-pane="${pane}"] textarea`)?.focus();
+  }, [composerWanted]);
 
   // The ref moves at once, so a second key before the next render sees the first.
   function change(next: Layout) {
@@ -231,7 +239,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
     setLayout((now) => openThread(now, thread));
   }
 
-  const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null), selectTab };
+  const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null), selectTab, focusComposer };
   return (
     <div className="app">
       <Slot
@@ -373,7 +381,7 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
   }
   const edgeOf = (e: DragEvent<HTMLElement>) => edgeAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
-  const { asking, close, cancelClose } = ctx;
+  const { asking, close, cancelClose, focusComposer } = ctx;
   // Focus moves to an open pane, and back here when this pane is restored.
   function minimize() {
     const next = minimizePane(layout, leaf.id);

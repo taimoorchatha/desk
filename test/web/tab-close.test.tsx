@@ -149,6 +149,32 @@ test("closing a tab leaves the caret where the shown chat put it in the pane, an
   });
 });
 
+// A timer that focused later could fire after its page had gone: in CI, after
+// a test had taken its fake page down, which failed the run. So timers are
+// held here, and the caret must still land before each click's act ends.
+test("closing a tab, minimizing a pane and restoring it move the caret with no timer left behind", async () => {
+  const layout = openBeside(openBeside(openThread(EMPTY_LAYOUT, "t1"), "t2"), "t3"); // row(t1 | t2 | t3), t3 focused
+  const [first, second] = leaves(layout.root).map((leaf) => leaf.id);
+  const realSetTimeout = globalThis.setTimeout;
+  await mounted(["t1", "t2", "t3"], layout, async (container, focused) => {
+    const section = (pane: string) => find(container, (node) => node.attributes?.["data-pane"] === pane)[0];
+    const textareaOf = (pane: string) => find(section(pane), (node) => node.tagName === "textarea")[0];
+    const labelled = (root: any, label: string) => find(root, (node) => node.attributes?.["aria-label"] === label)[0];
+    (globalThis as any).setTimeout = () => 0;
+    try {
+      await act(async () => reactProps(closeButtons(container)[2]).onClick({}));
+      expect(focused()).toBe(textareaOf(second!));
+      await act(async () => reactProps(labelled(section(second!), "Minimize pane")).onClick());
+      expect(savedLayout().focused).toBe(first!);
+      expect(focused()).toBe(textareaOf(first!));
+      await act(async () => reactProps(labelled(container, "Restore Title t2")).onClick());
+      expect(focused()).toBe(textareaOf(second!));
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+});
+
 // Hidden or display-none buttons drop out of the Tab order, so the × only fades.
 test("the × always shows on the active tab, on hover or keyboard focus on the others, and is never hidden", async () => {
   const css = await Bun.file(new URL("../../src/web/packages/panes/tab-close.css", import.meta.url)).text();
