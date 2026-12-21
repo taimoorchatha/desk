@@ -150,6 +150,17 @@ test("with promote never, the switch saves nothing either", async () => {
   expect(listMemories(desk.db)).toEqual([]);
 });
 
+test("with the observe package off, the switch saves nothing either", async () => {
+  const { chat } = start();
+  writeFileSync(join(dirname(desk.deps.settingsFile), "permissions.json"), JSON.stringify({ rules: [], memory: { saveWithoutAsking: [desk.deps.defaults.workspace] } }));
+  writeFileSync(desk.deps.settingsFile, JSON.stringify({ disabledPackages: ["observe"] }));
+
+  desk.bus.publish({ type: "event", event: chat("t1", "Fix tests")(NOTES) });
+  await settle();
+
+  expect(listMemories(desk.db)).toEqual([]);
+});
+
 test("every suggested route needs a session", async () => {
   start({ signedIn: false });
 

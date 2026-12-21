@@ -13,7 +13,7 @@ import { chatFacts } from "../compaction/chat.ts";
 import { findFlavour, flavoursOn } from "../compaction/flavours.ts";
 import { threadOrder } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
-import { OBSERVATIONAL, rawStretch } from "../observe/background.ts";
+import { OBSERVATIONAL, OBSERVE_PACKAGE, rawStretch } from "../observe/background.ts";
 import type { ObserveEventData } from "../observe/events.ts";
 import { logText, observationLog, scrubSecrets } from "../observe/log.ts";
 import { DATED_LINE, observerFailing } from "../observe/observe.ts";
@@ -109,7 +109,11 @@ export function createObserveRoutes(deps: HttpDeps) {
     const pass = frame.event;
     setTimeout(() => {
       try {
-        if (promoteOf() === "never") return;
+        const settings = readSettings(settingsFile(deps)).settings;
+        const isSuggestingOff = settings.observational?.promote === "never";
+        // A pass in flight when the package was turned off still lands; its lines aren't saved.
+        const isPackageOff = (settings.disabledPackages ?? []).includes(OBSERVE_PACKAGE);
+        if (isSuggestingOff || isPackageOff) return;
         for (const saved of saveUnasked(db, deps.node, deps.clock, permissionsFile(), pass)) deps.bus.publish({ type: "event", event: saved });
       } catch (err) {
         console.error("desk: saving a suggested memory under the folder switch failed", err);
