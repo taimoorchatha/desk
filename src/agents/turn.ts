@@ -19,6 +19,7 @@ import { agentLimits, builtinAgents } from "./index.ts";
 import { type AgentEvent, foldKind, outputOf, readUpdate } from "./acp/updates.ts";
 import { type AgentCall, answerPermission, readPermissionRequest } from "./permission.ts";
 import type { AgentProfile, Found } from "./profile.ts";
+import { type AgentOption, agentPicks, latestAgentOptions } from "./options.ts";
 import { type ChatOnAgent, createAgentSessions } from "./sessions.ts";
 
 const MAX_ERROR = 500;
@@ -80,7 +81,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const order = conversationOrder(view);
     const prompt = promptOf(view, order);
     const saved = view.findLast((event) => event.type === "agent.session" && (event.data as EventData["agent.session"]).agent === profile.id);
-    const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant") };
+    const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant"), picks: agentPicks(view) };
     if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
     await checkpoint(thread, executionId, workspace);
     // A drain promises no new model request starts, and reply.ts checks only
@@ -95,9 +96,16 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       sessions ??= createAgentSessions(deps.limits ?? agentLimits());
       const answer = await sessions.run(chat, async (session) => {
         if (session.isNew) recordSession(thread, profile, session.sessionId, workspace, session.note);
+        let known = latestAgentOptions(view, profile.id);
+        known = recordOptions(thread, profile.id, known, session.options());
         // Starting an agent can take seconds, long enough for a drain to begin.
         if (deps.isDraining()) throw new DrainedError();
-        return session.prompt(prompt, turn.handlers, reply.controller.signal);
+        try {
+          return await session.prompt(prompt, turn.handlers, reply.controller.signal);
+        } finally {
+          // The picks applied before the prompt, or the agent's own changes, may have changed them.
+          recordOptions(thread, profile.id, known, session.options());
+        }
       }, { signal: reply.controller.signal, onWaiting });
       stopReason = answer.stopReason;
     } catch (err) {
@@ -124,6 +132,25 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const writes: AppendInput[] = [{ thread, type: "agent.session", data: { agent: profile.id, sessionId, cwd } }];
     if (note) writes.push({ thread, type: "msg.system", data: { text: note, shown: true } });
     deps.append(...writes);
+  }
+
+  // Only a change is written, so a chat's log doesn't grow by one each time its agent restarts.
+  function recordOptions(thread: string, agent: string, known: AgentOption[], options: AgentOption[] | undefined): AgentOption[] {
+    const isSame = options === undefined || JSON.stringify(known) === JSON.stringify(options);
+    if (isSame) return known;
+    deps.append({ thread, type: "agent.options", data: { agent, options } });
+    return options;
+  }
+
+  // The owner's picks, sent now to the chat's agent if it is between turns.
+  async function configure(thread: string): Promise<void> {
+    if (!sessions) return;
+    const view = deps.eventsOf(thread);
+    const created = view.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+    const agent = created?.provider;
+    if (!agent || !byId.has(agent)) return;
+    const options = await sessions.configure(thread, agentPicks(view));
+    recordOptions(thread, agent, latestAgentOptions(view, agent), options);
   }
 
   // One snapshot of the folder before each turn, so "Rewind files to here" undoes what the agent changed.
@@ -263,7 +290,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     return { handlers, writeText, endUnreported, answerIfSilent };
   }
 
-  return { handles, run, stopAll: () => sessions?.stopAll() };
+  return { handles, run, configure, stopAll: () => sessions?.stopAll() };
 }
 
 // What the agent is sent: the owner's messages it hasn't answered, and

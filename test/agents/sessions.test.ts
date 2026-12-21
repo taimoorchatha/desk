@@ -65,7 +65,8 @@ function fakeChat(script: object, profileChanges: Partial<AgentProfile> = {}) {
 }
 
 // The session as data, without its prompt function.
-const open = (chat: ChatOnAgent) => sessions.run(chat, async ({ prompt, ...opened }) => opened);
+const open = (chat: ChatOnAgent) => sessions.run(chat, async ({ prompt, options, ...opened }) => opened);
+const optionsOf = (chat: ChatOnAgent) => sessions.run(chat, async (session) => session.options());
 
 describe.skipIf(noSandbox)("an agent chat's sessions", () => {
   test("the first turn initializes with no fs or terminal, then opens a new session in the chat's folder", async () => {
@@ -204,6 +205,77 @@ describe.skipIf(noSandbox)("reopening an agent chat's session", () => {
       method: "session/set_config_option",
       params: { sessionId: "fake-session-1", configId: "mode", value: "ask" },
     });
+  });
+});
+
+const modelOption = {
+  id: "model",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue: "auto",
+  options: [{ value: "auto", name: "Auto" }, { value: "opus", name: "Opus" }],
+};
+
+describe.skipIf(noSandbox)("an agent chat's model and thinking-level choices", () => {
+  const promptOnce = (chat: ChatOnAgent) => sessions.run(chat, (session) => session.prompt([{ type: "text", text: "hi" }], { onUpdate() {}, async onPermission() { return {}; } }));
+  const setCalls = (fake: ReturnType<typeof fakeChat>) => fake.received().filter((message) => message.method === "session/set_config_option");
+
+  test("the session reports the agent's model option, and leaves out its other options", async () => {
+    const fake = fakeChat({ configOptions: [modelOption, { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "a", options: [{ value: "a" }] }] });
+    expect(await optionsOf(fake.chat)).toEqual([{ id: "model", name: "Model", category: "model", current: "auto", values: [{ value: "auto", name: "Auto" }, { value: "opus", name: "Opus" }] }]);
+  });
+
+  test("a pick is sent once before the prompt, and a pick the agent already has is not sent", async () => {
+    const fake = fakeChat({ configOptions: [modelOption] });
+    const chat = { ...fake.chat, picks: { model: "opus" } };
+    await promptOnce(chat);
+    await promptOnce(chat);
+    expect(setCalls(fake)).toEqual([{ method: "session/set_config_option", params: { sessionId: "fake-session-1", configId: "model", value: "opus" } }]);
+    expect(fake.methods().indexOf("session/set_config_option")).toBeLessThan(fake.methods().indexOf("session/prompt"));
+    const same = fakeChat({ configOptions: [modelOption] });
+    await promptOnce({ ...same.chat, picks: { model: "auto" } });
+    expect(setCalls(same)).toEqual([]);
+  });
+
+  const effort = { id: "effortLevel", name: "Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "low" }, { value: "medium" }, { value: "high" }] };
+  const onOpus = [{ ...modelOption, currentValue: "opus" }, effort];
+
+  test("a pick sent between turns comes back with the options the new model brings", async () => {
+    const fake = fakeChat({ configOptions: [modelOption], optionsAfter: { "model=opus": onOpus } });
+    await open(fake.chat);
+    expect(await sessions.configure(fake.chat.thread, { model: "opus" })).toMatchObject([{ id: "model", current: "opus" }, { id: "effortLevel", current: "medium" }]);
+    await promptOnce({ ...fake.chat, picks: { model: "opus" } });
+    expect(setCalls(fake).map((call) => call.params.value)).toEqual(["opus"]);
+    expect(await sessions.configure("t-no-such-chat", { model: "opus" })).toBeUndefined();
+  });
+
+  test("the model is set before its effort, and an effort the model doesn't offer waits instead of failing", async () => {
+    const fake = fakeChat({ configOptions: [modelOption], optionsAfter: { "model=opus": onOpus } });
+    await promptOnce({ ...fake.chat, picks: { effortLevel: "high", model: "opus" } });
+    expect(setCalls(fake).map((call) => `${call.params.configId}=${call.params.value}`)).toEqual(["model=opus", "effortLevel=high"]);
+    const without = fakeChat({ configOptions: [modelOption] });
+    await promptOnce({ ...without.chat, picks: { effortLevel: "high" } });
+    expect(setCalls(without)).toEqual([]);
+    expect(without.methods()).toContain("session/prompt");
+  });
+
+  test("a config_option_update during a turn becomes what the agent offers", async () => {
+    const update = { sessionUpdate: "config_option_update", configOptions: onOpus };
+    const fake = fakeChat({ configOptions: [modelOption], prompts: [{ steps: [{ update }] }] });
+    const options = await sessions.run(fake.chat, async (session) => {
+      await session.prompt([{ type: "text", text: "hi" }], { onUpdate() {}, async onPermission() { return {}; } });
+      return session.options();
+    });
+    expect(options?.map((option) => option.id)).toEqual(["model", "effortLevel"]);
+  });
+
+  test("a pick the agent refuses fails the turn with the owner's next step", async () => {
+    const fake = fakeChat({ configOptions: [modelOption], refuseConfig: "model" });
+    const turn = promptOnce({ ...fake.chat, picks: { model: "opus" } });
+    expect(turn).rejects.toThrow("Fake agent wouldn't switch model to opus: Invalid value. Pick another in the composer.");
+    await turn.catch(() => {});
+    expect(fake.methods()).not.toContain("session/prompt");
   });
 });
 

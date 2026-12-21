@@ -4,6 +4,7 @@
 // new chat needs its place under the cap on live processes.
 import packageJson from "../../package.json";
 import { AcpError } from "./acp/client.ts";
+import { type AgentOption, readAgentOptions } from "./options.ts";
 import { type AgentProcess, startAgentProcess } from "./process.ts";
 import type { AgentProfile, Found } from "./profile.ts";
 
@@ -27,6 +28,7 @@ export type ChatOnAgent = {
   found: Found;
   saved?: { sessionId: string }; // from the chat's newest agent.session
   hadTurns: boolean;
+  picks?: Record<string, string>; // the owner's agent.option_set picks, by option id
 };
 
 export type TurnHandlers = {
@@ -38,6 +40,7 @@ export type AgentSession = {
   sessionId: string;
   isNew: boolean; // the caller records it as an agent.session event
   note?: string; // the caller shows it in the chat
+  options(): AgentOption[] | undefined; // what the agent offers now, once it has said
   prompt(blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal): Promise<{ stopReason: string }>;
 };
 
@@ -51,6 +54,9 @@ type Live = {
   busy: boolean; // from its start until its turn ends; a busy process is never stopped to make room
   lastUse: number; // a count, not a time: two turns can end in the same millisecond
   idleTimer?: Timer;
+  reported?: unknown; // the configOptions the agent sent as its session opened
+  options?: AgentOption[]; // what it offers now: an option such as effort can come and go with the model
+  applied: Map<string, string>; // each option's value as the agent last said or was told
 };
 export type Waiting = { signal?: AbortSignal; onWaiting?(status: string): void };
 type Opened = { isNew: boolean; note?: string };
@@ -70,13 +76,16 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
         requests: { "session/request_permission": (params) => askOwner(entry, params) },
         onNotification: (method, params) => {
           const isOurs = method === "session/update" && isThisSession(entry, params);
-          if (isOurs) entry.turn?.handlers.onUpdate((params as { update?: unknown }).update);
+          if (!isOurs) return;
+          const update = (params as { update?: { sessionUpdate?: unknown; configOptions?: unknown } }).update;
+          if (update?.sessionUpdate === "config_option_update") adopt(entry, update.configOptions);
+          entry.turn?.handlers.onUpdate(update);
         },
       });
     } catch (err) {
       throw new AgentFailed(`${chat.profile.name} couldn't start: ${(err as Error).message}`);
     }
-    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "", busy: true, lastUse: ++uses };
+    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "", busy: true, lastUse: ++uses, applied: new Map() };
     live.set(chat.thread, entry);
     void agent.exited.then(() => {
       clearTimeout(entry.idleTimer);
@@ -124,8 +133,11 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
       const isUsableId = typeof created?.sessionId === "string" && created.sessionId.length <= MAX_SESSION_ID;
       if (!isUsableId) throw new AgentFailed(`${name} gave no usable session id.`);
       entry.sessionId = created.sessionId;
+      entry.reported = created.configOptions;
     }
     await setAskingMode(entry);
+    // An agent that sent no config options at all leaves desk with what it last knew.
+    if (entry.reported !== undefined) adopt(entry, entry.reported);
     if (isReopened) return { isNew: false };
     const note = chat.hadTurns ? `${name} started a new session, so it doesn't remember this chat's earlier turns.` : undefined;
     return { isNew: true, note };
@@ -150,11 +162,13 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     const canLoad = capabilities.loadSession === true;
     if (!canResume && !canLoad) return false;
     try {
-      if (canResume) await call(entry, "session/resume", params);
+      let answer: { configOptions?: unknown } | null;
+      if (canResume) answer = await call(entry, "session/resume", params);
       else {
         chat.profile.beforeLoad?.(sessionId);
-        await call(entry, "session/load", params);
+        answer = await call(entry, "session/load", params);
       }
+      entry.reported = answer?.configOptions;
     } catch (err) {
       if (err instanceof AcpError) return false;
       throw err;
@@ -175,6 +189,45 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
       if (!(err instanceof AcpError)) throw err;
       throw new AgentFailed(`${entry.profile.name} wouldn't switch to its asking mode: ${err.message.slice(0, 500)}`);
     }
+  }
+
+  // What the agent says it offers now, from a session's answer or a config_option_update.
+  function adopt(entry: Live, configOptions: unknown): void {
+    entry.options = readAgentOptions(configOptions);
+    for (const option of entry.options) entry.applied.set(option.id, option.current);
+  }
+
+  // The owner's picks the agent doesn't have yet. The model goes first, since
+  // it decides which other options exist; a pick the agent no longer offers,
+  // such as an effort for a model without one, is left for when it does.
+  async function applyPicks(entry: Live, picks: Record<string, string>): Promise<void> {
+    const { sessionId } = entry;
+    const isModel = (configId: string) => entry.options?.find((option) => option.id === configId)?.category === "model";
+    const ordered = Object.entries(picks).sort(([a], [b]) => Number(isModel(b)) - Number(isModel(a)));
+    for (const [configId, value] of ordered) {
+      const option = entry.options?.find((each) => each.id === configId);
+      const isOffered = entry.options === undefined || option?.values.some((each) => each.value === value) === true;
+      if (!isOffered || entry.applied.get(configId) === value) continue;
+      let answer: { configOptions?: unknown } | null;
+      try {
+        answer = await call(entry, "session/set_config_option", { sessionId, configId, value });
+      } catch (err) {
+        if (!(err instanceof AcpError)) throw err;
+        throw new AgentFailed(`${entry.profile.name} wouldn't switch ${configId} to ${value}: ${err.message.slice(0, 500)}. Pick another in the composer.`);
+      }
+      entry.applied.set(configId, value);
+      if (answer?.configOptions !== undefined) adopt(entry, answer.configOptions);
+    }
+  }
+
+  // The owner's picks, sent at once to the chat's agent if it is running and
+  // between turns, so a choice that comes with the model (effort) shows now.
+  // Without a live agent they wait for the next turn.
+  async function configure(thread: string, picks: Record<string, string>): Promise<AgentOption[] | undefined> {
+    const entry = live.get(thread);
+    if (!entry || entry.busy) return undefined;
+    await applyPicks(entry, picks);
+    return entry.options;
   }
 
   // On Stop: open permission requests are answered first, then the agent gets
@@ -255,14 +308,14 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
   async function run<T>(chat: ChatOnAgent, turn: (session: AgentSession) => Promise<T>, waiting: Waiting = {}): Promise<T> {
     const current = live.get(chat.thread);
     const isReusable = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
-    if (current && isReusable) return use(chat.thread, current, { isNew: false }, turn);
+    if (current && isReusable) return use(chat, current, { isNew: false }, turn);
     stop(chat.thread);
     const entry = await startWhenRoom(chat, waiting);
     const opened = await openUnlessStopped(entry, chat, waiting.signal).catch((err) => {
       stop(chat.thread);
       throw err;
     });
-    return use(chat.thread, entry, opened, turn);
+    return use(chat, entry, opened, turn);
   }
 
   // Stop while the agent starts kills it, so one that never answers can't hold
@@ -281,11 +334,12 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     }
   }
 
-  async function use<T>(thread: string, entry: Live, opened: Opened, turn: (session: AgentSession) => Promise<T>): Promise<T> {
+  async function use<T>(chat: ChatOnAgent, entry: Live, opened: Opened, turn: (session: AgentSession) => Promise<T>): Promise<T> {
+    const { thread } = chat;
     entry.busy = true;
     clearTimeout(entry.idleTimer);
     try {
-      return await turn(sessionOf(entry, opened));
+      return await turn(sessionOf(entry, opened, chat.picks ?? {}));
     } finally {
       entry.busy = false;
       entry.lastUse = ++uses;
@@ -297,16 +351,20 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     }
   }
 
-  function sessionOf(entry: Live, opened: Opened): AgentSession {
-    const promptHere = (blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal) => prompt(entry, blocks, handlers, signal);
-    return { sessionId: entry.sessionId, ...opened, prompt: promptHere };
+  // The picks go first, so a session the caller has recorded is kept even if the agent refuses one.
+  function sessionOf(entry: Live, opened: Opened, picks: Record<string, string>): AgentSession {
+    const promptHere = async (blocks: unknown[], handlers: TurnHandlers, signal?: AbortSignal) => {
+      await applyPicks(entry, picks);
+      return prompt(entry, blocks, handlers, signal);
+    };
+    return { sessionId: entry.sessionId, ...opened, options: () => entry.options, prompt: promptHere };
   }
 
   function stopAll(): void {
     for (const thread of [...live.keys()]) stop(thread);
   }
 
-  return { run, stopAll };
+  return { run, configure, stopAll };
 }
 
 function isThisSession(entry: { sessionId: string }, params: unknown): boolean {

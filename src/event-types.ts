@@ -2,6 +2,7 @@
 // small records inside them. Re-exported by src/types.ts.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { ContextEventData, ContinuesChat } from "./context-types.ts";
+import type { AgentOption } from "./agents/options.ts";
 import type { ModelFacts, ReplyContent } from "./model-types.ts";
 import type { PairFolders, PeerPair, PeerPending, PeerStart } from "./peer-types.ts";
 import type { Delivery, PermissionDecision, PermissionRule, PermMode, ToolDisplay, ToolImage, ToolKind } from "./tool-types.ts";
@@ -222,6 +223,12 @@ export type EventData = ContextEventData & {
   // A chat on an agent program (docs/spec/acp.md): the session the agent keeps its history in. Written
   // when the agent makes one; the newest is the one desk reloads. cwd is the folder it was made in.
   "agent.session": { agent: string; sessionId: string; cwd: string };
+  // The model and thinking-level choices the agent reported when it opened a
+  // session. Written when they differ from the chat's last ones, so the picker
+  // reads them from the log.
+  "agent.options": { agent: string; options: AgentOption[] };
+  // The owner's pick for one of them, sent to the agent before its next turn.
+  "agent.option_set": { configId: string; value: string };
   "msg.assistant": {
     executionId: string;
     // The endpoint that produced it (absent = "anthropic"). A chat is pinned to one

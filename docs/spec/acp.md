@@ -276,6 +276,8 @@ Each agent process runs through `sandboxedSpawn`, so it and **every command and 
 
 **The picker** gets one group, "Agents", after the model providers, with one entry per agent that is on and found: `{id: "kiro", name: "Kiro", provider: "kiro", efforts: [], contextWindow: 0, tools: "native", note: "Kiro's own agent, tools and history"}`. No effort picker for it. `connection.listModels` appends `builtinAgents`' entries (one line). In an agent chat, every other entry is greyed out with "Start a new chat to use another model", as for any pinned provider.
 
+**The agent's own choices** (owner, 2026-12-21). When the agent opens a session it may send config options. desk keeps the ones in the `model` and `thought_level` categories (`src/agents/options.ts`) and writes them as `agent.options`, only when they differ from the chat's last ones. The composer shows one select per option beside the picker, from the log, so they appear after the chat's first turn. A pick posts `agentOption` to `/api/threads/:id/settings`, which refuses an option or value the agent didn't offer and appends `agent.option_set`. A pick reaches a running agent between turns at once; otherwise before the next prompt, model first. desk adopts the options the agent sends back (the `set_config_option` answer, `config_option_update`), so an option that comes with a model appears with it: Kiro adds `effortLevel` (`thought_level`) only for models that take effort. A pick the current options don't offer waits rather than failing the turn; one the agent refuses fails it and names the pick.
+
 **The chat** shows one line under its title: "Runs on Kiro, with its own tools and history." Fork, Edit, Rewind-as-fork, Side question and YOLO are hidden in that chat.
 
 **Settings, Agents** (a section under Model providers), one row each:
@@ -422,7 +424,7 @@ These the real tests settle, not the owner:
 ## Later
 
 - Show the agent's thinking and plans (`agent_thought_chunk`, `plan`) in the timeline, as desk shows a model's.
-- Pick the agent's model in the picker, from its `model` config option.
+- Pick the agent's model before a chat's first turn, which needs its options before a session opens.
 - Commands and file writes through desk (`terminal`, `fs`), open question 5.
 - A context meter from `usage_update`.
 - Subagents (`subagent_update`), for ultracode-style views.

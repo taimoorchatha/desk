@@ -4,6 +4,7 @@
 // when a thread moves to another model.
 import { useState } from "react";
 import { agentName } from "../../agents/names.ts";
+import { agentChoice, agentPicks, latestAgentOptions } from "../../agents/options.ts";
 import { threadProvider, threadSettings } from "../../loop/request.ts";
 import type { Effort, EventData } from "../../types.ts";
 import { deskFetch } from "../api.ts";
@@ -28,8 +29,11 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
   const levelsOf = (value: string) => models.find((model) => modelValue(model) === value)?.efforts ?? EFFORTS;
   const levels = (listed ?? unlisted).efforts;
   const effortOptions = levels.includes(now.effort) ? levels : [now.effort, ...levels];
+  // A chat on an agent: the agent's own choices, known once it has opened a session.
+  const agentOptions = agentName(pinned) ? latestAgentOptions(events, pinned) : [];
+  const picks = agentPicks(events);
 
-  async function change(choice: { model?: string; effort?: Effort }) {
+  async function change(choice: { model?: string; effort?: Effort; agentOption?: { configId: string; value: string } }) {
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(choice) };
     try {
       const res = await deskFetch(`/api/threads/${thread}/settings`, init);
@@ -58,6 +62,13 @@ function Pickers({ thread, running, events }: ComposerActionProps) {
           ))}
         </select>
       )}
+      {agentOptions.map((option) => (
+        <select key={option.id} aria-label={option.name} value={agentChoice(option, picks)} disabled={running} onChange={(e) => void change({ agentOption: { configId: option.id, value: e.target.value } })}>
+          {option.values.map((choice) => (
+            <option key={choice.value} value={choice.value}>{choice.name}</option>
+          ))}
+        </select>
+      ))}
       {listed?.note && <span className="notice">{listed.note}</span>}
       {error && <span className="error">{error}</span>}
     </span>
@@ -70,10 +81,21 @@ function ModelChanged({ event }: MessageRendererProps) {
   return <div className="msg notice">Switched to {name}. This reply re-reads the whole thread without the cache.</div>;
 }
 
+function AgentOptionSet({ event, events }: MessageRendererProps) {
+  const { configId, value } = event.data as EventData["agent.option_set"];
+  const created = events.find((each) => each.type === "thread.created")?.data as EventData["thread.created"] | undefined;
+  const option = latestAgentOptions(events, created?.provider ?? "").find((each) => each.id === configId);
+  const choice = option?.values.find((each) => each.value === value)?.name ?? value;
+  return <div className="msg notice">{option?.name ?? configId}: {choice}, from the agent's next turn.</div>;
+}
+
 export const pickers = definePackage({
   id: "pickers",
   slots: {
     "composer.action": { render: Pickers },
-    "message.renderer": { type: "thread.model_changed", render: ModelChanged },
+    "message.renderer": [
+      { type: "thread.model_changed", render: ModelChanged },
+      { type: "agent.option_set", render: AgentOptionSet },
+    ],
   },
 });

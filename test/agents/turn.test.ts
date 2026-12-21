@@ -217,3 +217,31 @@ describe.skipIf(noSandbox)("an agent turn on the fake agent", () => {
     expect(new Set(ids).size).toBe(2);
   });
 });
+
+describe.skipIf(noSandbox)("an agent chat's model choice", () => {
+  const modelOption = { id: "model", name: "Model", category: "model", type: "select", currentValue: "auto", options: [{ value: "auto", name: "Auto" }, { value: "opus", name: "Opus" }] };
+
+  test("the agent's choices are recorded when they change, and the owner's pick reaches the agent", async () => {
+    const turn = chat({ configOptions: [modelOption] });
+    turn.send("one");
+    await turn.run();
+    turn.turns.stopAll();
+    turn.send("two");
+    await turn.run();
+    expect(turn.dataOf("agent.options")).toEqual([{ agent: "fake", options: [{ id: "model", name: "Model", category: "model", current: "auto", values: [{ value: "auto", name: "Auto" }, { value: "opus", name: "Opus" }] }] }]);
+    turn.append({ thread: turn.thread, type: "agent.option_set", data: { configId: "model", value: "opus" } });
+    turn.send("three");
+    await turn.run();
+    expect(turn.received().filter((message) => message.method === "session/set_config_option").map((message) => message.params.value)).toEqual(["opus"]);
+  });
+
+  test("a pick between turns reaches the running agent at once, and the options it brings are recorded", async () => {
+    const effort = { id: "effortLevel", name: "Effort", category: "thought_level", type: "select", currentValue: "medium", options: [{ value: "high" }, { value: "medium" }] };
+    const turn = chat({ configOptions: [modelOption], optionsAfter: { "model=opus": [{ ...modelOption, currentValue: "opus" }, effort] } });
+    turn.send("one");
+    await turn.run();
+    turn.append({ thread: turn.thread, type: "agent.option_set", data: { configId: "model", value: "opus" } });
+    await turn.turns.configure(turn.thread);
+    expect(turn.dataOf("agent.options").at(-1).options.map((option: { id: string }) => option.id)).toEqual(["model", "effortLevel"]);
+  });
+});

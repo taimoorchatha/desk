@@ -394,6 +394,7 @@ export function createReplies(deps: ReplyDeps) {
     isRunning(thread: string): boolean {
       return running.has(thread);
     },
+    configureAgent: (thread: string) => agentTurns.configure(thread),
     snapshots(): ServerFrame[] {
       const frames: ServerFrame[] = [];
       for (const [thread, reply] of running) {

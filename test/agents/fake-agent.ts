@@ -16,6 +16,9 @@ type Script = {
   newSessionError?: { code: number; message: string };
   sessionId?: string; // what session/new answers; left out, fake-session-N
   hangOn?: string; // a method the agent never answers
+  configOptions?: object[]; // what session/new, load and resume report
+  refuseConfig?: string; // a config option id set_config_option refuses
+  optionsAfter?: Record<string, object[]>; // "configId=value" to the configOptions set_config_option answers
   prompts?: { steps: Step[]; stopReason?: string }[]; // the Nth prompt runs the Nth; the last repeats
 };
 
@@ -48,20 +51,24 @@ const requests: Record<string, (params: any) => unknown> = {
   },
   "session/new": () => {
     if (script.newSessionError) throw new AcpError(script.newSessionError.code, script.newSessionError.message);
-    return { sessionId: script.sessionId ?? `fake-session-${++sessions}` };
+    return { sessionId: script.sessionId ?? `fake-session-${++sessions}`, configOptions: script.configOptions };
   },
   "session/load": (params) => {
     const replay = script.savedSessions?.[params.sessionId];
     if (!replay) throw new AcpError(-32602, "Session not found");
     for (const update of replay) client.notify("session/update", { sessionId: params.sessionId, update });
-    return null;
+    return script.configOptions ? { configOptions: script.configOptions } : null;
   },
   "session/resume": (params) => {
     if (!script.savedSessions?.[params.sessionId]) throw new AcpError(-32602, "Session not found");
     return {};
   },
   "session/set_mode": () => ({}),
-  "session/set_config_option": () => ({}),
+  "session/set_config_option": (params) => {
+    if (params.configId === script.refuseConfig) throw new AcpError(-32602, "Invalid value");
+    const after = script.optionsAfter?.[`${params.configId}=${params.value}`];
+    return after ? { configOptions: after } : {};
+  },
   "session/prompt": async (params) => runPrompt(params.sessionId),
 };
 

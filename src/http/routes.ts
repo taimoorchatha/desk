@@ -3,6 +3,7 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { z } from "zod";
+import { agentChoice, agentOptionRefusal, agentPicks, latestAgentOptions } from "../agents/options.ts";
 import { modelFacts, switchNote } from "../awareness/prompt.ts";
 import { branchView } from "../branches/view.ts";
 import type { Bus } from "../bus.ts";
@@ -51,6 +52,8 @@ export type Replies = {
   release(thread: string): void;
   untilReleased(thread: string): Promise<void>;
   snapshots(): ServerFrame[];
+  // A chat on an agent: sends the owner's picks to its agent now, if it is between turns.
+  configureAgent?(thread: string): Promise<void>;
   // The model connection the loop answers with, for routes that call it
   // themselves, such as /compact (docs/spec/compaction.md, decision 5).
   llm?: Llm;
@@ -96,6 +99,8 @@ const effortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 const settingsBody = z.object({
   model: z.string().min(1).max(200).optional(),
   effort: effortLevel.optional(),
+  // A chat on an agent: one of the model or thinking-level choices it offers.
+  agentOption: z.object({ configId: z.string().min(1).max(200), value: z.string().min(1).max(200) }).optional(),
 });
 
 const newMessageBody = z.object({
@@ -274,6 +279,22 @@ export function createRoutes(deps: HttpDeps) {
     // A branch's model and effort include the changes it inherited.
     const view = branchView((id) => threadEvents(db, id), thread);
     const now = threadSettings(view);
+    if (body.agentOption) {
+      const options = latestAgentOptions(view, threadProvider(view));
+      const refused = agentOptionRefusal(options, body.agentOption);
+      if (refused) return new Response(refused, { status: 409 });
+      const option = options.find((each) => each.id === body.agentOption!.configId)!;
+      const changesOption = agentChoice(option, agentPicks(view)) !== body.agentOption.value;
+      if (!changesOption) return Response.json({ ok: true });
+      append(thread, "agent.option_set", body.agentOption);
+      // Saved either way; a refusal now is the owner's to see, and the next turn says it again.
+      try {
+        await deps.replies.configureAgent?.(thread);
+      } catch (err) {
+        return new Response((err as Error).message, { status: 409 });
+      }
+      return Response.json({ ok: true });
+    }
     const changesModel = body.model !== undefined && body.model !== now.model;
     // A chat keeps its provider: only the model changes, and only within it.
     if (changesModel) {
