@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkAgents } from "../../src/agents/doctor.ts";
-import type { AgentProfile } from "../../src/agents/profile.ts";
+import { NETWORK_ENV, type AgentProfile } from "../../src/agents/profile.ts";
 import { claudeAgent } from "../../src/agents/profiles/claude.ts";
 import type { AgentBackend } from "../../src/agents/turn.ts";
 import { parseArgs } from "../../src/cli/args.ts";
@@ -18,6 +18,8 @@ const home = join(base, "home");
 const scripts = join(home, "fake-scripts");
 const savedHome = process.env.HOME;
 const savedKey = process.env.ANTHROPIC_API_KEY;
+// A work Mac's own proxy and CA settings would add an "Agent network" line.
+const savedNetwork = Object.fromEntries(NETWORK_ENV.map((name) => [name, process.env[name]]));
 const bun = process.execPath;
 const found = { program: bun, folders: [dirname(bun)] };
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
@@ -25,10 +27,12 @@ const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 beforeAll(() => {
   mkdirSync(scripts, { recursive: true });
   process.env.HOME = home;
+  for (const name of NETWORK_ENV) delete process.env[name];
 });
 
 afterAll(() => {
   process.env.HOME = savedHome;
+  for (const [name, value] of Object.entries(savedNetwork)) if (value !== undefined) process.env[name] = value;
   if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
   else process.env.ANTHROPIC_API_KEY = savedKey;
   rmSync(base, { recursive: true, force: true });

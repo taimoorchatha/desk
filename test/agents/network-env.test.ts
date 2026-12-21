@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAgents } from "../../src/agents/doctor.ts";
-import { agentEnv, agentPolicy, type AgentProfile } from "../../src/agents/profile.ts";
+import { agentEnv, agentPolicy, NETWORK_ENV, type AgentProfile } from "../../src/agents/profile.ts";
 import type { AgentBackend } from "../../src/agents/turn.ts";
 import { sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
@@ -18,6 +18,8 @@ const certs = join(home, "certs");
 const caFile = join(certs, "corp-ca.pem");
 const thread = `t-agent-net-${process.pid}`;
 const savedHome = process.env.HOME;
+// The machine's own settings, as on a work Mac, would leak into every test.
+const savedNetwork = Object.fromEntries(NETWORK_ENV.map((name) => [name, process.env[name]]));
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 
 const profile: AgentProfile = {
@@ -74,10 +76,12 @@ beforeAll(() => {
   mkdirSync(join(home, ".desk"));
   writeFileSync(join(home, ".desk", "ca.pem"), "hidden");
   process.env.HOME = home;
+  for (const name of NETWORK_ENV) delete process.env[name];
 });
 
 afterAll(() => {
   process.env.HOME = savedHome;
+  for (const [name, value] of Object.entries(savedNetwork)) if (value !== undefined) process.env[name] = value;
   rmSync(base, { recursive: true, force: true });
   rmSync(join(tmpdir(), `desk-${thread}`), { recursive: true, force: true });
 });

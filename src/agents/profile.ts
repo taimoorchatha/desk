@@ -132,7 +132,7 @@ export const PROXY_URL_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_
 const CA_FILE_ENV = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "AWS_CA_BUNDLE"];
 // A folder of certificates passes, but is never opened to the agent: outside
 // home (/etc/ssl/certs) the sandbox lets it be read already.
-const NETWORK_ENV = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", ...CA_FILE_ENV, "SSL_CERT_DIR"];
+export const NETWORK_ENV = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", ...CA_FILE_ENV, "SSL_CERT_DIR"];
 
 export function networkEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
