@@ -1,0 +1,33 @@
+name: Bug
+description: Something in desk doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what desk did instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new chat in ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: desk doctor
+      description: Paste the output of `desk doctor` (or `bun src/main.ts doctor` from a checkout). Remove anything private first.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: desk 0.1.0, macOS 15 on Apple silicon
+    validations:
+      required: true

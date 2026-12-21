@@ -1,0 +1,18 @@
+name: Idea or change
+description: Propose a feature or a change, so we can agree on its shape before code.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: headache
+    attributes:
+      label: The headache
+      description: What is hard or slow today, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd change
+      description: The smallest change that removes the headache. Say if it needs a new dependency or touches a guard rail (CONTRIBUTING.md lists them).
+    validations:
+      required: true
