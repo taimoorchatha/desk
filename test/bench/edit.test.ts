@@ -240,8 +240,13 @@ test("the CLI refuses a budget, run or attempt count that isn't a positive whole
 test("each CLI names its result by the commit --src measured, beside the harness's own", () => {
   const git = (...args: string[]) => Bun.spawnSync(["git", ...args]).stdout.toString().trim();
   const harness = git("rev-parse", "--short", "HEAD");
-  const measured = git("rev-parse", "--short", "HEAD~1");
-  const ref = checkoutRef("HEAD~1");
+  // The measured commit is made here, with HEAD's files, because a checkout
+  // may have no HEAD~1: CI's has one commit, and so does the test box's. The
+  // identity is given because a runner has none set.
+  const identity = ["-c", "user.name=desk test", "-c", "user.email=test@example.invalid"];
+  const measuredSha = git(...identity, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "the commit --src measures");
+  const measured = git("rev-parse", "--short", measuredSha);
+  const ref = checkoutRef(measuredSha);
   const out = tempRoot();
   const cli = (file: string, ...args: string[]) => {
     const run = Bun.spawnSync(["bun", join(import.meta.dir, "../../bench", file), "--src", ref.src, ...args], { stderr: "pipe", stdout: "pipe" });
