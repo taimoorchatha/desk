@@ -20,18 +20,21 @@ function deskCells(): string[] {
   return [...commandsSection().matchAll(/`(desk[^`]*)`/g)].map((match) => match[1]!);
 }
 
+// The words a user types, with placeholders such as NAME or [PATH] dropped.
+function typedWords(text: string): string {
+  return text.split(" ").filter((word) => /^[a-z][a-z-]*$/.test(word)).join(" ");
+}
+
 // HELP's "Commands:" lines put the command in columns 2 to 20 and the
-// description after; a line starting deeper is a continuation. Placeholders
-// such as NAME or [PATH] are dropped, leaving the words a user types.
+// description after; a line starting deeper is a continuation.
 function helpCommands(): string[] {
   const block = HELP.split("Commands:\n")[1]!.split("\n\n")[0]!;
   const commands: string[] = [];
   for (const line of block.split("\n")) {
     const isContinuation = line[2] === " ";
     if (isContinuation) continue;
-    const words = line.slice(2, 21).trim().split(" ");
-    const typed = words.filter((word) => /^[a-z][a-z-]*$/.test(word));
-    if (typed.length > 0) commands.push(typed.join(" "));
+    const typed = typedWords(line.slice(2, 21).trim());
+    if (typed) commands.push(typed);
   }
   return commands;
 }
@@ -41,7 +44,11 @@ function helpCommands(): string[] {
 test("README's Commands table names every command in desk --help", () => {
   const commands = helpCommands();
   const cells = deskCells();
-  const missing = commands.filter((command) => !cells.some((cell) => cell.startsWith(`desk ${command}`)));
+  // Exact words, counted: HELP lists import twice (the list and SOURCE [PATH]),
+  // so a prefix match would let either row go missing.
+  const rows = cells.map((cell) => typedWords(cell.replace(/^desk ?/, "")));
+  const count = (list: string[], command: string) => list.filter((each) => each === command).length;
+  const missing = commands.filter((command) => count(rows, command) < count(commands, command));
   expect(commands).toContain("service install");
   expect(commands).toContain("remote add");
   expect(missing).toEqual([]);
