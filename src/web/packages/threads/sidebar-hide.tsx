@@ -6,6 +6,7 @@
 // and Mod+B act from anywhere, on whichever the width has, so both are module
 // state rather than React state (as the palette's is).
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import type { Command, Keybinding } from "../../slots.tsx";
 
 const STORAGE_KEY = "desk.sidebar";
@@ -93,16 +94,16 @@ export const sidebarCommand: Command = {
 export const sidebarKeys: Keybinding[] = [{ keys: "Mod+B", command: sidebarCommand.id, inInputs: true }];
 
 // A control that was just used goes away with the thing it hid or showed, so
-// the focus moves to the control that replaces it.
-function focusControl(label: string) {
-  setTimeout(() => document.querySelector<HTMLElement>(`[data-sidebar-control="${label}"]`)?.focus(), 0);
+// the focus moves to the control that replaces it. flushSync puts that control
+// on the page before this returns: a timer that waited for it could fire after
+// the page was gone, as it did once a test had taken its fake page down.
+function toggleAndFocus(hidden: boolean, label: string) {
+  flushSync(() => setSidebarHidden(hidden));
+  document.querySelector<HTMLElement>(`[data-sidebar-control="${label}"]`)?.focus();
 }
 
 export function HideControl() {
-  const hide = () => {
-    setSidebarHidden(true);
-    focusControl(SHOW_LABEL);
-  };
+  const hide = () => toggleAndFocus(true, SHOW_LABEL);
   return (
     <button className="hide-sidebar" data-sidebar-control={HIDE_LABEL} aria-label={HIDE_LABEL} aria-expanded={true} title={`${HIDE_LABEL} (Mod+B)`} onClick={hide}>
       <span aria-hidden="true">«</span>
@@ -120,10 +121,7 @@ export function outOfSightReasons(needsYou: boolean, finished: boolean): string[
 // What stands in for the list: a slim strip with one button, with a dot for
 // any of the reasons above.
 export function CollapsedSidebar({ needsYou, finished }: { needsYou: boolean; finished: boolean }) {
-  const show = () => {
-    setSidebarHidden(false);
-    focusControl(HIDE_LABEL);
-  };
+  const show = () => toggleAndFocus(false, HIDE_LABEL);
   const reasons = outOfSightReasons(needsYou, finished);
   const hasReason = reasons.length > 0;
   const label = hasReason ? `${SHOW_LABEL} (${reasons.join("; ")})` : SHOW_LABEL;

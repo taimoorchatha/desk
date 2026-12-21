@@ -68,7 +68,6 @@ test("the hide button takes the list away and leaves a show button, and the choi
   await act(async () => reactProps(control("Hide sidebar")).onClick());
   expect(list()).toBeUndefined();
   expect(saved.get("desk.sidebar")).toBe("hidden");
-  await act(async () => new Promise((done) => setTimeout(done, 5)));
   expect(focused).toEqual(['[data-sidebar-control="Show sidebar"]']);
   const show = reactProps(control("Show sidebar"));
   expect(show["aria-expanded"]).toBe(false);
@@ -76,6 +75,25 @@ test("the hide button takes the list away and leaves a show button, and the choi
   await act(async () => show.onClick());
   expect(list()).toBeDefined();
   expect(saved.get("desk.sidebar")).toBe("shown");
+});
+
+// A timer that focused later could fire after its page had gone: in a test,
+// after the fake page was taken down, which failed the run on Linux.
+test("each button moves the focus as it is clicked, leaving no timer behind", async () => {
+  await mount();
+  // Focus finds only a control already on the page.
+  (globalThis as any).document.querySelector = (selector: string) => {
+    const label = /"(.+)"/.exec(selector)![1]!;
+    return control(label) ? { focus: () => focused.push(selector) } : null;
+  };
+  await act(async () => {
+    reactProps(control("Hide sidebar")).onClick();
+    expect(focused).toEqual(['[data-sidebar-control="Show sidebar"]']);
+  });
+  await act(async () => {
+    reactProps(control("Show sidebar")).onClick();
+    expect(focused).toEqual(['[data-sidebar-control="Show sidebar"]', '[data-sidebar-control="Hide sidebar"]']);
+  });
 });
 
 test("a browser that hid the list starts with it hidden", async () => {
