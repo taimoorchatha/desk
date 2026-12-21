@@ -15,7 +15,9 @@ export type Peer = { ok: true; asker: string } | { ok: false; reason: "other-use
 
 // One process holding the client's end of the connection. `program` is the
 // path of its executable, or undefined when desk can't inspect it.
-export type Holder = { pid: number; uid: number; program: string | undefined };
+// `hidden`: one of the owner's processes whose fd folder the kernel hides, so
+// desk can't see whether it holds the socket (see linuxHolders).
+export type Holder = { pid: number; uid: number; program: string | undefined; hidden?: true };
 
 const onMac = process.platform === "darwin";
 // By absolute path, so nothing put on desk's PATH can answer for the kernel.
@@ -96,9 +98,18 @@ export function linuxHolders(clientPort: number, deskPort: number, proc = "/proc
   // The row's uid is enough to refuse, and to say why.
   if (socket.uid !== process.getuid!()) return [{ pid: -1, uid: socket.uid, program: undefined }];
   const holders: Holder[] = [];
+  const hidden: Holder[] = [];
   const pids = readdirSync(proc).filter((name) => /^\d+$/.test(name));
   for (const pid of pids) {
-    const fds = tryRead(() => readdirSync(join(proc, pid, "fd"))) ?? [];
+    let fds: string[];
+    try {
+      fds = readdirSync(join(proc, pid, "fd"));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const isHiddenFromOwner = (code === "EACCES" || code === "EPERM") && statusUid(proc, pid) === socket.uid;
+      if (isHiddenFromOwner) hidden.push({ pid: Number(pid), uid: socket.uid, program: undefined, hidden: true });
+      continue;
+    }
     const holdsSocket = fds.some((fd) => tryRead(() => readlinkSync(join(proc, pid, "fd", fd))) === `socket:[${socket.inode}]`);
     if (!holdsSocket) continue;
     const uid = tryRead(() => statSync(join(proc, pid)).uid) ?? -1;
@@ -106,7 +117,19 @@ export function linuxHolders(clientPort: number, deskPort: number, proc = "/proc
     const program = tryRead(() => readlinkSync(join(proc, pid, "exe")))?.replace(/ \(deleted\)$/, "");
     holders.push({ pid: Number(pid), uid, program });
   }
-  return holders;
+  // G188: over `ssh -L` the holder is sshd's per-login process. It isn't
+  // dumpable, so the kernel hides its fd folder even from the owner, and no
+  // visible process holds the socket. The kernel's row says the socket is the
+  // owner's, so the holder is one of the owner's hidden processes: they are
+  // the candidates, and judge refuses unless none of them can be under desk.
+  return holders.length > 0 ? holders : hidden;
+}
+
+// The real uid on a process's Uid line; status stays readable when fd isn't.
+function statusUid(proc: string, pid: string): number | undefined {
+  const status = tryRead(() => readFileSync(join(proc, pid, "status"), "utf8"));
+  const uid = status?.match(/^Uid:\s+(\d+)/m)?.[1];
+  return uid === undefined ? undefined : Number(uid);
 }
 
 export function linuxParent(pid: number, proc = "/proc"): number | undefined {
@@ -160,6 +183,9 @@ export function askerName(program: string): string {
   return name.replace(/[^\p{L}\p{N} .-]/gu, "").slice(0, 40);
 }
 
+// What the window and the tries count call a holder desk can't inspect.
+export const HIDDEN_ASKER = "ssh tunnel or another hidden program";
+
 // After a fork several processes can hold one socket, so every holder must
 // pass. desk's own process is refused too: nothing real signs in from inside desk.
 export function judge(holders: Holder[], parentOf: (pid: number) => number | undefined, desk = { pid: process.pid, uid: process.getuid!() }): Peer {
@@ -167,6 +193,14 @@ export function judge(holders: Holder[], parentOf: (pid: number) => number | und
   if (holders.some((holder) => holder.uid !== desk.uid)) return { ok: false, reason: "other-user" };
   const lines = holders.map((holder) => lineage(holder.pid, parentOf));
   if (lines.some((line) => line?.includes(desk.pid))) return { ok: false, reason: "desk-child" };
+  // Hidden candidates (linuxHolders): any one may hold the socket, so each
+  // must be followed to pid 1 outside desk. desk's sandboxed commands run in
+  // their own pid namespace under bwrap, so they can't move out from under it.
+  const isHidden = holders.every((holder) => holder.hidden);
+  if (isHidden) {
+    const isEachFollowed = lines.every((line) => line !== undefined);
+    return isEachFollowed ? { ok: true, asker: HIDDEN_ASKER } : { ok: false, reason: "not-found" };
+  }
   // A browser's connection is held by one program, and the window can name only one.
   const program = holders[0]!.program;
   const isOneKnownProgram = program !== undefined && holders.every((holder) => holder.program === program);

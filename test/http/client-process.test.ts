@@ -2,7 +2,7 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askerName, checkPeer, clientEnds, type Holder, judge, linuxHolders, linuxParent, selfTestPeerCheck } from "../../src/http/client-process.ts";
+import { askerName, checkPeer, clientEnds, HIDDEN_ASKER, type Holder, judge, linuxHolders, linuxParent, selfTestPeerCheck } from "../../src/http/client-process.ts";
 
 const onMac = process.platform === "darwin";
 const onLinux = process.platform === "linux";
@@ -241,7 +241,46 @@ test("Linux: a holder with no readable exe has no program and is not named from 
   expect(judged(50007)).toEqual({ ok: false, reason: "not-found" });
 });
 
-test.skipIf(me === 0)("Linux: a holder whose fd folder can't be read is not found at all", () => {
-  expect(linuxHolders(50008, 4242, proc)).toEqual([]);
-  expect(judged(50008)).toEqual({ ok: false, reason: "not-found" });
+// A process whose fd folder can't be read, added for one test and removed after.
+function withHidden(pid: number, parent: number, uid: number, run: () => void) {
+  addProcess(pid, parent, "/usr/sbin/sshd", []);
+  writeFileSync(join(proc, String(pid), "status"), `Name:\tsshd\nPid:\t${pid}\nPPid:\t${parent}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+  chmodSync(join(proc, String(pid), "fd"), 0o000);
+  try {
+    run();
+  } finally {
+    chmodSync(join(proc, String(pid), "fd"), 0o700);
+    rmSync(join(proc, String(pid)), { recursive: true, force: true });
+  }
+}
+
+// G188 fixed: with no visible holder, the owner's hidden processes are the
+// candidates, and the owner's own sshd session passes.
+test.skipIf(me === 0)("Linux: an owner's socket held only by a hidden process outside desk passes", () => {
+  expect(linuxHolders(50008, 4242, proc)).toEqual([{ pid: 701, uid: me, program: undefined, hidden: true }]);
+  expect(judged(50008)).toEqual({ ok: true, asker: HIDDEN_ASKER });
+});
+
+test.skipIf(me === 0)("Linux: another user's hidden process isn't a candidate", () => {
+  withHidden(704, 1, me + 1, () => {
+    expect(linuxHolders(50008, 4242, proc).map((holder) => holder.pid)).toEqual([701]);
+  });
+});
+
+test.skipIf(me === 0)("Linux: a hidden process under desk could be the holder, so the socket is refused", () => {
+  withHidden(702, 150, me, () => {
+    expect(judged(50008)).toEqual({ ok: false, reason: "desk-child" });
+  });
+});
+
+test.skipIf(me === 0)("Linux: a hidden process desk can't follow to pid 1 is refused as not found", () => {
+  withHidden(703, 600, me, () => {
+    expect(judged(50008)).toEqual({ ok: false, reason: "not-found" });
+  });
+});
+
+test.skipIf(me === 0)("Linux: a visible holder is judged alone, whatever is hidden", () => {
+  withHidden(702, 150, me, () => {
+    expect(judged(50000)).toEqual({ ok: true, asker: "chrome" });
+  });
 });
