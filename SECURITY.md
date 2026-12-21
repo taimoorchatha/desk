@@ -93,7 +93,12 @@ A chat can run on the owner's own agent program over ACP instead of desk's loop 
 - **desk's own process deletes a stale Kiro session lease** (`~/.kiro/session-leases/<id>.lease`, only one desk took, read only as a small regular file) before reloading a Kiro session, outside the sandbox.
 - **desk's own process creates each missing state folder** listed above, owner-only, because the agent can't create them inside the sandbox.
 
-desk's data folder stays hidden from every agent and its commands, and the agent's environment is desk's allowed few (no `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or desk's settings). The opt-in real tests (`test/agents/{kiro,codex,claude}-real.test.ts`) report the exact folders each agent writes, so these lists can be tightened.
+desk's data folder stays hidden from every agent and its commands, and the agent's environment is desk's allowed few (no `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or desk's settings), plus the network settings a corporate network needs, when set in desk's own environment:
+
+- **The proxy and CA variables pass to the agent process:** `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` and their lowercase forms, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `AWS_CA_BUNDLE`. Without them an agent behind the owner's company proxy can't reach its vendor. A proxy URL can hold a password, so the agent, and every command it runs, can read it; desk's own `run_command` and tools never get these. `desk doctor --agents` prints the names it passes, never the values.
+- **A CA file one of them names is readable in the agent's sandbox,** only if it is a regular file named by an absolute path, outside desk's hidden paths. A variable naming a folder opens nothing, so `SSL_CERT_FILE=~` can't open home.
+
+The opt-in real tests (`test/agents/{kiro,codex,claude}-real.test.ts`) report the exact folders each agent writes, so these lists can be tightened.
 
 **Claude Agent is for personal use only, and off by default.** It runs the owner's own unmodified Claude Code, signed in with the owner's own Claude account, for the owner's own work. Anthropic's terms don't let an app offer Claude sign-in to other people, so desk never turns it on in a desk hosted for others, and it is never offered to anyone else without Anthropic's approval.
 
