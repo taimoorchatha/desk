@@ -257,6 +257,10 @@ export function startBackground(deps: BackgroundDeps): Background {
     observing.set(thread, pass);
     const observed = await pass.finally(() => observing.delete(thread));
     if ("failed" in observed) return;
+    // The observer can take a minute; if the owner turned the package off
+    // meanwhile, its notes stay but no billed reflection starts.
+    const isOffNow = (deps.settings().disabledPackages ?? []).includes(OBSERVE_PACKAGE);
+    if (isOffNow) return;
     // A condense point observing now has the chat; the notes are tidied after a later pass.
     if (condensing.has(thread)) return;
     // In the same slot, so a chat has one call at a time, reflections included.

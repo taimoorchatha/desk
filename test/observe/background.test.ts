@@ -199,3 +199,32 @@ test("a pass leaves the chat's next request byte for byte as it was", async () =
   expect(desk.passes("a")).toHaveLength(1);
   expect(JSON.stringify(buildRequest(desk.view("a"), { maxTokens: 1000 }))).toBe(before);
 });
+
+test("a pass in flight when the package goes off keeps its notes but starts no reflection", async () => {
+  // reflectAt 1: any notes at all are over it, so a reflection is due after every pass.
+  const settings: BackgroundSettings = { observational: { observeEvery: 2000, reflectAt: 1 } };
+  const asked = Promise.withResolvers<void>();
+  const flipped = Promise.withResolvers<void>();
+  const waitsForTheSwitch = (llm: Llm): Llm => ({
+    ...llm,
+    async stream(req, onEvent, signal) {
+      if (req.system.startsWith("desk observer")) {
+        asked.resolve();
+        await flipped.promise;
+      }
+      return llm.stream(req, onEvent, signal);
+    },
+  });
+  const desk = setup(settings, waitsForTheSwitch);
+  desk.chat("a");
+  desk.exchange("a", "one", 3000);
+  await asked.promise;
+  settings.disabledPackages = ["observe"];
+  flipped.resolve();
+  await desk.idle();
+
+  expect(desk.passes("a")).toHaveLength(1);
+  const isReflector = (req: LlmRequest) => req.system.startsWith("desk reflector");
+  expect(desk.observerCalls.filter(isReflector)).toHaveLength(0);
+  expect(desk.view("a").filter((event) => event.type === "om.reflected")).toHaveLength(0);
+});
