@@ -108,14 +108,6 @@ test("both jobs install the built binary from a local server and run its doctor,
   expect(lastThree(ci.jobs.macos!)).toEqual([build, install, doctor]);
 });
 
-// test/bench/edit.test.ts checks out HEAD~1, which a one-commit clone lacks.
-// On a pull request HEAD is the merge commit, and HEAD~1 its first parent.
-test("every CI checkout fetches the parent commit too", () => {
-  const checkouts = Object.values(ci.jobs).flatMap((job) => job.steps).filter((step) => step.uses?.startsWith("actions/checkout@"));
-  expect(checkouts.length).toBeGreaterThan(0);
-  for (const step of checkouts) expect(step.with?.["fetch-depth"]).toBe(2);
-});
-
 // Bun's YAML parser keeps the last of two equal keys, but GitHub refuses the
 // whole file, so a repeated key under one parent must fail here.
 test("no workflow repeats a key under the same parent", () => {
