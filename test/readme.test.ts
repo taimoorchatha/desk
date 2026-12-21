@@ -68,6 +68,20 @@ test("README's Commands table names every word and flag the parser takes", () =>
   expect(flags.filter((flag) => !section.includes(flag))).toEqual([]);
 });
 
+// Each bullet once claimed more than desk does; the guides and SECURITY.md
+// carry the limits, and the front page must not drop them.
+test("README's Features list keeps the limits the guides and SECURITY.md give", () => {
+  const bullet = (name: string) => readme.split("\n").find((line) => line.startsWith(`- **${name}`)) ?? "";
+  // Only a child the model starts is held to its parent; yours gets its own YOLO.
+  expect(bullet("Chats under chats")).toContain("a child the model starts can never do more");
+  // Agent chats' commands have the network and write the agent's session folders.
+  expect(bullet("Agent programs")).toContain("have the network");
+  expect(bullet("Agent programs")).toContain("SECURITY.md");
+  expect(bullet("OS sandbox")).toContain("its own temp folder");
+  // guard-rails, env-files, yolo, terminal, settings and threads can't be turned off there.
+  expect(bullet("Everything is a package")).not.toContain("any feature off");
+});
+
 // GitHub's heading anchors: lower case, punctuation dropped, spaces as hyphens.
 function anchorsOf(markdown: string): Set<string> {
   const headings = [...markdown.matchAll(/^#+ (.+)$/gm)].map((match) => match[1]!);

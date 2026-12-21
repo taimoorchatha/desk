@@ -41,16 +41,16 @@ This checks the download against the release's checksums, installs `~/.local/bin
 - **Anthropic** with an API key or `ant auth login`, plus OpenAI, OpenRouter, Groq, Together and any OpenAI-compatible server. ([guide](docs/guide/using.md#connecting-a-model))
 - **Local models:** Ollama, LM Studio, vLLM and llama.cpp. ([guide](docs/guide/using.md#other-providers))
 - **Sign in with ChatGPT** to use your ChatGPT plan. ([guide](docs/guide/using.md#sign-in-with-chatgpt))
-- **Chats under chats.** You or the model start child chats with their own task; a child can never do more than its parent. ([guide](docs/guide/using.md#chats-under-chats))
+- **Chats under chats.** You or the model start child chats with their own task; a child the model starts can never do more than its parent. ([guide](docs/guide/using.md#chats-under-chats))
 - **Chats talk to each other.** A chat can find, message and ask your other chats; a chat in another folder asks you first.
 - **Connectors (MCP)** such as Notion. Each tool a connector adds asks before it runs. ([guide](docs/guide/using.md#connectors-mcp))
 - **The agent's browser,** a headless Chromium per chat, sandboxed and empty. Off until you install it. ([guide](docs/guide/using.md#the-agents-browser))
-- **Agent programs (off by default).** Run a chat on your own Kiro, Codex or Claude Agent. ([guide](docs/guide/using.md#chats-on-an-agent-program-off-by-default))
+- **Agent programs (off by default).** Run a chat on your own Kiro, Codex or Claude Agent, with a looser sandbox: its commands have the network and can write the agent's own session folders (see [SECURITY.md](SECURITY.md)). ([guide](docs/guide/using.md#chats-on-an-agent-program-off-by-default))
 - **Activity** shows what every chat is doing, tokens, estimated cost and the machine's load.
 
 ### Safety
 
-- **OS sandbox for every command** (Seatbelt on macOS, bubblewrap on Linux). It writes only in the chat's folder. ([guide](docs/guide/safety.md#the-safety-model))
+- **OS sandbox for every command** (Seatbelt on macOS, bubblewrap on Linux). It writes only in the chat's folder and its own temp folder. ([guide](docs/guide/safety.md#the-safety-model))
 - **No network unless you allow it,** on a card: Allow, Always or Deny.
 - **Checkpoints and rewind.** desk snapshots the folder before each step that changes files, so you can undo it.
 - **Redact** a secret that leaked into the history.
@@ -73,7 +73,7 @@ This checks the download against the release's checksums, installs `~/.local/bin
 - **Updates you choose.** `desk update` checks the download and can roll back. ([guide](docs/guide/install.md#updating))
 - **`desk doctor`** checks the sandbox, model, port, service and toolchain, and says how to fix each failure. ([guide](docs/guide/install.md#first-run))
 - **Other machines.** Run desk on a box you reach over SSH and open it from here. ([guide](docs/guide/remote.md))
-- **Everything is a package.** Turn any feature off in Settings; every save keeps an earlier version. ([guide](docs/guide/using.md#packages-and-changing-desk))
+- **Everything is a package.** Settings lists them and turns most of them off; every save keeps an earlier version. ([guide](docs/guide/using.md#packages-and-changing-desk))
 
 ## Commands
 
