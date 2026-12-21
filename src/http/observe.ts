@@ -10,7 +10,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { chatFacts } from "../compaction/chat.ts";
-import { findFlavour } from "../compaction/flavours.ts";
+import { findFlavour, flavoursOn } from "../compaction/flavours.ts";
 import { threadOrder } from "../loop/order.ts";
 import { conversationOrder } from "../loop/request.ts";
 import { OBSERVATIONAL, rawStretch } from "../observe/background.ts";
@@ -145,7 +145,7 @@ export function createObserveRoutes(deps: HttpDeps) {
 
     const settings = readSettings(settingsFile(deps)).settings;
     const chosen = chatFacts(view).flavour ?? settings.compaction?.flavour;
-    const on = findFlavour(chosen).id === OBSERVATIONAL;
+    const on = findFlavour(chosen, flavoursOn(settings.disabledPackages)).id === OBSERVATIONAL;
     const text = scrubSecrets(logText(observationLog(view)));
     const observations = text.split("\n").filter((line) => DATED_LINE.test(line)).length;
 

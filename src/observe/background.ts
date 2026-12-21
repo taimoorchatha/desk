@@ -18,6 +18,8 @@ import { observe, observerFailing, observerRefusal } from "./observe.ts";
 import { reflect } from "./reflect.ts";
 
 export const OBSERVATIONAL = "observational";
+// The page package's id, as disabledPackages names it: one switch for both halves.
+export const OBSERVE_PACKAGE = "observe";
 
 // settings.json's observational block (decision 11); a field left out takes the spec's default.
 export type ObservationalSettings = {
@@ -30,7 +32,7 @@ export type ObservationalSettings = {
 };
 
 // flavour: every chat's default, settings.json's compaction.flavour.
-export type BackgroundSettings = { flavour?: string; observational?: ObservationalSettings };
+export type BackgroundSettings = { flavour?: string; observational?: ObservationalSettings; disabledPackages?: string[] };
 
 const OBSERVE_EVERY = 6000;
 const AT_ONCE = 2;
@@ -239,6 +241,8 @@ export function startBackground(deps: BackgroundDeps): Background {
   // Every check reads the chat as it is when its turn comes, not as it was queued.
   async function passFor(thread: string) {
     const settings = deps.settings();
+    const isPackageOff = (settings.disabledPackages ?? []).includes(OBSERVE_PACKAGE);
+    if (isPackageOff) return;
     const ordered = threadOrder(deps.eventsOf(thread));
     if (flavourOf(ordered, settings.flavour) !== OBSERVATIONAL) return;
     if (isNeverObserved(ordered)) return;

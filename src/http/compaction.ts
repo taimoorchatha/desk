@@ -10,6 +10,7 @@ import { z } from "zod";
 import { branchView } from "../branches/view.ts";
 import { CHAT_SET, chatFacts } from "../compaction/chat.ts";
 import { continueChat } from "../compaction/continue.ts";
+import { flavoursOn } from "../compaction/flavours.ts";
 import { summaryPrompt } from "../compaction/prompt.ts";
 import { runCompaction } from "../compaction/run.ts";
 import { readSettings } from "../settings/file.ts";
@@ -111,7 +112,8 @@ export function createCompactionRoutes(deps: HttpDeps) {
     const llm = deps.llm ?? deps.replies.llm;
     if (!llm) return new Response("This desk has no model connection for its routes, so it can't compact.", { status: 503 });
     // Read at call time, so a change to settings.json applies to the next /compact.
-    const compactionSettings = readSettings(settingsFile(deps)).settings.compaction;
+    const { settings } = readSettings(settingsFile(deps));
+    const compactionSettings = settings.compaction;
     const overBy = summaryPrompt(body.instructions, compactionSettings?.instructions).length - INSTRUCTIONS_LIMIT;
     if (overBy > 0) {
       const room = (body.instructions?.trim().length ?? 0) - overBy;
@@ -129,7 +131,8 @@ export function createCompactionRoutes(deps: HttpDeps) {
       // The chat's own choice first, as automatic compaction reads it (decision 17).
       const flavour = chatFacts(viewOf(thread)).flavour ?? compactionSettings?.flavour;
       const run = { thread, by: "owner" as const, instructions: body.instructions, keep: compactionSettings?.instructions, percent: body.percent, flavour, signal: controller.signal };
-      const result = await runCompaction({ llm, bus: deps.bus, append, eventsOf: viewOf }, run);
+      const flavours = flavoursOn(settings.disabledPackages);
+      const result = await runCompaction({ llm, bus: deps.bus, append, eventsOf: viewOf, flavours }, run);
       if ("refused" in result) return conflict(result.refused);
       const answer: Answer = { ...result, eventId: stored.at(-1)!.id };
       answered.set(thread, { clientId: body.clientId, answer });

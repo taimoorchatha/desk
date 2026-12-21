@@ -12,7 +12,7 @@ import { SUMMARY_HEADER } from "../loop/compacted.ts";
 import { threadOrder } from "../loop/order.ts";
 import { readSettings } from "../settings/file.ts";
 import type { AppendInput, Llm, StoredEvent, Usage } from "../types.ts";
-import { type Background, type BackgroundSettings, OBSERVATIONAL, rawStretch, startBackground } from "./background.ts";
+import { type Background, type BackgroundSettings, OBSERVATIONAL, OBSERVE_PACKAGE, rawStretch, startBackground } from "./background.ts";
 import type { ObserveEventData } from "./events.ts";
 import { logReach, observationLog, renderLog } from "./log.ts";
 import { type Observed, observe, observerFailing, observerRefusal } from "./observe.ts";
@@ -32,7 +32,7 @@ type Wiring = { append: (...inputs: AppendInput[]) => void; eventsOf: (thread: s
 // Read at call time, so a change to settings.json applies from the next step.
 function fromSettingsFile(): BackgroundSettings {
   const { settings } = readSettings(join(config.home, "settings.json"));
-  return { flavour: settings.compaction?.flavour, observational: settings.observational };
+  return { flavour: settings.compaction?.flavour, observational: settings.observational, disabledPackages: settings.disabledPackages };
 }
 
 const throughOf = (pass: StoredEvent) => (pass.data as ObserveEventData["om.observed"]).through;
@@ -110,6 +110,7 @@ export function createObservationalFlavour(settingsOf: () => BackgroundSettings 
   return {
     id: OBSERVATIONAL,
     label: "Observational memory",
+    package: OBSERVE_PACKAGE,
     ownsBackground: true,
     due,
     write,

@@ -214,6 +214,18 @@ test("/compact condenses with the chat's own flavour first, then settings.json's
   expect(ofType("om.observed")).toHaveLength(0);
 });
 
+test("with the observe package off, /compact on a chat that chose observational memory condenses with a summary", async () => {
+  loopDesk();
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ disabledPackages: ["observe"] }));
+  await desk.api("/api/threads/t1/compaction", { flavour: "observational" });
+  await say("one");
+  await say("two");
+  expect((await compact()).status).toBe(200);
+  expect(ofType("context.compacted").at(-1).data).not.toHaveProperty("flavour");
+  expect(prompts).toHaveLength(1);
+  expect(ofType("om.observed")).toHaveLength(0);
+});
+
 test("a focus that the setting pushes past 16,384 characters is refused in words", async () => {
   loopDesk();
   writeFileSync(desk.deps.settingsFile!, JSON.stringify({ compaction: { instructions: "k".repeat(8_000) } }));

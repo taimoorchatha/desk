@@ -37,6 +37,8 @@ export type Failed = { failed: string; usage?: Usage; unavailable?: true };
 export type Flavour = {
   id: string;
   label: string; // shown in Settings → Long chats
+  // The package whose switch (disabledPackages) turns it off; absent = always on.
+  package?: string;
   write(run: FlavourRun): Promise<Written | Failed>;
   // Condense before the window's trigger, maybe at a cut it proposes; absent = the trigger only.
   due?(view: StoredEvent[], estimate: number, llm: Llm): false | { through?: string };
@@ -125,6 +127,13 @@ export const summaryFlavour: Flavour = {
 };
 
 export const builtinFlavours: Flavour[] = [summaryFlavour, observationalFlavour];
+
+// The flavours whose package isn't turned off. A chat that chose one that is
+// then condenses with the summary, as findFlavour falls back, while what it
+// already condensed is still sent: the builder reads only context.compacted.
+export function flavoursOn(disabledPackages: string[] = [], flavours: Flavour[] = builtinFlavours): Flavour[] {
+  return flavours.filter((flavour) => flavour.package === undefined || !disabledPackages.includes(flavour.package));
+}
 
 // An unknown or turned-off flavour falls back to the summary.
 export function findFlavour(id: string | undefined, flavours: Flavour[] = builtinFlavours): Flavour {

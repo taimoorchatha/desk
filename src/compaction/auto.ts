@@ -12,7 +12,7 @@ import { readSettings, type Settings } from "../settings/file.ts";
 import type { AppendInput, EventData, Llm, StoredEvent } from "../types.ts";
 import { chatFacts } from "./chat.ts";
 import { estimateTokens, repliesUnderWithdrawnCompactions } from "./cut.ts";
-import { builtinFlavours, type Flavour, findFlavour } from "./flavours.ts";
+import { builtinFlavours, type Flavour, findFlavour, flavoursOn } from "./flavours.ts";
 import { createPrepared, type Standing } from "./prepare.ts";
 import { runCompaction } from "./run.ts";
 
@@ -106,11 +106,16 @@ function createWindows(llm: Llm, now: () => number) {
 }
 
 export function createCompactions(deps: AutoDeps) {
-  const settingsOf = deps.settings ?? (() => readSettings(join(config.home, "settings.json")).settings.compaction ?? {});
+  const fileSettings = () => readSettings(join(config.home, "settings.json")).settings;
+  const settingsOf = deps.settings ?? (() => fileSettings().compaction ?? {});
+  // disabledPackages, read at call time too. Settings given in place of the
+  // file (tests) turn no package off, so the owner's file is never read.
+  const packagesOff = deps.settings === undefined ? () => fileSettings().disabledPackages : () => undefined;
   const flavours = deps.flavours ?? builtinFlavours;
   const windowOf = createWindows(deps.llm, deps.now ?? Date.now);
   // Keyed by the running reply itself, so a tally goes when its reply does.
   const tallies = new WeakMap<object, Tally>();
+  // Every flavour starts, turned off or not, so turning one on again needs no restart.
   for (const flavour of flavours) flavour.start?.({ bus: deps.bus, llm: deps.llm, append: deps.append, eventsOf: deps.eventsOf });
 
   // Where the chat stands against its trigger, or undefined when automatic
@@ -128,7 +133,7 @@ export function createCompactions(deps: AutoDeps) {
 
     const window = settings.windows?.[chat.model] ?? (await windowOf(chat.provider, chat.model));
     if (window <= 0) return undefined;
-    const flavour = findFlavour(chat.flavour ?? settings.flavour, flavours);
+    const flavour = findFlavour(chat.flavour ?? settings.flavour, flavoursOn(packagesOff(), flavours));
     return { settings, chat, trigger: triggerTokens(window, settings), estimate: sizeNow(chat.ordered), flavour };
   }
 

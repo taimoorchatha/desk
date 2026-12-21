@@ -79,6 +79,14 @@ test("on follows the chat's own choice, else settings.json's default, and conden
   expect(chatSaysNo.on).toBe(false);
 });
 
+test("on is false for a chat that chose observational memory while the observe package is off", async () => {
+  const chat = start();
+  chat.append("compaction.chat_set", { flavour: "observational" });
+  writeFileSync(desk.deps.settingsFile, JSON.stringify({ disabledPackages: ["observe"] }));
+
+  expect((await get("/api/threads/t1/observations")).body.on).toBe(false);
+});
+
 test("it lists the failures since the newest pass, and says why passes are paused after three", async () => {
   const chat = start();
   const one = chat.exchange("one", 1000);
