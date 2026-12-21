@@ -4,6 +4,8 @@
 
 An AI agent workspace you own and run yourself: you talk to it in a browser, and it works in a folder on your machine through tools, every command inside an operating-system sandbox. It is early (version 0.1) and runs on macOS and Linux, with Anthropic's models, OpenAI or a ChatGPT plan, OpenRouter, or open models running on your own machine.
 
+![A chat in desk: the model reads the code, edits a file, runs the tests in the sandbox and sums up](docs/images/demo.gif)
+
 ## Install
 
 desk is one binary, installed to `~/.local/bin/desk` by `install.sh`, which checks the download against the release's checksums and never uses sudo. It then starts desk as your login service, so desk is running whenever you are signed in to the computer, and opens a browser tab that is already signed in (on Linux it prints the link instead, and starts no service until you have run `sudo loginctl enable-linger $USER`; see "On Linux" below). Pass `--no-service` to install the binary only; then run `desk` yourself.
@@ -142,6 +144,18 @@ A chat can run on Kiro, Codex or Claude Agent instead of desk's own loop. desk s
 ### Packages and changing desk
 
 Each feature desk ships is a package: Settings → "Loaded packages" lists them, and Settings → New threads turns tools and packages off for new chats. Every save in Settings keeps the earlier version to restore. When you run desk from its source (`bun run dev`), a chat working in the checkout can change desk itself: desk restarts on the edit, rewind undoes the files step by step, and git keeps the rest. The files that enforce the guard rails can't be edited this way. Self-editing for an installed desk comes in the next release.
+
+## Screenshots
+
+![A finished reply with its steps: the file edit shows its diff, and the test run says it was sandboxed with the network off](docs/images/chat.png)
+
+![A card asking before a command that needs the network, with Allow, Always and Deny](docs/images/permission.png)
+
+![Two chats side by side in panes, in the light theme](docs/images/panes.png)
+
+![Settings, Guard rails: each safety setting, whether it is as shipped, and how to change it](docs/images/settings.png)
+
+The screenshots come from a demo project on desk's fake model, with scripted replies.
 
 ## How desk keeps you safe
 
