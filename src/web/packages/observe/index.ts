@@ -2,8 +2,10 @@
 // decisions 8 and 11). The observer, its notes and the condensing are the
 // server's (src/observe/); this package only shows them, through desk's
 // route (src/http/observe.ts), and asks. It plugs into compaction's meter,
-// menu, divider and Settings as a flavour (compaction.flavour). Turned off,
-// nothing else changes, and a chat already condensed still sends its notes.
+// menu, divider and Settings as a flavour (compaction.flavour). Turned off
+// (disabledPackages names "observe"), the server's flavour and its passes stop
+// too (flavoursOn in src/compaction/flavours.ts), and a chat already
+// condensed still sends its notes.
 import { definePackage } from "../../slots.tsx";
 import { dividerWords, hoverLines, OBSERVATIONAL, ObservationsMenu } from "./meter.tsx";
 import { ObservationsHeader } from "./panel.tsx";
