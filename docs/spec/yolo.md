@@ -397,7 +397,7 @@ Rewind restores files, but a file can do harm before anyone rewinds it, when som
 
 On Linux, bwrap protects only the top-level git control files (M3), so a nested repo's `.git/hooks` are writable too.
 
-desk can't tell a good edit to these from a bad one. It names them: the YOLO-off notice lists them first as "runs code", and README's safety section says to read them before running the project's tools. The list comes from checkpoints, so it leaves out git-ignored files and `node_modules`, `dist`, `build` and `.venv`: a `.vscode` folder, `.envrc` or hook the project ignores is never listed, and a new one isn't flagged when written, so the owner looks there too. The list of names is a fixed array in the `yolo` web package; a later package may extend it.
+desk can't tell a good edit to these from a bad one. It names them: the YOLO-off notice lists them first as "runs code", and the safety guide (`docs/guide/safety.md`, once README's safety section) says to read them before running the project's tools. The list comes from checkpoints, so it leaves out git-ignored files and `node_modules`, `dist`, `build` and `.venv`: a `.vscode` folder, `.envrc` or hook the project ignores is never listed, and a new one isn't flagged when written, so the owner looks there too. The list of names is a fixed array in the `yolo` web package; a later package may extend it.
 
 ## The desk invariants, checked
 
