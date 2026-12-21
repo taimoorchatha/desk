@@ -3,7 +3,7 @@
 | What | Where |
 |---|---|
 | **Principles (read first)** | [`principles.md`](principles.md) |
-| User guides | [`install.md`](guide/install.md), [`using.md`](guide/using.md), [`safety.md`](guide/safety.md), [`remote.md`](guide/remote.md) |
+| User guides | [`install.md`](../guides/install.md), [`using.md`](../guides/using.md), [`safety.md`](../guides/safety.md), [`remote.md`](../guides/remote.md) |
 | Rules for working on desk | [`CLAUDE.md`](../CLAUDE.md) |
 | Shared contracts (types) | [`src/types.ts`](../src/types.ts) |
 | M1 spec: chat (done) | [`spec/m1.md`](spec/m1.md) |

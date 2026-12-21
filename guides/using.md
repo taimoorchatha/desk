@@ -1,6 +1,6 @@
 # Using desk
 
-Connecting a model, and what each feature does. Back to the [README](../../README.md).
+Connecting a model, and what each feature does. Back to the [README](../README.md).
 
 ## Connecting a model
 

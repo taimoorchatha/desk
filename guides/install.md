@@ -1,6 +1,6 @@
 # Installing and running desk
 
-How to install desk, keep it up to date, and sign in the first time. Back to the [README](../../README.md).
+How to install desk, keep it up to date, and sign in the first time. Back to the [README](../README.md).
 
 ## Install
 

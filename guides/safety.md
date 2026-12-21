@@ -1,6 +1,6 @@
 # How desk keeps you safe
 
-The sandbox, the guard rails and their switches, and YOLO mode. Back to the [README](../../README.md). `SECURITY.md` lists what the sandbox still allows.
+The sandbox, the guard rails and their switches, and YOLO mode. Back to the [README](../README.md). `SECURITY.md` lists what the sandbox still allows.
 
 ## The safety model
 

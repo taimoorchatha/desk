@@ -1,6 +1,6 @@
 # Other machines: `desk remote`
 
-Back to the [README](../../README.md).
+Back to the [README](../README.md).
 
 desk can run on another machine you reach over SSH, such as a Mac mini at home or a server, kept running as that machine's service. You reach it through an SSH tunnel from this computer, and sign in with a one-time link. There is no sync between machines yet: each desk keeps its own threads.
 

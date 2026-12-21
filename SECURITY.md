@@ -175,7 +175,7 @@ Such a note is unreviewed: it **reaches later chats only through `recall`**, as 
 
 ## The agent's browser
 
-A chat can drive a headless Chromium (see `docs/guide/using.md`, "The agent's browser"). It is not your browser: it starts empty in the chat's temp folder and is thrown away when it closes.
+A chat can drive a headless Chromium (see `guides/using.md`, "The agent's browser"). It is not your browser: it starts empty in the chat's temp folder and is thrown away when it closes.
 
 What holds:
 - **It is inside desk's sandbox, as a command is.** The host, a second desk process that runs Playwright, and Chromium both run under the chat's policy, so a page that breaks into Chromium still has no home folder, no desk data and no network the chat's switch doesn't give. desk treats the host's replies as untrusted: each line is checked and size-limited, and a screenshot must be a JPEG of at most 1280 by 800. On macOS its policy adds two rules Chromium needs to start (a Mach name under `org.chromium.` and one IOKit client) and reading of its own install folder.

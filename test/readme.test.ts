@@ -6,7 +6,7 @@ import { HELP } from "../src/cli/args.ts";
 const checkout = resolve(import.meta.dir, "..");
 const readme = readFileSync(join(checkout, "README.md"), "utf8");
 const argsSource = readFileSync(join(checkout, "src/cli/args.ts"), "utf8");
-const guides = ["docs/guide/install.md", "docs/guide/using.md", "docs/guide/safety.md", "docs/guide/remote.md"];
+const guides = ["guides/install.md", "guides/using.md", "guides/safety.md", "guides/remote.md"];
 
 // From "## Commands" to the next "## " heading: the CLI table and the in-app tables.
 function commandsSection(): string {
