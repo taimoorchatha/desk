@@ -1,7 +1,7 @@
 // What differs between ACP agents (docs/spec/acp.md, decision 1): one small
 // data object per vendor, plus the code every profile shares to find its
 // program and to build the sandbox policy its process runs under.
-import { accessSync, constants, lstatSync, mkdirSync, statSync, realpathSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { userHome } from "../config.ts";
 import { defaultPolicy, isHidden, workspaceProblem } from "../sandbox/index.ts";
@@ -112,7 +112,7 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
   });
   return {
     ...policy,
-    readable: [...new Set([...policy.readable, ...readable, ...caFiles().readable])],
+    readable: [...new Set([...policy.readable, ...readable])],
     writable: [...policy.writable, ...writable],
     protected: [...new Set([...policy.protected, ...readOnly])],
   };
@@ -121,7 +121,7 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
 // Only desk's few allowed variables, so OPENAI_API_KEY, ANTHROPIC_API_KEY and
 // desk's own settings never reach an agent: it uses its own sign-in.
 export function agentEnv(profile: AgentProfile, found: Found, threadTmp: string): Record<string, string> {
-  return { ...allowedEnv(), ...networkEnv(), TMPDIR: threadTmp, ...profile.env(found) };
+  return { ...allowedEnv(), ...networkEnv(), ...caCopies(threadTmp), TMPDIR: threadTmp, ...profile.env(found) };
 }
 
 // Behind a corporate network an agent reaches its vendor only through the
@@ -132,43 +132,75 @@ export const PROXY_URL_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_
 const CA_FILE_ENV = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "AWS_CA_BUNDLE"];
 // A folder of certificates passes, but is never opened to the agent: outside
 // home (/etc/ssl/certs) the sandbox lets it be read already.
-export const NETWORK_ENV = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", ...CA_FILE_ENV, "SSL_CERT_DIR"];
+const PASSED_AS_IS = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", "SSL_CERT_DIR"];
+export const NETWORK_ENV = [...PASSED_AS_IS, ...CA_FILE_ENV];
 
 export function networkEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of NETWORK_ENV) {
+  for (const name of PASSED_AS_IS) {
     const value = source[name];
     if (value) env[name] = value;
   }
   return env;
 }
 
-function isRegularFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
+// Base64 lines only between the markers, so nothing else in a file leaves it.
+const CERTIFICATE = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+?-----END CERTIFICATE-----/g;
 
-// The CA files the variables name, at both ends, for the agent's readable
-// list, and the names of those that name no file the agent may read. Only a
-// regular file: a variable naming ~ or ~/.ssh must not open a folder, and
-// desk's hidden paths stay hidden whatever a variable says.
-export function caFiles(source: NodeJS.ProcessEnv = process.env): { readable: string[]; refused: string[] } {
-  const readable: string[] = [];
+// For each CA variable set, the certificates in the file it names, read by
+// desk's own process; or its name in refused, when the path is relative,
+// hidden at either end, not a regular file, or holds no certificate.
+export function caCertificates(source: NodeJS.ProcessEnv = process.env): { certificates: Record<string, string>; refused: string[] } {
+  const certificates: Record<string, string> = {};
   const refused: string[] = [];
   for (const name of CA_FILE_ENV) {
     const path = source[name];
     if (!path) continue;
-    const isFile = isAbsolute(path) && isRegularFile(path);
-    if (!isFile || isHidden(path)) {
-      refused.push(name);
-      continue;
-    }
-    readable.push(path, realpathSync(path));
+    const pem = isAbsolute(path) ? certificatesIn(path) : undefined;
+    if (pem) certificates[name] = pem;
+    else refused.push(name);
   }
-  return { readable, refused };
+  return { certificates, refused };
+}
+
+function certificatesIn(path: string): string | undefined {
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch {
+    return undefined;
+  }
+  if (isHidden(path) || isHidden(real)) return undefined;
+  let fd: number;
+  try {
+    // Non-blocking, so a pipe put there can't stall desk on the open.
+    fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return undefined;
+    const blocks = readFileSync(fd, "utf8").match(CERTIFICATE);
+    return blocks ? `${blocks.join("\n")}\n` : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The named CA file itself is never opened to the agent: it may sit where a
+// chat's command can repoint it at another file in home. desk copies only its
+// certificates into the chat's temp folder, and the variable names the copy.
+function caCopies(threadTmp: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, pem] of Object.entries(caCertificates(source).certificates)) {
+    const copy = join(threadTmp, `desk-ca-${name}.pem`);
+    // The temp folder is writable to the chat's commands: whatever is there,
+    // a link included, is removed, never written through.
+    rmSync(copy, { force: true });
+    writeFileSync(copy, pem, { flag: "wx", mode: 0o600 });
+    env[name] = copy;
+  }
+  return env;
 }
 
 // The command line in an execute call's rawInput, which agents write as a

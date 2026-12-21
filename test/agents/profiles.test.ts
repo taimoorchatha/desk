@@ -131,9 +131,11 @@ test("a profile folder the sandbox refuses throws, as defaultPolicy does", () =>
 
 test("the environment is desk's allowed few, TMPDIR and the profile's own", () => {
   process.env.OPENAI_API_KEY = "sk-secret";
-  const env = agentEnv(profile, { program: "x", folders: [] }, "/the/temp");
+  // A real folder: a work Mac's CA setting is copied into it.
+  const tmp = threadTempDir(`t-profiles-${process.pid}`);
+  const env = agentEnv(profile, { program: "x", folders: [] }, tmp);
   expect(env.OPENAI_API_KEY).toBeUndefined();
-  expect(env.TMPDIR).toBe("/the/temp");
+  expect(env.TMPDIR).toBe(tmp);
   expect(env.FAKE_MODE).toBe("on");
   expect(env.HOME).toBe(home);
 });

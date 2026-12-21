@@ -11,7 +11,7 @@ import type { Check } from "../cli/doctor.ts";
 import { config } from "../config.ts";
 import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { builtinAgents } from "./index.ts";
-import { agentEnv, agentPolicy, caFiles, networkEnv, PROXY_URL_ENV, type AgentProfile, type Found } from "./profile.ts";
+import { agentEnv, agentPolicy, caCertificates, NETWORK_ENV, networkEnv, PROXY_URL_ENV, type AgentProfile, type Found } from "./profile.ts";
 import { createAgentSessions } from "./sessions.ts";
 import type { AgentBackend } from "./turn.ts";
 
@@ -49,7 +49,7 @@ export async function checkAgents(options: AgentCheckOptions = {}): Promise<Chec
     checks.push(check);
     if (start && state.found) checks.push(await checkStart(agent.profile, state.found, options.startTimeoutMs ?? START_TIMEOUT_MS));
   }
-  const hasNetworkEnv = Object.keys(networkEnv()).length > 0;
+  const hasNetworkEnv = NETWORK_ENV.some((variable) => process.env[variable]);
   if (start && anyOn && hasNetworkEnv) checks.push(checkNetwork());
   return checks;
 }
@@ -59,10 +59,11 @@ export async function checkAgents(options: AgentCheckOptions = {}): Promise<Chec
 // behind a corporate network.
 function checkNetwork(): Check {
   const name = "Agent network";
-  const detail = `passes ${Object.keys(networkEnv()).join(", ")} to agents`;
-  const { refused } = caFiles();
+  const { certificates, refused } = caCertificates();
+  const passed = [...Object.keys(networkEnv()), ...Object.keys(certificates)];
+  const detail = passed.length > 0 ? `passes ${passed.join(", ")} to agents` : "passes none of the network settings to agents";
   if (refused.length > 0) {
-    return { name, ok: true, detail, fix: `point ${refused.join(", ")} at the CA file itself, by its full path, outside desk's data folder: agents can't read what it names now.` };
+    return { name, ok: true, detail, fix: `point ${refused.join(", ")} at the CA file itself, by its full path, outside desk's data folder: desk found no certificate there to give agents.` };
   }
   // macOS's profile closes localhost to every sandboxed process (seatbelt.ts).
   const proxyOnThisMac = process.platform === "darwin" && PROXY_URL_ENV.some((variable) => isOnThisMachine(process.env[variable]));
