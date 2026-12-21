@@ -11,7 +11,7 @@ import type { Check } from "../cli/doctor.ts";
 import { config } from "../config.ts";
 import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { builtinAgents } from "./index.ts";
-import { agentEnv, agentPolicy, caCertificates, NETWORK_ENV, networkEnv, PROXY_URL_ENV, type AgentProfile, type Found } from "./profile.ts";
+import { agentEnv, agentPolicy, caCertificates, NETWORK_ENV, networkEnv, proxiesWithCredentials, PROXY_URL_ENV, type AgentProfile, type Found } from "./profile.ts";
 import { createAgentSessions } from "./sessions.ts";
 import type { AgentBackend } from "./turn.ts";
 
@@ -62,15 +62,21 @@ function checkNetwork(): Check {
   const { certificates, refused } = caCertificates();
   const passed = [...Object.keys(networkEnv()), ...Object.keys(certificates)];
   const detail = passed.length > 0 ? `passes ${passed.join(", ")} to agents` : "passes none of the network settings to agents";
+  const fixes: string[] = [];
   if (refused.length > 0) {
-    return { name, ok: true, detail, fix: `point ${refused.join(", ")} at the CA file itself, by its full path, outside desk's data folder: desk found no certificate there to give agents.` };
+    fixes.push(`point ${refused.join(", ")} at the CA file itself, by its full path, outside desk's data folder: desk found no certificate there to give agents.`);
+  }
+  const withCredentials = proxiesWithCredentials();
+  if (withCredentials.length > 0) {
+    fixes.push(`desk doesn't pass ${withCredentials.join(", ")}: a proxy URL with a user or password stays out of process environments, where other programs can read it. Use a proxy address without one, if your network has one.`);
   }
   // macOS's profile closes localhost to every sandboxed process (seatbelt.ts).
   const proxyOnThisMac = process.platform === "darwin" && PROXY_URL_ENV.some((variable) => isOnThisMachine(process.env[variable]));
   if (proxyOnThisMac) {
-    return { name, ok: true, detail, fix: "a proxy is on this Mac, which desk's sandbox keeps closed to agents; use its network address if it has one." };
+    fixes.push("a proxy is on this Mac, which desk's sandbox keeps closed to agents; use its network address if it has one.");
   }
-  return { name, ok: true, detail };
+  if (fixes.length === 0) return { name, ok: true, detail };
+  return { name, ok: true, detail, fix: fixes.join(" ") };
 }
 
 function isOnThisMachine(proxy: string | undefined): boolean {

@@ -136,12 +136,26 @@ const PASSED_AS_IS = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", "SSL_CERT_DIR"];
 export const NETWORK_ENV = [...PASSED_AS_IS, ...CA_FILE_ENV];
 
 export function networkEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const withCredentials = proxiesWithCredentials(source);
   const env: Record<string, string> = {};
   for (const name of PASSED_AS_IS) {
     const value = source[name];
-    if (value) env[name] = value;
+    if (value && !withCredentials.includes(name)) env[name] = value;
   }
   return env;
+}
+
+// Credentials stay out of process environments (m3.md): on macOS any
+// sandboxed command, in any chat, can read a running agent's start-up
+// environment through KERN_PROCARGS2. So a proxy URL with a user or password
+// never passes, nor one desk can't parse, which might hold one.
+export function proxiesWithCredentials(source: NodeJS.ProcessEnv = process.env): string[] {
+  return PROXY_URL_ENV.filter((name) => {
+    const value = source[name];
+    if (!value) return false;
+    const url = URL.parse(value.includes("://") ? value : `http://${value}`);
+    return url === null || url.username !== "" || url.password !== "";
+  });
 }
 
 // Base64 lines only between the markers, so nothing else in a file leaves it.

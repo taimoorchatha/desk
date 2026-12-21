@@ -38,12 +38,13 @@ const profile: AgentProfile = {
 };
 const found = { program: "x", folders: [] };
 
+const proxy = "http://proxy.corp.example:8080";
 const secretProxy = "http://alice:hunter2@proxy.corp.example:8080";
 const network = {
-  HTTPS_PROXY: secretProxy,
-  https_proxy: secretProxy,
-  HTTP_PROXY: secretProxy,
-  http_proxy: secretProxy,
+  HTTPS_PROXY: proxy,
+  https_proxy: proxy,
+  HTTP_PROXY: proxy,
+  http_proxy: proxy,
   ALL_PROXY: "socks5://proxy.corp.example:1080",
   all_proxy: "socks5://proxy.corp.example:1080",
   NO_PROXY: "localhost,.corp.example",
@@ -96,6 +97,14 @@ test("an agent gets the proxy settings as they are, and each CA variable names a
     expect(readFileSync(env[name]!, "utf8")).toBe(`${certificate}\n`);
   }
   expect(env.TMPDIR).toBe(tmp);
+});
+
+test("a proxy URL with a user or password, or one desk can't parse, never reaches an agent", async () => {
+  const proxies = { HTTPS_PROXY: secretProxy, http_proxy: "http://alice@proxy.corp.example:8080", all_proxy: "alice:hunter2@proxy.corp.example:1080", HTTP_PROXY: "http://a b", https_proxy: proxy };
+  const env = await withEnv(proxies, () => agentEnv(profile, found, threadTempDir(thread)));
+  expect(env.https_proxy).toBe(proxy);
+  for (const name of ["HTTPS_PROXY", "http_proxy", "all_proxy", "HTTP_PROXY"]) expect(env[name]).toBeUndefined();
+  expect(JSON.stringify(env)).not.toContain("alice");
 });
 
 test("run_command gets none of them", async () => {
@@ -211,9 +220,16 @@ test("doctor says when a CA variable names nothing an agent can read", async () 
 });
 
 test("doctor says when the proxy is on this Mac, which an agent can't reach", async () => {
-  const checks = await withEnv({ HTTPS_PROXY: "http://bob:pw@127.0.0.1:3128" }, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  const checks = await withEnv({ HTTPS_PROXY: "http://127.0.0.1:3128" }, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
   const line = checks.find((check) => check.name === "Agent network");
   if (process.platform === "darwin") expect(line?.fix).toContain("on this Mac");
   else expect(line?.fix).toBeUndefined();
+});
+
+test("doctor names a proxy it won't pass because its URL holds a password, never the value", async () => {
+  const checks = await withEnv({ HTTPS_PROXY: "http://bob:pw@proxy.corp.example:3128" }, () => checkAgents({ agents: [notFound], fakeModel: false, start: true }));
+  const line = checks.find((check) => check.name === "Agent network");
+  expect(line?.detail).toBe("passes none of the network settings to agents");
+  expect(line?.fix).toContain("desk doesn't pass HTTPS_PROXY: a proxy URL with a user or password");
   expect(JSON.stringify(checks)).not.toContain("bob:pw");
 });
