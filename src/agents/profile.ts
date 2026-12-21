@@ -4,7 +4,7 @@
 import { accessSync, constants, lstatSync, mkdirSync, statSync, realpathSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { userHome } from "../config.ts";
-import { defaultPolicy, workspaceProblem } from "../sandbox/index.ts";
+import { defaultPolicy, isHidden, workspaceProblem } from "../sandbox/index.ts";
 import { realish } from "../tools/paths.ts";
 import { allowedEnv } from "../tools/run-command.ts";
 import type { SandboxPolicy } from "../types.ts";
@@ -112,7 +112,7 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
   });
   return {
     ...policy,
-    readable: [...new Set([...policy.readable, ...readable])],
+    readable: [...new Set([...policy.readable, ...readable, ...caFiles().readable])],
     writable: [...policy.writable, ...writable],
     protected: [...new Set([...policy.protected, ...readOnly])],
   };
@@ -121,7 +121,54 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
 // Only desk's few allowed variables, so OPENAI_API_KEY, ANTHROPIC_API_KEY and
 // desk's own settings never reach an agent: it uses its own sign-in.
 export function agentEnv(profile: AgentProfile, found: Found, threadTmp: string): Record<string, string> {
-  return { ...allowedEnv(), TMPDIR: threadTmp, ...profile.env(found) };
+  return { ...allowedEnv(), ...networkEnv(), TMPDIR: threadTmp, ...profile.env(found) };
+}
+
+// Behind a corporate network an agent reaches its vendor only through the
+// owner's proxy, trusting the company's certificate authority, so these pass
+// to agent processes as the owner's terminal has them. Only to agents: desk's
+// own commands and tools keep allowedEnv().
+export const PROXY_URL_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+const CA_FILE_ENV = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "AWS_CA_BUNDLE"];
+// A folder of certificates passes, but is never opened to the agent: outside
+// home (/etc/ssl/certs) the sandbox lets it be read already.
+const NETWORK_ENV = [...PROXY_URL_ENV, "NO_PROXY", "no_proxy", ...CA_FILE_ENV, "SSL_CERT_DIR"];
+
+export function networkEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of NETWORK_ENV) {
+    const value = source[name];
+    if (value) env[name] = value;
+  }
+  return env;
+}
+
+function isRegularFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The CA files the variables name, at both ends, for the agent's readable
+// list, and the names of those that name no file the agent may read. Only a
+// regular file: a variable naming ~ or ~/.ssh must not open a folder, and
+// desk's hidden paths stay hidden whatever a variable says.
+export function caFiles(source: NodeJS.ProcessEnv = process.env): { readable: string[]; refused: string[] } {
+  const readable: string[] = [];
+  const refused: string[] = [];
+  for (const name of CA_FILE_ENV) {
+    const path = source[name];
+    if (!path) continue;
+    const isFile = isAbsolute(path) && isRegularFile(path);
+    if (!isFile || isHidden(path)) {
+      refused.push(name);
+      continue;
+    }
+    readable.push(path, realpathSync(path));
+  }
+  return { readable, refused };
 }
 
 // The command line in an execute call's rawInput, which agents write as a
