@@ -261,3 +261,25 @@ test("a program that isn't there answers 127 with the spawn error", () => {
   expect(answer.code).toBe(127);
   expect(answer.stderr).toContain("ENOENT");
 });
+
+// With no user bus the running service is the system unit, which the by-hand check must know too.
+test("a running system unit on this folder doesn't stop installing again", async () => {
+  const port = freePort();
+  const answers: Record<string, { code?: number; stdout?: string; stderr?: string }> = {
+    "show-environment": { code: 1, stderr: "Failed to connect to bus: No such file or directory\n" },
+    "show desk-alice.service --property=LoadState": { stdout: `LoadState=loaded\nActiveState=active\nUser=alice\nExecStart={ argv[]=/home/alice/.local/bin/desk --port ${port} ; }\n` },
+  };
+  const fake = fakeHost("linux", answers);
+  homes.push(fake.home);
+  const folder = join(fake.home, ".desk");
+  deskFolder(folder);
+  // fakeHost reads its answers as each command runs, so this one can name the temp folder.
+  answers["--property=Environment"] = { stdout: `Environment=DESK_HOME=${folder} DESK_NO_OPEN=1 DESK_SERVICE=1\n` };
+  const service = serveLinkSocket(linkSocketPath(folder), () => "http://127.0.0.1:4331/setup?code=ab");
+  try {
+    expect(await install(fake.host, port)).toBe(4);
+    expect(fake.printed[0]).toContain("cat > /etc/systemd/system/desk-alice.service");
+  } finally {
+    service.stop(true);
+  }
+});

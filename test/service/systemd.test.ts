@@ -243,3 +243,12 @@ test("each account's system unit has its own name, so installing never overwrite
   expect(text).toContain("systemctl enable desk-alice.service && systemctl restart desk-alice.service'");
   expect(text).not.toMatch(/desk\.service|desk-bob/);
 });
+
+test("with no user bus, servedHome reads the system unit's pinned data folder", () => {
+  const environment = "Environment=DESK_HOME=/srv/desk-release DESK_NO_OPEN=1 DESK_SERVICE=1 PATH=/usr/local/bin:/usr/bin\n";
+  const fake = linuxHost({ ...NO_USER_BUS, "--property=Environment": { stdout: environment } });
+  expect(systemd.servedHome(fake.host)).toBe("/srv/desk-release");
+  expect(fake.calls).toContain("/usr/bin/systemctl show desk-alice.service --property=Environment");
+  const none = linuxHost({ ...NO_USER_BUS, "--property=Environment": { stdout: "Environment=\n" } });
+  expect(systemd.servedHome(none.host)).toBeNull();
+});

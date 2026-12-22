@@ -140,12 +140,18 @@ export function status(host: Host): PlatformStatus {
   return { installed, running, port: port === undefined ? null : Number(port), linger: lingerOn(host) };
 }
 
-// A unit written before the data folder was pinned ran desk on ~/.desk.
+// A unit written before the data folder was pinned ran desk on ~/.desk. With
+// no user bus the service is the system unit, whose pinned folder systemctl
+// shows on one line: Environment=DESK_HOME=/path DESK_NO_OPEN=1 ...
 export function servedHome(host: Host): string | null {
   const path = unitPath(host.env);
-  if (!existsSync(path)) return null;
-  const pinned = readFileSync(path, "utf8").match(/^Environment=DESK_HOME=(.+)$/m)?.[1];
-  return pinned ?? resolve(host.env.HOME!, ".desk");
+  if (existsSync(path)) {
+    const pinned = readFileSync(path, "utf8").match(/^Environment=DESK_HOME=(.+)$/m)?.[1];
+    return pinned ?? resolve(host.env.HOME!, ".desk");
+  }
+  if (manager(host).kind !== "system") return null;
+  const shown = host.run([SYSTEMCTL, "show", systemUnitName(host.user), "--property=Environment"]).stdout;
+  return shown.match(/^Environment=(?:.* )?DESK_HOME=(\S+)/m)?.[1] ?? null;
 }
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
