@@ -28,6 +28,33 @@ test("the sandbox check runs a real command that can't read a hidden file", asyn
   expect(await checkSandbox()).toEqual({ name: "sandbox", ok: true, detail: `${sandboxAvailable()} confined a test command` });
 });
 
+// A fake bwrap that only answers --version, as an old distro's would.
+function fakeBwrap(version: string): string {
+  const path = join(base, `bwrap-${version}`);
+  writeFileSync(path, `#!/bin/sh\necho "bubblewrap ${version}"\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+test("the sandbox check names a bubblewrap too old for desk, what it needs and how to get it (#99)", async () => {
+  const old = fakeBwrap("0.3.0");
+  const check = await checkSandbox(old);
+  expect(check.ok).toBe(false);
+  expect(formatCheck(check)).toBe(
+    `FAIL  sandbox: the bubblewrap at ${old} is version 0.3.0, and desk needs 0.3.1 or newer to start commands in it. ` +
+      "To fix: install bubblewrap 0.3.1 or newer from your distro, or build a newer release from " +
+      "https://github.com/containers/bubblewrap/releases and copy its bwrap to /usr/local/bin, which desk " +
+      "looks in before /usr/bin; then restart desk.",
+  );
+});
+
+test("a bubblewrap of 0.4 or later passes the version check and runs the real test command", async () => {
+  if (!sandboxAvailable()) return;
+  for (const version of ["0.4.0", "0.10.0"]) {
+    expect(await checkSandbox(fakeBwrap(version))).toEqual({ name: "sandbox", ok: true, detail: `${sandboxAvailable()} confined a test command` });
+  }
+});
+
 test("the sandbox check fails when desk runs commands unsandboxed", async () => {
   config.unsandboxed = true;
   try {
