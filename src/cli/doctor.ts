@@ -20,7 +20,7 @@ import { cleanOutput } from "../machines/ssh.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
-import { manager, unitPath } from "../service/systemd.ts";
+import { manager, systemUnitName, unitPath } from "../service/systemd.ts";
 import type { Llm } from "../types.ts";
 import { checkBrowser } from "./doctor-browser.ts";
 
@@ -295,7 +295,7 @@ export function checkService(host = thisHost()): Check {
   if (status.linger === false) {
     return { name, ok: false, detail: "running, but it stops when you log out", fix: `run \`sudo loginctl enable-linger ${host.user}\`.` };
   }
-  if (busError !== null) return { name, ok: true, detail: `running on port ${status.port}, as the system service desk.service (this machine has no systemd user bus)` };
+  if (busError !== null) return { name, ok: true, detail: `running on port ${status.port}, as the system service ${systemUnitName(host.user)} (this machine has no systemd user bus)` };
   return { name, ok: true, detail: `running on port ${status.port}` };
 }
 

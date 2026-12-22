@@ -112,12 +112,12 @@ test("with no user bus it prints a system unit and the one sudo command, exits 4
   expect(systemd.install(host, { port: 14151, workspace: "/home/alice/work", home: `${home}/.desk` }, false)).toBe(4);
   const text = printed.join("\n");
   expect(text).toContain("no systemd user bus (Failed to connect to bus: No such file or directory)");
-  expect(text).toContain("sudo sh -c 'cat > /etc/systemd/system/desk.service <<\"EOF\"\n");
+  expect(text).toContain("sudo sh -c 'cat > /etc/systemd/system/desk-alice.service <<\"EOF\"\n");
   expect(text).toContain("User=alice\n");
   expect(text).toContain(`Environment=DESK_HOME=${home}/.desk\n`);
   expect(text).toContain("ExecStart=/home/alice/.local/bin/desk --port 14151 --workspace /home/alice/work\n");
   expect(text).toContain("Restart=always\n");
-  expect(text).toContain("WantedBy=multi-user.target\nEOF\nsystemctl daemon-reload && systemctl enable desk.service && systemctl restart desk.service'");
+  expect(text).toContain("WantedBy=multi-user.target\nEOF\nsystemctl daemon-reload && systemctl enable desk-alice.service && systemctl restart desk-alice.service'");
   expect(text).not.toContain("XDG_RUNTIME_DIR");
   expect(existsSync(unit)).toBe(false);
   expect(calls).toEqual(["/usr/bin/systemctl --user show-environment", "/usr/bin/systemctl show --property=Version"]);
@@ -132,7 +132,7 @@ test("the printed command writes exactly the system unit", () => {
   // The same command, minus root and systemctl, writing into a temp folder.
   const harmless = command
     .replace("sudo sh -c", "/bin/sh -c")
-    .replace("/etc/systemd/system/desk.service", join(folder, "desk.service"))
+    .replace("/etc/systemd/system/desk-alice.service", join(folder, "desk.service"))
     .replace(/systemctl daemon-reload.*'$/, "true'");
   const run = Bun.spawnSync(["/bin/sh", "-c", harmless]);
   expect(run.exitCode).toBe(0);
@@ -147,27 +147,27 @@ test("with no user bus a home that would need escaping is refused", () => {
 });
 
 const SYSTEM_UNIT_UP = {
-  "show desk.service": {
+  "show desk-alice.service": {
     stdout: "ExecStart={ path=/home/alice/.local/bin/desk ; argv[]=/home/alice/.local/bin/desk --port 14151 ; ignore_errors=no }\nUser=alice\nLoadState=loaded\nActiveState=active\n",
   },
 };
 
 test("with no user bus, status reads the system unit, and only one that runs as this user", () => {
   expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...SYSTEM_UNIT_UP }).host)).toEqual({ installed: true, running: true, port: 14151, linger: null });
-  const missing = { "show desk.service": { stdout: "User=\nLoadState=not-found\nActiveState=inactive\n" } };
+  const missing = { "show desk-alice.service": { stdout: "User=\nLoadState=not-found\nActiveState=inactive\n" } };
   expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...missing }).host)).toEqual({ installed: false, running: false, port: null, linger: null });
-  const someoneElses = { "show desk.service": { stdout: SYSTEM_UNIT_UP["show desk.service"].stdout.replace("User=alice", "User=bob") } };
+  const someoneElses = { "show desk-alice.service": { stdout: SYSTEM_UNIT_UP["show desk-alice.service"].stdout.replace("User=alice", "User=bob") } };
   expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...someoneElses }).host).installed).toBe(false);
 });
 
 test("with no user bus, restart and uninstall print the sudo command and run none", () => {
   const fake = linuxHost({ ...NO_USER_BUS, ...SYSTEM_UNIT_UP });
   expect(systemd.restart(fake.host)).toBe(1);
-  expect(fake.printed.at(-1)).toContain("\n  sudo systemctl restart desk.service");
+  expect(fake.printed.at(-1)).toContain("\n  sudo systemctl restart desk-alice.service");
   expect(systemd.uninstall(fake.host)).toBe(4);
-  expect(fake.printed.at(-1)).toContain("\n  sudo sh -c 'systemctl disable --now desk.service && rm /etc/systemd/system/desk.service && systemctl daemon-reload'");
+  expect(fake.printed.at(-1)).toContain("\n  sudo sh -c 'systemctl disable --now desk-alice.service && rm /etc/systemd/system/desk-alice.service && systemctl daemon-reload'");
   expect(fake.calls.filter((call) => call.includes("restart") || call.includes("disable"))).toEqual([]);
-  const gone = linuxHost({ ...NO_USER_BUS, "show desk.service": { stdout: "LoadState=not-found\n" } });
+  const gone = linuxHost({ ...NO_USER_BUS, "show desk-alice.service": { stdout: "LoadState=not-found\n" } });
   expect(systemd.uninstall(gone.host)).toBe(0);
   expect(gone.printed).toEqual(["desk: no service is installed"]);
 });
@@ -199,18 +199,18 @@ const NO_RUNTIME_DIR = {
     code: 1,
     stderr: "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)\n",
   },
-  "show desk.service": { stdout: "LoadState=not-found\n" },
+  "show desk-alice.service": { stdout: "LoadState=not-found\n" },
 };
 
 test("a user unit stays installed in a shell that can't reach the user manager, and desk leaves it alone", () => {
   const before = linuxHost();
-  systemd.install(before.host, { port: 14151 }, false);
+  systemd.install(before.host, { port: 14151, home: "/home/alice/.desk" }, false);
   const later = linuxHost(NO_RUNTIME_DIR);
   later.host.env = { ...before.host.env, XDG_RUNTIME_DIR: undefined };
   expect(systemd.status(later.host)).toEqual({ installed: true, running: false, port: 14151, linger: true });
   expect(systemd.restart(later.host)).toBe(1);
   expect(systemd.uninstall(later.host)).toBe(1);
-  expect(systemd.install(later.host, { port: 14151 }, true)).toBe(1);
+  expect(systemd.install(later.host, { port: 14151, home: "/home/alice/.desk" }, true)).toBe(1);
   expect(existsSync(before.unit)).toBe(true);
   const said = (action: string) =>
     `desk: your desk service is installed (${before.unit}), but this shell can't reach your user manager to ${action} it (${NO_RUNTIME_DIR["--user show-environment"].stderr.trim()}).\n` +
@@ -222,11 +222,24 @@ test("a user unit stays installed in a shell that can't reach the user manager, 
 test("with no user bus and no XDG_RUNTIME_DIR, install names the export before the system unit", () => {
   const { host, printed } = linuxHost(NO_USER_BUS);
   host.env.XDG_RUNTIME_DIR = undefined;
-  expect(systemd.install(host, { port: 14151 }, false)).toBe(4);
+  expect(systemd.install(host, { port: 14151, home: "/home/alice/.desk" }, false)).toBe(4);
   expect(printed[0]).toStartWith(
     "desk: this shell's XDG_RUNTIME_DIR is unset, not /run/user/501, as under sudo -iu or su -. " +
       "If your user manager runs, `export XDG_RUNTIME_DIR=/run/user/501` and installing again gives a user service, with no root. Failing that:\n" +
       "desk: this machine has no systemd user bus (",
   );
-  expect(printed[0]).toContain("sudo sh -c 'cat > /etc/systemd/system/desk.service");
+  expect(printed[0]).toContain("sudo sh -c 'cat > /etc/systemd/system/desk-alice.service");
+});
+
+test("each account's system unit has its own name, so installing never overwrites another account's", () => {
+  // bob's desk already runs from the system manager on this shared box.
+  const bobs = "ExecStart={ argv[]=/home/bob/.local/bin/desk --port 4141 ; }\nUser=bob\nLoadState=loaded\nActiveState=active\n";
+  const fake = linuxHost({ ...NO_USER_BUS, "show desk-bob.service": { stdout: bobs }, "show desk.service": { stdout: bobs } });
+  expect(systemd.status(fake.host).installed).toBe(false);
+  expect(fake.calls).toContain("/usr/bin/systemctl show desk-alice.service --property=LoadState,ActiveState,User,ExecStart");
+  expect(systemd.install(fake.host, { port: 4336, home: "/home/alice/.desk" }, false)).toBe(4);
+  const text = fake.printed.join("\n");
+  expect(text).toContain("cat > /etc/systemd/system/desk-alice.service <<");
+  expect(text).toContain("systemctl enable desk-alice.service && systemctl restart desk-alice.service'");
+  expect(text).not.toMatch(/desk\.service|desk-bob/);
 });

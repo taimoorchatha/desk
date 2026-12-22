@@ -9,7 +9,13 @@ import { type Host, type PlatformStatus, SAFE_PATH, SERVICE_ENV, type UnitOption
 const SYSTEMCTL = "/usr/bin/systemctl";
 const LOGINCTL = "/usr/bin/loginctl";
 const UNIT = "desk.service";
-const SYSTEM_UNIT_PATH = `/etc/systemd/system/${UNIT}`;
+
+// One system manager serves every account, so each owner's system unit has
+// its own name, as each user unit has its own folder; else alice's install
+// would overwrite bob's.
+export function systemUnitName(user: string): string {
+  return `desk-${user}.service`;
+}
 
 export function unitPath(env: Record<string, string | undefined>): string {
   const configHome = env.XDG_CONFIG_HOME || join(env.HOME!, ".config");
@@ -84,11 +90,12 @@ function printSystemUnit(host: Host, options: UnitOptions, busError: string): nu
     host.print(`desk: can't put ${JSON.stringify(unsafe)} in a service file; use a path of letters, digits and . _ / + - only`);
     return 1;
   }
+  const name = systemUnitName(host.user);
   const command = [
-    `sudo sh -c 'cat > ${SYSTEM_UNIT_PATH} <<"EOF"`,
+    `sudo sh -c 'cat > /etc/systemd/system/${name} <<"EOF"`,
     systemUnitText(host.execPath, options, host.user).trimEnd(),
     "EOF",
-    `systemctl daemon-reload && systemctl enable ${UNIT} && systemctl restart ${UNIT}'`,
+    `systemctl daemon-reload && systemctl enable ${name} && systemctl restart ${name}'`,
   ].join("\n");
   // sudo -iu, su - and cron leave XDG_RUNTIME_DIR out, which hides a user manager that runs.
   const runtimeDir = `/run/user/${host.uid}`;
@@ -113,7 +120,7 @@ function lingerOn(host: Host): boolean {
 // With no user bus, the service is the system unit printed by install, which
 // the owner installed with sudo. Reading it needs no root.
 function systemStatus(host: Host): PlatformStatus {
-  const shown = host.run([SYSTEMCTL, "show", UNIT, "--property=LoadState,ActiveState,User,ExecStart"]).stdout;
+  const shown = host.run([SYSTEMCTL, "show", systemUnitName(host.user), "--property=LoadState,ActiveState,User,ExecStart"]).stdout;
   const lines = shown.split("\n");
   const installed = lines.includes("LoadState=loaded") && lines.includes(`User=${host.user}`);
   const running = installed && lines.includes("ActiveState=active");
@@ -184,7 +191,7 @@ export function restart(host: Host): number {
     return 1;
   }
   if (where.kind === "system") {
-    host.print(`desk: the desk system service needs root to restart; to run this version, run:\n  sudo systemctl restart ${UNIT}`);
+    host.print(`desk: the desk system service needs root to restart; to run this version, run:\n  sudo systemctl restart ${systemUnitName(host.user)}`);
     return 1;
   }
   const result = host.run([SYSTEMCTL, "--user", "restart", UNIT]);
@@ -218,7 +225,8 @@ function printSystemUninstall(host: Host): number {
     host.print("desk: no service is installed");
     return 0;
   }
-  const command = `sudo sh -c 'systemctl disable --now ${UNIT} && rm ${SYSTEM_UNIT_PATH} && systemctl daemon-reload'`;
+  const name = systemUnitName(host.user);
+  const command = `sudo sh -c 'systemctl disable --now ${name} && rm /etc/systemd/system/${name} && systemctl daemon-reload'`;
   host.print(`desk: the desk system service needs root to remove; run this once yourself, then run the uninstall again:\n  ${command}`);
   return 4;
 }

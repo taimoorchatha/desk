@@ -226,16 +226,16 @@ test("the service check passes with no service, and wants an installed one runni
 
 test("with no systemd user bus the service line says so and gives the way out", () => {
   const noBus = { "show-environment": { code: 1, stderr: "Failed to connect to bus: No such file or directory\n" } };
-  const bare = fakeHost("linux", { ...noBus, "show desk.service": { stdout: "LoadState=not-found\n" } });
+  const bare = fakeHost("linux", { ...noBus, "show desk-alice.service": { stdout: "LoadState=not-found\n" } });
   expect(formatCheck(checkService(bare.host))).toBe(
     "ok    service: not installed, and this machine has no systemd user bus (Failed to connect to bus: No such file or directory), so a user service can't run here; `desk service install` prints a system unit and the one sudo command that installs it",
   );
   const systemUnit = "ExecStart={ argv[]=/opt/desk --port 14151 ; }\nUser=alice\nLoadState=loaded\nActiveState=active\n";
-  const installed = fakeHost("linux", { ...noBus, "show desk.service": { stdout: systemUnit } });
+  const installed = fakeHost("linux", { ...noBus, "show desk-alice.service": { stdout: systemUnit } });
   expect(checkService(installed.host)).toEqual({
     name: "service",
     ok: true,
-    detail: "running on port 14151, as the system service desk.service (this machine has no systemd user bus)",
+    detail: "running on port 14151, as the system service desk-alice.service (this machine has no systemd user bus)",
   });
   const mac = fakeHost("darwin", noBus);
   expect(checkService(mac.host).detail).toBe("not installed, so desk runs only while you start it");
@@ -255,7 +255,7 @@ test("where systemd doesn't run the machine, the service line offers no system u
 
 test("a user service seen from a shell that can't reach the user manager is named, with the way out", () => {
   const noRuntimeDir = { "show-environment": { code: 1, stderr: "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n" } };
-  const fake = fakeHost("linux", { ...noRuntimeDir, "show desk.service": { stdout: "LoadState=not-found\n" }, "show-user": { stdout: "Linger=yes\n" } });
+  const fake = fakeHost("linux", { ...noRuntimeDir, "show desk-alice.service": { stdout: "LoadState=not-found\n" }, "show-user": { stdout: "Linger=yes\n" } });
   const unit = join(fake.home, "config", "systemd", "user", "desk.service");
   mkdirSync(join(unit, ".."), { recursive: true });
   writeFileSync(unit, "ExecStart=/opt/desk --port 14151\n");
