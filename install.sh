@@ -2,7 +2,8 @@
 # Installs desk for this computer into ~/.local/bin, after checking the
 # download against the release's SHASUMS256.txt, then starts it as your
 # login service and opens it in your browser, signed in. Never uses sudo.
-# A service installed before is left as it is, with its own port and workspace.
+# A service installed before is left as it is, with its own port, workspace
+# and data folder.
 # The service keeps its data in $DESK_HOME, or ~/.desk without it, and refuses
 # a folder that holds files desk didn't make.
 # Usage: sh install.sh [--no-service]
@@ -29,12 +30,20 @@ start_service() {
   service_status=$("$1" service status --json 2>/dev/null || true)
   case "$service_status" in
     *'"installed":true'*)
-      echo "desk install: kept the desk service you installed before, with its port and workspace. It runs the old version until it restarts; to restart it now, run 'desk service install' again with the --port and --workspace you gave it."
+      echo "desk install: kept the desk service you installed before, with its port, workspace and data folder. It runs the old version until it restarts; to restart it now, run 'desk service install' again with the --port, --workspace and DESK_HOME you gave it."
       return 0
       ;;
   esac
-  # Exits non-zero, and starts nothing, on a data folder another program made.
-  if ! "$1" service install; then
+  # Exits non-zero, and starts nothing, when it can't run; 6 is a data folder
+  # it won't use. A desk run by hand doesn't check the folder, so after a 6 it
+  # mustn't be suggested.
+  service_exit=0
+  "$1" service install || service_exit=$?
+  if [ "$service_exit" -eq 6 ]; then
+    echo "desk install: desk is installed, but its service isn't running: it won't use that data folder (see above). Pick another folder with 'DESK_HOME=/path/to/folder desk service install', and don't run 'desk' on that folder by hand." >&2
+    return 0
+  fi
+  if [ "$service_exit" -ne 0 ]; then
     echo "desk install: desk is installed, but its service isn't running; see above, or run 'desk' to start it by hand" >&2
     return 0
   fi

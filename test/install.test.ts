@@ -103,7 +103,9 @@ test("installing again keeps a service installed before, with its own port and w
   expect(result.code).toBe(0);
   expect(readFileSync(installed(), "utf8")).toBe(fakeDesk(hostTarget));
   expect(calls()).toEqual(["service status --json|"]);
-  expect(result.out).toContain("desk install: kept the desk service you installed before, with its port and workspace.");
+  expect(result.out).toContain("desk install: kept the desk service you installed before, with its port, workspace and data folder.");
+  // Without the DESK_HOME it was pinned to, installing again would move the service onto ~/.desk.
+  expect(result.out).toContain("run 'desk service install' again with the --port, --workspace and DESK_HOME you gave it.");
   expect(requested).not.toContain("/api/status");
 });
 
@@ -128,6 +130,16 @@ for (const serviceExit of [4, 6]) {
     expect(requested).not.toContain("/api/status");
   });
 }
+
+// A desk run by hand has no folder check, so it would open the folder the service refused.
+test("a refused data folder (exit 6) points to another folder, never to running desk by hand", async () => {
+  publish({ serviceExit: 6 });
+  const result = await install();
+  expect(result.err).toBe("desk install: desk is installed, but its service isn't running: it won't use that data folder (see above). Pick another folder with 'DESK_HOME=/path/to/folder desk service install', and don't run 'desk' on that folder by hand.\n");
+  publish({ serviceExit: 4 });
+  const other = await install();
+  expect(other.err).toContain("or run 'desk' to start it by hand");
+});
 
 test("over SSH no second link ends the one the service printed for the laptop", async () => {
   publish();
