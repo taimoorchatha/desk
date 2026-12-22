@@ -96,7 +96,7 @@ test("a desk started by hand on ~/.desk stops the install, which exits 5 and wri
     expect(await install(host, freePort())).toBe(5);
     expect(printed).toEqual([`desk: a desk you started by hand holds ${join(home, ".desk")}; stop it first, then install again`]);
     expect(existsSync(unit)).toBe(false);
-    expect(calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+    expect(calls.filter((call) => call.includes("systemctl"))).toEqual(["/usr/bin/systemctl --user show-environment"]);
   } finally {
     byHand.stop(true);
   }

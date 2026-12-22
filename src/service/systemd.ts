@@ -90,7 +90,19 @@ function lingerOn(host: Host): boolean {
   return answer.stdout.trim() === "Linger=yes";
 }
 
+// With no user bus, the service is the system unit printed by install, which
+// the owner installed with sudo. Reading it needs no root.
+function systemStatus(host: Host): PlatformStatus {
+  const shown = host.run([SYSTEMCTL, "show", UNIT, "--property=LoadState,ActiveState,User,ExecStart"]).stdout;
+  const lines = shown.split("\n");
+  const installed = lines.includes("LoadState=loaded") && lines.includes(`User=${host.user}`);
+  const running = installed && lines.includes("ActiveState=active");
+  const port = installed ? shown.match(/^ExecStart=.* --port (\d+)/m)?.[1] : undefined;
+  return { installed, running, port: port === undefined ? null : Number(port), linger: null };
+}
+
 export function status(host: Host): PlatformStatus {
+  if (userBusError(host) !== null) return systemStatus(host);
   const path = unitPath(host.env);
   const installed = existsSync(path);
   const port = installed ? readFileSync(path, "utf8").match(/^ExecStart=\S+ --port (\d+)/m)?.[1] : undefined;
@@ -134,12 +146,17 @@ export function install(host: Host, options: UnitOptions, wasInstalled: boolean)
 
 // For `desk update`: the unit is unchanged, so the port, workspace and data folder stay.
 export function restart(host: Host): number {
+  if (userBusError(host) !== null) {
+    host.print(`desk: the desk system service needs root to restart; to run this version, run:\n  sudo systemctl restart ${UNIT}`);
+    return 1;
+  }
   const result = host.run([SYSTEMCTL, "--user", "restart", UNIT]);
   if (result.code !== 0) host.print(`desk: systemctl --user restart ${UNIT} failed: ${result.stderr.trim()}`);
   return result.code;
 }
 
 export function uninstall(host: Host): number {
+  if (userBusError(host) !== null) return printSystemUninstall(host);
   const path = unitPath(host.env);
   if (!existsSync(path)) {
     host.print("desk: no service is installed");
@@ -150,4 +167,14 @@ export function uninstall(host: Host): number {
   host.run([SYSTEMCTL, "--user", "daemon-reload"]);
   host.print("desk: the service is stopped and removed");
   return 0;
+}
+
+function printSystemUninstall(host: Host): number {
+  if (!systemStatus(host).installed) {
+    host.print("desk: no service is installed");
+    return 0;
+  }
+  const command = `sudo sh -c 'systemctl disable --now ${UNIT} && rm ${SYSTEM_UNIT_PATH} && systemctl daemon-reload'`;
+  host.print(`desk: the desk system service needs root to remove; run this once yourself, then run the uninstall again:\n  ${command}`);
+  return 4;
 }

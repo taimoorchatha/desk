@@ -87,7 +87,11 @@ test("uninstall stops the service and removes the unit", () => {
   fake.calls.length = 0;
   expect(systemd.uninstall(fake.host)).toBe(0);
   expect(existsSync(fake.unit)).toBe(false);
-  expect(fake.calls).toEqual(["/usr/bin/systemctl --user disable --now desk.service", "/usr/bin/systemctl --user daemon-reload"]);
+  expect(fake.calls).toEqual([
+    "/usr/bin/systemctl --user show-environment",
+    "/usr/bin/systemctl --user disable --now desk.service",
+    "/usr/bin/systemctl --user daemon-reload",
+  ]);
   expect(systemd.uninstall(fake.host)).toBe(0);
   expect(fake.printed.at(-1)).toBe("desk: no service is installed");
 });
@@ -139,4 +143,30 @@ test("with no user bus a home that would need escaping is refused", () => {
   const { host, printed } = linuxHost(NO_USER_BUS);
   expect(systemd.install(host, { port: 14151, home: "/home/al ice/.desk" }, false)).toBe(1);
   expect(printed).toEqual(['desk: can\'t put "/home/al ice/.desk" in a service file; use a path of letters, digits and . _ / + - only']);
+});
+
+const SYSTEM_UNIT_UP = {
+  "show desk.service": {
+    stdout: "ExecStart={ path=/home/alice/.local/bin/desk ; argv[]=/home/alice/.local/bin/desk --port 14151 ; ignore_errors=no }\nUser=alice\nLoadState=loaded\nActiveState=active\n",
+  },
+};
+
+test("with no user bus, status reads the system unit, and only one that runs as this user", () => {
+  expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...SYSTEM_UNIT_UP }).host)).toEqual({ installed: true, running: true, port: 14151, linger: null });
+  const missing = { "show desk.service": { stdout: "User=\nLoadState=not-found\nActiveState=inactive\n" } };
+  expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...missing }).host)).toEqual({ installed: false, running: false, port: null, linger: null });
+  const someoneElses = { "show desk.service": { stdout: SYSTEM_UNIT_UP["show desk.service"].stdout.replace("User=alice", "User=bob") } };
+  expect(systemd.status(linuxHost({ ...NO_USER_BUS, ...someoneElses }).host).installed).toBe(false);
+});
+
+test("with no user bus, restart and uninstall print the sudo command and run none", () => {
+  const fake = linuxHost({ ...NO_USER_BUS, ...SYSTEM_UNIT_UP });
+  expect(systemd.restart(fake.host)).toBe(1);
+  expect(fake.printed.at(-1)).toContain("\n  sudo systemctl restart desk.service");
+  expect(systemd.uninstall(fake.host)).toBe(4);
+  expect(fake.printed.at(-1)).toContain("\n  sudo sh -c 'systemctl disable --now desk.service && rm /etc/systemd/system/desk.service && systemctl daemon-reload'");
+  expect(fake.calls.filter((call) => call.includes("restart") || call.includes("disable"))).toEqual([]);
+  const gone = linuxHost({ ...NO_USER_BUS, "show desk.service": { stdout: "LoadState=not-found\n" } });
+  expect(systemd.uninstall(gone.host)).toBe(0);
+  expect(gone.printed).toEqual(["desk: no service is installed"]);
 });
