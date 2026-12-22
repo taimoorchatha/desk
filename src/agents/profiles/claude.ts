@@ -19,6 +19,14 @@ function isClaudeCode(real: string): boolean {
   return name === "claude" || isNative || isNpmNative || isNpm;
 }
 
+// The walk below runs on desk's event loop, and state() asks for claude on
+// every turn, model list and Settings visit. It takes about 45 ms on a tool
+// manager's folder holding a few tools and about 130 ms once it reaches
+// MAX_FOLDERS, so each folder's answer is remembered for a minute: a claude
+// installed there is seen within that time, and one removed at once.
+const REMEMBER_MS = 60_000;
+const walked = new Map<string, { program: string | undefined; at: number }>();
+
 // The owner's claude as a real path, or undefined when desk finds none it
 // can run, so Claude Agent shows claude as not found rather than passing a
 // launcher that can't work.
@@ -27,12 +35,19 @@ function ownClaude(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (!onPath) return undefined;
   const real = realpathSync(onPath);
   if (isClaudeCode(real)) return real;
-  return installedBesideLauncher(dirname(dirname(onPath)));
+  const root = dirname(dirname(onPath));
+  const remembered = walked.get(root);
+  const isFresh = remembered !== undefined && Date.now() - remembered.at < REMEMBER_MS;
+  const isStillThere = remembered?.program === undefined || isExecutableFile(remembered.program);
+  if (isFresh && isStillThere) return remembered.program;
+  const program = installedBesideLauncher(root);
+  walked.set(root, { program, at: Date.now() });
+  return program;
 }
 
 // Bounds on the walk: deep enough for volta's
-// tools/image/packages/@anthropic-ai/claude-code/bin, small enough to stay
-// a few milliseconds.
+// tools/image/packages/@anthropic-ai/claude-code/bin, and a cap on the
+// folders read, so a big folder above the launcher can't stall desk.
 const MAX_DEPTH = 6;
 const MAX_FOLDERS = 2000;
 

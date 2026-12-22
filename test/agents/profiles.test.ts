@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { chmodSync, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { agentEnv, agentPolicy, commandFromInput, findProgram, type AgentProfile } from "../../src/agents/profile.ts";
@@ -231,6 +231,35 @@ describe("Claude Agent finds the owner's own claude", () => {
     expect(claudeFound?.alsoRuns).toBe(join(own, "claude"));
     expect(claudeFound?.folders).toEqual([adapterFolder, own]);
     expect(claudeAgent.version(claudeFound!)).toEqual([join(own, "claude"), "--version"]);
+  });
+
+  // The walk runs on desk's event loop, and every turn and model list asks.
+  test("the walk's answer is remembered for a minute, and dropped once its program is gone", () => {
+    const manager = join(root, "remembering-manager");
+    const shims = join(manager, "shims");
+    mkdirSync(shims, { recursive: true });
+    program(join(manager, "launcher"));
+    symlinkSync(join(manager, "launcher"), join(shims, "claude"));
+    const install = (version: string) => {
+      const folder = join(manager, "installs", "claude", version, "bin");
+      mkdirSync(folder, { recursive: true });
+      program(join(folder, "claude"));
+      return join(folder, "claude");
+    };
+    const older = install("2.1.327");
+    utimesSync(older, new Date(2026, 0, 1), new Date(2026, 0, 1));
+    const ownClaude = () => findProgram(claudeAgent, undefined, pathWith(shims))?.alsoRuns;
+    try {
+      expect(ownClaude()).toBe(older);
+      const newer = install("2.1.354");
+      expect(ownClaude()).toBe(older);
+      setSystemTime(new Date(Date.now() + 61_000));
+      expect(ownClaude()).toBe(newer);
+      rmSync(newer);
+      expect(ownClaude()).toBe(older);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("a launcher with no claude of its own finds nothing, rather than passing the launcher", () => {
