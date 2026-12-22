@@ -113,11 +113,21 @@ test("children nest under their parent; a missing parent or a loop leaves them a
     return new Response("no", { status: 404 });
   }) as any;
   const { dom, done } = await mount(storeWith([]), <ImportedPage />);
+  const linksIn = (node: any) => findAll(node, (each) => each.tagName === "a").map((each) => each.attributes.href).filter((href: string) => href.startsWith("#t-"));
+  const buttonNamed = (label: string) => find(dom.container, (node) => node.tagName === "button" && (node.attributes?.["aria-label"] === label || node.textContent === label));
+  // Parents start folded, with how many chats sit under them.
+  expect(linksIn(dom.container)).toEqual(["#t-p", "#t-lost", "#t-x"]);
+  expect(dom.container.textContent).toContain("3 chats inside");
+  await act(async () => reactProps(buttonNamed("Unfold 3 chats inside Workstream")).onClick({}));
+  expect(linksIn(dom.container)).toEqual(["#t-p", "#t-c1", "#t-c2", "#t-lost", "#t-x"]);
+  expect(buttonNamed("Fold 3 chats inside Workstream").attributes["aria-expanded"]).toBe("true");
+  await act(async () => reactProps(buttonNamed("Unfold all")).onClick({}));
   const lists = findAll(dom.container, (node) => node.tagName === "ul" && String(node.attributes?.class).includes("imported-children"));
-  const linksIn = (node: any) => findAll(node, (each) => each.tagName === "a").map((each) => each.attributes.href);
   expect(linksIn(lists[0])).toEqual(["#t-c1", "#t-g", "#t-c2"]);
   // Each record shows once, x's loop included.
-  expect(linksIn(dom.container).filter((href: string) => href.startsWith("#t-")).sort()).toEqual(["#t-c1", "#t-c2", "#t-g", "#t-lost", "#t-p", "#t-x", "#t-y"]);
+  expect(linksIn(dom.container).sort()).toEqual(["#t-c1", "#t-c2", "#t-g", "#t-lost", "#t-p", "#t-x", "#t-y"]);
+  await act(async () => reactProps(buttonNamed("Fold all")).onClick({}));
+  expect(linksIn(dom.container)).toEqual(["#t-p", "#t-lost", "#t-x"]);
   await done();
 });
 

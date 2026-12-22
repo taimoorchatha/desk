@@ -80,31 +80,79 @@ export function nest(records: ImportedRecordView[]): { top: ImportedRecordView[]
 }
 
 type Nested = ReturnType<typeof nest>;
+type Folding = { opened: Set<string>; toggle(thread: string): void };
 
-// Titles and source names are the records' own words: text only. seen keeps
-// a record that is its own ancestor from nesting forever.
-function RecordItem({ record, nested, seen = new Set() }: { record: ImportedRecordView; nested: Nested; seen?: Set<string> }) {
+// How many records sit anywhere under each one, for its fold button.
+function countInside(nested: Nested): Map<string, number> {
+  const counts = new Map<string, number>();
+  const count = (thread: string, seen: Set<string>): number => {
+    if (counts.has(thread)) return counts.get(thread)!;
+    let total = 0;
+    for (const child of nested.under.get(thread) ?? []) if (!seen.has(child.thread)) total += 1 + count(child.thread, new Set([...seen, child.thread]));
+    counts.set(thread, total);
+    return total;
+  };
+  for (const thread of nested.under.keys()) count(thread, new Set([thread]));
+  return counts;
+}
+
+// Titles and source names are the records' own words: text only. A parent
+// starts folded, and its button unfolds the records under it. seen keeps a
+// record that is its own ancestor from nesting forever.
+function RecordItem({ record, nested, counts, folding, seen = new Set() }: { record: ImportedRecordView; nested: Nested; counts: Map<string, number>; folding: Folding; seen?: Set<string> }) {
   const inside = new Set([...seen, record.thread]);
   const children = (nested.under.get(record.thread) ?? []).filter((child) => !inside.has(child.thread));
+  const isOpen = folding.opened.has(record.thread);
+  const total = counts.get(record.thread) ?? children.length;
+  const chats = `${total.toLocaleString("en-US")} ${total === 1 ? "chat" : "chats"} inside`;
   return (
     <li>
-      <a href={`#t-${record.thread}`}>{record.title}</a>
-      <div className="notice">{recordLine(record)}</div>
-      {children.length > 0 && (
+      <div className="imported-row">
+        {children.length === 0 && <span className="imported-fold" aria-hidden="true" />}
+        {children.length > 0 && (
+          <button type="button" className="imported-fold" aria-expanded={isOpen} aria-label={`${isOpen ? "Fold" : "Unfold"} ${chats} ${record.title}`} onClick={() => folding.toggle(record.thread)}>
+            {isOpen ? "▾" : "▸"}
+          </button>
+        )}
+        <a href={`#t-${record.thread}`}>{record.title}</a>
+      </div>
+      <div className="notice">
+        {recordLine(record)}
+        {children.length > 0 && ` · ${chats}`}
+      </div>
+      {isOpen && children.length > 0 && (
         <ul className="imported-list imported-children">
-          {children.map((child) => <RecordItem key={child.thread} record={child} nested={nested} seen={inside} />)}
+          {children.map((child) => <RecordItem key={child.thread} record={child} nested={nested} counts={counts} folding={folding} seen={inside} />)}
         </ul>
       )}
     </li>
   );
 }
 
+// The folds live here, so a re-read of the list keeps what the owner opened.
 function RecordList({ records }: { records: ImportedRecordView[] }) {
   const nested = useMemo(() => nest(records), [records]);
+  const counts = useMemo(() => countInside(nested), [nested]);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const toggle = (thread: string) => {
+    const next = new Set(opened);
+    if (next.has(thread)) next.delete(thread);
+    else next.add(thread);
+    setOpened(next);
+  };
+  const hasParents = nested.under.size > 0;
   return (
-    <ul className="imported-list">
-      {nested.top.map((record) => <RecordItem key={record.thread} record={record} nested={nested} />)}
-    </ul>
+    <>
+      {hasParents && (
+        <div className="imported-folds">
+          <button type="button" className="link" onClick={() => setOpened(new Set(nested.under.keys()))}>Unfold all</button>
+          <button type="button" className="link" onClick={() => setOpened(new Set())}>Fold all</button>
+        </div>
+      )}
+      <ul className="imported-list">
+        {nested.top.map((record) => <RecordItem key={record.thread} record={record} nested={nested} counts={counts} folding={{ opened, toggle }} />)}
+      </ul>
+    </>
   );
 }
 

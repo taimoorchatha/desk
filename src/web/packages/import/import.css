@@ -40,3 +40,8 @@
 .from-summary textarea { display: block; width: 100%; min-height: 48px; margin-bottom: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
 /* A call's or a result's own actions row sits under its text, inside the card. */
 .imported-part.with-actions { margin-bottom: 22px; }
+.imported-row { display: flex; align-items: baseline; gap: 4px; }
+.imported-fold { flex: none; width: 18px; padding: 0; border: none; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.imported-fold:hover { color: var(--text); }
+.imported-list .notice { padding-left: 22px; }
+.imported-folds { display: flex; gap: 12px; margin: 0 0 10px; }
