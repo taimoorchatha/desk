@@ -37,6 +37,13 @@ export function userHome(): string {
   }
 }
 
+// Home by both names: $HOME as given, which may be a link, and its real path.
+// The folder checks need the link's own place, or a folder holding the link
+// could become a workspace and a command could swap the link.
+export function homeNames(): string[] {
+  return [...new Set([resolve(env.HOME || homedir()), userHome()])];
+}
+
 export const config = {
   // DESK_HOME and the three sandbox settings must come only from the shell
   // that launched desk, never a .env file: dev.ts sets each one (empty when

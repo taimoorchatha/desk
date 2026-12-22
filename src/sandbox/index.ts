@@ -6,7 +6,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { config, userHome } from "../config.ts";
+import { config, homeNames, userHome } from "../config.ts";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
@@ -103,10 +103,10 @@ function bothEnds(paths: string[]): string[] {
 
 // DESK_HOME, the checkpoint store, every ~/.desk* entry and DESK_HIDE.
 export function hiddenPaths(): string[] {
-  const home = userHome();
-  const deskEntries = readdirSync(home).filter((name) => name.startsWith(".desk"));
-  const fixed = [config.home, ".desk", ".desk-dev", ".desk-checkpoints"].map((path) => resolve(home, path));
-  return bothEnds([...fixed, ...deskEntries.map((name) => join(home, name)), ...config.hide]);
+  const deskEntries = readdirSync(userHome()).filter((name) => name.startsWith(".desk"));
+  const names = [".desk", ".desk-dev", ".desk-checkpoints", ...deskEntries];
+  const inHomes = homeNames().flatMap((home) => names.map((name) => join(home, name)));
+  return bothEnds([config.home, ...inHomes, ...config.hide]);
 }
 
 // desk's guard rails and the owner's permission rules. `.env*` files are
@@ -114,7 +114,7 @@ export function hiddenPaths(): string[] {
 // trust.json is left out: hidden with desk's data folder, it is out of reach
 // already.
 export function protectedPaths(): string[] {
-  const rules = [join(config.home, "permissions.json"), join(userHome(), ".desk", "permissions.json")];
+  const rules = [join(config.home, "permissions.json"), ...homeNames().map((home) => join(home, ".desk", "permissions.json"))];
   const guardRails = GUARD_RAILS.map((path) => join(checkout, path));
   return bothEnds([...guardRails, ...rules]);
 }
@@ -215,14 +215,14 @@ export function workspaceProblem(folder: string, hidden = hiddenPaths()): string
 // at both ends. Exported so the workspace folder check (src/workspace/folder.ts)
 // refuses the model the very list the sandbox grants, not a copy that drifts.
 export function readablePaths(): string[] {
-  const home = userHome();
   // On macOS also the toolchain caches in ~/Library/Caches. Read here, not
   // while this file loads: seatbelt.ts may still be loading then, since it
   // imports tools/paths.ts, which imports this file.
   // The browsers folder is left out: only browser policies may read it (browserPolicy).
   const commandCaches = MAC_TOOL_CACHES.filter((name) => name !== BROWSERS_CACHE);
   const macCaches = process.platform === "darwin" ? commandCaches.map((name) => `Library/Caches/${name}`) : [];
-  return bothEnds([...READABLE_IN_HOME, ...macCaches].map((path) => join(home, path)).concat(config.readable));
+  const inHomes = homeNames().flatMap((home) => [...READABLE_IN_HOME, ...macCaches].map((path) => join(home, path)));
+  return bothEnds([...inHomes, ...config.readable]);
 }
 
 // Folders every program shares, which the sandbox hides from commands
@@ -322,7 +322,7 @@ export function launchArgv(
   cwd: string,
   kind = config.unsandboxed ? undefined : sandboxAvailable(),
 ): { command: string[]; inPidNamespace: boolean } {
-  const homes = bothEnds([userHome()]);
+  const homes = bothEnds(homeNames());
   const lowPriority = [NICE, ...NICE_ARGS];
   if (config.unsandboxed) return { command: [...lowPriority, ...argv], inPidNamespace: false };
   if (kind === "seatbelt") return { command: [...lowPriority, ...seatbeltArgs(argv, policy, homes)], inPidNamespace: false };

@@ -4,7 +4,7 @@
 // See docs/spec/workspace-change.md, "The folder check".
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
-import { userHome } from "../config.ts";
+import { homeNames, userHome } from "../config.ts";
 import { protectedPaths, readablePaths, sharedFolders, workspaceProblem } from "../sandbox/index.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
 
@@ -42,9 +42,8 @@ const NAMED_IN_HOME = process.platform === "darwin" ? ["bin", "Library", "Applic
 // dotfiles repo counts at both ends, and a folder that holds one is refused
 // like one inside.
 function isOwnerOnly(real: string): boolean {
-  const home = userHome();
-  const dotEntries = readdirSync(home).filter((name) => name.startsWith("."));
-  const inHome = [...dotEntries, ...NAMED_IN_HOME].map((name) => join(home, name));
+  const dotEntries = readdirSync(userHome()).filter((name) => name.startsWith("."));
+  const inHome = homeNames().flatMap((home) => [...dotEntries, ...NAMED_IN_HOME].map((name) => join(home, name)));
   // A relative or empty PATH entry names no fixed folder.
   const onPath = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
   const folders = [...inHome, ...onPath, ...PROGRAM_FOLDERS, ...readablePaths(), ...checkoutOf(import.meta.dir)];
