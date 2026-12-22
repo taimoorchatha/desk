@@ -7,6 +7,7 @@
 import { chmod, copyFile, mkdir, readdir, rm, stat, unlink } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import { basename, join } from "node:path";
+import { bwrapTooOldAtStart } from "../sandbox/bwrap-version.ts";
 import { defaultPolicy, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import type { ReadProblem } from "./form.ts";
@@ -43,6 +44,10 @@ function literal(name: string): string {
 type Ran = { code: number | null; out: string };
 
 function runUnzip(args: string[], temp: string, signal?: AbortSignal): Promise<Ran> {
+  // bwrap's refusal exits 1, which check() takes for unzip's warnings, so an
+  // old bwrap imported every export as empty (issue #99).
+  const tooOld = bwrapTooOldAtStart();
+  if (tooOld) throw new Error(`The sandbox can't start, so desk didn't unzip the export: ${tooOld.detail}. The owner can fix it: ${tooOld.fix}`);
   const policy = defaultPolicy(temp, temp, false);
   const child = sandboxedSpawn(["unzip", ...args], policy, { cwd: temp, env: smallEnv(), signal });
   let out = "";

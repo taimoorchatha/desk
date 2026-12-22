@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { unzipExport } from "../../src/import/unzip.ts";
+import { checkBwrapAtStart } from "../../src/sandbox/bwrap-version.ts";
 import { sandboxAvailable } from "../../src/sandbox/index.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 import { makeZip } from "./make-zip.ts";
@@ -121,4 +122,22 @@ describe.skipIf(noSandbox)("unzipping an export", () => {
     const zip = zipFile("not.zip", Buffer.from("not a zip"));
     await expect(unzipExport(zip)).rejects.toThrow("desk couldn't unzip not.zip: unzip can't read it");
   });
+});
+
+// bubblewrap 0.3.0 refuses desk's --ro-bind-try with exit 1, which unzip uses
+// for warnings, so every export was imported as empty (#99). No sandbox is
+// needed: the refusal comes before anything runs.
+test("an export names the sandbox when the bubblewrap found at start is too old (#99)", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "desk-fake-bwrap-"));
+  const fake = join(bin, "bwrap");
+  writeFileSync(fake, '#!/bin/sh\necho "bubblewrap 0.3.0"\n');
+  chmodSync(fake, 0o755);
+  const zip = zipFile("old-bwrap.zip", makeZip([{ name: "conversations.json", data: "[]" }]));
+  try {
+    expect(checkBwrapAtStart(fake, true)?.detail).toContain("version 0.3.0");
+    await expect(unzipExport(zip)).rejects.toThrow(`The sandbox can't start, so desk didn't unzip the export: the bubblewrap at ${fake} is version 0.3.0`);
+  } finally {
+    checkBwrapAtStart(fake, false);
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
