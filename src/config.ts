@@ -1,4 +1,5 @@
 // Everything desk reads from the environment, in one place.
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { expandHome } from "./tools/paths.ts";
@@ -23,15 +24,24 @@ function pathList(value: string | undefined): string[] {
 }
 
 // Read when asked rather than at start-up, so tests can point it at a fake home.
+// The real path: a home reached through a link (/home/me -> /local/home/me)
+// breaks bwrap, which can't make a mount point under a link whose target it
+// hasn't mounted (#100). It is the same folder either way, so the sandbox
+// hides and grants the same files. A home that doesn't exist has no real path.
 export function userHome(): string {
-  return env.HOME || homedir();
+  const given = env.HOME || homedir();
+  try {
+    return realpathSync(given);
+  } catch {
+    return given;
+  }
 }
 
 export const config = {
   // DESK_HOME and the three sandbox settings must come only from the shell
   // that launched desk, never a .env file: dev.ts sets each one (empty when
   // unset), and bun's --env-file never overrides a variable that is set.
-  home: resolve(env.DESK_HOME || join(homedir(), ".desk")),
+  home: resolve(env.DESK_HOME || join(userHome(), ".desk")),
   unsandboxed: env.DESK_UNSANDBOXED === "1",
   hide: pathList(env.DESK_HIDE),
   readable: pathList(env.DESK_READABLE),
@@ -49,7 +59,7 @@ export const config = {
     model: "claude-opus-5-5",
     effort: defaultEffort,
     // Created at start-up; a new thread's tools work in this folder unless it names another.
-    workspace: resolve(expandHome(env.DESK_WORKSPACE ?? join(homedir(), "desk-workspace"))),
+    workspace: resolve(expandHome(env.DESK_WORKSPACE ?? join(userHome(), "desk-workspace"))),
     // The awareness block before it already says where the chat runs (docs/spec/awareness.md).
     system: "Answer plainly and concisely, and use Markdown when it helps.",
   },

@@ -109,7 +109,23 @@ function foldersAbove(paths: string[], roots: string[]): string[] {
   return [...folders].sort((a, b) => a.length - b.length);
 }
 
-export function bwrapArgs(argv: string[], policy: SandboxPolicy, homes: string[], cwd: string): string[] {
+// A path under a link is named through its parent's real path (#100): bwrap
+// follows a link in a mount point from its own scratch root, where an absolute
+// link's target doesn't exist, so it can't make the mount point. It is the same
+// file either way. The last name is kept, so a path that is itself a link is
+// handled as before: skipped, or its target covered (see bwrapArgs).
+function underRealParent(paths: string[]): string[] {
+  return [...new Set(paths.map((path) => join(realish(dirname(path)), basename(path))))];
+}
+
+export function bwrapArgs(argv: string[], givenPolicy: SandboxPolicy, givenHomes: string[], cwd: string): string[] {
+  const homes = underRealParent(givenHomes);
+  const policy = {
+    ...givenPolicy,
+    readable: underRealParent(givenPolicy.readable),
+    hidden: underRealParent(givenPolicy.hidden),
+    protected: underRealParent(givenPolicy.protected),
+  };
   const args = [BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   // With /tmp, these hold every program's temp files and every thread's temp
   // folder. The thread's own folder, and a workspace in one, are bound back below.
