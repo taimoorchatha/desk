@@ -10,8 +10,9 @@ import { allowedEnv } from "../tools/run-command.ts";
 import type { SandboxPolicy } from "../types.ts";
 
 // The program to run, as a real path, and the folders it is installed in,
-// which its process may read.
-export type Found = { program: string; folders: string[] };
+// which its process may read. alsoRuns: the real path of the profile's
+// second program, when it has one.
+export type Found = { program: string; folders: string[]; alsoRuns?: string };
 
 export type AgentProfile = {
   id: string; // the chat's provider: "kiro", "codex", "claude-code"
@@ -21,6 +22,9 @@ export type AgentProfile = {
   // Where the program found on PATH is a stand-in for the real one (Kiro's
   // shim), the real one's path. desk's sandbox can only confine the real one.
   unshim?(program: string): string;
+  // A second program the agent runs, which must be found too: Claude Agent's
+  // adapter runs the owner's own claude. Its folder joins the readable ones.
+  alsoRuns?: { name: string; find(env: NodeJS.ProcessEnv): string | undefined };
   argv(found: Found): string[]; // the whole command line, program first
   env(found: Found): Record<string, string>; // added to allowedEnv() and TMPDIR
   readable: string[]; // home-relative, read-only
@@ -41,7 +45,7 @@ export type AgentProfile = {
   personalOnly?: true;
 };
 
-function isExecutableFile(path: string): boolean {
+export function isExecutableFile(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
@@ -66,9 +70,19 @@ function foundAt(program: string): Found {
   return { program, folders: [dirname(program)] };
 }
 
+// The agent and the second program it runs, or nothing when either is
+// missing: an agent without its second program can't work.
+export function findProgram(profile: AgentProfile, path?: string, env: NodeJS.ProcessEnv = process.env): Found | undefined {
+  const found = findAgentProgram(profile, path, env);
+  if (!found || !profile.alsoRuns) return found;
+  const second = profile.alsoRuns.find(env);
+  if (!second) return undefined;
+  return { ...found, folders: [...found.folders, dirname(second)], alsoRuns: second };
+}
+
 // `path` is the owner's setting. A path given that isn't a program finds
 // nothing, rather than quietly falling back to another program on PATH.
-export function findProgram(profile: AgentProfile, path?: string, env: NodeJS.ProcessEnv = process.env): Found | undefined {
+function findAgentProgram(profile: AgentProfile, path: string | undefined, env: NodeJS.ProcessEnv): Found | undefined {
   const given = path ?? (profile.pathEnv ? env[profile.pathEnv] : undefined);
   if (given) return isAbsolute(given) && isExecutableFile(given) ? foundAt(realpathSync(given)) : undefined;
   for (const name of profile.program) {

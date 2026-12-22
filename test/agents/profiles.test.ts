@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -160,13 +160,74 @@ test("Claude Agent runs the owner's own claude, asks in default mode, and is per
   const own = join(base, "claude-home", "claude");
   mkdirSync(join(base, "claude-home"));
   program(own);
-  process.env.PATH = join(base, "claude-home");
-  expect(claudeAgent.env(found)).toEqual({ CLAUDE_CODE_EXECUTABLE: own });
-  expect(claudeAgent.status(found)).toEqual([own, "auth", "status", "--json"]);
+  const withOwn = { ...found, alsoRuns: own };
+  expect(claudeAgent.env(withOwn)).toEqual({ CLAUDE_CODE_EXECUTABLE: own });
+  expect(claudeAgent.status(withOwn)).toEqual([own, "auth", "status", "--json"]);
   expect(claudeAgent.askingMode).toEqual({ modeId: "default" });
   expect(claudeAgent.personalOnly).toBe(true);
   expect([kiro.personalOnly, codex.personalOnly]).toEqual([undefined, undefined]);
-  process.env.PATH = saved.PATH;
+});
+
+// Issue #103: the adapter and claude on PATH, laid out as each installer leaves them.
+describe("Claude Agent finds the owner's own claude", () => {
+  const root = join(base, "claude-layouts");
+  const adapterFolder = join(root, "adapter");
+  beforeAll(() => {
+    mkdirSync(adapterFolder, { recursive: true });
+    program(join(adapterFolder, "claude-agent-acp"));
+  });
+  const pathWith = (folder: string) => ({ PATH: `${folder}:${adapterFolder}` });
+
+  test("the native installer's link to claude/versions/<number> is followed, and that folder is readable", () => {
+    const versions = join(root, "native", "claude", "versions");
+    const links = join(root, "native", "bin");
+    mkdirSync(versions, { recursive: true });
+    mkdirSync(links);
+    program(join(versions, "2.1.354"));
+    symlinkSync(join(versions, "2.1.354"), join(links, "claude"));
+    const claudeFound = findProgram(claudeAgent, undefined, pathWith(links));
+    expect(claudeFound).toEqual({ program: join(adapterFolder, "claude-agent-acp"), folders: [adapterFolder, versions], alsoRuns: join(versions, "2.1.354") });
+    expect(claudeAgent.env(claudeFound!)).toEqual({ CLAUDE_CODE_EXECUTABLE: join(versions, "2.1.354") });
+  });
+
+  test("a tool manager's shared launcher is swapped for claude's own program, and only its folder is readable", () => {
+    const manager = join(root, "manager");
+    const shims = join(manager, "shims");
+    mkdirSync(shims, { recursive: true });
+    program(join(manager, "launcher"));
+    symlinkSync(join(manager, "launcher"), join(shims, "claude"));
+    const own = join(manager, "installs", "claude", "2.1.354", "bin");
+    mkdirSync(own, { recursive: true });
+    program(join(own, "claude"));
+    const claudeFound = findProgram(claudeAgent, undefined, pathWith(shims));
+    expect(claudeFound?.alsoRuns).toBe(join(own, "claude"));
+    expect(claudeFound?.folders).toEqual([adapterFolder, own]);
+    expect(claudeAgent.version(claudeFound!)).toEqual([join(own, "claude"), "--version"]);
+  });
+
+  test("a launcher with no claude of its own finds nothing, rather than passing the launcher", () => {
+    const manager = join(root, "bare-manager");
+    const shims = join(manager, "shims");
+    mkdirSync(shims, { recursive: true });
+    program(join(manager, "launcher"));
+    symlinkSync(join(manager, "launcher"), join(shims, "claude"));
+    expect(findProgram(claudeAgent, undefined, pathWith(shims))).toBeUndefined();
+  });
+
+  test("a launcher linked from a folder in home never has home walked", () => {
+    const homeBin = join(home, "bin");
+    mkdirSync(homeBin, { recursive: true });
+    program(join(home, "launcher"));
+    symlinkSync(join(home, "launcher"), join(homeBin, "claude"));
+    const own = join(home, "tools", "claude");
+    mkdirSync(own, { recursive: true });
+    program(join(own, "claude"));
+    expect(findProgram(claudeAgent, undefined, pathWith(homeBin))).toBeUndefined();
+  });
+
+  test("the adapter without any claude is not found", () => {
+    expect(findProgram(claudeAgent, undefined, { PATH: adapterFolder })).toBeUndefined();
+  });
 });
 
 test("each agent's policy keeps its settings read-only and its state folders writable", () => {

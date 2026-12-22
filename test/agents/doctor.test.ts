@@ -144,7 +144,7 @@ describe.skipIf(noSandbox)("the version and signed-in checks", () => {
     const savedPath = process.env.PATH;
     process.env.PATH = `${bin}:${savedPath}`;
     try {
-      const claudeFound = { program: bun, folders: [dirname(bun), versions] };
+      const claudeFound = { program: bun, folders: [dirname(bun), versions], alsoRuns: real };
       fakeClaude("exit 0");
       expect(await check([on(claudeAgent, claudeFound)])).toEqual([{ name: "Claude Agent", ok: true, detail: "claude 2.1.353, signed in" }]);
       fakeClaude("exec sleep 30");
