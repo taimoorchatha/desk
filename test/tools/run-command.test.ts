@@ -1,11 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
 import type { ToolCtx } from "../../src/types.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
+import { checkBwrapAtStart } from "../../src/sandbox/bwrap-version.ts";
 import { isRunning } from "../sandbox/required.ts";
 
 const ws = realpathSync(mkdtempSync(join(tmpdir(), "desk-run-")));
@@ -34,6 +35,28 @@ test("a nonzero exit code is shown, not an error", async () => {
   expect(result.output).toBe("Exit code 3.\n\nstdout:\nhi\n\n\nstderr:\noops\n");
   // The output holds stdout and stderr, so the display doesn't repeat them.
   expect(result.display).toEqual({ type: "command", command: "echo hi; echo oops >&2; exit 3", exitCode: 3, sandboxed: true, network: false });
+});
+
+// On a distro with bubblewrap 0.3.0, every command failed with bwrap's own
+// "Unknown option --ro-bind-try", which the model read as "command not found".
+test("a command names the sandbox when the bubblewrap found at start is too old (#99)", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "desk-fake-bwrap-"));
+  const fake = join(bin, "bwrap");
+  writeFileSync(fake, '#!/bin/sh\necho "bubblewrap 0.3.0"\n');
+  chmodSync(fake, 0o755);
+  try {
+    expect(checkBwrapAtStart(fake, true)?.detail).toContain("version 0.3.0");
+    const result = await run({ command: "echo hi" });
+    expect(result.isError).toBe(true);
+    expect(result.output).toStartWith(`The sandbox can't start, so the command didn't run: the bubblewrap at ${fake} is version 0.3.0, and desk needs 0.3.1 or newer`);
+    expect(result.output).toContain("The owner can fix it: install bubblewrap 0.3.1 or newer");
+    writeFileSync(fake, '#!/bin/sh\necho "bubblewrap 0.4.0"\n');
+    expect(checkBwrapAtStart(fake, true)).toBeUndefined();
+    expect((await run({ command: "echo hi" })).output).toBe("Exit code 0.\n\nstdout:\nhi\n");
+  } finally {
+    checkBwrapAtStart(fake, false);
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 // Unsandboxed, nothing cuts the network, so the badge must not say it is off.

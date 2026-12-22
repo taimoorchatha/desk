@@ -6,6 +6,7 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { commandWatch } from "../pool/watch.ts";
+import { bwrapTooOldAtStart } from "../sandbox/bwrap-version.ts";
 import { defaultPolicy, isSecretEnvName, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
 import { linkedPolicy, swappedFolder } from "./paths.ts";
@@ -120,6 +121,10 @@ export const runCommandTool: ToolDef<RunInput> = {
   title: (input) => `run ${input.command.split("\n")[0]}`,
   async run(input, ctx) {
     if (ctx.signal.aborted) return { output: "Stopped before it started.", isError: true };
+    // bwrap's own refusal reads like the command's, and the model took it for
+    // "command not found" (issue #99), so the sandbox is named instead.
+    const tooOld = bwrapTooOldAtStart();
+    if (tooOld) return { output: `The sandbox can't start, so the command didn't run: ${tooOld.detail}. The owner can fix it: ${tooOld.fix}`, isError: true };
     const timeoutS = Math.min(input.timeout_s ?? DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S);
     const swapped = swappedFolder(ctx.workspace);
     if (swapped) return { output: swapped, isError: true };
