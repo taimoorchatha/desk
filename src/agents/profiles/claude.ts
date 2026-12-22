@@ -4,16 +4,18 @@ import { userHome } from "../../config.ts";
 import { commandFromInput, findOnPath, isExecutableFile, type AgentProfile } from "../profile.ts";
 
 // Claude Code's own program, in the layouts its installers leave: a file
-// named claude, the native installer's claude/versions/<number>, or npm's
-// claude-code/cli.js. Anything else is a tool manager's shared launcher,
-// which picks the tool by the name it was run as, so it won't run as
-// CLAUDE_CODE_EXECUTABLE (issue #103).
+// named claude, the native installer's claude/versions/<number>, npm's
+// claude-code/bin/claude.exe (the native program, since 2.1.113), or npm's
+// claude-code/cli.js before that. Anything else is a tool manager's shared
+// launcher, which picks the tool by the name it was run as, so it won't run
+// as CLAUDE_CODE_EXECUTABLE (issue #103).
 function isClaudeCode(real: string): boolean {
   const name = basename(real);
   const folder = basename(dirname(real));
   const isNative = folder === "versions" && basename(dirname(dirname(real))) === "claude";
+  const isNpmNative = name === "claude.exe" && folder === "bin" && basename(dirname(dirname(real))) === "claude-code";
   const isNpm = folder === "claude-code" && name === "cli.js";
-  return name === "claude" || isNative || isNpm;
+  return name === "claude" || isNative || isNpmNative || isNpm;
 }
 
 // The owner's claude as a real path, or undefined when desk finds none it

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { agentEnv, agentPolicy, commandFromInput, findProgram, type AgentProfile } from "../../src/agents/profile.ts";
 import { claudeAgent } from "../../src/agents/profiles/claude.ts";
 import { codex } from "../../src/agents/profiles/codex.ts";
@@ -188,6 +188,33 @@ describe("Claude Agent finds the owner's own claude", () => {
     const claudeFound = findProgram(claudeAgent, undefined, pathWith(links));
     expect(claudeFound).toEqual({ program: join(adapterFolder, "claude-agent-acp"), folders: [adapterFolder, versions], alsoRuns: join(versions, "2.1.354") });
     expect(claudeAgent.env(claudeFound!)).toEqual({ CLAUDE_CODE_EXECUTABLE: join(versions, "2.1.354") });
+  });
+
+  // npm's package since 2.1.113: bin/claude.exe, which its postinstall
+  // replaces with the native program.
+  function npmInstall(prefix: string): string {
+    const packageBin = join(prefix, "lib", "node_modules", "@anthropic-ai", "claude-code", "bin");
+    mkdirSync(packageBin, { recursive: true });
+    mkdirSync(join(prefix, "bin"), { recursive: true });
+    program(join(packageBin, "claude.exe"));
+    symlinkSync("../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", join(prefix, "bin", "claude"));
+    return join(packageBin, "claude.exe");
+  }
+
+  test("npm's global install links to claude-code/bin/claude.exe, which is claude's own program", () => {
+    const prefix = join(root, "npm-prefix");
+    const exe = npmInstall(prefix);
+    const claudeFound = findProgram(claudeAgent, undefined, pathWith(join(prefix, "bin")));
+    expect(claudeFound).toEqual({ program: join(adapterFolder, "claude-agent-acp"), folders: [adapterFolder, dirname(exe)], alsoRuns: exe });
+  });
+
+  test("volta's launcher is swapped for the claude.exe in its npm image", () => {
+    const volta = join(root, "volta");
+    mkdirSync(join(volta, "bin"), { recursive: true });
+    program(join(volta, "bin", "volta-shim"));
+    symlinkSync("volta-shim", join(volta, "bin", "claude"));
+    const exe = npmInstall(join(volta, "tools", "image", "packages", "@anthropic-ai", "claude-code"));
+    expect(findProgram(claudeAgent, undefined, pathWith(join(volta, "bin")))?.alsoRuns).toBe(exe);
   });
 
   test("a tool manager's shared launcher is swapped for claude's own program, and only its folder is readable", () => {
