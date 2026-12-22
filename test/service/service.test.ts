@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { join } from "node:path";
 import packageJson from "../../package.json";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
-import { type Host, runService } from "../../src/service/index.ts";
+import { type Host, runCommand, runService } from "../../src/service/index.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { coreMigrations } from "../../src/store/events.ts";
 import { freePort } from "../cli/run.ts";
@@ -252,4 +252,11 @@ test.skipIf(process.getuid?.() === 0)("a folder desk can't read, or can't reach,
     chmodSync(locked, 0o700);
     chmodSync(parent, 0o700);
   }
+});
+
+// systemd.ts reads 127 as "there is no systemctl here".
+test("a program that isn't there answers 127 with the spawn error", () => {
+  const answer = runCommand(["/nonexistent/desk-test/systemctl", "--user", "show-environment"]);
+  expect(answer.code).toBe(127);
+  expect(answer.stderr).toContain("ENOENT");
 });

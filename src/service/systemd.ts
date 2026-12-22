@@ -56,11 +56,24 @@ export function systemUnitText(execPath: string, options: UnitOptions, user: str
   ].join("\n");
 }
 
-// null when `systemctl --user` can reach the owner's manager; else systemctl's words.
-export function userBusError(host: Host): string | null {
-  const answer = host.run([SYSTEMCTL, "--user", "show-environment"]);
-  if (answer.code === 0) return null;
-  return answer.stderr.trim() || `systemctl --user exited ${answer.code}`;
+// Where desk's service can live on this host. "user": `systemctl --user`
+// reaches the owner's manager. "system": it can't, but systemd runs the
+// machine, so a system unit can. "none": systemd doesn't run this machine
+// (not PID 1, as in most containers and WSL), or systemctl isn't where desk looks.
+export type Manager = { kind: "user" } | { kind: "system"; busError: string } | { kind: "none"; why: string };
+
+export function manager(host: Host): Manager {
+  const user = host.run([SYSTEMCTL, "--user", "show-environment"]);
+  if (user.code === 0) return { kind: "user" };
+  // runCommand answers 127 when systemctl couldn't be started at all.
+  if (user.code === 127) return { kind: "none", why: `there is no ${SYSTEMCTL}` };
+  // The system manager answers this without root, and only where systemd is PID 1.
+  const system = host.run([SYSTEMCTL, "show", "--property=Version"]);
+  if (system.code !== 0) {
+    const why = system.stderr.trim().split("\n")[0] || `systemctl show exited ${system.code}`;
+    return { kind: "none", why };
+  }
+  return { kind: "system", busError: user.stderr.trim() || `systemctl --user exited ${user.code}` };
 }
 
 // Installing into /etc needs root, and desk never runs sudo, so the owner
@@ -102,7 +115,7 @@ function systemStatus(host: Host): PlatformStatus {
 }
 
 export function status(host: Host): PlatformStatus {
-  if (userBusError(host) !== null) return systemStatus(host);
+  if (manager(host).kind === "system") return systemStatus(host);
   const path = unitPath(host.env);
   const installed = existsSync(path);
   const port = installed ? readFileSync(path, "utf8").match(/^ExecStart=\S+ --port (\d+)/m)?.[1] : undefined;
@@ -119,8 +132,12 @@ export function servedHome(host: Host): string | null {
 }
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
-  const busError = userBusError(host);
-  if (busError !== null) return printSystemUnit(host, options, busError);
+  const where = manager(host);
+  if (where.kind === "none") {
+    host.print(`desk: desk service needs systemd, and it doesn't run this machine (${where.why}). Run \`desk\` to start desk by hand instead.`);
+    return 1;
+  }
+  if (where.kind === "system") return printSystemUnit(host, options, where.busError);
   // Without linger the user manager, and desk with it, stops at logout. Turning
   // it on needs root, so the owner runs it; desk never asks for sudo.
   if (!lingerOn(host)) {
@@ -146,7 +163,7 @@ export function install(host: Host, options: UnitOptions, wasInstalled: boolean)
 
 // For `desk update`: the unit is unchanged, so the port, workspace and data folder stay.
 export function restart(host: Host): number {
-  if (userBusError(host) !== null) {
+  if (manager(host).kind === "system") {
     host.print(`desk: the desk system service needs root to restart; to run this version, run:\n  sudo systemctl restart ${UNIT}`);
     return 1;
   }
@@ -156,7 +173,7 @@ export function restart(host: Host): number {
 }
 
 export function uninstall(host: Host): number {
-  if (userBusError(host) !== null) return printSystemUninstall(host);
+  if (manager(host).kind === "system") return printSystemUninstall(host);
   const path = unitPath(host.env);
   if (!existsSync(path)) {
     host.print("desk: no service is installed");

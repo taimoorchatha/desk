@@ -20,7 +20,7 @@ import { cleanOutput } from "../machines/ssh.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
-import { userBusError } from "../service/systemd.ts";
+import { manager } from "../service/systemd.ts";
 import type { Llm } from "../types.ts";
 import { checkBrowser } from "./doctor-browser.ts";
 
@@ -274,7 +274,9 @@ export async function checkPort(port: number, home: string): Promise<Check> {
 export function checkService(host = thisHost()): Check {
   const name = "service";
   const status = serviceStatus(host);
-  const busError = host.platform === "linux" ? userBusError(host) : null;
+  // A host where systemd doesn't run has no service to offer, so only "system" gets the way out.
+  const where = host.platform === "linux" ? manager(host) : null;
+  const busError = where?.kind === "system" ? where.busError : null;
   if (!status?.installed && busError !== null) {
     // Having no service is fine, so this is no failure; the way out rides in the detail.
     const wayOut = "`desk service install` prints a system unit and the one sudo command that installs it";

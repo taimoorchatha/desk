@@ -242,6 +242,17 @@ test("with no systemd user bus the service line says so and gives the way out", 
   for (const home of [bare.home, installed.home, mac.home]) rmSync(home, { recursive: true, force: true });
 });
 
+test("where systemd doesn't run the machine, the service line offers no system unit", () => {
+  const noBus = { "show-environment": { code: 1, stderr: "Failed to connect to bus: No such file or directory\n" } };
+  const notBooted = { "show --property=Version": { code: 1, stderr: "System has not been booted with systemd as init system (PID 1). Can't operate.\n" } };
+  const container = fakeHost("linux", { ...noBus, ...notBooted });
+  const noSystemctl = fakeHost("linux", { "show-environment": { code: 127, stderr: "ENOENT: no such file or directory, posix_spawn '/usr/bin/systemctl'" } });
+  for (const fake of [container, noSystemctl]) {
+    expect(checkService(fake.host)).toEqual({ name: "service", ok: true, detail: "not installed, so desk runs only while you start it" });
+    rmSync(fake.home, { recursive: true, force: true });
+  }
+});
+
 test("desk doctor --json prints every check as {name, ok, detail, fix?}", () => {
   const run = runDesk(["doctor", "--json", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_x" });
   expect(run.code).toBe(1);

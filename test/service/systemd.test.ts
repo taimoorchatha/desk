@@ -119,7 +119,7 @@ test("with no user bus it prints a system unit and the one sudo command, exits 4
   expect(text).toContain("Restart=always\n");
   expect(text).toContain("WantedBy=multi-user.target\nEOF\nsystemctl daemon-reload && systemctl enable desk.service && systemctl restart desk.service'");
   expect(existsSync(unit)).toBe(false);
-  expect(calls).toEqual(["/usr/bin/systemctl --user show-environment"]);
+  expect(calls).toEqual(["/usr/bin/systemctl --user show-environment", "/usr/bin/systemctl show --property=Version"]);
 });
 
 test("the printed command writes exactly the system unit", () => {
@@ -169,4 +169,25 @@ test("with no user bus, restart and uninstall print the sudo command and run non
   const gone = linuxHost({ ...NO_USER_BUS, "show desk.service": { stdout: "LoadState=not-found\n" } });
   expect(systemd.uninstall(gone.host)).toBe(0);
   expect(gone.printed).toEqual(["desk: no service is installed"]);
+});
+
+// systemd's own words where it isn't PID 1 (containers, WSL without systemd).
+const NOT_BOOTED = { "show --property=Version": { code: 1, stderr: "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to bus: Host is down\n" } };
+// runCommand's answer when /usr/bin/systemctl isn't there (NixOS, Alpine).
+const NO_SYSTEMCTL = { "show-environment": { code: 127, stderr: "ENOENT: no such file or directory, posix_spawn '/usr/bin/systemctl'" } };
+
+test("where systemd doesn't run the machine, install says desk service needs it and prints nothing to paste", () => {
+  const container = linuxHost({ ...NO_USER_BUS, ...NOT_BOOTED });
+  expect(systemd.install(container.host, { port: 14151, home: "/home/alice/.desk" }, false)).toBe(1);
+  expect(container.printed).toEqual([
+    "desk: desk service needs systemd, and it doesn't run this machine (System has not been booted with systemd as init system (PID 1). Can't operate.). Run `desk` to start desk by hand instead.",
+  ]);
+  const noSystemctl = linuxHost(NO_SYSTEMCTL);
+  expect(systemd.install(noSystemctl.host, { port: 14151, home: "/home/alice/.desk" }, false)).toBe(1);
+  expect(noSystemctl.printed).toEqual(["desk: desk service needs systemd, and it doesn't run this machine (there is no /usr/bin/systemctl). Run `desk` to start desk by hand instead."]);
+  expect(noSystemctl.calls).toEqual(["/usr/bin/systemctl --user show-environment"]);
+  for (const fake of [container, noSystemctl]) {
+    expect(existsSync(fake.unit)).toBe(false);
+    expect(systemd.status(fake.host).installed).toBe(false);
+  }
 });
