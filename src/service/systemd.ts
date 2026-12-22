@@ -90,8 +90,15 @@ function printSystemUnit(host: Host, options: UnitOptions, busError: string): nu
     "EOF",
     `systemctl daemon-reload && systemctl enable ${UNIT} && systemctl restart ${UNIT}'`,
   ].join("\n");
+  // sudo -iu, su - and cron leave XDG_RUNTIME_DIR out, which hides a user manager that runs.
+  const runtimeDir = `/run/user/${host.uid}`;
+  const shellHidesManager = host.env.XDG_RUNTIME_DIR !== runtimeDir;
+  const hint = shellHidesManager
+    ? `desk: this shell's XDG_RUNTIME_DIR is ${host.env.XDG_RUNTIME_DIR ?? "unset"}, not ${runtimeDir}, as under sudo -iu or su -. ` +
+      `If your user manager runs, \`export XDG_RUNTIME_DIR=${runtimeDir}\` and installing again gives a user service, with no root. Failing that:\n`
+    : "";
   host.print(
-    `desk: this machine has no systemd user bus (${busError}), so desk can't run as your user service.\n` +
+    `${hint}desk: this machine has no systemd user bus (${busError}), so desk can't run as your user service.\n` +
       `A system unit that runs desk as ${host.user} works instead, and starts again after a reboot. ` +
       `Installing it needs root, so desk won't do it; run this once yourself:\n\n${command}`,
   );
@@ -114,12 +121,15 @@ function systemStatus(host: Host): PlatformStatus {
   return { installed, running, port: port === undefined ? null : Number(port), linger: null };
 }
 
+// A user unit counts even when this shell can't reach the manager that runs it.
 export function status(host: Host): PlatformStatus {
-  if (manager(host).kind === "system") return systemStatus(host);
   const path = unitPath(host.env);
   const installed = existsSync(path);
+  const where = manager(host);
+  if (where.kind === "system" && !installed) return systemStatus(host);
   const port = installed ? readFileSync(path, "utf8").match(/^ExecStart=\S+ --port (\d+)/m)?.[1] : undefined;
-  const running = installed && host.run([SYSTEMCTL, "--user", "is-active", "--quiet", UNIT]).code === 0;
+  const canAsk = installed && where.kind === "user";
+  const running = canAsk && host.run([SYSTEMCTL, "--user", "is-active", "--quiet", UNIT]).code === 0;
   return { installed, running, port: port === undefined ? null : Number(port), linger: lingerOn(host) };
 }
 
@@ -133,6 +143,11 @@ export function servedHome(host: Host): string | null {
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
   const where = manager(host);
+  const hasUserUnit = existsSync(unitPath(host.env));
+  if (where.kind === "system" && hasUserUnit) {
+    host.print(unreachableText(host, where.busError, "reinstall"));
+    return 1;
+  }
   if (where.kind === "none") {
     host.print(`desk: desk service needs systemd, and it doesn't run this machine (${where.why}). Run \`desk\` to start desk by hand instead.`);
     return 1;
@@ -163,7 +178,12 @@ export function install(host: Host, options: UnitOptions, wasInstalled: boolean)
 
 // For `desk update`: the unit is unchanged, so the port, workspace and data folder stay.
 export function restart(host: Host): number {
-  if (manager(host).kind === "system") {
+  const where = manager(host);
+  if (where.kind === "system" && existsSync(unitPath(host.env))) {
+    host.print(unreachableText(host, where.busError, "restart"));
+    return 1;
+  }
+  if (where.kind === "system") {
     host.print(`desk: the desk system service needs root to restart; to run this version, run:\n  sudo systemctl restart ${UNIT}`);
     return 1;
   }
@@ -173,9 +193,16 @@ export function restart(host: Host): number {
 }
 
 export function uninstall(host: Host): number {
-  if (manager(host).kind === "system") return printSystemUninstall(host);
+  const where = manager(host);
   const path = unitPath(host.env);
-  if (!existsSync(path)) {
+  const hasUserUnit = existsSync(path);
+  // Non-zero, so `desk uninstall` keeps the binary the unit still runs.
+  if (where.kind === "system" && hasUserUnit) {
+    host.print(unreachableText(host, where.busError, "remove"));
+    return 1;
+  }
+  if (where.kind === "system") return printSystemUninstall(host);
+  if (!hasUserUnit) {
     host.print("desk: no service is installed");
     return 0;
   }
@@ -194,4 +221,13 @@ function printSystemUninstall(host: Host): number {
   const command = `sudo sh -c 'systemctl disable --now ${UNIT} && rm ${SYSTEM_UNIT_PATH} && systemctl daemon-reload'`;
   host.print(`desk: the desk system service needs root to remove; run this once yourself, then run the uninstall again:\n  ${command}`);
   return 4;
+}
+
+// The user unit is there, but this shell (sudo -iu, su -, cron) can't reach
+// the manager that runs it, so desk changes nothing.
+function unreachableText(host: Host, busError: string, action: string): string {
+  return (
+    `desk: your desk service is installed (${unitPath(host.env)}), but this shell can't reach your user manager to ${action} it (${busError}).\n` +
+    `Run \`export XDG_RUNTIME_DIR=/run/user/${host.uid}\` and try again, or log in over SSH as ${host.user}.`
+  );
 }

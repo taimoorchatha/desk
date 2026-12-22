@@ -118,6 +118,7 @@ test("with no user bus it prints a system unit and the one sudo command, exits 4
   expect(text).toContain("ExecStart=/home/alice/.local/bin/desk --port 14151 --workspace /home/alice/work\n");
   expect(text).toContain("Restart=always\n");
   expect(text).toContain("WantedBy=multi-user.target\nEOF\nsystemctl daemon-reload && systemctl enable desk.service && systemctl restart desk.service'");
+  expect(text).not.toContain("XDG_RUNTIME_DIR");
   expect(existsSync(unit)).toBe(false);
   expect(calls).toEqual(["/usr/bin/systemctl --user show-environment", "/usr/bin/systemctl show --property=Version"]);
 });
@@ -190,4 +191,42 @@ test("where systemd doesn't run the machine, install says desk service needs it 
     expect(existsSync(fake.unit)).toBe(false);
     expect(systemd.status(fake.host).installed).toBe(false);
   }
+});
+
+// systemd's words in a shell with no XDG_RUNTIME_DIR (sudo -iu, su -, cron), where the user manager still runs.
+const NO_RUNTIME_DIR = {
+  "--user show-environment": {
+    code: 1,
+    stderr: "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)\n",
+  },
+  "show desk.service": { stdout: "LoadState=not-found\n" },
+};
+
+test("a user unit stays installed in a shell that can't reach the user manager, and desk leaves it alone", () => {
+  const before = linuxHost();
+  systemd.install(before.host, { port: 14151 }, false);
+  const later = linuxHost(NO_RUNTIME_DIR);
+  later.host.env = { ...before.host.env, XDG_RUNTIME_DIR: undefined };
+  expect(systemd.status(later.host)).toEqual({ installed: true, running: false, port: 14151, linger: true });
+  expect(systemd.restart(later.host)).toBe(1);
+  expect(systemd.uninstall(later.host)).toBe(1);
+  expect(systemd.install(later.host, { port: 14151 }, true)).toBe(1);
+  expect(existsSync(before.unit)).toBe(true);
+  const said = (action: string) =>
+    `desk: your desk service is installed (${before.unit}), but this shell can't reach your user manager to ${action} it (${NO_RUNTIME_DIR["--user show-environment"].stderr.trim()}).\n` +
+    "Run `export XDG_RUNTIME_DIR=/run/user/501` and try again, or log in over SSH as alice.";
+  expect(later.printed).toEqual([said("restart"), said("remove"), said("reinstall")]);
+  expect(later.calls.filter((call) => /restart|disable|daemon-reload|enable/.test(call))).toEqual([]);
+});
+
+test("with no user bus and no XDG_RUNTIME_DIR, install names the export before the system unit", () => {
+  const { host, printed } = linuxHost(NO_USER_BUS);
+  host.env.XDG_RUNTIME_DIR = undefined;
+  expect(systemd.install(host, { port: 14151 }, false)).toBe(4);
+  expect(printed[0]).toStartWith(
+    "desk: this shell's XDG_RUNTIME_DIR is unset, not /run/user/501, as under sudo -iu or su -. " +
+      "If your user manager runs, `export XDG_RUNTIME_DIR=/run/user/501` and installing again gives a user service, with no root. Failing that:\n" +
+      "desk: this machine has no systemd user bus (",
+  );
+  expect(printed[0]).toContain("sudo sh -c 'cat > /etc/systemd/system/desk.service");
 });

@@ -20,7 +20,7 @@ import { cleanOutput } from "../machines/ssh.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
-import { manager } from "../service/systemd.ts";
+import { manager, unitPath } from "../service/systemd.ts";
 import type { Llm } from "../types.ts";
 import { checkBrowser } from "./doctor-browser.ts";
 
@@ -283,6 +283,12 @@ export function checkService(host = thisHost()): Check {
     return { name, ok: true, detail: `not installed, and this machine has no systemd user bus (${busError}), so a user service can't run here; ${wayOut}` };
   }
   if (!status?.installed) return { name, ok: true, detail: "not installed, so desk runs only while you start it" };
+  // A user unit seen from a shell (sudo -iu, su -, cron) that can't reach the manager running it.
+  const hidesUserUnit = busError !== null && existsSync(unitPath(host.env));
+  if (hidesUserUnit) {
+    const detail = `installed on port ${status.port}, but this shell can't reach your user manager to check it (${busError})`;
+    return { name, ok: false, detail, fix: `run \`export XDG_RUNTIME_DIR=/run/user/${host.uid}\` and desk doctor again, or log in over SSH as ${host.user}.` };
+  }
   if (!status.running) {
     return { name, ok: false, detail: `installed on port ${status.port}, but not running`, fix: `run \`desk service install --port ${status.port}\` again.` };
   }

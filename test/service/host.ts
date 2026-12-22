@@ -14,7 +14,7 @@ export function fakeHost(platform: string, answers: Record<string, Partial<Answe
   const printed: string[] = [];
   const host: Host = {
     platform,
-    env: { HOME: home, XDG_CONFIG_HOME: join(home, "config") },
+    env: { HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_RUNTIME_DIR: "/run/user/501" },
     execPath: "/home/alice/.local/bin/desk",
     compiled: true,
     user: "alice",

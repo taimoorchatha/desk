@@ -253,6 +253,19 @@ test("where systemd doesn't run the machine, the service line offers no system u
   }
 });
 
+test("a user service seen from a shell that can't reach the user manager is named, with the way out", () => {
+  const noRuntimeDir = { "show-environment": { code: 1, stderr: "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n" } };
+  const fake = fakeHost("linux", { ...noRuntimeDir, "show desk.service": { stdout: "LoadState=not-found\n" }, "show-user": { stdout: "Linger=yes\n" } });
+  const unit = join(fake.home, "config", "systemd", "user", "desk.service");
+  mkdirSync(join(unit, ".."), { recursive: true });
+  writeFileSync(unit, "ExecStart=/opt/desk --port 14151\n");
+  expect(formatCheck(checkService(fake.host))).toBe(
+    "FAIL  service: installed on port 14151, but this shell can't reach your user manager to check it (Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined). " +
+      "To fix: run `export XDG_RUNTIME_DIR=/run/user/501` and desk doctor again, or log in over SSH as alice.",
+  );
+  rmSync(fake.home, { recursive: true, force: true });
+});
+
 test("desk doctor --json prints every check as {name, ok, detail, fix?}", () => {
   const run = runDesk(["doctor", "--json", "--port", String(freePort())], { ...env, STRIPE_SECRET: "sk_live_x" });
   expect(run.code).toBe(1);

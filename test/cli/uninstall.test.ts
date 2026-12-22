@@ -6,11 +6,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "../../src/cli/args.ts";
 import { browsersFolder } from "../../src/browser/install.ts";
 import { runUninstall } from "../../src/cli/uninstall.ts";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
+import { unitPath } from "../../src/service/systemd.ts";
 import { fakeHost } from "../service/host.ts";
 import { runDesk, tempHome } from "./run.ts";
 
@@ -48,6 +49,23 @@ function installedMac() {
   writeFileSync(join(data, "desk.db"), "");
   return { ...fake, base, home, plist, data };
 }
+
+// From sudo -iu or su - there is no XDG_RUNTIME_DIR, so systemctl --user can't reach the manager running desk.
+test("on Linux, a user service this shell can't reach keeps the binary and its unit", async () => {
+  const noRuntimeDir = { "show-environment": { code: 1, stderr: "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n" } };
+  const fake = fakeHost("linux", noRuntimeDir);
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "dk-")));
+  folders.push(fake.home, base);
+  const unit = unitPath(fake.host.env);
+  mkdirSync(dirname(unit), { recursive: true });
+  writeFileSync(unit, `ExecStart=${join(base, "desk")} --port 4999\n`);
+  fake.host.execPath = join(base, "desk");
+  writeFileSync(fake.host.execPath, "the binary");
+  expect(await runUninstall({ home: join(base, "data"), data: false, port: 4999 }, fake.host, () => expect.unreachable())).toBe(1);
+  expect(existsSync(fake.host.execPath)).toBe(true);
+  expect(existsSync(unit)).toBe(true);
+  expect(fake.printed.join("\n")).toContain("`export XDG_RUNTIME_DIR=/run/user/501`");
+});
 
 test("with no data folder, uninstall doesn't claim to have kept data there", async () => {
   const mac = installedMac();
