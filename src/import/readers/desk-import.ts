@@ -45,6 +45,7 @@ function newChat(source: string, line: Extract<DeskImportLine, { type: "chat" }>
     updatedAt: line.updated_at,
     model: line.model,
     cwd: line.cwd,
+    parent: line.parent === line.id ? undefined : line.parent,
     items: [],
     skipped: {},
   };

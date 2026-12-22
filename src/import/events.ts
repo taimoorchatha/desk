@@ -20,6 +20,7 @@ export type ChatToImport = {
   updatedAt?: string;
   model?: string;
   cwd?: string;
+  parent?: string;
   items: ChatItem[];
   skipped: Record<string, number>;
 };

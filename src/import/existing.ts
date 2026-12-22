@@ -11,6 +11,7 @@ export type ImportRecord = {
   next: number; // the first item not yet written
   finished: boolean; // nothing was written after the last import.complete
   importedOn: string; // YYYY-MM-DD of that import.complete, or of the record's start
+  parent?: string; // the newest import.parent's
 };
 
 // What the writer does with a chat it reads.
@@ -51,6 +52,7 @@ export function existingRecords(db: Database): Map<string, ImportRecord> {
   const hidden = new Map<string, boolean>();
   const hiddenSql = "SELECT thread, json_extract(raw, '$.data.hidden') AS hidden FROM events WHERE type = 'import.hidden' ORDER BY cursor";
   for (const row of db.query<{ thread: string; hidden: number }, []>(hiddenSql).all()) hidden.set(row.thread, row.hidden === 1);
+  const parents = readParents(db);
   // One index lookup per record, rather than a scan of every imported message.
   const lastMessage = db.query<{ cursor: number; i: number }, [string]>(
     "SELECT cursor, json_extract(raw, '$.data.i') AS i FROM events WHERE type = 'import.message' AND thread = ? ORDER BY cursor DESC LIMIT 1",
@@ -70,9 +72,18 @@ export function existingRecords(db: Database): Map<string, ImportRecord> {
       next: writtenAfter ? last.i + 1 : done,
       finished: complete !== undefined && !writtenAfter,
       importedOn: dayOf(complete?.at ?? row.at),
+      parent: parents.get(row.thread),
     });
   }
   return records;
+}
+
+// Each record's newest import.parent: the source id of the chat it sits under.
+export function readParents(db: Database): Map<string, string | undefined> {
+  const parents = new Map<string, string | undefined>();
+  const sql = "SELECT thread, json_extract(raw, '$.data.parent') AS parent FROM events WHERE type = 'import.parent' ORDER BY cursor";
+  for (const row of db.query<{ thread: string; parent: string | null }, []>(sql).all()) parents.set(row.thread, row.parent ?? undefined);
+  return parents;
 }
 
 // Grown: the source has more items and its first `messages` hash the same.

@@ -74,22 +74,24 @@ type ChatLines = { lines: Line[]; empty: boolean; listed: boolean };
 function recordLines(row: ThreadRow, events: StoredEvent[], id: string): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
   const { source, createdAt, updatedAt, cwd } = created.imported!;
-  const chat = { type: "chat", source, id, title: row.title, created_at: createdAt, updated_at: updatedAt, model: created.model, cwd };
   const body: Line[] = [];
   let hidden = false;
   let complete = false;
+  let parent: string | undefined;
   for (const event of events) {
     if (event.type === "import.hidden") hidden = (event.data as EventData["import.hidden"]).hidden;
+    if (event.type === "import.parent") parent = (event.data as EventData["import.parent"]).parent;
     if (event.type === "import.complete") complete = true;
     if (event.type === "import.message") body.push(recordLine(id, event.data as EventData["import.message"]));
   }
+  const chat = { type: "chat", source, id, title: row.title, created_at: createdAt, updated_at: updatedAt, model: created.model, cwd, parent };
   return { lines: [chat, ...body], empty: body.length === 0, listed: complete && !hidden };
 }
 
 function deskChatLines(row: ThreadRow, events: StoredEvent[]): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
   const workspace = row.workspace ?? undefined;
-  const chat = { type: "chat", id: row.id, title: row.title, created_at: isoOf(events[0]!.at), updated_at: isoOf(row.updatedAt), model: created.model, cwd: workspace };
+  const chat = { type: "chat", id: row.id, title: row.title, created_at: isoOf(events[0]!.at), updated_at: isoOf(row.updatedAt), model: created.model, cwd: workspace, parent: created.parent?.thread };
   const body = events.flatMap((event) => deskLines(row.id, event));
   return { lines: [chat, ...body], empty: body.length === 0, listed: true };
 }

@@ -4,7 +4,7 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import "../../src/web/packages/index.ts";
-import { countRecords, ImportedPage } from "../../src/web/packages/import/imported.tsx";
+import { countRecords, ImportedPage, nest } from "../../src/web/packages/import/imported.tsx";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
 import { created, event, find, findAll, reactProps } from "./children-kit.tsx";
@@ -97,6 +97,27 @@ test("the list page shows records newest first, filters them, and draws titles a
   await act(async () => reactProps(search).onChange({ target: { value: "BILLING" } }));
   expect(text()).toContain("Billing retries");
   expect(text()).not.toContain("flaky");
+  await done();
+});
+
+test("children nest under their parent; a missing parent or a loop leaves them at the top", async () => {
+  const records = [
+    view("p", "Workstream"), view("c1", "Helper one", { parent: "p" }), view("c2", "Helper two", { parent: "p" }), view("g", "Grandchild", { parent: "c1" }),
+    view("lost", "Parent not here", { parent: "nowhere" }), view("x", "Loop x", { parent: "y" }), view("y", "Loop y", { parent: "x" }),
+  ];
+  const nested = nest(records);
+  expect(nested.top.map((record) => record.thread)).toEqual(["p", "lost", "x"]);
+  expect(nested.under.get("p")!.map((record) => record.thread)).toEqual(["c1", "c2"]);
+  globalThis.fetch = (async (url: string) => {
+    if (url === "/api/imports/records") return Response.json({ records });
+    return new Response("no", { status: 404 });
+  }) as any;
+  const { dom, done } = await mount(storeWith([]), <ImportedPage />);
+  const lists = findAll(dom.container, (node) => node.tagName === "ul" && String(node.attributes?.class).includes("imported-children"));
+  const linksIn = (node: any) => findAll(node, (each) => each.tagName === "a").map((each) => each.attributes.href);
+  expect(linksIn(lists[0])).toEqual(["#t-c1", "#t-g", "#t-c2"]);
+  // Each record shows once, x's loop included.
+  expect(linksIn(dom.container).filter((href: string) => href.startsWith("#t-")).sort()).toEqual(["#t-c1", "#t-c2", "#t-g", "#t-lost", "#t-p", "#t-x", "#t-y"]);
   await done();
 });
 

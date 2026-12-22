@@ -118,6 +118,10 @@ export type EventData = ContextEventData & {
   "import.complete": { messages: number; hash: string; skipped?: Record<string, number> };
   // Undo (hidden) or restore an import batch; nothing is deleted.
   "import.hidden": { batch: string; hidden: boolean };
+  // The record sits under its source's chat `parent` (that chat's id in the
+  // source) from here on; absent, at the top. Written when an import first
+  // reads a parent, or a different one (import.md, decision 12).
+  "import.parent": { parent?: string };
   // The thread works in another folder from here on (docs/spec/workspace-change.md).
   // by "model": the owner approved the model's change_workspace call (callId).
   // Both are real paths. The request builder never reads it.

@@ -15,7 +15,7 @@ import { emptyTally, FILE_LIMITS, type FileLimits, type FileTally } from "./file
 import type { ReadProblem } from "./form.ts";
 import { removeTemp, unzipExport, type Unzipped } from "./unzip.ts";
 import type { FromWorker, WorkerStart } from "./worker.ts";
-import { writeChat, type PreparedChat, type WriteDeps } from "./write.ts";
+import { writeChat, writeParent, type PreparedChat, type WriteDeps } from "./write.ts";
 
 // fileLimits: settings.json's import.fileLimits, when the owner set them.
 export type JobOptions = { reader: string; path: string; flagSecrets?: boolean; write: boolean; fileLimits?: FileLimits };
@@ -146,6 +146,13 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
   }
 
   async function write(prepared: PreparedChat, plan: Plan): Promise<void> {
+    const { source, id, items, parent } = prepared.chat;
+    const known = records.get(keyOf(source, id));
+    if (plan.kind === "same") {
+      writeParent(deps, plan.thread, parent, known?.parent);
+      if (known) known.parent = parent;
+      return;
+    }
     let thread = plan.kind === "grown" || plan.kind === "unfinished" ? plan.thread : undefined;
     const onSlice = (events: StoredEvent[]) => {
       thread ??= events[0]?.thread;
@@ -153,10 +160,11 @@ export function startJob(deps: JobDeps, options: JobOptions): Job {
     };
     const finished = await writeChat(deps, prepared, plan, batch, { signal: controller.signal, onSlice });
     if (!finished || thread === undefined) return;
+    // A changed chat's new record starts with no parent of its own.
+    writeParent(deps, thread, parent, plan.kind === "changed" ? undefined : known?.parent);
     // A reader that names one key twice has its second chat planned against
     // what the first just wrote.
-    const { source, id, items } = prepared.chat;
-    const record: ImportRecord = { thread, messages: items.length, hash: prepared.hash, next: items.length, finished: true, importedOn: new Date().toISOString().slice(0, 10) };
+    const record: ImportRecord = { thread, messages: items.length, hash: prepared.hash, next: items.length, finished: true, importedOn: new Date().toISOString().slice(0, 10), parent };
     records.set(keyOf(source, id), record);
   }
 

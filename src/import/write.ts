@@ -64,6 +64,14 @@ function countRedacted(events: AppendInput[], findings: Finding[]): void {
   }
 }
 
+// One import.parent when the chat's parent isn't what its record last said.
+export function writeParent(deps: WriteDeps, thread: string, parent: string | undefined, known: string | undefined): void {
+  if (parent === known) return;
+  const data: EventData["import.parent"] = parent === undefined ? {} : { parent };
+  const event = appendEvent(deps.db, deps.node, deps.clock, { thread, type: "import.parent", data });
+  deps.bus?.publish({ type: "event", event });
+}
+
 // False when the signal stopped it between two slices: the record is then
 // unfinished, invisible until the next run appends the rest (decision 5).
 export async function writeChat(deps: WriteDeps, prepared: PreparedChat, plan: Plan, batch: string, options: WriteOptions = {}): Promise<boolean> {

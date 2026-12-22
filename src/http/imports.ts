@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { userHome } from "../config.ts";
 import { getContinueEstimate, postContinue } from "../import/continue.ts";
+import { keyOf, readParents } from "../import/existing.ts";
 import { FILE_LIMITS, type FileLimits, KEPT_TYPES } from "../import/files.ts";
 import { startJob, type Job } from "../import/job.ts";
 import { builtinReaders } from "../import/readers/index.ts";
@@ -66,6 +67,7 @@ export type ImportedRecordView = {
   messages: number;
   hidden: boolean;
   archived: boolean;
+  parent?: string; // the thread of the record it sits under, when desk has it
 };
 
 // Finished jobs kept for the screen to read; older ones are forgotten.
@@ -191,6 +193,9 @@ export function createImportRoutes(deps: HttpDeps) {
     const hiddenSql = "SELECT thread, json_extract(raw, '$.data.hidden') AS hidden FROM events WHERE type = 'import.hidden' ORDER BY cursor";
     for (const row of deps.db.query<{ thread: string; hidden: number }, []>(hiddenSql).all()) hidden.set(row.thread, row.hidden === 1);
 
+    const parents = readParents(deps.db);
+    // A parent is named by its id in the source; the newest record of that key is the one shown.
+    const byKey = new Map<string, string>();
     const records: ImportedRecordView[] = [];
     for (const row of rows) {
       const complete = completes.get(row.thread);
@@ -201,6 +206,12 @@ export function createImportRoutes(deps: HttpDeps) {
       const isHidden = hidden.get(row.thread) === true;
       const isArchived = row.archived === 1;
       records.push({ thread: row.thread, title: row.title, source, id, batch, model: row.model, createdAt, updatedAt, cwd, importedAt, messages: complete.messages, hidden: isHidden, archived: isArchived });
+      if (!isHidden) byKey.set(keyOf(source, id), row.thread);
+    }
+    for (const record of records) {
+      const parentId = parents.get(record.thread);
+      const parent = parentId === undefined ? undefined : byKey.get(keyOf(record.source, parentId));
+      if (parent !== undefined && parent !== record.thread) record.parent = parent;
     }
     // Newest first by the chat's own dates; one with none goes by its import.
     const dateOf = (record: ImportedRecordView) => Date.parse(record.updatedAt ?? record.createdAt ?? record.importedAt) || 0;

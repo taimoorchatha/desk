@@ -215,6 +215,42 @@ test("records lists finished imports, newest first by their own dates", async ()
   expect(listed[2]).toMatchObject({ source: "work-harness", id: "c0", batch, messages: 2, hidden: false, createdAt: "2026-03-01T09:00:00Z" });
 });
 
+test("records nest under their source's parent chats; a new parent is one import.parent, an unchanged one none", async () => {
+  // c1 and c2 sit under c0; c3 names a parent the file doesn't have.
+  const parentOf: Record<string, string> = { c1: "c0", c2: "c0", c3: "gone" };
+  const file = (parents: Record<string, string>) => {
+    const lines: object[] = [{ desk_import: 1, source: "work-harness" }];
+    for (const id of ["c0", "c1", "c2", "c3"]) {
+      lines.push({ type: "chat", id, title: `Chat ${id}`, parent: parents[id] });
+      lines.push({ type: "message", chat: id, role: "user", text: `question ${id}` });
+    }
+    const path = join(fakeHome, "parents.jsonl");
+    writeFileSync(path, lines.map((line) => JSON.stringify(line)).join("\n"));
+    return path;
+  };
+  const run = async (parents: Record<string, string>) => {
+    const view = await finished(await startJob("start", { source: "desk-import", path: file(parents) }));
+    expect(view.progress.status).toBe("done");
+  };
+  const parents = async () => {
+    const listed = (await records()) as (RecordView & { parent?: string })[];
+    const idOf = new Map(listed.map((record) => [record.thread, record.id]));
+    return Object.fromEntries(listed.map((record) => [record.id, record.parent && idOf.get(record.parent)]));
+  };
+  const linkEvents = () => desk.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM events WHERE type = 'import.parent'").get()!.n;
+
+  await run(parentOf);
+  expect(await parents()).toEqual({ c0: undefined, c1: "c0", c2: "c0", c3: undefined });
+  expect(linkEvents()).toBe(3);
+  await run(parentOf);
+  expect(linkEvents()).toBe(3);
+  // c2 moves under c1, and c1 back to the top.
+  await run({ c2: "c1", c3: "gone" });
+  expect(await parents()).toEqual({ c0: undefined, c1: undefined, c2: "c1", c3: undefined });
+  expect(linkEvents()).toBe(5);
+  expect(importedThreads()).toHaveLength(4);
+});
+
 test("a record's messages come a page at a time, and only a record's", async () => {
   await importNow("pages.jsonl", 1);
   const { thread } = await byTitle("Chat 0");

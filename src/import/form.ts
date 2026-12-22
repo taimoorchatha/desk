@@ -24,6 +24,7 @@ export type ImportedChat = {
   updatedAt?: string;
   model?: string;
   cwd?: string;
+  parent?: string; // the id of the chat it sits under, in the same source
   items: ImportedItem[];
   skipped: Record<string, number>;
 };
@@ -77,6 +78,7 @@ const lineSchemas = {
     updated_at: isoTime.optional(),
     model: z.string().max(200).optional(),
     cwd: z.string().max(4096).optional(),
+    parent: key.optional(),
   }),
   message: z.object({
     type: z.literal("message"),

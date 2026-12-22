@@ -18,6 +18,7 @@
 .imported-filters input { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .imported-list { list-style: none; margin: 0; padding: 0; }
 .imported-list li { margin: 0 0 10px; overflow-wrap: anywhere; }
+.imported-children { margin: 10px 0 0 6px; padding-left: 14px; border-left: 1px solid var(--border); }
 
 /* A record (record.tsx, message.tsx, files.tsx, continue.tsx). */
 .record-header { padding: 6px var(--gap) 0; }

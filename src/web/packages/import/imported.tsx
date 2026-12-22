@@ -51,13 +51,60 @@ function recordLine(record: ImportedRecordView): string {
   return `${sourceName(record.source)} · ${date} · ${countText(record.messages, "message")}`;
 }
 
-// Titles and source names are the records' own words: text only.
-function RecordItem({ record }: { record: ImportedRecordView }) {
+// Records nest as their source's chats did (import.md, decision 12): each
+// under its parent when the parent is in the same list, else at the top. A
+// loop of parents, which a hand-made file can hold, puts its first at the top.
+export function nest(records: ImportedRecordView[]): { top: ImportedRecordView[]; under: Map<string, ImportedRecordView[]> } {
+  const here = new Set(records.map((record) => record.thread));
+  const under = new Map<string, ImportedRecordView[]>();
+  const top: ImportedRecordView[] = [];
+  for (const record of records) {
+    const parent = record.parent !== undefined && here.has(record.parent) ? record.parent : undefined;
+    if (parent === undefined) top.push(record);
+    else if (under.has(parent)) under.get(parent)!.push(record);
+    else under.set(parent, [record]);
+  }
+  const reached = new Set<string>();
+  const reach = (record: ImportedRecordView) => {
+    if (reached.has(record.thread)) return;
+    reached.add(record.thread);
+    for (const child of under.get(record.thread) ?? []) reach(child);
+  };
+  top.forEach(reach);
+  for (const record of records) {
+    if (reached.has(record.thread)) continue;
+    top.push(record);
+    reach(record);
+  }
+  return { top, under };
+}
+
+type Nested = ReturnType<typeof nest>;
+
+// Titles and source names are the records' own words: text only. seen keeps
+// a record that is its own ancestor from nesting forever.
+function RecordItem({ record, nested, seen = new Set() }: { record: ImportedRecordView; nested: Nested; seen?: Set<string> }) {
+  const inside = new Set([...seen, record.thread]);
+  const children = (nested.under.get(record.thread) ?? []).filter((child) => !inside.has(child.thread));
   return (
     <li>
       <a href={`#t-${record.thread}`}>{record.title}</a>
       <div className="notice">{recordLine(record)}</div>
+      {children.length > 0 && (
+        <ul className="imported-list imported-children">
+          {children.map((child) => <RecordItem key={child.thread} record={child} nested={nested} seen={inside} />)}
+        </ul>
+      )}
     </li>
+  );
+}
+
+function RecordList({ records }: { records: ImportedRecordView[] }) {
+  const nested = useMemo(() => nest(records), [records]);
+  return (
+    <ul className="imported-list">
+      {nested.top.map((record) => <RecordItem key={record.thread} record={record} nested={nested} />)}
+    </ul>
   );
 }
 
@@ -94,8 +141,8 @@ export function ImportedPage() {
     return (records ?? []).filter(matches);
   }, [records, source, query]);
   const sourcesHere = [...new Set((records ?? []).filter((record) => !record.hidden).map((record) => record.source))];
-  const listed = shown.filter((record) => !record.archived);
-  const archived = shown.filter((record) => record.archived);
+  const listed = useMemo(() => shown.filter((record) => !record.archived), [shown]);
+  const archived = useMemo(() => shown.filter((record) => record.archived), [shown]);
   return (
     <div className="settings imported-page">
       <h1>Imported</h1>
@@ -109,15 +156,11 @@ export function ImportedPage() {
         </select>
       </div>
       {records !== null && records.length === 0 && <p className="notice">Nothing imported yet. Bring chats in from Settings, <a href="#settings/import">Import</a>.</p>}
-      <ul className="imported-list">
-        {listed.map((record) => <RecordItem key={record.thread} record={record} />)}
-      </ul>
+      <RecordList records={listed} />
       {archived.length > 0 && (
         <details>
           <summary>Archived ({archived.length})</summary>
-          <ul className="imported-list">
-            {archived.map((record) => <RecordItem key={record.thread} record={record} />)}
-          </ul>
+          <RecordList records={archived} />
         </details>
       )}
     </div>

@@ -286,7 +286,7 @@ For anyone who wants to bring chats from a tool desk has no reader for, an agent
 
 ```jsonl
 {"desk_import":1,"source":"work-harness","exporter":"work-harness-export 0.1","exported_at":"2026-12-18T21:00:00Z"}
-{"type":"chat","id":"ws-0412","title":"Billing retries","created_at":"2026-03-02T09:14:00Z","updated_at":"2026-03-04T17:40:00Z","model":"claude-opus-4-7","cwd":"/home/me/billing"}
+{"type":"chat","id":"ws-0412","title":"Billing retries","created_at":"2026-03-02T09:14:00Z","updated_at":"2026-03-04T17:40:00Z","model":"claude-opus-4-7","cwd":"/home/me/billing","parent":"ws-0398"}
 {"type":"message","chat":"ws-0412","id":"m1","role":"user","at":"2026-03-02T09:14:00Z","text":"Why do retries double-charge?"}
 {"type":"message","chat":"ws-0412","id":"m2","role":"assistant","at":"2026-03-02T09:14:20Z","model":"claude-opus-4-7","text":"Let me look at the retry handler.","thinking":"optional"}
 {"type":"call","chat":"ws-0412","id":"c1","name":"read_file","input":{"path":"src/retry.ts"}}
@@ -294,13 +294,13 @@ For anyone who wants to bring chats from a tool desk has no reader for, an agent
 {"type":"attachment","chat":"ws-0412","message":"m1","name":"error.png","mime":"image/png","path":"files/error.png"}
 ```
 
-Rules: the header is line 1. A chat's lines follow its `chat` line, in order, before the next `chat` line. `id` is unique within `source` and stable across exports, since it is the key for re-imports. `role` is `user`, `assistant` or `system`. `input` may be any JSON, kept as its JSON text. `status` is `completed` or `error`. An attachment gives `path` (relative to the file's folder) or `base64`. Times are ISO 8601. A file may hold one chat or thousands.
+Rules: the header is line 1. A chat's lines follow its `chat` line, in order, before the next `chat` line. `id` is unique within `source` and stable across exports, since it is the key for re-imports. `role` is `user`, `assistant` or `system`. `input` may be any JSON, kept as its JSON text. `status` is `completed` or `error`. `parent`, optional, is the `id` of the chat this one sits under in the same source (decision 12). An attachment gives `path` (relative to the file's folder) or `base64`. Times are ISO 8601. A file may hold one chat or thousands.
 
 **Limits** (so a small file can't exhaust memory; the reader holds one chat at a time): one chat holds at most 100,000 items (messages, calls and results) and 64 MiB of characters (text, thinking, call inputs, results and attachment data together). Past either, the rest of that chat is counted under `skipped` ("over the chat limit") and one problem names the line where it stopped. A call input nested over 1,000 levels deep is left out with a problem. A `title`, `model`, `cwd` or `exporter` over 500, 200, 4,096 or 200 characters is cut, and a time that isn't ISO 8601 (`2026-03-02` or `2026-03-02T09:14:00Z`, with an optional offset) is left out; the line is kept, with a problem. A `chat` line that fails its check leaves out that chat and its lines, and the chat before it is not affected.
 
 **For any other harness:** give an agent there this section and say: "Write a script that exports every chat in this harness to one desk-import v1 file, one chat per conversation, with a source name for this harness. Include tool calls and results. Don't include credentials." Then copy the file over and run `desk import desk-import <file> --dry-run`. Whether a user's chats may be moved between machines is their own rule to follow, not desk's.
 
-**desk to desk:** `desk export` writes each chat's main line in this format: `msg.user` → user, `msg.assistant` → assistant text (`replyText`), thinking (`replyThinking`) and calls (`replyCalls`), `tool.ended` → result, shown notes → system. A record is exported with its own original `source` and `id`, so a second desk dedupes it with the first: its `chat` line carries an optional `source`, which overrides the header's for that chat, and a chat repeats only when both its source and its id do. A changed chat leaves two records under one key, and only the one desk treats as current keeps the id; the older gets `<id>~<record id>`, so both travel. Branches, checkpoints, permissions and usage don't travel: the second desk gets records. Moving a whole desk is a backup restore (M7), not an import.
+**desk to desk:** `desk export` writes each chat's main line in this format: `msg.user` → user, `msg.assistant` → assistant text (`replyText`), thinking (`replyThinking`) and calls (`replyCalls`), `tool.ended` → result, shown notes → system; a child chat's `parent` is its parent's thread, and a record's is its own. A record is exported with its own original `source` and `id`, so a second desk dedupes it with the first: its `chat` line carries an optional `source`, which overrides the header's for that chat, and a chat repeats only when both its source and its id do. A changed chat leaves two records under one key, and only the one desk treats as current keeps the id; the older gets `<id>~<record id>`, so both travel. Branches, checkpoints, permissions and usage don't travel: the second desk gets records. Moving a whole desk is a backup restore (M7), not an import.
 
 ### 11. Doctor
 
@@ -309,6 +309,12 @@ The Import screen already shows what desk finds. Optionally (IMM, protected file
 - `ok   import: Claude Code (241 chats), Codex (52), pi (11), Kiro CLI (26 folders)`
 - `warn import: Claude Code deletes chats after 30 days (cleanupPeriodDays); import the ones you want to keep`
 - `ok   import: 412 MB of imported files, 0 unreferenced`
+
+### 12. Nested records
+
+A source may nest its chats: a workstream inside another, a helper chat run for the chat it works for. A `chat` line's `parent` names the chat it sits under, by its `id` in the same source. desk keeps it as one event on the record, **`import.parent {parent?}`**, written when an import first reads a parent, or a different one; absent, the record is back at the top. A re-import that changes nothing else writes nothing, and one that moves a chat writes one event, so links come in for records already imported.
+
+**Not a child chat.** A record is history: it has no `parent` on its `thread.created` (child-chats.md), since that would make it a chat its parent can wake and steer. The link is shown only on the Imported page, which draws each record under its parent's, indented, when both are in the list it shows; a parent that is hidden, archived away from the child, filtered out or never imported leaves the child at the top. A loop of parents, which a hand-made file can hold, puts its first record at the top and shows each record once. `GET /api/imports/records` gives each record its `parent` as the parent record's thread, resolved through the newest record of that key, so a changed chat's children follow it.
 
 ## Golden paths (G420 to G437)
 
