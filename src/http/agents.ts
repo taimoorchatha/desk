@@ -38,8 +38,9 @@ export function createAgentRoutes(deps: { guard: Guard; connection: Connection }
     const switches = (readSettings(source.file).settings.agents ?? {}) as Record<string, AgentSwitch | undefined>;
     const rows: AgentRow[] = builtinAgents(source).map(({ profile, state }) => {
       const setting = switches[profile.id];
-      const { on, found } = state();
-      const missing = found ? undefined : missingProgram(profile, setting?.path);
+      const { on, found, missing: missingWhenOn } = state();
+      // state() looks only for an agent that is on; one that is off is looked for here.
+      const missing = found ? undefined : (missingWhenOn ?? missingProgram(profile, setting?.path));
       const isOn = on || setting?.on === true;
       return { id: profile.id, name: profile.name, found: missing === undefined, missing: missing ?? null, version: null, signedIn: null, on: isOn, personalOnly: profile.personalOnly === true };
     });

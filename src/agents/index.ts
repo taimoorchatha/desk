@@ -7,7 +7,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { readSettings } from "../settings/file.ts";
 import { devFakeAgent } from "./fake.ts";
-import { type AgentProfile, findProgram } from "./profile.ts";
+import { type AgentProfile, findProgram, missingProgram } from "./profile.ts";
 import { claudeAgent } from "./profiles/claude.ts";
 import { codex } from "./profiles/codex.ts";
 import { kiro } from "./profiles/kiro.ts";
@@ -50,7 +50,11 @@ export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] 
       const setting = agentsSetting(source)[profile.id] as AgentSwitch | undefined;
       const isOn = setting?.on === true && !fakeModel;
       if (!isOn) return { on: false };
-      return { on: true, found: findProgram(profile, setting?.path) };
+      const found = findProgram(profile, setting?.path);
+      if (found) return { on: true, found };
+      // Claude Agent's adapter can be found without the claude it runs, so
+      // doctor and Settings name the one missing.
+      return { on: true, missing: missingProgram(profile, setting?.path) };
     },
   }));
   return fake ? [...real, fake] : real;

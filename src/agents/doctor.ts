@@ -87,7 +87,7 @@ function isOnThisMachine(proxy: string | undefined): boolean {
 
 // A problem with an agent the owner switched on is a warning, not a failure:
 // desk runs without it. So each line is ok, and a fix says what to do.
-async function checkAgent(profile: AgentProfile, state: { on: boolean; found?: Found }, timeoutMs: number): Promise<Check> {
+async function checkAgent(profile: AgentProfile, state: { on: boolean; found?: Found; missing?: string }, timeoutMs: number): Promise<Check> {
   const name = profile.name;
   if (!state.on) {
     const why = profile.personalOnly ? "personal use only; turn on in Settings, Agents" : "turn on in Settings, Agents";
@@ -95,7 +95,11 @@ async function checkAgent(profile: AgentProfile, state: { on: boolean; found?: F
   }
   const found = state.found;
   if (!found) {
-    const fix = `install ${profile.program[0]} and sign in in a terminal, or turn ${name} off in Settings, Agents.`;
+    const adapter = profile.program[0];
+    const missing = state.missing ?? adapter;
+    // Claude Agent's adapter found without the claude it runs.
+    if (missing !== adapter) return { name, ok: true, detail: `${adapter} found, but ${missing} isn't found`, fix: `install ${missing}.` };
+    const fix = `install ${adapter} and sign in in a terminal, or turn ${name} off in Settings, Agents.`;
     return { name, ok: true, detail: "on, but not found", fix };
   }
   // Codex's sign-in belongs to codex, beside the adapter: a bare name means it wasn't on PATH.

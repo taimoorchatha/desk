@@ -91,6 +91,12 @@ test("an agent that is on but not found, or whose sign-in program isn't on PATH,
   ]);
 });
 
+// Issue #103: Claude Agent's adapter can be found without the claude it runs.
+test("an agent found without the second program it runs names that program, not the adapter", async () => {
+  const noClaude: AgentBackend = { profile: fakeProfile({ program: ["claude-agent-acp"] }), state: () => ({ on: true, missing: "claude" }) };
+  expect(await check([noClaude])).toEqual([{ name: "Fake agent", ok: true, detail: "claude-agent-acp found, but claude isn't found", fix: "install claude." }]);
+});
+
 describe.skipIf(noSandbox)("the version and signed-in checks", () => {
   test("print the version and whether it is signed in, never what the status command printed", async () => {
     const chatty = fakeProfile({ status: () => code("console.log('token sk-do-not-print'); console.error('sk-do-not-print'); process.exit(0)") });

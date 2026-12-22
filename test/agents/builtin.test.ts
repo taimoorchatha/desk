@@ -28,6 +28,22 @@ test("a switch turned on finds the program at the owner's path, read again at ea
   expect(kiro!.state()).toEqual({ on: false });
 });
 
+// Issue #103: so doctor can say claude is missing, not the adapter it found.
+test("an agent on but not found names the program desk can't find", () => {
+  const adapter = join(dir, "claude-agent-acp");
+  writeFileSync(adapter, "#!/bin/sh\n");
+  chmodSync(adapter, 0o755);
+  writeFileSync(file, JSON.stringify({ agents: { "claude-code": { on: true, path: adapter }, kiro: { on: true, path: join(dir, "none") } } }));
+  const savedPath = process.env.PATH;
+  process.env.PATH = dir;
+  try {
+    expect(states({ file })["claude-code"]).toEqual({ on: true, missing: "claude" });
+    expect(states({ file }).kiro).toEqual({ on: true, missing: "kiro-cli" });
+  } finally {
+    process.env.PATH = savedPath;
+  }
+});
+
 test("no real agent runs on the fake model, and a broken section switches every agent off", () => {
   writeFileSync(file, JSON.stringify({ agents: { kiro: { on: true, path: program } } }));
   expect(states({ file, fakeModel: true }).kiro).toEqual({ on: false });

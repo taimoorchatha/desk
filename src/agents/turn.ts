@@ -27,7 +27,8 @@ const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 // An agent desk can run a chat on: its profile, and whether the owner has it
 // switched on and where its program is, read as each turn starts.
-export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found } };
+// missing: when the agent is on but not found, the name of the program desk can't find.
+export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found; missing?: string } };
 export type AgentBackends = AgentBackend[];
 
 type Ended = EventData["execution.ended"];
