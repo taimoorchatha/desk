@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as systemd from "../../src/service/systemd.ts";
 import { fakeHost, LINGER_ON } from "./host.ts";
@@ -31,6 +32,7 @@ test("the unit runs this binary with a fixed environment and nothing from the in
     expect(text).not.toContain("sk-test");
     expect(text).not.toContain("ANTHROPIC");
     expect(calls).toEqual([
+      "/usr/bin/systemctl --user show-environment",
       "/usr/bin/loginctl show-user alice --property=Linger",
       "/usr/bin/systemctl --user daemon-reload",
       "/usr/bin/systemctl --user enable --now desk.service",
@@ -50,7 +52,7 @@ test("with linger off it prints the root line, exits 4 and writes nothing", () =
   expect(systemd.install(host, { port: 14151, home: "/home/alice/.desk" }, false)).toBe(4);
   expect(printed.join("\n")).toContain("\n  sudo loginctl enable-linger alice");
   expect(existsSync(unit)).toBe(false);
-  expect(calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+  expect(calls.filter((call) => call.includes("systemctl"))).toEqual(["/usr/bin/systemctl --user show-environment"]);
 });
 
 test("installing again rewrites the unit and restarts the service", () => {
@@ -59,7 +61,7 @@ test("installing again rewrites the unit and restarts the service", () => {
   fake.calls.length = 0;
   expect(systemd.install(fake.host, { port: 14152, workspace: "/srv/work", home: "/home/alice/.desk" }, true)).toBe(0);
   expect(readFileSync(fake.unit, "utf8")).toContain("--port 14152 --workspace /srv/work\n");
-  expect(fake.calls.slice(1)).toEqual([
+  expect(fake.calls.slice(2)).toEqual([
     "/usr/bin/systemctl --user daemon-reload",
     "/usr/bin/systemctl --user enable --now desk.service",
     "/usr/bin/systemctl --user restart desk.service",
@@ -97,4 +99,44 @@ test("servedHome reads the pinned data folder back, and a unit from before the p
   expect(systemd.servedHome(fake.host)).toBe("/srv/desk-release");
   writeFileSync(fake.unit, "[Service]\nExecStart=/home/alice/.local/bin/desk --port 14151\n");
   expect(systemd.servedHome(fake.host)).toBe(join(fake.home, ".desk"));
+});
+
+const NO_USER_BUS = { "show-environment": { code: 1, stderr: "Failed to connect to bus: No such file or directory\n" } };
+
+test("with no user bus it prints a system unit and the one sudo command, exits 4 and runs no sudo", () => {
+  const { host, unit, calls, printed, home } = linuxHost({ ...NO_USER_BUS, "loginctl show-user": { stdout: "Linger=no\n" } });
+  expect(systemd.install(host, { port: 14151, workspace: "/home/alice/work", home: `${home}/.desk` }, false)).toBe(4);
+  const text = printed.join("\n");
+  expect(text).toContain("no systemd user bus (Failed to connect to bus: No such file or directory)");
+  expect(text).toContain("sudo sh -c 'cat > /etc/systemd/system/desk.service <<\"EOF\"\n");
+  expect(text).toContain("User=alice\n");
+  expect(text).toContain(`Environment=DESK_HOME=${home}/.desk\n`);
+  expect(text).toContain("ExecStart=/home/alice/.local/bin/desk --port 14151 --workspace /home/alice/work\n");
+  expect(text).toContain("Restart=always\n");
+  expect(text).toContain("WantedBy=multi-user.target\nEOF\nsystemctl daemon-reload && systemctl enable desk.service && systemctl restart desk.service'");
+  expect(existsSync(unit)).toBe(false);
+  expect(calls).toEqual(["/usr/bin/systemctl --user show-environment"]);
+});
+
+test("the printed command writes exactly the system unit", () => {
+  const { host, printed, home } = linuxHost(NO_USER_BUS);
+  systemd.install(host, { port: 14151, home: join(home, ".desk") }, false);
+  const command = printed[0]!.slice(printed[0]!.indexOf("sudo sh -c"));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "desk-system-unit-")));
+  homes.push(folder);
+  // The same command, minus root and systemctl, writing into a temp folder.
+  const harmless = command
+    .replace("sudo sh -c", "/bin/sh -c")
+    .replace("/etc/systemd/system/desk.service", join(folder, "desk.service"))
+    .replace(/systemctl daemon-reload.*'$/, "true'");
+  const run = Bun.spawnSync(["/bin/sh", "-c", harmless]);
+  expect(run.exitCode).toBe(0);
+  const written = readFileSync(join(folder, "desk.service"), "utf8");
+  expect(written).toBe(systemd.systemUnitText(host.execPath, { port: 14151, home: join(home, ".desk") }, "alice"));
+});
+
+test("with no user bus a home that would need escaping is refused", () => {
+  const { host, printed } = linuxHost(NO_USER_BUS);
+  expect(systemd.install(host, { port: 14151, home: "/home/al ice/.desk" }, false)).toBe(1);
+  expect(printed).toEqual(['desk: can\'t put "/home/al ice/.desk" in a service file; use a path of letters, digits and . _ / + - only']);
 });

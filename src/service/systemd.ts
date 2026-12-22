@@ -1,12 +1,15 @@
 // The Linux half of `desk service`: a systemd user unit. With linger on, the
 // owner's user manager starts at boot, so desk runs with nobody logged in.
+// Some hosts reached over SSH have no user bus to talk to that manager, even
+// with linger on; there desk prints a system unit for the owner to install.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { type Host, type PlatformStatus, SERVICE_ENV, type UnitOptions } from "./index.ts";
+import { type Host, type PlatformStatus, SAFE_PATH, SERVICE_ENV, type UnitOptions } from "./index.ts";
 
 const SYSTEMCTL = "/usr/bin/systemctl";
 const LOGINCTL = "/usr/bin/loginctl";
 const UNIT = "desk.service";
+const SYSTEM_UNIT_PATH = `/etc/systemd/system/${UNIT}`;
 
 export function unitPath(env: Record<string, string | undefined>): string {
   const configHome = env.XDG_CONFIG_HOME || join(env.HOME!, ".config");
@@ -31,6 +34,57 @@ export function unitText(execPath: string, options: UnitOptions): string {
   ].join("\n");
 }
 
+// The same desk as unitText, run by the system manager as the owner.
+export function systemUnitText(execPath: string, options: UnitOptions, user: string): string {
+  const workspace = options.workspace === undefined ? "" : ` --workspace ${options.workspace}`;
+  const environment = Object.entries(SERVICE_ENV).map(([name, value]) => `Environment=${name}=${value}`);
+  return [
+    "[Unit]",
+    "Description=desk, a self-hosted AI agent workspace",
+    "After=network.target",
+    "",
+    "[Service]",
+    `User=${user}`,
+    `ExecStart=${execPath} --port ${options.port}${workspace}`,
+    "Restart=always",
+    `Environment=DESK_HOME=${options.home}`,
+    ...environment,
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+    "",
+  ].join("\n");
+}
+
+// null when `systemctl --user` can reach the owner's manager; else systemctl's words.
+export function userBusError(host: Host): string | null {
+  const answer = host.run([SYSTEMCTL, "--user", "show-environment"]);
+  if (answer.code === 0) return null;
+  return answer.stderr.trim() || `systemctl --user exited ${answer.code}`;
+}
+
+// Installing into /etc needs root, and desk never runs sudo, so the owner
+// pastes one command. The unit rides inside it, so what they run is what they read.
+function printSystemUnit(host: Host, options: UnitOptions, busError: string): number {
+  const unsafe = [host.user, options.home].find((value) => !SAFE_PATH.test(value));
+  if (unsafe !== undefined) {
+    host.print(`desk: can't put ${JSON.stringify(unsafe)} in a service file; use a path of letters, digits and . _ / + - only`);
+    return 1;
+  }
+  const command = [
+    `sudo sh -c 'cat > ${SYSTEM_UNIT_PATH} <<"EOF"`,
+    systemUnitText(host.execPath, options, host.user).trimEnd(),
+    "EOF",
+    `systemctl daemon-reload && systemctl enable ${UNIT} && systemctl restart ${UNIT}'`,
+  ].join("\n");
+  host.print(
+    `desk: this machine has no systemd user bus (${busError}), so desk can't run as your user service.\n` +
+      `A system unit that runs desk as ${host.user} works instead, and starts again after a reboot. ` +
+      `Installing it needs root, so desk won't do it; run this once yourself:\n\n${command}`,
+  );
+  return 4;
+}
+
 function lingerOn(host: Host): boolean {
   const answer = host.run([LOGINCTL, "show-user", host.user, "--property=Linger"]);
   return answer.stdout.trim() === "Linger=yes";
@@ -53,6 +107,8 @@ export function servedHome(host: Host): string | null {
 }
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
+  const busError = userBusError(host);
+  if (busError !== null) return printSystemUnit(host, options, busError);
   // Without linger the user manager, and desk with it, stops at logout. Turning
   // it on needs root, so the owner runs it; desk never asks for sudo.
   if (!lingerOn(host)) {

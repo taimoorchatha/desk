@@ -55,7 +55,7 @@ export const SERVICE_ENV = { DESK_NO_OPEN: "1", DESK_SERVICE: "1", PATH: "/usr/l
 
 // systemd expands % and $ in a unit, and launchd reads a plist as XML, so a
 // path with anything else is refused rather than escaped.
-const SAFE_PATH = /^[A-Za-z0-9._/+-]+$/;
+export const SAFE_PATH = /^[A-Za-z0-9._/+-]+$/;
 
 // Spawned by absolute path with an argv array, never through a shell.
 // systemctl and loginctl find the owner's session bus through these two.
