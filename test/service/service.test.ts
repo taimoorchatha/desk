@@ -108,7 +108,8 @@ function refusesForeign(fake: ReturnType<typeof linuxHost>, folder: string) {
     `desk: ${folder} holds files desk didn't make (no desk.db of desk's), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`,
   ]);
   expect(existsSync(fake.unit)).toBe(false);
-  expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+  // Only status's read-only probe of the user bus; nothing that changes a unit.
+  expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual(["/usr/bin/systemctl --user show-environment"]);
 }
 
 test("a ~/.desk holding another program's desk.db stops the install, which exits 6 and leaves it unchanged", async () => {
@@ -209,7 +210,7 @@ test("a service running on one folder doesn't let a desk started by hand on anot
     expect(await install(fake.host, port)).toBe(5);
     expect(fake.printed).toEqual([`desk: a desk you started by hand holds ${folder}; stop it first, then install again`]);
     expect(readFileSync(fake.unit, "utf8")).toBe(before);
-    expect(fake.calls.filter((call) => call.includes("systemctl") && !call.includes("is-active"))).toEqual([]);
+    expect(fake.calls.filter((call) => call.includes("systemctl") && !call.includes("is-active") && !call.includes("show-environment"))).toEqual([]);
   } finally {
     byHand.stop(true);
   }
@@ -246,7 +247,7 @@ test.skipIf(process.getuid?.() === 0)("a folder desk can't read, or can't reach,
       expect(await install(fake.host, freePort())).toBe(6);
       expect(fake.printed).toEqual([`desk: can't read ${folder} (EACCES), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`]);
       expect(existsSync(fake.unit)).toBe(false);
-      expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+      expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual(["/usr/bin/systemctl --user show-environment"]);
     }
   } finally {
     chmodSync(locked, 0o700);
