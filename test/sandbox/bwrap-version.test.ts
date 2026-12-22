@@ -1,7 +1,7 @@
 // Issue #99: bubblewrap 0.3.0 has no --ro-bind-try, so every command failed.
 // A fake bwrap that only answers --version stands in for each distro's.
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bwrapTooOld, bwrapTooOldAtStart, checkBwrapAtStart, MIN_BWRAP } from "../../src/sandbox/bwrap-version.ts";
@@ -49,4 +49,12 @@ test("the start-up check is kept for commands to read, and only when bwrap is th
   const found = checkBwrapAtStart(old, true);
   expect(found?.detail).toContain("version 0.3.0");
   expect(bwrapTooOldAtStart()).toBe(found);
+});
+
+// serve.ts can't be started with a fake bwrap (desk finds bwrap only in
+// system folders), so this checks the start-up line reads the one check.
+test("desk's start-up prints the too-old line", () => {
+  const serve = readFileSync(join(import.meta.dir, "../../src/serve.ts"), "utf8");
+  expect(serve).toContain("const bwrapTooOld = checkBwrapAtStart();");
+  expect(serve).toContain("if (bwrapTooOld) console.warn(`desk: commands can't run: ${bwrapTooOld.detail}. To fix: ${bwrapTooOld.fix}`);");
 });

@@ -31,6 +31,7 @@ import { startPool } from "./pool/index.ts";
 import { startMetrics } from "./pool/loop-monitor.ts";
 import { createTyping } from "./peers/typing.ts";
 import { loadPeerMode, loadRules, loadYoloSetting } from "./permissions/rules.ts";
+import { checkBwrapAtStart } from "./sandbox/bwrap-version.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
 import { nodeId } from "./node/identity.ts";
@@ -106,6 +107,11 @@ if (workspaceRefused) {
   console.error(`desk: ${workspaceRefused}; pick another with --workspace`);
   process.exit(1);
 }
+
+// An old bubblewrap fails every command, and desk would still start and
+// serve with no word of why (issue #99). Checked once here, never per command.
+const bwrapTooOld = checkBwrapAtStart();
+if (bwrapTooOld) console.warn(`desk: commands can't run: ${bwrapTooOld.detail}. To fix: ${bwrapTooOld.fix}`);
 
 const machine = await adoptMachineKey(db, config.home);
 const node = nodeId(db);
