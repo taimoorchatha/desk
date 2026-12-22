@@ -17,9 +17,11 @@ function linuxHost(answers = {}) {
 test("the unit runs this binary with a fixed environment and nothing from the installing shell", () => {
   process.env.ANTHROPIC_API_KEY = "sk-test";
   try {
-    const { host, unit, calls } = linuxHost();
+    const { host, unit, calls, printed } = linuxHost();
     host.env.ANTHROPIC_API_KEY = "sk-test";
     expect(systemd.install(host, { port: 14151, workspace: "/home/alice/work", home: "/home/alice/.desk" }, false)).toBe(0);
+    // The folder is named, so moving the service to another one is never silent.
+    expect(printed).toEqual(["desk: the service runs desk on 127.0.0.1:14151 with its data in /home/alice/.desk, and starts again after a reboot"]);
     const text = readFileSync(unit, "utf8");
     expect(text).toContain("ExecStart=/home/alice/.local/bin/desk --port 14151 --workspace /home/alice/work\n");
     expect(text).toContain("Restart=on-failure\n");

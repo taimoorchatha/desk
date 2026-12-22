@@ -72,7 +72,7 @@ export function install(host: Host, options: UnitOptions, wasInstalled: boolean)
       return 1;
     }
   }
-  host.print(`desk: the service runs desk on 127.0.0.1:${options.port}, and starts again after a reboot`);
+  host.print(`desk: the service runs desk on 127.0.0.1:${options.port} with its data in ${options.home}, and starts again after a reboot`);
   return 0;
 }
 

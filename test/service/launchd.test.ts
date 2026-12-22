@@ -19,7 +19,7 @@ function macHost(answers = {}) {
 test("the agent runs this binary, kept alive, with a fixed environment and no shell secrets", async () => {
   process.env.ANTHROPIC_API_KEY = "sk-test";
   try {
-    const { host, plist, calls, home } = macHost();
+    const { host, plist, calls, home, printed } = macHost();
     host.env.ANTHROPIC_API_KEY = "sk-test";
     const port = freePort();
     expect(await runService("install", { port, workspace: "/Users/alice/work", json: false }, host)).toBe(0);
@@ -35,6 +35,8 @@ test("the agent runs this binary, kept alive, with a fixed environment and no sh
     expect(text).not.toContain("sk-test");
     expect(text).not.toContain("ANTHROPIC");
     expect(calls).toEqual([`/bin/launchctl bootstrap gui/501 ${plist}`]);
+    // The folder is named, so moving the service to another one is never silent.
+    expect(printed).toEqual([`desk: the service runs desk on 127.0.0.1:${port} with its data in ${join(home, ".desk")}, and launchd keeps it running`]);
   } finally {
     delete process.env.ANTHROPIC_API_KEY;
   }

@@ -73,7 +73,7 @@ export function install(host: Host, options: UnitOptions, wasInstalled: boolean)
     host.print(`desk: launchctl bootstrap ${domain(host)} failed: ${result.stderr.trim()}`);
     return 1;
   }
-  host.print(`desk: the service runs desk on 127.0.0.1:${options.port}, and launchd keeps it running`);
+  host.print(`desk: the service runs desk on 127.0.0.1:${options.port} with its data in ${options.home}, and launchd keeps it running`);
   return 0;
 }
 
