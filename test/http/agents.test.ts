@@ -18,7 +18,7 @@ function start(opts: { agents?: object; env?: Record<string, string>; forceFake?
   desk = startDesk({ signedIn: opts.signedIn, extraRoutes: (guard) => createCredentialRoutes({ guard, connection }) });
 }
 const agents = async () => ((await (await desk.api("/api/agents")).json()) as { agents: Record<string, unknown>[] }).agents;
-const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, version: null, signedIn: null, on: false, personalOnly: false, ...more });
+const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, missing: null, version: null, signedIn: null, on: false, personalOnly: false, ...more });
 
 beforeEach(() => {
   fake = useFakeHome();
@@ -33,7 +33,20 @@ afterEach(() => {
 
 test("each agent is a row, off and not found until the owner installs it and switches it on", async () => {
   start();
-  expect(await agents()).toEqual([row("kiro", "Kiro"), row("codex", "Codex"), row("claude-code", "Claude Agent", { personalOnly: true })]);
+  expect(await agents()).toEqual([
+    row("kiro", "Kiro", { missing: "kiro-cli" }),
+    row("codex", "Codex", { missing: "codex-acp" }),
+    row("claude-code", "Claude Agent", { missing: "claude-agent-acp", personalOnly: true }),
+  ]);
+});
+
+// Issue #103: the adapter alone can't run Claude Agent, and the row says claude is what's missing.
+test("Claude Agent with its adapter but no claude names claude as the missing program", async () => {
+  writeFileSync(join(fake.home, "claude-agent-acp"), "#!/bin/sh\n", { mode: 0o755 });
+  start();
+  expect((await agents())[2]).toEqual(row("claude-code", "Claude Agent", { missing: "claude", personalOnly: true }));
+  writeFileSync(join(fake.home, "claude"), "#!/bin/sh\n", { mode: 0o755 });
+  expect((await agents())[2]).toEqual(row("claude-code", "Claude Agent", { found: true, personalOnly: true }));
 });
 
 test("a program at the owner's path is found, switched off or on, and its path never leaves desk", async () => {

@@ -40,7 +40,7 @@ async function saveSwitch(id: string, on: boolean): Promise<void> {
 const FAKE_AGENT_ID = "fake";
 
 function Status({ row }: { row: AgentRow }) {
-  if (!row.found) return <> Not found. Install it and sign in in a terminal, then reopen Settings.</>;
+  if (!row.found) return <> <code>{row.missing}</code> not found. Install it and sign in in a terminal, then reopen Settings.</>;
   if (row.signedIn === false) return <> Not signed in. {SIGN_IN[row.id]}</>;
   return null;
 }

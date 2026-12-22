@@ -80,6 +80,15 @@ export function findProgram(profile: AgentProfile, path?: string, env: NodeJS.Pr
   return { ...found, folders: [...found.folders, dirname(second)], alsoRuns: second };
 }
 
+// The name of the program desk can't find, so Settings can say which one
+// to install; undefined when both are found.
+export function missingProgram(profile: AgentProfile, path?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!findAgentProgram(profile, path, env)) return profile.program[0];
+  const second = profile.alsoRuns;
+  if (!second) return undefined;
+  return second.find(env) ? undefined : second.name;
+}
+
 // `path` is the owner's setting. A path given that isn't a program finds
 // nothing, rather than quietly falling back to another program on PATH.
 function findAgentProgram(profile: AgentProfile, path: string | undefined, env: NodeJS.ProcessEnv): Found | undefined {

@@ -4,7 +4,7 @@
 // beside its own, as it does the providers routes. A row never holds a path,
 // an email, an account id or anything an agent's program printed.
 import { builtinAgents } from "../agents/index.ts";
-import { findProgram } from "../agents/profile.ts";
+import { missingProgram } from "../agents/profile.ts";
 import type { Connection } from "../llm/connection.ts";
 import { readSettings } from "../settings/file.ts";
 import type { Guard } from "./guard.ts";
@@ -17,6 +17,9 @@ export type AgentRow = {
   id: string;
   name: string;
   found: boolean;
+  // The program desk can't find, by name, so Settings says which to install:
+  // Claude Agent needs both claude-agent-acp and claude.
+  missing: string | null;
   // Each needs the agent's own program run, as doctor's checks do (decision
   // 10); null until desk has run it, so the page shows nothing, not a guess.
   version: string | null;
@@ -36,9 +39,9 @@ export function createAgentRoutes(deps: { guard: Guard; connection: Connection }
     const rows: AgentRow[] = builtinAgents(source).map(({ profile, state }) => {
       const setting = switches[profile.id];
       const { on, found } = state();
-      const program = found ?? findProgram(profile, setting?.path);
+      const missing = found ? undefined : missingProgram(profile, setting?.path);
       const isOn = on || setting?.on === true;
-      return { id: profile.id, name: profile.name, found: program !== undefined, version: null, signedIn: null, on: isOn, personalOnly: profile.personalOnly === true };
+      return { id: profile.id, name: profile.name, found: missing === undefined, missing: missing ?? null, version: null, signedIn: null, on: isOn, personalOnly: profile.personalOnly === true };
     });
     return Response.json({ agents: rows });
   }

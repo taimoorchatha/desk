@@ -14,9 +14,9 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
 });
 
-const kiro = { id: "kiro", name: "Kiro", found: true, version: null, signedIn: null, on: false, personalOnly: false };
-const codex = { id: "codex", name: "Codex", found: false, version: null, signedIn: null, on: false, personalOnly: false };
-const claude = { id: "claude-code", name: "Claude Agent", found: true, version: null, signedIn: null, on: false, personalOnly: true };
+const kiro = { id: "kiro", name: "Kiro", found: true, missing: null, version: null, signedIn: null, on: false, personalOnly: false };
+const codex = { id: "codex", name: "Codex", found: false, missing: "codex-acp", version: null, signedIn: null, on: false, personalOnly: false };
+const claude = { id: "claude-code", name: "Claude Agent", found: true, missing: null, version: null, signedIn: null, on: false, personalOnly: true };
 
 // Answers /api/agents from `agents`, /api/settings from `file`, and records every call.
 function fakeServer(agents: object[], file: object = {}) {
@@ -64,10 +64,18 @@ test("each agent is a row; a missing one says how to install and can't be switch
   const ui = await render();
   expect(ui.text()).toContain("Kiro");
   expect(ui.text()).toContain("Codex");
-  expect(ui.text()).toContain("Not found. Install it and sign in in a terminal, then reopen Settings.");
+  expect(ui.text()).toContain("codex-acp not found. Install it and sign in in a terminal, then reopen Settings.");
   const [kiroSwitch, codexSwitch] = ui.switches();
   expect(ui.props(kiroSwitch).disabled).toBe(false);
   expect(ui.props(codexSwitch).disabled).toBe(true);
+  await ui.done();
+});
+
+// Issue #103: Claude Agent needs claude as well as its adapter, so the row names which one is missing.
+test("a missing program is named, so the owner knows which of an agent's programs to install", async () => {
+  fakeServer([{ ...claude, found: false, missing: "claude" }]);
+  const ui = await render();
+  expect(ui.text()).toContain("claude not found. Install it and sign in in a terminal, then reopen Settings.");
   await ui.done();
 });
 
@@ -81,7 +89,7 @@ test("the dev fake agent has no switch, since it is on while DESK_AGENT_FAKE is 
 });
 
 test("a version and sign-in state show only once desk knows them; a signed-out agent says how to sign in", async () => {
-  fakeServer([{ ...kiro, version: "kiro-cli 3.11.2", signedIn: true }, { ...codex, found: true, signedIn: false }]);
+  fakeServer([{ ...kiro, version: "kiro-cli 3.11.2", signedIn: true }, { ...codex, found: true, missing: null, signedIn: false }]);
   const ui = await render();
   expect(ui.text()).toContain("kiro-cli 3.11.2 · signed in");
   expect(ui.text()).toContain("Not signed in. Run codex login in a terminal.");
