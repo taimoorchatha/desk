@@ -4,6 +4,7 @@
 import { statSync } from "node:fs";
 import { basename, matchesGlob, relative } from "node:path";
 import { z } from "zod";
+import { bwrapTooOldAtStart } from "../sandbox/bwrap-version.ts";
 import { defaultPolicy, isSecretEnvName, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
 import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
@@ -256,6 +257,10 @@ async function findMatches(input: Input, root: string, ctx: ToolCtx, plainText: 
       throw error;
     }
   }
+  // bwrap's refusal exits 1, which rg means as "no matches", so the model was
+  // told the text isn't in the workspace (issue #99). The sandbox is named instead.
+  const tooOld = bwrapTooOldAtStart();
+  if (tooOld) return { matches: [], error: `The sandbox can't start, so the search didn't run: ${tooOld.detail}. The owner can fix it: ${tooOld.fix}` };
   const rg = await runRg(input, root, ctx, plainText);
   // rg exits 2 on any error, even one unreadable file among good matches.
   const failed = rg.exitCode === 2 && rg.matches.length === 0;

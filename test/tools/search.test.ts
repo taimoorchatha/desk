@@ -1,8 +1,9 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { checkBwrapAtStart } from "../../src/sandbox/bwrap-version.ts";
 import { insideWorkspace } from "../../src/tools/paths.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { scanFiles, searchTool } from "../../src/tools/search.ts";
@@ -294,4 +295,26 @@ test("with every option set, the pattern --files is still searched as text", asy
   expect(output).toBe("flags/f-1- before\nflags/f:2: use --FILES here\nflags/f-3- after");
   const listed = await search({ pattern: "--files", path: "flags", files_only: true, ignore_case: true });
   expect(listed.output).toBe("flags/f: 1 match");
+});
+
+// bubblewrap 0.3.0 refuses desk's --ro-bind-try with exit 1, which rg means as
+// "no matches", so the model was told the text isn't in the workspace (#99).
+test("a search names the sandbox when the bubblewrap found at start is too old (#99)", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "desk-fake-bwrap-"));
+  const fake = join(bin, "bwrap");
+  writeFileSync(fake, '#!/bin/sh\necho "bubblewrap 0.3.0"\n');
+  chmodSync(fake, 0o755);
+  // As if rg were installed, so the search would go through the sandbox.
+  const which = spyOn(Bun, "which").mockReturnValue("/usr/bin/rg");
+  try {
+    expect(checkBwrapAtStart(fake, true)?.detail).toContain("version 0.3.0");
+    const result = await search({ pattern: "needle" });
+    expect(result.status).toBe("error");
+    expect(result.output).toContain(`The sandbox can't start, so the search didn't run: the bubblewrap at ${fake} is version 0.3.0`);
+    expect(result.output).toContain("The owner can fix it: install bubblewrap 0.3.1 or newer");
+  } finally {
+    which.mockRestore();
+    checkBwrapAtStart(fake, false);
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
