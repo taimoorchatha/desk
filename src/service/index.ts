@@ -135,12 +135,20 @@ function holdsDeskDb(home: string): boolean {
 
 // A folder desk may take: none yet (desk makes it), an empty one, or desk's
 // own. Anything else may be another program's, whose files desk would open
-// and write over (issue #97).
-function isDeskFolder(home: string): boolean {
-  if (!existsSync(home)) return true;
-  if (!statSync(home).isDirectory()) return false;
-  if (readdirSync(home).length === 0) return true;
-  return holdsDeskDb(home);
+// and write over (issue #97). A folder desk can't list or reach, it can't
+// check, so that one is refused too, naming the error.
+function folderVerdict(home: string): "usable" | "foreign" | { unreadable: string } {
+  let entries: string[];
+  try {
+    if (!statSync(home).isDirectory()) return "foreign";
+    entries = readdirSync(home);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "unknown error";
+    if (code === "ENOENT") return "usable";
+    return { unreadable: code };
+  }
+  if (entries.length === 0) return "usable";
+  return holdsDeskDb(home) ? "usable" : "foreign";
 }
 
 async function install(host: Host, platform: Platform, options: InstallOptions): Promise<number> {
@@ -162,8 +170,13 @@ async function install(host: Host, platform: Platform, options: InstallOptions):
     host.print(`desk: a desk you started by hand holds ${home}; stop it first, then install again`);
     return 5;
   }
-  if (!isDeskFolder(home)) {
+  const verdict = folderVerdict(home);
+  if (verdict === "foreign") {
     host.print(`desk: ${home} holds files desk didn't make (no desk.db of desk's), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`);
+    return 6;
+  }
+  if (verdict !== "usable") {
+    host.print(`desk: can't read ${home} (${verdict.unreadable}), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`);
     return 6;
   }
   // Installing again over a running service finds its port taken by that service.

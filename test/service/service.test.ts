@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../../package.json";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
@@ -229,5 +229,27 @@ test("the running service answering on its own folder doesn't stop installing ag
     expect(readFileSync(fake.unit, "utf8")).toContain(`Environment=DESK_HOME=${folder}\n`);
   } finally {
     service.stop(true);
+  }
+});
+
+// Root reads any folder, so there's nothing to refuse.
+test.skipIf(process.getuid?.() === 0)("a folder desk can't read, or can't reach, is refused with one plain line, exit 6", async () => {
+  const unlisted = linuxHost();
+  const locked = join(unlisted.home, ".desk");
+  mkdirSync(locked, { mode: 0o000 });
+  const unreachable = linuxHost();
+  const parent = join(unreachable.home, "locked");
+  mkdirSync(parent, { mode: 0o000 });
+  unreachable.host.env.DESK_HOME = join(parent, "desk");
+  try {
+    for (const [fake, folder] of [[unlisted, locked], [unreachable, join(parent, "desk")]] as const) {
+      expect(await install(fake.host, freePort())).toBe(6);
+      expect(fake.printed).toEqual([`desk: can't read ${folder} (EACCES), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`]);
+      expect(existsSync(fake.unit)).toBe(false);
+      expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+    }
+  } finally {
+    chmodSync(locked, 0o700);
+    chmodSync(parent, 0o700);
   }
 });
