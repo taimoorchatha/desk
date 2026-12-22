@@ -1,9 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import packageJson from "../../package.json";
 import { linkSocketPath, serveLinkSocket } from "../../src/http/link.ts";
 import { type Host, runService } from "../../src/service/index.ts";
+import { migrate, openDb } from "../../src/store/db.ts";
+import { coreMigrations } from "../../src/store/events.ts";
 import { freePort } from "../cli/run.ts";
 import { fakeHost, LINGER_ON } from "./host.ts";
 
@@ -99,14 +102,73 @@ test("a desk started by hand on ~/.desk stops the install, which exits 5 and wri
   }
 });
 
-test("DESK_HOME picks the service's data folder, and the unit pins it, or ~/.desk without it", async () => {
+// Issue #97: the service must not open a data folder another program made.
+function refusesForeign(fake: ReturnType<typeof linuxHost>, folder: string) {
+  expect(fake.printed).toEqual([
+    `desk: ${folder} holds files desk didn't make (no desk.db of desk's), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`,
+  ]);
+  expect(existsSync(fake.unit)).toBe(false);
+  expect(fake.calls.filter((call) => call.includes("systemctl"))).toEqual([]);
+}
+
+test("a ~/.desk holding another program's desk.db stops the install, which exits 6 and leaves it unchanged", async () => {
+  const fake = linuxHost();
+  const folder = join(fake.home, ".desk");
+  mkdirSync(folder);
+  const foreign = new Database(join(folder, "desk.db"), { create: true });
+  foreign.run("CREATE TABLE notes (body TEXT)");
+  foreign.run("INSERT INTO notes VALUES ('not desk')");
+  foreign.close();
+  const before = readFileSync(join(folder, "desk.db"));
+  const listed = readdirSync(folder).sort();
+  expect(await install(fake.host, freePort())).toBe(6);
+  refusesForeign(fake, folder);
+  expect(readFileSync(join(folder, "desk.db"))).toEqual(before);
+  expect(readdirSync(folder).sort()).toEqual(listed);
+});
+
+test("a folder with other files and no desk.db, a desk.db that isn't SQLite, and a plain file are all refused", async () => {
+  const otherFiles = linuxHost();
+  mkdirSync(join(otherFiles.home, ".desk"));
+  writeFileSync(join(otherFiles.home, ".desk", "settings.json"), "{}");
+  const notSqlite = linuxHost();
+  mkdirSync(join(notSqlite.home, ".desk"));
+  writeFileSync(join(notSqlite.home, ".desk", "desk.db"), "another program's data");
+  const plainFile = linuxHost();
+  writeFileSync(join(plainFile.home, ".desk"), "a file");
+  for (const fake of [otherFiles, notSqlite, plainFile]) {
+    expect(await install(fake.host, freePort())).toBe(6);
+    refusesForeign(fake, join(fake.home, ".desk"));
+  }
+});
+
+test("desk's own folder, an empty one and none at all are taken, and the unit pins the folder", async () => {
+  const ownFolder = linuxHost();
+  mkdirSync(join(ownFolder.home, ".desk"));
+  const db = openDb(join(ownFolder.home, ".desk", "desk.db"));
+  migrate(db, coreMigrations);
+  db.close();
+  const empty = linuxHost();
+  mkdirSync(join(empty.home, ".desk"));
+  const none = linuxHost();
+  for (const fake of [ownFolder, empty, none]) {
+    expect(await install(fake.host, freePort())).toBe(0);
+    expect(readFileSync(fake.unit, "utf8")).toContain(`Environment=DESK_HOME=${join(fake.home, ".desk")}\n`);
+  }
+});
+
+test("DESK_HOME picks the service's data folder, and a foreign one there is refused too", async () => {
   const chosen = linuxHost();
   chosen.host.env.DESK_HOME = join(chosen.home, "release-desk");
   expect(await install(chosen.host, freePort())).toBe(0);
   expect(readFileSync(chosen.unit, "utf8")).toContain(`Environment=DESK_HOME=${join(chosen.home, "release-desk")}\n`);
-  const plain = linuxHost();
-  expect(await install(plain.host, freePort())).toBe(0);
-  expect(readFileSync(plain.unit, "utf8")).toContain(`Environment=DESK_HOME=${join(plain.home, ".desk")}\n`);
+  const foreign = linuxHost();
+  const folder = join(foreign.home, "other-app");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "config.toml"), "");
+  foreign.host.env.DESK_HOME = folder;
+  expect(await install(foreign.host, freePort())).toBe(6);
+  refusesForeign(foreign, folder);
 });
 
 test("a desk started by hand on the DESK_HOME folder stops the install", async () => {

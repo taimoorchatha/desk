@@ -84,7 +84,7 @@ This checks the download against the release's checksums, installs `~/.local/bin
 | `desk link` | Print a one-time link that signs a browser in (`--tunnel`: how to reach it through ssh; `--revoke-all`: sign every browser out) |
 | `desk doctor` | Check that this machine can run desk, and say how to fix what can't (`--agents`, `--connectors`: also start and time each one; `--json`) |
 | `desk update` | Install the newest release, keeping the old one as `desk.previous` (`--check`: only say if there is one; `--rollback`: put the old one back) |
-| `desk service install` | Run desk as your login service |
+| `desk service install` | Run desk as your login service, on `DESK_HOME` or `~/.desk` (a folder another program made is refused) |
 | `desk service uninstall` | Stop the service and remove it |
 | `desk service status` | Say whether the service is installed and running (`--json`) |
 | `desk remote add [user@]host` | Set desk up on a machine you reach over SSH, one shown step at a time (`--name NAME`) |

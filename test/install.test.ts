@@ -117,14 +117,17 @@ test("--no-service installs the binary only, and starts nothing", async () => {
   expect(requested).not.toContain("/api/status");
 });
 
-test("a service that can't start leaves desk installed, and says how to go on", async () => {
-  publish({ serviceExit: 4 });
-  const result = await install();
-  expect(result.code).toBe(0);
-  expect(result.err).toContain("desk is installed, but its service isn't running");
-  expect(calls()).toEqual(["service status --json|", "service install|"]);
-  expect(requested).not.toContain("/api/status");
-});
+// 4: linger is off on Linux. 6: the data folder holds files desk didn't make (issue #97).
+for (const serviceExit of [4, 6]) {
+  test(`a service that can't start (exit ${serviceExit}) leaves desk installed, opens nothing, and says how to go on`, async () => {
+    publish({ serviceExit });
+    const result = await install();
+    expect(result.code).toBe(0);
+    expect(result.err).toContain("desk is installed, but its service isn't running");
+    expect(calls()).toEqual(["service status --json|", "service install|"]);
+    expect(requested).not.toContain("/api/status");
+  });
+}
 
 test("over SSH no second link ends the one the service printed for the laptop", async () => {
   publish();

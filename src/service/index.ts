@@ -2,6 +2,8 @@
 // survives logging out and rebooting. A remote box runs desk this way, on its
 // own 127.0.0.1, and a laptop reaches it through an SSH tunnel (cloud.md,
 // Increment 2). systemd on Linux; launchd on macOS.
+import { Database } from "bun:sqlite";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -112,6 +114,33 @@ function serviceHome(host: Host): string {
   return resolve(host.env.DESK_HOME || join(host.env.HOME!, ".desk"));
 }
 
+// desk's mark on a data folder is its database: a desk.db whose migrations
+// table lists desk's first migration. Opened read-only, so a foreign file is
+// left as it was.
+function holdsDeskDb(home: string): boolean {
+  const path = join(home, "desk.db");
+  if (!existsSync(path)) return false;
+  let db: Database | null = null;
+  try {
+    db = new Database(path, { readonly: true });
+    return db.query("SELECT id FROM migrations WHERE id = 'core-001-events'").get() !== null;
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
+// A folder desk may take: none yet (desk makes it), an empty one, or desk's
+// own. Anything else may be another program's, whose files desk would open
+// and write over (issue #97).
+function isDeskFolder(home: string): boolean {
+  if (!existsSync(home)) return true;
+  if (!statSync(home).isDirectory()) return false;
+  if (readdirSync(home).length === 0) return true;
+  return holdsDeskDb(home);
+}
+
 async function install(host: Host, platform: Platform, options: InstallOptions): Promise<number> {
   const home = serviceHome(host);
   const paths = [host.execPath, home];
@@ -128,6 +157,10 @@ async function install(host: Host, platform: Platform, options: InstallOptions):
   if (deskOnHome && !current.running) {
     host.print(`desk: a desk you started by hand holds ${home}; stop it first, then install again`);
     return 5;
+  }
+  if (!isDeskFolder(home)) {
+    host.print(`desk: ${home} holds files desk didn't make (no desk.db of desk's), so the service won't use it. Pick another data folder: DESK_HOME=/path/to/folder desk service install`);
+    return 6;
   }
   // Installing again over a running service finds its port taken by that service.
   const isOwnPort = current.running && current.port === options.port;

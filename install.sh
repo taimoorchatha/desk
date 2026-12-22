@@ -3,7 +3,8 @@
 # download against the release's SHASUMS256.txt, then starts it as your
 # login service and opens it in your browser, signed in. Never uses sudo.
 # A service installed before is left as it is, with its own port and workspace.
-# The service keeps its data in $DESK_HOME, or ~/.desk without it.
+# The service keeps its data in $DESK_HOME, or ~/.desk without it, and refuses
+# a folder that holds files desk didn't make.
 # Usage: sh install.sh [--no-service]
 #   or:  curl -fsSL <this file's address> | sh -s -- --no-service
 # --no-service installs the binary only, and starts nothing.
@@ -32,6 +33,7 @@ start_service() {
       return 0
       ;;
   esac
+  # Exits non-zero, and starts nothing, on a data folder another program made.
   if ! "$1" service install; then
     echo "desk install: desk is installed, but its service isn't running; see above, or run 'desk' to start it by hand" >&2
     return 0
