@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { agentEnv, agentPolicy, commandFromInput, findProgram, type AgentProfile } from "../../src/agents/profile.ts";
-import { claudeAgent } from "../../src/agents/profiles/claude.ts";
+import { claudeAgent, installedBesideLauncher } from "../../src/agents/profiles/claude.ts";
 import { codex } from "../../src/agents/profiles/codex.ts";
 import { kiro } from "../../src/agents/profiles/kiro.ts";
 import { threadTempDir } from "../../src/sandbox/index.ts";
@@ -250,6 +251,17 @@ describe("Claude Agent finds the owner's own claude", () => {
     mkdirSync(own, { recursive: true });
     program(join(own, "claude"));
     expect(findProgram(claudeAgent, undefined, pathWith(homeBin))).toBeUndefined();
+  });
+
+  // A launcher in a top-level folder, such as /bin/claude, has / above it.
+  test("the root folder, which holds home, is never walked", () => {
+    const readdir = spyOn(fs, "readdirSync");
+    try {
+      expect(installedBesideLauncher("/")).toBeUndefined();
+      expect(readdir).not.toHaveBeenCalled();
+    } finally {
+      readdir.mockRestore();
+    }
   });
 
   test("the adapter without any claude is not found", () => {

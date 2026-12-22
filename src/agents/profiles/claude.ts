@@ -1,6 +1,7 @@
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { userHome } from "../../config.ts";
+import { isInside } from "../../tools/paths.ts";
 import { commandFromInput, findOnPath, isExecutableFile, type AgentProfile } from "../profile.ts";
 
 // Claude Code's own program, in the layouts its installers leave: a file
@@ -29,10 +30,6 @@ function ownClaude(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return installedBesideLauncher(dirname(dirname(onPath)));
 }
 
-function contains(folder: string, path: string): boolean {
-  return path === folder || path.startsWith(folder + sep);
-}
-
 // Bounds on the walk: deep enough for volta's
 // tools/image/packages/@anthropic-ai/claude-code/bin, small enough to stay
 // a few milliseconds.
@@ -43,10 +40,11 @@ const MAX_FOLDERS = 2000;
 // mise's shims) beside the tools it installed, so Claude Code's own program
 // is found by walking the folder above, as Kiro's profile swaps its shim for
 // the program beside it. Never home, a folder that holds home, or ~/.claude,
-// whose credentials desk never touches. The newest install wins.
-function installedBesideLauncher(root: string): string | undefined {
+// whose credentials desk never touches. The newest install wins. Exported
+// for its test, which can't put a launcher in a top-level folder.
+export function installedBesideLauncher(root: string): string | undefined {
   const home = userHome();
-  const isOffLimits = contains(root, home) || contains(join(home, ".claude"), root);
+  const isOffLimits = isInside(root, home) || isInside(join(home, ".claude"), root);
   if (isOffLimits) return undefined;
   const programs: string[] = [];
   const folders = [{ path: root, depth: 0 }];
