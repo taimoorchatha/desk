@@ -20,6 +20,7 @@ import { cleanOutput } from "../machines/ssh.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
+import { userBusError } from "../service/systemd.ts";
 import type { Llm } from "../types.ts";
 import { checkBrowser } from "./doctor-browser.ts";
 
@@ -268,10 +269,17 @@ export async function checkPort(port: number, home: string): Promise<Check> {
 }
 
 // No service is fine: desk then runs while someone starts it. One that's
-// installed must be up, and on Linux must outlive the owner's logout.
+// installed must be up, and on Linux must outlive the owner's logout. A Linux
+// host with no user bus can run only a system unit, which install prints.
 export function checkService(host = thisHost()): Check {
   const name = "service";
   const status = serviceStatus(host);
+  const busError = host.platform === "linux" ? userBusError(host) : null;
+  if (!status?.installed && busError !== null) {
+    // Having no service is fine, so this is no failure; the way out rides in the detail.
+    const wayOut = "`desk service install` prints a system unit and the one sudo command that installs it";
+    return { name, ok: true, detail: `not installed, and this machine has no systemd user bus (${busError}), so a user service can't run here; ${wayOut}` };
+  }
   if (!status?.installed) return { name, ok: true, detail: "not installed, so desk runs only while you start it" };
   if (!status.running) {
     return { name, ok: false, detail: `installed on port ${status.port}, but not running`, fix: `run \`desk service install --port ${status.port}\` again.` };
@@ -279,6 +287,7 @@ export function checkService(host = thisHost()): Check {
   if (status.linger === false) {
     return { name, ok: false, detail: "running, but it stops when you log out", fix: `run \`sudo loginctl enable-linger ${host.user}\`.` };
   }
+  if (busError !== null) return { name, ok: true, detail: `running on port ${status.port}, as the system service desk.service (this machine has no systemd user bus)` };
   return { name, ok: true, detail: `running on port ${status.port}` };
 }
 
