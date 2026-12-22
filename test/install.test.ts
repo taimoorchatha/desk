@@ -91,8 +91,8 @@ test("installs the binary for this platform from the latest release, starts its 
   expect(statSync(installed()).mode & 0o777).toBe(0o755);
   expect(requested).toEqual(["/latest/download/SHASUMS256.txt", `/latest/download/desk-9.9.9-${hostTarget}`, "/api/status"]);
   expect(result.out).toContain("export PATH=");
-  // `desk open` asks the service's desk, in ~/.desk, not the shell's DESK_HOME.
-  expect(calls()).toEqual(["service status --json|/elsewhere", "service install|/elsewhere", "open|"]);
+  // The service runs on the shell's DESK_HOME, so `desk open` asks the desk there.
+  expect(calls()).toEqual(["service status --json|/elsewhere", "service install|/elsewhere", "open|/elsewhere"]);
 });
 
 // Installing again is how desk is upgraded, or pinned with DESK_VERSION.

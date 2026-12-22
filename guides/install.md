@@ -26,7 +26,7 @@ Install bubblewrap (`apt install bubblewrap`). Without a sandbox, desk refuses t
 
 ## Upgrading
 
-Run `desk update` (see [Updating](#updating) below), or run `install.sh` again. If the service is already installed, `install.sh` keeps the port and folder you gave it and says that it runs the old version until it restarts; run `desk service install` again, with the same `--port` and `--workspace`, to restart it.
+Run `desk update` (see [Updating](#updating) below), or run `install.sh` again. If the service is already installed, `install.sh` keeps the port and folder you gave it and says that it runs the old version until it restarts; run `desk service install` again, with the same `--port`, `--workspace` and `DESK_HOME`, to restart it.
 
 ## Uninstalling
 
@@ -49,7 +49,7 @@ Run `desk update` (see [Updating](#updating) below), or run `install.sh` again. 
 
 After `install.sh` on macOS, desk is already running and a signed-in tab is open on it. On Linux, open the link `install.sh` printed; if it started no service, run `desk`. `desk` prints a sign-in link, which works once within 10 minutes, and opens it in your browser on macOS (on Linux, open it yourself).
 
-- **Your data** lives in `~/.desk` (set `DESK_HOME` to move it). A service always uses `~/.desk`.
+- **Your data** lives in `~/.desk` (set `DESK_HOME` to move it). `desk service install` runs the service on the `DESK_HOME` of the shell you run it from, or `~/.desk`, and writes that folder into the service, so two desks can share a computer: `DESK_HOME=~/desk-release desk service install --port 4242`. Run `desk link` and `desk open` with the same `DESK_HOME` to reach that desk.
 - **The workspace,** the folder new threads work in, is `~/desk-workspace` unless you pass `--workspace PATH`. You can name another folder for each new thread, and move a thread later (see [Moving a chat to another folder](using.md#moving-a-chat-to-another-folder)).
 - **Back to desk later:** `desk open` opens the running desk in your browser, signed in.
 - **Something wrong?** `desk doctor` checks the sandbox, the model and each provider you added, the port, the service, the data folder, the workspace, git, ripgrep, disk space and the agent browser (on Linux, the libraries it needs), and says how to fix each failure. `desk doctor --agents` also starts each agent program you turned on and times it.

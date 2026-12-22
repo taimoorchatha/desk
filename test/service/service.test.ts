@@ -98,3 +98,28 @@ test("a desk started by hand on ~/.desk stops the install, which exits 5 and wri
     byHand.stop(true);
   }
 });
+
+test("DESK_HOME picks the service's data folder, and the unit pins it, or ~/.desk without it", async () => {
+  const chosen = linuxHost();
+  chosen.host.env.DESK_HOME = join(chosen.home, "release-desk");
+  expect(await install(chosen.host, freePort())).toBe(0);
+  expect(readFileSync(chosen.unit, "utf8")).toContain(`Environment=DESK_HOME=${join(chosen.home, "release-desk")}\n`);
+  const plain = linuxHost();
+  expect(await install(plain.host, freePort())).toBe(0);
+  expect(readFileSync(plain.unit, "utf8")).toContain(`Environment=DESK_HOME=${join(plain.home, ".desk")}\n`);
+});
+
+test("a desk started by hand on the DESK_HOME folder stops the install", async () => {
+  const { host, unit, printed, home } = linuxHost();
+  const folder = join(home, "dev-desk");
+  mkdirSync(folder, { mode: 0o700 });
+  host.env.DESK_HOME = folder;
+  const byHand = serveLinkSocket(linkSocketPath(folder), () => "http://127.0.0.1:4331/setup?code=ab");
+  try {
+    expect(await install(host, freePort())).toBe(5);
+    expect(printed).toEqual([`desk: a desk you started by hand holds ${folder}; stop it first, then install again`]);
+    expect(existsSync(unit)).toBe(false);
+  } finally {
+    byHand.stop(true);
+  }
+});

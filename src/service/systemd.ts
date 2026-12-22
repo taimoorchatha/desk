@@ -2,7 +2,7 @@
 // owner's user manager starts at boot, so desk runs with nobody logged in.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Host, type InstallOptions, type PlatformStatus, SERVICE_ENV } from "./index.ts";
+import { type Host, type PlatformStatus, SERVICE_ENV, type UnitOptions } from "./index.ts";
 
 const SYSTEMCTL = "/usr/bin/systemctl";
 const LOGINCTL = "/usr/bin/loginctl";
@@ -13,9 +13,9 @@ export function unitPath(env: Record<string, string | undefined>): string {
   return join(configHome, "systemd", "user", UNIT);
 }
 
-export function unitText(execPath: string, options: InstallOptions): string {
+export function unitText(execPath: string, options: UnitOptions): string {
   const workspace = options.workspace === undefined ? "" : ` --workspace ${options.workspace}`;
-  const environment = Object.entries(SERVICE_ENV).map(([name, value]) => `Environment=${name}=${value}`);
+  const environment = Object.entries({ ...SERVICE_ENV, DESK_HOME: options.home }).map(([name, value]) => `Environment=${name}=${value}`);
   return [
     "[Unit]",
     "Description=desk, a self-hosted AI agent workspace",
@@ -44,7 +44,7 @@ export function status(host: Host): PlatformStatus {
   return { installed, running, port: port === undefined ? null : Number(port), linger: lingerOn(host) };
 }
 
-export function install(host: Host, options: InstallOptions, wasInstalled: boolean): number {
+export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
   // Without linger the user manager, and desk with it, stops at logout. Turning
   // it on needs root, so the owner runs it; desk never asks for sudo.
   if (!lingerOn(host)) {
@@ -68,7 +68,7 @@ export function install(host: Host, options: InstallOptions, wasInstalled: boole
   return 0;
 }
 
-// For `desk update`: the unit is unchanged, so the port and workspace stay.
+// For `desk update`: the unit is unchanged, so the port, workspace and data folder stay.
 export function restart(host: Host): number {
   const result = host.run([SYSTEMCTL, "--user", "restart", UNIT]);
   if (result.code !== 0) host.print(`desk: systemctl --user restart ${UNIT} failed: ${result.stderr.trim()}`);

@@ -1,7 +1,7 @@
 // The macOS half of `desk service`: a launchd agent, kept alive by launchd.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { type Host, type InstallOptions, type PlatformStatus, SERVICE_ENV } from "./index.ts";
+import { type Host, type PlatformStatus, SERVICE_ENV, type UnitOptions } from "./index.ts";
 
 const LAUNCHCTL = "/bin/launchctl";
 const LABEL = "dev.desk";
@@ -19,10 +19,10 @@ function domain(host: Host): string {
 
 // Every value here is a fixed word, a number or a path install has checked
 // for XML-safe characters, so nothing needs escaping.
-export function plistText(execPath: string, options: InstallOptions): string {
+export function plistText(execPath: string, options: UnitOptions): string {
   const workspace = options.workspace === undefined ? [] : ["--workspace", options.workspace];
   const args = [execPath, "--port", String(options.port), ...workspace].map((arg) => `    <string>${arg}</string>`);
-  const environment = Object.entries(SERVICE_ENV).map(([name, value]) => `    <key>${name}</key><string>${value}</string>`);
+  const environment = Object.entries({ ...SERVICE_ENV, DESK_HOME: options.home }).map(([name, value]) => `    <key>${name}</key><string>${value}</string>`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -54,7 +54,7 @@ export function status(host: Host): PlatformStatus {
   return { installed, running, port: port === undefined ? null : Number(port), linger: null };
 }
 
-export function install(host: Host, options: InstallOptions, wasInstalled: boolean): number {
+export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {
   // launchd keeps a loaded agent's old definition, and refuses to bootstrap it twice.
   if (wasInstalled) host.run([LAUNCHCTL, "bootout", `${domain(host)}/${LABEL}`]);
   const path = plistPath(host.env);
@@ -70,7 +70,7 @@ export function install(host: Host, options: InstallOptions, wasInstalled: boole
 }
 
 // For `desk update`: -k stops the running desk first, and launchd starts the
-// new binary from the same plist, so the port and workspace stay.
+// new binary from the same plist, so the port, workspace and data folder stay.
 export function restart(host: Host): number {
   const result = host.run([LAUNCHCTL, "kickstart", "-k", `${domain(host)}/${LABEL}`]);
   if (result.code !== 0) host.print(`desk: launchctl kickstart failed: ${result.stderr.trim()}`);

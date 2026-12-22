@@ -4,7 +4,7 @@
 // Increment 2). systemd on Linux; launchd on macOS.
 import { createServer } from "node:net";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import packageJson from "../../package.json";
 import { isCompiled } from "../cli/doctor.ts";
 import { linkSocketPath } from "../http/link.ts";
@@ -29,12 +29,14 @@ export type Host = {
 };
 
 export type InstallOptions = { port: number; workspace?: string };
+// What a unit holds: the install options and the data folder it runs on.
+export type UnitOptions = InstallOptions & { home: string };
 // linger is null where it doesn't apply (macOS).
 export type PlatformStatus = { installed: boolean; running: boolean; port: number | null; linger: boolean | null };
 export type ServiceStatus = PlatformStatus & { version: string };
 
 type Platform = {
-  install: (host: Host, options: InstallOptions, wasInstalled: boolean) => number;
+  install: (host: Host, options: UnitOptions, wasInstalled: boolean) => number;
   uninstall: (host: Host) => number;
   restart: (host: Host) => number;
   status: (host: Host) => PlatformStatus;
@@ -104,24 +106,27 @@ function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-// The service keeps its data in ~/.desk: its unit sets no DESK_HOME.
-function serviceSocket(host: Host): string {
-  return linkSocketPath(join(host.env.HOME!, ".desk"));
+// The data folder the service runs on, found as config.ts finds desk's own:
+// the installing shell's DESK_HOME, else ~/.desk. The unit then pins it.
+function serviceHome(host: Host): string {
+  return resolve(host.env.DESK_HOME || join(host.env.HOME!, ".desk"));
 }
 
 async function install(host: Host, platform: Platform, options: InstallOptions): Promise<number> {
-  const paths = options.workspace === undefined ? [host.execPath] : [host.execPath, options.workspace];
+  const home = serviceHome(host);
+  const paths = [host.execPath, home];
+  if (options.workspace !== undefined) paths.push(options.workspace);
   const unsafe = paths.find((path) => !SAFE_PATH.test(path));
   if (unsafe !== undefined) {
     host.print(`desk: can't put ${JSON.stringify(unsafe)} in a service file; use a path of letters, digits and . _ / + - only`);
     return 1;
   }
-  // Only one desk may run on ~/.desk, so a service started beside a desk run by
-  // hand would exit at once and restart forever. A GET there mints no link.
+  // Only one desk may run on a data folder, so a service started beside a desk
+  // run by hand would exit at once and restart forever. A GET there mints no link.
   const current = platform.status(host);
-  const deskOnHome = await fetch("http://desk/", { unix: serviceSocket(host), signal: AbortSignal.timeout(2000) }).catch(() => null);
+  const deskOnHome = await fetch("http://desk/", { unix: linkSocketPath(home), signal: AbortSignal.timeout(2000) }).catch(() => null);
   if (deskOnHome && !current.running) {
-    host.print(`desk: a desk you started by hand holds ${join(host.env.HOME!, ".desk")}; stop it first, then install again`);
+    host.print(`desk: a desk you started by hand holds ${home}; stop it first, then install again`);
     return 5;
   }
   // Installing again over a running service finds its port taken by that service.
@@ -130,7 +135,7 @@ async function install(host: Host, platform: Platform, options: InstallOptions):
     host.print(`desk: port ${options.port} is in use on 127.0.0.1; pick another with --port`);
     return 3;
   }
-  return platform.install(host, options, current.installed);
+  return platform.install(host, { ...options, home }, current.installed);
 }
 
 export async function runService(action: "install" | "uninstall" | "status", options: InstallOptions & { json: boolean }, host = thisHost()): Promise<number> {
@@ -148,7 +153,7 @@ export async function runService(action: "install" | "uninstall" | "status", opt
     const code = await install(host, platform, options);
     // Run over SSH, so the owner is likely at a laptop that needs the way in.
     const overSsh = code === 0 && host.env.SSH_CONNECTION !== undefined;
-    if (overSsh) host.print(await tunnelTextWhenUp(serviceSocket(host), options.port));
+    if (overSsh) host.print(await tunnelTextWhenUp(linkSocketPath(serviceHome(host)), options.port));
     return code;
   }
   if (action === "uninstall") return platform.uninstall(host);

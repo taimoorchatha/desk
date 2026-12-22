@@ -19,7 +19,7 @@ function macHost(answers = {}) {
 test("the agent runs this binary, kept alive, with a fixed environment and no shell secrets", async () => {
   process.env.ANTHROPIC_API_KEY = "sk-test";
   try {
-    const { host, plist, calls } = macHost();
+    const { host, plist, calls, home } = macHost();
     host.env.ANTHROPIC_API_KEY = "sk-test";
     const port = freePort();
     expect(await runService("install", { port, workspace: "/Users/alice/work", json: false }, host)).toBe(0);
@@ -30,6 +30,8 @@ test("the agent runs this binary, kept alive, with a fixed environment and no sh
     expect(text).toContain("<key>DESK_NO_OPEN</key><string>1</string>\n    <key>DESK_SERVICE</key><string>1</string>\n");
     // Homebrew's folder on Apple Silicon, last: there the service finds rg, so search runs in the sandbox.
     expect(text).toContain("<key>PATH</key><string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>\n");
+    // With no DESK_HOME in the installing shell, the agent is pinned to ~/.desk.
+    expect(text).toContain(`<key>DESK_HOME</key><string>${join(home, ".desk")}</string>\n`);
     expect(text).not.toContain("sk-test");
     expect(text).not.toContain("ANTHROPIC");
     expect(calls).toEqual([`/bin/launchctl bootstrap gui/501 ${plist}`]);
@@ -42,7 +44,7 @@ test("the plist is one plutil accepts", () => {
   if (!existsSync("/usr/bin/plutil")) return;
   const { home } = macHost();
   const path = join(home, "check.plist");
-  writeFileSync(path, launchd.plistText("/usr/local/bin/desk", { port: 14151, workspace: "/srv/w" }));
+  writeFileSync(path, launchd.plistText("/usr/local/bin/desk", { port: 14151, workspace: "/srv/w", home: "/srv/desk-data" }));
   const lint = Bun.spawnSync(["/usr/bin/plutil", "-lint", path]);
   expect(lint.stdout.toString()).toContain("OK");
 });
@@ -52,7 +54,7 @@ test("installing again unloads the old agent, rewrites it and loads it", async (
   const port = freePort();
   await runService("install", { port, json: false }, fake.host);
   fake.calls.length = 0;
-  expect(launchd.install(fake.host, { port: 14152 }, true)).toBe(0);
+  expect(launchd.install(fake.host, { port: 14152, home: "/Users/alice/.desk" }, true)).toBe(0);
   expect(readFileSync(fake.plist, "utf8")).toContain("<string>14152</string>");
   expect(fake.calls).toEqual(["/bin/launchctl bootout gui/501/dev.desk", `/bin/launchctl bootstrap gui/501 ${fake.plist}`]);
   expect(launchd.status(fake.host)).toEqual({ installed: true, running: true, port: 14152, linger: null });
@@ -60,10 +62,10 @@ test("installing again unloads the old agent, rewrites it and loads it", async (
 
 test("a failed bootstrap is reported, and uninstall unloads and removes the agent", () => {
   const failing = macHost({ bootstrap: { code: 5, stderr: "Bootstrap failed: 5: Input/output error\n" } });
-  expect(launchd.install(failing.host, { port: 14151 }, false)).toBe(1);
+  expect(launchd.install(failing.host, { port: 14151, home: "/Users/alice/.desk" }, false)).toBe(1);
   expect(failing.printed).toEqual(["desk: launchctl bootstrap gui/501 failed: Bootstrap failed: 5: Input/output error"]);
   const fake = macHost();
-  launchd.install(fake.host, { port: 14151 }, false);
+  launchd.install(fake.host, { port: 14151, home: "/Users/alice/.desk" }, false);
   fake.calls.length = 0;
   expect(launchd.uninstall(fake.host)).toBe(0);
   expect(existsSync(fake.plist)).toBe(false);
