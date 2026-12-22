@@ -1,6 +1,6 @@
 // The macOS half of `desk service`: a launchd agent, kept alive by launchd.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type Host, type PlatformStatus, SERVICE_ENV, type UnitOptions } from "./index.ts";
 
 const LAUNCHCTL = "/bin/launchctl";
@@ -52,6 +52,14 @@ export function status(host: Host): PlatformStatus {
   const printed = installed ? host.run([LAUNCHCTL, "print", `${domain(host)}/${LABEL}`]) : null;
   const running = printed !== null && printed.code === 0 && printed.stdout.includes("state = running");
   return { installed, running, port: port === undefined ? null : Number(port), linger: null };
+}
+
+// A plist written before the data folder was pinned ran desk on ~/.desk.
+export function servedHome(host: Host): string | null {
+  const path = plistPath(host.env);
+  if (!existsSync(path)) return null;
+  const pinned = readFileSync(path, "utf8").match(/<key>DESK_HOME<\/key><string>([^<]+)<\/string>/)?.[1];
+  return pinned ?? resolve(host.env.HOME!, ".desk");
 }
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {

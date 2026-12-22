@@ -72,3 +72,12 @@ test("a failed bootstrap is reported, and uninstall unloads and removes the agen
   expect(fake.calls).toEqual(["/bin/launchctl bootout gui/501/dev.desk"]);
   expect(launchd.status(fake.host)).toEqual({ installed: false, running: false, port: null, linger: null });
 });
+
+test("servedHome reads the pinned data folder back, and a plist from before the pin means ~/.desk", () => {
+  const fake = macHost();
+  expect(launchd.servedHome(fake.host)).toBeNull();
+  launchd.install(fake.host, { port: 14151, home: "/Users/alice/desk-release" }, false);
+  expect(launchd.servedHome(fake.host)).toBe("/Users/alice/desk-release");
+  writeFileSync(fake.plist, launchd.plistText("/usr/local/bin/desk", { port: 14151, home: "/x" }).replace(/ *<key>DESK_HOME<\/key>.*\n/, ""));
+  expect(launchd.servedHome(fake.host)).toBe(join(fake.home, ".desk"));
+});

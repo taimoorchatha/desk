@@ -1,7 +1,7 @@
 // The Linux half of `desk service`: a systemd user unit. With linger on, the
 // owner's user manager starts at boot, so desk runs with nobody logged in.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type Host, type PlatformStatus, SERVICE_ENV, type UnitOptions } from "./index.ts";
 
 const SYSTEMCTL = "/usr/bin/systemctl";
@@ -42,6 +42,14 @@ export function status(host: Host): PlatformStatus {
   const port = installed ? readFileSync(path, "utf8").match(/^ExecStart=\S+ --port (\d+)/m)?.[1] : undefined;
   const running = installed && host.run([SYSTEMCTL, "--user", "is-active", "--quiet", UNIT]).code === 0;
   return { installed, running, port: port === undefined ? null : Number(port), linger: lingerOn(host) };
+}
+
+// A unit written before the data folder was pinned ran desk on ~/.desk.
+export function servedHome(host: Host): string | null {
+  const path = unitPath(host.env);
+  if (!existsSync(path)) return null;
+  const pinned = readFileSync(path, "utf8").match(/^Environment=DESK_HOME=(.+)$/m)?.[1];
+  return pinned ?? resolve(host.env.HOME!, ".desk");
 }
 
 export function install(host: Host, options: UnitOptions, wasInstalled: boolean): number {

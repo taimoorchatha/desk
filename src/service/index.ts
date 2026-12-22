@@ -42,6 +42,8 @@ type Platform = {
   uninstall: (host: Host) => number;
   restart: (host: Host) => number;
   status: (host: Host) => PlatformStatus;
+  // The data folder an installed service runs on, read back from its unit.
+  servedHome: (host: Host) => string | null;
 };
 
 // The service's whole environment. Nothing comes from the installing shell,
@@ -152,9 +154,11 @@ async function install(host: Host, platform: Platform, options: InstallOptions):
   }
   // Only one desk may run on a data folder, so a service started beside a desk
   // run by hand would exit at once and restart forever. A GET there mints no link.
+  // The desk answering may be the service itself, but only if it runs on this folder.
   const current = platform.status(host);
   const deskOnHome = await fetch("http://desk/", { unix: linkSocketPath(home), signal: AbortSignal.timeout(2000) }).catch(() => null);
-  if (deskOnHome && !current.running) {
+  const isServiceOnHome = current.running && platform.servedHome(host) === home;
+  if (deskOnHome && !isServiceOnHome) {
     host.print(`desk: a desk you started by hand holds ${home}; stop it first, then install again`);
     return 5;
   }

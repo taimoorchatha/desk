@@ -185,3 +185,49 @@ test("a desk started by hand on the DESK_HOME folder stops the install", async (
     byHand.stop(true);
   }
 });
+
+// A data folder a desk has run on: it holds desk's own desk.db.
+function deskFolder(folder: string) {
+  mkdirSync(folder, { mode: 0o700, recursive: true });
+  const db = openDb(join(folder, "desk.db"));
+  migrate(db, coreMigrations);
+  db.close();
+}
+
+test("a service running on one folder doesn't let a desk started by hand on another through", async () => {
+  const fake = linuxHost({ "is-active": { code: 0 } });
+  const port = freePort();
+  expect(await install(fake.host, port)).toBe(0);
+  const before = readFileSync(fake.unit, "utf8");
+  const folder = join(fake.home, "dev-desk");
+  deskFolder(folder);
+  const byHand = serveLinkSocket(linkSocketPath(folder), () => "http://127.0.0.1:4331/setup?code=ab");
+  try {
+    fake.calls.length = 0;
+    fake.printed.length = 0;
+    fake.host.env.DESK_HOME = folder;
+    expect(await install(fake.host, port)).toBe(5);
+    expect(fake.printed).toEqual([`desk: a desk you started by hand holds ${folder}; stop it first, then install again`]);
+    expect(readFileSync(fake.unit, "utf8")).toBe(before);
+    expect(fake.calls.filter((call) => call.includes("systemctl") && !call.includes("is-active"))).toEqual([]);
+  } finally {
+    byHand.stop(true);
+  }
+});
+
+test("the running service answering on its own folder doesn't stop installing again, and a unit from before DESK_HOME means ~/.desk", async () => {
+  const fake = linuxHost({ "is-active": { code: 0 } });
+  const port = freePort();
+  const folder = join(fake.home, ".desk");
+  deskFolder(folder);
+  // A unit written before the data folder was pinned: its service ran on ~/.desk.
+  mkdirSync(join(fake.home, "config", "systemd", "user"), { recursive: true });
+  writeFileSync(fake.unit, `[Service]\nExecStart=/home/alice/.local/bin/desk --port ${port}\n`);
+  const service = serveLinkSocket(linkSocketPath(folder), () => "http://127.0.0.1:4331/setup?code=ab");
+  try {
+    expect(await install(fake.host, port)).toBe(0);
+    expect(readFileSync(fake.unit, "utf8")).toContain(`Environment=DESK_HOME=${folder}\n`);
+  } finally {
+    service.stop(true);
+  }
+});

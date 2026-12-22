@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as systemd from "../../src/service/systemd.ts";
 import { fakeHost, LINGER_ON } from "./host.ts";
@@ -86,4 +86,13 @@ test("uninstall stops the service and removes the unit", () => {
   expect(fake.calls).toEqual(["/usr/bin/systemctl --user disable --now desk.service", "/usr/bin/systemctl --user daemon-reload"]);
   expect(systemd.uninstall(fake.host)).toBe(0);
   expect(fake.printed.at(-1)).toBe("desk: no service is installed");
+});
+
+test("servedHome reads the pinned data folder back, and a unit from before the pin means ~/.desk", () => {
+  const fake = linuxHost();
+  expect(systemd.servedHome(fake.host)).toBeNull();
+  systemd.install(fake.host, { port: 14151, home: "/srv/desk-release" }, false);
+  expect(systemd.servedHome(fake.host)).toBe("/srv/desk-release");
+  writeFileSync(fake.unit, "[Service]\nExecStart=/home/alice/.local/bin/desk --port 14151\n");
+  expect(systemd.servedHome(fake.host)).toBe(join(fake.home, ".desk"));
 });
