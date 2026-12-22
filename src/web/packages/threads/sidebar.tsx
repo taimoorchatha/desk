@@ -12,7 +12,7 @@ import { Slot, useRegistry, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
 import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
-import { ancestorsOf, buildTree, familyOf, hasOpenAsk } from "../children/tree.ts";
+import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads } from "../children/tree.ts";
 import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
@@ -74,18 +74,19 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     void openPalette?.run({ store, thread: threadInUrl() }, "");
   };
   // Archiving a chat hides it with all its branches and the chats under it.
-  // Imported records have their own list (docs/spec/import.md, decision 9).
-  const tree = useMemo(() => buildTree(threads.filter((thread) => thread.kind !== "imported")), [threads]);
+  // Imported records mix in, nested as their source had them (docs/spec/import.md, decision 9).
+  const listed = useMemo(() => listedThreads(threads), [threads]);
+  const tree = useMemo(() => buildTree(listed), [listed]);
   const activeSummary = threads.find((thread) => thread.id === active);
   const activeChat = activeSummary?.chat ?? active;
-  const activeChatSummary = threads.find((thread) => thread.id === activeChat);
+  const activeChatSummary = listed.find((thread) => thread.id === activeChat);
   useEffect(() => {
     const isBranchOfChat = activeSummary !== undefined && activeSummary.kind !== "btw";
     if (isBranchOfChat && typeof localStorage !== "undefined") localStorage.setItem(lastBranchKey(activeChat!), activeSummary.id);
   }, [activeSummary?.id, activeSummary?.kind, activeChat]);
   // A chat opened from a link or a notice shows, so its parents unfold.
   useEffect(() => {
-    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const byId = new Map(listed.map((thread) => [thread.id, thread]));
     // A branch has no parent of its own: its chat does.
     const parents = ancestorsOf(activeChatSummary, byId).filter((id) => !unfolded.has(id));
     if (parents.length > 0) setUnfolded(new Set([...unfolded, ...parents]));
@@ -113,7 +114,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     if (branch !== chat) e.preventDefault();
     pick(branch, e);
   };
-  // From a page (#settings, #imported) a cleared hash brings the shell back,
+  // From a page (#settings) a cleared hash brings the shell back,
   // and the pane shell reopens the layout it saved. On the chats view the
   // link does nothing, so it never drops the chat in focus.
   const goHome = (e: MouseEvent) => {

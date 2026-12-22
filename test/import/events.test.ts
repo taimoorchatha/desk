@@ -80,7 +80,8 @@ test("a chat becomes a record's thread.created, one import.message per item, the
     { i: 2, role: "call", text: '{"command":["npm","test"]}', name: "shell", call: "call_7" },
     { i: 3, role: "result", text: "1 failing", call: "call_7", status: "error" },
   ]);
-  expect(stored[5]).toEqual({ messages: 4, hash: importHash(chat.items), skipped: { event_msg: 3 } });
+  // The newest time the chat holds, so the list can sort by it.
+  expect(stored[5]).toEqual({ messages: 4, hash: importHash(chat.items), skipped: { event_msg: 3 }, updatedAt: "2026-08-12T14:03:00Z" });
   expect(buildRequest(threadEvents(db, "r1"), { maxTokens: 1000 }).messages).toEqual([]);
 });
 

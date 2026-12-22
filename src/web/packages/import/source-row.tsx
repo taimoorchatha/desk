@@ -108,8 +108,7 @@ export function SourceItem({ source, onImported }: { source: SourceRow; onImport
       )}
       {hasEnded && (
         <p className="import-done">
-          {undone ? "Undone: these chats are out of sight. " : `${endLine(view)} `}
-          {!undone && <a href="#imported">Open Imported</a>}{" "}
+          {undone ? "Undone: these chats are out of sight. " : `${endLine(view)} They are in the thread list, marked Imported. `}
           <button type="button" className="link" onClick={() => void run(() => undo(view.id, !undone))}>{undone ? "Restore" : "Undo"}</button>
         </p>
       )}

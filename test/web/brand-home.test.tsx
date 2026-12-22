@@ -46,7 +46,7 @@ test("the brand is a keyboard-reachable link named 'desk home'", () => {
   expect(brand().textContent).toBe("desk");
 });
 
-for (const page of ["#settings", "#imported", "#connect"]) {
+for (const page of ["#settings", "#connect"]) {
   test(`from ${page} the brand clears the hash, which brings the chats view back`, async () => {
     (globalThis as any).location.hash = page;
     await clickBrand();

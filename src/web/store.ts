@@ -47,6 +47,23 @@ export const DEFAULT_TITLE = "New thread";
 // frame every 3 s keeps the hold while the owner types, without one per key.
 export const TYPING_EVERY_MS = 3000;
 
+function importChange(summary: ThreadSummary, event: StoredEvent): Partial<ThreadSummary> {
+  const imported = summary.imported!;
+  if (event.type === "import.hidden") return { imported: { ...imported, hidden: (event.data as EventData["import.hidden"]).hidden } };
+  if (event.type === "import.parent") return { imported: { ...imported, parent: (event.data as EventData["import.parent"]).parent } };
+  if (event.type !== "import.complete") return {};
+  const at = atOf((event.data as EventData["import.complete"]).updatedAt);
+  const isNewer = at !== undefined && at > summary.updatedAt;
+  return isNewer ? { imported: { ...imported, done: true }, updatedAt: at } : { imported: { ...imported, done: true } };
+}
+
+// An ISO time as an HLC string (src/node/clock.ts), so it sorts with event times.
+function atOf(iso: string | undefined): string | undefined {
+  const ms = iso === undefined ? NaN : Date.parse(iso);
+  if (Number.isNaN(ms)) return undefined;
+  return `${String(ms).padStart(13, "0")}-000000`;
+}
+
 export function createStore() {
   let state: ClientState = { cursor: 0, synced: false, threads: new Map(), events: new Map(), live: new Map(), held: new Map(), restart: null, connection: "connecting", lostAt: null, pool: null, compacting: new Map(), browsers: new Map() };
   const listeners = new Map<string, Set<() => void>>();
@@ -164,6 +181,11 @@ export function createStore() {
       if (branch) Object.assign(summary, { chat: branch.chat, branchFrom: branch.from, branchAfter: branch.after });
       if (data.kind === "btw" || data.kind === "imported") summary.kind = data.kind;
       if (data.parent) Object.assign(summary, { parent: data.parent.thread, childBy: data.parent.by, depth: data.parent.depth });
+      if (data.imported) {
+        const { source, id, createdAt, updatedAt } = data.imported;
+        summary.imported = { source, id, done: false, hidden: false };
+        summary.updatedAt = atOf(updatedAt ?? createdAt) ?? event.at;
+      }
       setThread(summary);
       changed.push("threads", `chat:${branch?.chat ?? thread}`);
       return changed;
@@ -171,7 +193,9 @@ export function createStore() {
 
     // A branch shows its ancestors' events, so it listens to its whole chat.
     changed.push(`chat:${state.threads.get(thread)?.chat ?? thread}`);
-    const change: Partial<ThreadSummary> = { updatedAt: event.at };
+    const summary = state.threads.get(thread);
+    // A record sorts by its chat's own activity, not by when desk imported or renamed it.
+    const change: Partial<ThreadSummary> = summary?.imported ? importChange(summary, event) : { updatedAt: event.at };
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
     if (event.type === "thread.archived") change.archived = (event.data as EventData["thread.archived"]).archived;
     if (event.type === "thread.workspace_changed") change.workspace = (event.data as EventData["thread.workspace_changed"]).workspace;

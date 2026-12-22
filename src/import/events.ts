@@ -59,6 +59,8 @@ export function messageEvents(chat: ChatToImport, thread: string, from = 0, hash
     data: messageOf(item, from + index),
   }));
   const complete: EventData["import.complete"] = { messages: chat.items.length, hash };
+  const updatedAt = chat.updatedAt ?? chat.items.findLast((item) => item.at !== undefined)?.at;
+  if (updatedAt) complete.updatedAt = updatedAt;
   if (Object.keys(chat.skipped).length > 0) complete.skipped = chat.skipped;
   events.push({ thread, type: "import.complete", data: complete });
   return events;

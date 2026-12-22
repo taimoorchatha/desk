@@ -12,14 +12,6 @@
 .import-progress progress { flex: 1; }
 .import-batches li { margin: 4px 0; font-size: 13px; }
 
-/* Imported: the sidebar row and the list page (imported.tsx). */
-.sidebar .imported-link { margin-top: 8px; }
-.imported-filters { display: flex; gap: 8px; margin: 12px 0; }
-.imported-filters input { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
-.imported-list { list-style: none; margin: 0; padding: 0; }
-.imported-list li { margin: 0 0 10px; overflow-wrap: anywhere; }
-.imported-children { margin: 10px 0 0 6px; padding-left: 14px; border-left: 1px solid var(--border); }
-
 /* A record (record.tsx, message.tsx, files.tsx, continue.tsx). */
 .record-header { padding: 6px var(--gap) 0; }
 .record-header p { max-width: 760px; margin: 0 auto 4px; overflow-wrap: anywhere; }
@@ -40,8 +32,3 @@
 .from-summary textarea { display: block; width: 100%; min-height: 48px; margin-bottom: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
 /* A call's or a result's own actions row sits under its text, inside the card. */
 .imported-part.with-actions { margin-bottom: 22px; }
-.imported-row { display: flex; align-items: baseline; gap: 4px; }
-.imported-fold { flex: none; width: 18px; padding: 0; border: none; background: none; color: var(--muted); font: inherit; cursor: pointer; }
-.imported-fold:hover { color: var(--text); }
-.imported-list .notice { padding-left: 22px; }
-.imported-folds { display: flex; gap: 12px; margin: 0 0 10px; }

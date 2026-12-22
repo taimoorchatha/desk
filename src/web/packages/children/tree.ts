@@ -19,6 +19,34 @@ function anchorOf(thread: ThreadSummary, byId: Map<string, ThreadSummary>): Thre
   return byId.get(parent.chat ?? parent.id) ?? parent;
 }
 
+// The threads the list shows: chats, and imported records an import finished
+// and no undo hid. A record names its parent by the source's id, so it hangs
+// under the most recently active shown record with that id (import.md, decision
+// 12). A loop of parents, which a hand-made file can hold, is cut where it
+// closes, so each record in it still shows.
+export function listedThreads(threads: ThreadSummary[]): ThreadSummary[] {
+  const isShown = (thread: ThreadSummary) => !thread.imported || (thread.imported.done && !thread.imported.hidden);
+  const shown = threads.filter(isShown);
+  const keyOf = (source: string, id: string) => JSON.stringify([source, id]);
+  const byKey = new Map<string, ThreadSummary>();
+  for (const thread of shown) {
+    if (!thread.imported) continue;
+    const key = keyOf(thread.imported.source, thread.imported.id);
+    const known = byKey.get(key);
+    if (!known || thread.updatedAt > known.updatedAt) byKey.set(key, thread);
+  }
+  const parentOf = new Map<string, string>();
+  for (const thread of shown) {
+    const imported = thread.imported;
+    const parent = imported?.parent === undefined ? undefined : byKey.get(keyOf(imported.source, imported.parent))?.id;
+    if (parent === undefined || parent === thread.id) continue;
+    let closesLoop = false;
+    for (let at: string | undefined = parent; at !== undefined && !closesLoop; at = parentOf.get(at)) closesLoop = at === thread.id;
+    if (!closesLoop) parentOf.set(thread.id, parent);
+  }
+  return shown.map((thread) => (parentOf.has(thread.id) ? { ...thread, parent: parentOf.get(thread.id) } : thread));
+}
+
 export function buildTree(threads: ThreadSummary[]): Tree {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const tree: Tree = { top: [], under: new Map(), archived: [], branches: new Map() };

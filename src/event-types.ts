@@ -115,7 +115,8 @@ export type EventData = ContextEventData & {
   };
   // Last in an import: a record without it is unfinished and not listed.
   // hash: SHA-256 over each item's role and text, to tell same, grown and changed apart.
-  "import.complete": { messages: number; hash: string; skipped?: Record<string, number> };
+  // updatedAt: the chat's newest activity as this import saw it, which the list sorts by.
+  "import.complete": { messages: number; hash: string; skipped?: Record<string, number>; updatedAt?: string };
   // Undo (hidden) or restore an import batch; nothing is deleted.
   "import.hidden": { batch: string; hidden: boolean };
   // The record sits under its source's chat `parent` (that chat's id in the

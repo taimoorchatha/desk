@@ -92,4 +92,8 @@ export type ThreadSummary = {
   childBy?: ChildOf["by"];
   depth?: number;
   kind?: "chat" | "btw" | "imported"; // absent means "chat"
+  // On an imported record only (docs/spec/import.md): its source and id there,
+  // whether an import finished it, whether its batch is undone, and the
+  // source's id of the chat it sits under.
+  imported?: { source: string; id: string; done: boolean; hidden: boolean; parent?: string };
 };

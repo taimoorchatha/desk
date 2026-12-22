@@ -473,7 +473,7 @@ Made in CCL (2026-12-20), except the golden-path renumbering, made earlier on th
 4. **After a restart, children carry on** like any chat (recommended), or wait for you?
 5. **The owner joining takes a child over** and lifts its budget (recommended). Or keep the budget until you remove it by hand?
 6. **Archive cascades** to children (recommended), or archive only the chat you chose?
-7. **Imported records.** Make "Continue" a child of the record? Recommendation: **no.** Records live in their own Imported list, so the continuation would be hidden there; `continues` already links them, and the continuation belongs in your main list.
+7. **Imported records.** Make "Continue" a child of the record? Recommendation: **no.** A child is folded away under its parent, so the continuation would be hidden under its record; `continues` already links them, and the continuation belongs at the top of your list.
 8. **Other providers for children.** A child on another provider or an ACP agent, named in the start line (recommended), or the parent's provider only?
 9. **Triage defaults.** "Let a worker decide" for every chat, 3 automatic continues per parent per hour, the cheapest model on the parent's provider, 4,000 tokens a call (recommended)? Or "Always a note" until you've watched the worker for a while?
 10. **Browser notifications.** Off until you turn them on in Settings (recommended), or ask the browser the first time a triage says notify?

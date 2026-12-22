@@ -149,13 +149,13 @@ test("Import shows a bar and Cancel while it writes, then what was left", async 
   await ui.done();
 });
 
-test("a finished import opens Imported, and Undo then Restore hide and show its batch", async () => {
+test("a finished import says where its chats are, and Undo then Restore hide and show its batch", async () => {
   const calls = fakeDesk({ jobs: [progress(), progress()] });
   const ui = await render();
   await ui.click("Check");
   await ui.click("Import 215 chats");
   expect(ui.text()).toContain("Imported 215 chats.");
-  expect(ui.find((node) => node.tagName === "a" && ui.props(node).href === "#imported")).toHaveLength(1);
+  expect(ui.text()).toContain("They are in the thread list, marked Imported.");
   await ui.click("Undo");
   expect(calls.find((call) => call.url === "/api/imports/batches/batch-1/hide")?.body).toEqual({ hidden: true });
   expect(ui.text()).toContain("Undone");

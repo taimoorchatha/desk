@@ -10,7 +10,7 @@ The research used official sources only (vendor docs and the tools' own repos), 
 
 - **Settings, Import.** One row per source desk finds on this machine, with a count ("Claude Code · 241 chats"). Rows for exports you download (ChatGPT, Claude.ai) and for a desk file take a path. **Check** shows what would come in; **Import** brings it in, with progress; **Undo** takes the whole batch back out of sight.
 - **`desk import <source> [path]`** on the command line does the same, fastest while desk is stopped.
-- **Imported chats are records,** kept under **Imported** in the sidebar, by their original dates, searchable like any chat. Each shows its messages, tool calls and results the way desk shows its own.
+- **Imported chats are records,** in the main thread list with an **Imported** mark, sorted by their own last activity, searchable like any chat. Each shows its messages, tool calls and results the way desk shows its own.
 - **Continue any of them.** Type in an imported chat and desk opens a new desk chat that carries the old conversation, on any model or provider you pick. A chat too long to carry whole is read-only until you choose: carry the recent part, or have desk summarize it first.
 - **A format anyone can write to** (`desk-import`, JSON Lines, below), so a harness desk has no reader for, a tool desk doesn't know yet, or another desk can hand its chats over. `desk export` writes it.
 - **Nothing leaves the machine.** Import makes no network request and sends nothing to a model. Secrets in old transcripts (API keys, tokens, private keys) are replaced before they are written.
@@ -126,7 +126,7 @@ Each imported chat becomes one desk thread, written only by appending:
    };
    ```
    Every text field is a flat string, so desk's redaction blanks it through `redactFields` with no new code: `redactFields["import.message"] = ["text", "thinking"]`.
-3. **`import.complete {messages, hash, skipped}`** last. `hash` is a SHA-256 over each item's role and text in order, so a re-import can tell "the same", "grew" and "changed" apart (decision 5). A record with no `import.complete` is unfinished and isn't listed.
+3. **`import.complete {messages, hash, skipped, updatedAt}`** last. `hash` is a SHA-256 over each item's role and text in order, so a re-import can tell "the same", "grew" and "changed" apart (decision 5). `updatedAt` is the chat's own last activity as this import read it (its `updated_at`, else its newest item's `at`), which the thread list sorts by (decision 9). A record with no `import.complete` is unfinished and isn't listed.
 
 **Caps:** `text` and `thinking` 1 MB each, a call's input or a result's output 256 KB, with `cut` saying how much was left out. The record keeps the rest exactly as the source had it, apart from replaced secrets.
 
@@ -149,7 +149,7 @@ continues?: { record: string; through: string; how: "whole" | "recent" | "summar
 
 `through` is the last `import.message` id the chat carries. `from`, present only when the transcript left older messages out, is the first it carries: redacting a message before it leaves the note alone (`src/store/redact.ts`). The record's header says "Continued in <chat>"; the new chat's header says "Continues <title>, imported from Codex (open)".
 
-**Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, because records live in their own Imported list and a child would be folded away there (child-chats.md, question 7: recommendation no, kept).
+**Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, so it never sits folded away under its record (child-chats.md, question 7: recommendation no, kept).
 
 **How the first request is built, exactly.** The owner types in the record's composer and presses Send. The import route, in one transaction:
 1. appends the new chat's `thread.created`, with desk's usual system prompt and tools for a new chat (as `postThread` builds them), `provider` and `model` as picked, `workspace` the default folder (or the record's `cwd`, when it exists and the owner ticks "Work in <folder>"), and `continues`;
@@ -193,14 +193,14 @@ The imported title, a source no reader names (`source "<its name>"`, and "from a
 - **A chat that grew** (the source has more items, and the hash of the first `messages` items matches): the new items are appended to the same record as more `import.message` events and a new `import.complete`. A still-running Claude Code or Codex session can be imported again later and picks up where it left off.
 - **A chat that changed** (the hash differs, e.g. the tool compacted or rewrote it): imported as a new record, titled "<title> (changed since <date>)". The old one stays.
 - **An unfinished record** (desk stopped or the job was cancelled mid-chat): the next run appends from its last `i`.
-- **Undo** a batch: one `import.hidden {batch, hidden: true}` on each of the batch's threads, written in the same slices as the import. Hidden records leave the Imported list and search; nothing is deleted, and **Restore** writes `hidden: false`. A chat continued from a hidden record stays, and says its record was undone. A hidden record's key no longer counts, so importing again makes new records. Removing the data for good is redaction (open question 11).
+- **Undo** a batch: one `import.hidden {batch, hidden: true}` on each of the batch's threads, written in the same slices as the import. Hidden records leave the thread list and search; nothing is deleted, and **Restore** writes `hidden: false`. A chat continued from a hidden record stays, and says its record was undone. A hidden record's key no longer counts, so importing again makes new records. Removing the data for good is redaction (open question 11).
 
 ```ts
-"import.complete": { messages: number; hash: string; skipped?: Record<string, number> };
+"import.complete": { messages: number; hash: string; skipped?: Record<string, number>; updatedAt?: string };
 "import.hidden": { batch: string; hidden: boolean };
 ```
 
-**No new table.** The Imported list, the keys and the batches are read from these events (by type index) and from the `threads` row, whose `kind` column already exists. So `rebuildProjections` is unchanged and nothing outside the log holds import state, except the in-memory progress of a running job.
+**No new table.** The listed records, the keys and the batches are read from these events (by type index) and from the `threads` row, whose `kind` column already exists. So `rebuildProjections` is unchanged and nothing outside the log holds import state, except the in-memory progress of a running job.
 
 ### 6. Big imports without slowing desk
 
@@ -208,7 +208,7 @@ The owner's old harness holds about 1,500 chats and 494,000 messages. That must 
 
 - **Parsing runs in a Worker.** One ChatGPT `conversations.json` can be hundreds of MB, and `JSON.parse` on it blocks for seconds. Readers run in a `Worker` and post one `ImportedChat` at a time to desk's thread, which writes. At most 4 chats wait in between, so a slow write slows the reader instead of filling memory.
 - **Writing in slices.** The writer appends inside one outer transaction per slice (`appendEvent`'s own transaction nests as a savepoint), at most 300 events or 15 ms, whichever comes first, then yields to the event loop. So the longest stall an import adds stays inside isolation.md's 100 ms budget, a running reply streams on, and a click is answered. While any reply runs, slices drop to 100 events.
-- **The browser never gets the messages through the live socket.** Today a new tab replays the whole log, and 494,000 messages would be hundreds of MB in every tab. So `import.message` is a **cold type**: `src/http/live.ts` leaves it out of the replay and the live frames (IME, a core change). The record view loads a record's messages from a guarded route, 200 at a time, as it scrolls. `thread.created`, `import.complete` and `import.hidden` are small and are sent as usual, so the sidebar's Imported count stays live. HJ (isolation.md), if built, makes this general; until then the cold list is one constant.
+- **The browser never gets the messages through the live socket.** Today a new tab replays the whole log, and 494,000 messages would be hundreds of MB in every tab. So `import.message` is a **cold type**: `src/http/live.ts` leaves it out of the replay and the live frames (IME, a core change). The record view loads a record's messages from a guarded route, 200 at a time, as it scrolls. `thread.created`, `import.complete` and `import.hidden` are small and are sent as usual, so the records in the sidebar stay live. HJ (isolation.md), if built, makes this general; until then the cold list is one constant.
 - **Search keeps up as it goes.** After each slice the job calls the search index's `catchUp`, which then indexes only that slice. Otherwise the first search after a big import would index all 494,000 rows at once. `textOf` adds `import.message`'s text for user and assistant messages, never tool output or thinking, as for desk's own chats.
 - **Disk.** The dry run estimates the bytes the log will grow by. desk refuses to start if that is more than the free space less 1 GB, and checkpoints the WAL (`wal_checkpoint(TRUNCATE)`) when the job ends.
 - **The CLI while desk is stopped** is the fastest path: the same reader and writer in one process, slices of 2,000 events, no yielding. `desk import` checks the link socket as `serve.ts` does; while desk runs it says "desk is running: import from Settings, Import, or stop desk first". `--dry-run` and the source list work either way, since they write nothing. It indexes search at the end.
@@ -265,8 +265,8 @@ Old transcripts hold what tools printed: `.env` files, `env` output, tokens past
 - **A source not found** is shown greyed with where desk looked, once, in small text. No logos.
 - **Check** runs the dry run and shows one line, then a short preview: "212 new · 29 already here · 3 grew · 18,420 messages · 41 secrets will be replaced · 2 files too large · about 310 MB". The preview lists the first 20 chats (title, date, message count) and any read problems. A **Since** date and the **Flag secrets only** switch sit under it. Then **Import 212 chats**.
 - **While it runs:** a bar, "1,204 of 18,420 messages", and **Cancel**. The screen can be left; the job goes on.
-- **After:** "Imported 212 chats. [Open Imported] [Undo]".
-- **The sidebar** gets one row at the bottom, **Imported (1,512)**, which opens a list page: a source filter, a search box, newest first by original date. Imported chats never mix into the main list.
+- **After:** "Imported 212 chats. They are in the thread list, marked Imported. [Undo]".
+- **The sidebar** lists records with the chats, each marked **Imported**, once its import finished and while its batch isn't undone. A record sorts by its chat's own last activity: the `updatedAt` of its newest `import.complete`, else its `thread.created`'s `imported.updatedAt` or `createdAt`, never the time desk imported or renamed it. So a chat that grew in its source rises when the next import brings it in. (The owner chose this on 2026-12-22, over a separate Imported page.)
 - **A record** looks like a desk chat in desk's own style: the owner's messages, the assistant's text (Markdown as desk renders it, never HTML), tool calls as collapsed cards (name, input, output), thinking collapsed, and a header line "Imported from Codex · Aug 12, 2026 · 214 messages". Its composer says "Continue this chat" (decision 4), or shows the two buttons when it is long.
 
 **The CLI:**
@@ -314,7 +314,7 @@ The Import screen already shows what desk finds. Optionally (IMM, protected file
 
 A source may nest its chats: a workstream inside another, a helper chat run for the chat it works for. A `chat` line's `parent` names the chat it sits under, by its `id` in the same source. desk keeps it as one event on the record, **`import.parent {parent?}`**, written when an import first reads a parent, or a different one; absent, the record is back at the top. A re-import that changes nothing else writes nothing, and one that moves a chat writes one event, so links come in for records already imported.
 
-**Not a child chat.** A record is history: it has no `parent` on its `thread.created` (child-chats.md), since that would make it a chat its parent can wake and steer. The link is shown only on the Imported page, which draws each record under its parent's, indented, when both are in the list it shows. A parent starts folded, its line saying how many chats sit under it, and its ▸ button unfolds them; Unfold all and Fold all do every parent at once, and the folds stay while the list is read again; a parent that is hidden, archived away from the child, filtered out or never imported leaves the child at the top. A loop of parents, which a hand-made file can hold, puts its first record at the top and shows each record once. `GET /api/imports/records` gives each record its `parent` as the parent record's thread, resolved through the newest record of that key, so a changed chat's children follow it.
+**Not a child chat.** A record is history: it has no `parent` on its `thread.created` (child-chats.md), since that would make it a chat its parent can wake and steer. The thread list nests a record under its parent's the way it nests child chats, folded, with the same line saying how many chats sit under it (`listedThreads` in `src/web/packages/children/tree.ts`). The parent is the most recently active shown record of that key, so a changed chat's children follow it; a parent that is hidden, unfinished or never imported leaves the child at the top, and an archived one does as it does for a child chat. A loop of parents, which a hand-made file can hold, is cut where it closes, so each record shows once. `GET /api/imports/records` gives each record its `parent` the same way, resolved through the newest record of that key.
 
 ## Golden paths (G420 to G437)
 
@@ -324,9 +324,9 @@ G364 to G373 are chatgpt.md's, G374 to G387 acp.md's and G390 to G409 ultracode.
 |---|---|---|---|
 | G420 | Sources found | Open Settings, Import. | Claude Code, Codex, pi, oh-my-pi and Kiro CLI rows with the fixtures' counts; ChatGPT, Claude.ai and desk-import rows with a path field. No file under the fixture home was opened (counted with the test's open hook). |
 | G421 | Dry run | Check on Claude Code. | The line of counts, the preview, "2 secrets will be replaced", one read problem naming its file and line. The log's newest cursor is unchanged. |
-| G422 | Import | Import. | Progress, then "Imported N chats". The main list is unchanged; **Imported (N)** lists them by original date. A record shows user and assistant messages, a tool card with input and output, thinking collapsed, the header line. DevTools: the live socket carried no `import.message`. |
+| G422 | Import | Import. | Progress, then "Imported N chats". The records are in the main list, marked Imported, by their own dates. A record shows user and assistant messages, a tool card with input and output, thinking collapsed, the header line. DevTools: the live socket carried no `import.message`. |
 | G423 | Again, grown, changed | Import again. Append two lines to a fixture session; import. Rewrite an early line of another; import. | "0 new · N already here". Then "1 grew": the same record shows the two new messages. Then "1 changed": a second record "(changed since ...)". |
-| G424 | Undo and restore | Undo the batch from Recent imports. Search a word from a record. Restore. | The records leave Imported and search finds nothing; the log still holds every event. Restore brings them back. |
+| G424 | Undo and restore | Undo the batch from Recent imports. Search a word from a record. Restore. | The records leave the list and search finds nothing; the log still holds every event. Restore brings them back. |
 | G425 | Secrets | Import the secrets fixture (an `sk-ant-` key, an `AKIA` key, a PEM block, `PASSWORD=` in tool output). Then again with "Flag secrets only" into a fresh `DESK_HOME`. | First: each shows `[redacted: <kind>]`, a search for the key finds nothing, and `desk.db` and the search file don't contain it (grep). Second: text as it was, each match listed with its chat and message. |
 | G426 | Continue a small chat | Open a short record. Type "What did we decide?" and Send. | A new chat opens, "Continues <title>, imported from Claude Code". The fake model's request: the pinned system prompt and tools, one user turn holding the owner's text then the transcript, exactly as decision 4 shows. The record says "Continued in <chat>". A second message's request starts with the first's bytes. |
 | G427 | Continue on another provider | Pick an OpenAI-compatible fake endpoint, continue a Codex record. | The Responses body holds the same transcript as `input_text`; no `function_call` from the record appears. |
@@ -358,7 +358,7 @@ Each follows "Rules for every package" in `docs/spec/tonight.md`: at most 150 li
 | IMI: routes | IMD, IME, IMG | 1: sources, check, start, jobs, cancel (~120). 2: records, messages pages, hide, files (~110) | new `src/http/imports.ts`, the spread line in `src/http/routes.ts`; new `test/http/imports.test.ts` |
 | IMJ: continuing | IMI | 1: `transcript.ts`: the text, the budget, the recent part (~110). 2: the continue route, `whole` and `recent`, in one transaction (~70). 3: the summary chat and "Continue from this summary" (~90) | new `src/import/{transcript,continue}.ts`, `src/http/imports.ts`; new `test/import/{transcript,continue}.test.ts` |
 | IMK: the CLI | IMD, IMF | 1: `desk import` (list, check, run, undo, restore) with the running-desk check (~120). 2: `desk export` (~90) | `src/cli/args.ts`, `src/main.ts`, new `src/import/{cli,export}.ts`; new `test/import/{cli,export}.test.ts` |
-| IML: the web | IMI, IMJ | 1: Settings, Import (~140). 2: the Imported row and list page (~90). 3: the record view: the `import.message` renderer, paging, the header, the Continue composer and buttons (~140). 4: "Continues ..." and "Continued in ..." lines; `web/store.ts` keeps `kind: "imported"` (~40) | new `src/web/packages/imports/*`, `src/web/packages/index.ts` (one line), `src/web/store.ts` |
+| IML: the web | IMI, IMJ | 1: Settings, Import (~140). 2: the Imported mark (~15). 3: the record view: the `import.message` renderer, paging, the header, the Continue composer and buttons (~140). 4: "Continues ..." and "Continued in ..." lines; `web/store.ts` keeps `kind: "imported"` (~40) | new `src/web/packages/imports/*`, `src/web/packages/index.ts` (one line), `src/web/store.ts` |
 | IMM: doctor (**protected file, optional**) | IMF; **the owner's approval** | 1: `src/import/doctor.ts` and two lines in `src/cli/doctor.ts` (~60) | new `src/import/doctor.ts`, `src/cli/doctor.ts` |
 | IMN: docs and the big test | all | 1: `test/import/make-big.ts`, the synthetic generator (test lines). 2: G420 to G437 into `docs/uat/golden-path.md`; providers.md's Later item points here; `SECURITY.md` names the importer's file reads and the unzip; then `show-docs` | new `test/import/make-big.ts`, `docs/uat/golden-path.md`, `docs/spec/providers.md`, `SECURITY.md` |
 
@@ -390,14 +390,14 @@ Not edited: the request builder, `appendEvent`, `rebuildProjections`, reply.ts, 
 ## Owner's decisions (2026-12-18)
 
 - **Approved as specced**, including the core changes above. Built right after v0.1 is green, alongside ACP and Ultracode.
-- **Imported chats go in a separate "Imported" list** in the sidebar (question 1).
+- **Imported chats go in a separate "Imported" list** in the sidebar (question 1). Changed on 2026-12-22: they mix into the main list, marked Imported, nested and sorted by their own activity (decision 9).
 - **Secrets are replaced before import** by default; "flag only" stays an option (question 2).
 - **The purpose is a mechanism for any user**, not moving the owner's own chats. Questions 7 and 8 are dropped. The Kiro v3 and `/chat save` formats stay unknown until someone supplies a sample; the reader ships for `data.sqlite3` first.
 - Questions 3–6 and 9–12 keep the proposed answers.
 
 ## Open questions for the owner
 
-1. **Where imported chats live.** A separate **Imported** list (proposed), or mixed into the main list by their original dates?
+1. **Where imported chats live.** Answered 2026-12-22: in the main list, marked Imported (decision 9).
 2. **Secrets.** Replace by default (proposed), or flag only and let you decide?
 3. **Thinking.** Keep the old thinking text in records, collapsed and never sent (proposed), or drop it?
 4. **Claude Code subagents.** Leave out the `subagents/` transcripts (proposed; the parent's tool result already holds each subagent's answer), or import each as a record linked from its call?
