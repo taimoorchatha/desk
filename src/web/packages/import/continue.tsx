@@ -15,13 +15,14 @@
 import { createContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
 import { providerOf } from "../../../llm/providers.ts";
+import type { Effort } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
 import { getJson, numberText } from "./requests.ts";
 
 type FolderCheck = { folder: string } | { problem: string };
-export type Estimate = { model: string; provider: string; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck };
+export type Estimate = { model: string; provider: string; effort: Effort; efforts: Effort[]; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck };
 type Pick = { model: string; provider: string } | null;
 // The message "Continue from here" was pressed on, and the words the box starts with.
 export type ContinuePoint = { id: string; text: string };
@@ -47,6 +48,8 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
   const models = useModels();
   const [pick, setPick] = useState<Pick>(null);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
+  // The owner's effort for the new chat; null starts at the model's default.
+  const [effort, setEffort] = useState<Effort | null>(null);
   const [isRecent, setRecent] = useState(false);
   const [text, setText] = useState("");
   const [inFolder, setInFolder] = useState(false);
@@ -74,7 +77,9 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
 
   function choose(value: string) {
     const model = models.find((each) => modelValue(each) === value);
-    if (model) setPick({ model: model.id, provider: providerOf(model) });
+    if (!model) return;
+    setPick({ model: model.id, provider: providerOf(model) });
+    setEffort(null);
   }
 
   // The new chat opens; the record stays as it was.
@@ -85,7 +90,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     setBusy(true);
     setError(null);
     try {
-      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id };
+      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id, effort: effort ?? undefined };
       const { id } = await postJson(base, body);
       // Find memories leaves the owner's draft for a continuation of their own.
       if (how !== "memories") setText("");
@@ -121,7 +126,18 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
       Find memories · {tokensText(Math.min(estimate.tokens, estimate.budget))}
     </button>
   );
-  const picker = <ModelPicker label="Model" models={models} value={modelValue({ id: estimate.model, provider: estimate.provider })} onChange={choose} disabled={busy} />;
+  const picker = (
+    <>
+      <ModelPicker label="Model" models={models} value={modelValue({ id: estimate.model, provider: estimate.provider })} onChange={choose} disabled={busy} />
+      {estimate.efforts.length > 0 && (
+        <select aria-label="Effort" value={effort ?? estimate.effort} disabled={busy} onChange={(e) => setEffort(e.target.value as Effort)}>
+          {estimate.efforts.map((level) => (
+            <option key={level} value={level}>{level}</option>
+          ))}
+        </select>
+      )}
+    </>
+  );
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     const isSend = e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
     if (!isSend || how === null) return;

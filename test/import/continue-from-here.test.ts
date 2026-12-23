@@ -96,3 +96,15 @@ test("an unknown message, or the owner's first with nothing before it, is refuse
   // Its first reply has itself and the question before it to carry.
   expect((await continueFrom(messagesOf("rec")[1]!.id)).status).toBe(200);
 });
+
+// The edit box has the composer's effort picker too.
+test("the estimate gives the model's effort and levels, and the new chat starts at the effort picked", async () => {
+  record("rec");
+  const estimate = await (await desk.api("/api/imports/records/rec/continue?model=fake")).json();
+  expect(estimate).toMatchObject({ model: "fake", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"] });
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "whole", text: "go on", clientId: "c-1", model: "fake", effort: "low" });
+  const { id } = (await res.json()) as { id: string };
+  expect(createdOf(id).effort).toBe("low");
+  const refused = await desk.api("/api/imports/records/rec/continue", { how: "whole", text: "go on", clientId: "c-2", model: "fake", effort: "turbo" });
+  expect(refused.status).toBe(400);
+});

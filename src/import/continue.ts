@@ -32,7 +32,7 @@ import { type Defaults, effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel } from "../settings/last-model.ts";
 import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
-import type { EventData, ModelInfo, StoredEvent } from "../types.ts";
+import type { Effort, EventData, ModelInfo, StoredEvent } from "../types.ts";
 import { checkFolder, type FolderCheck } from "../workspace/folder.ts";
 import { continueBudget, estimateTokens, type RecordFacts, type TranscriptOptions, transcript, transcriptTokens } from "./transcript.ts";
 
@@ -43,7 +43,8 @@ type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 // estimate resolved it, when the owner ticks "Work in <folder>"; absent, the
 // default folder. text: the owner's message, which "summarize" doesn't take;
 // summary: the summary chat "summary" continues from. "memories" is Find memories, which takes no text.
-// at: "Continue from here" on one of the record's messages (#117).
+// at: "Continue from here" on one of the record's messages (#117); effort:
+// the new chat's, as the edit box picked it, else the model's default.
 const continueBody = z.strictObject({
   how: z.enum(["whole", "recent", "summarize", "summary", "memories"]),
   model: z.string().min(1).max(200).optional(),
@@ -53,6 +54,7 @@ const continueBody = z.strictObject({
   workspace: z.string().min(1).optional(),
   summary: z.string().min(1).max(200).optional(),
   at: z.string().min(1).max(200).optional(),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
 });
 
 // The summary chat's whole prompt: it has no tools, and needs none of desk's sections.
@@ -252,6 +254,10 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if ("problem" in checked) return badRequest(checked.problem);
   const pick = await pickModel(deps, body);
   if (pick instanceof Response) return pick;
+  const levels = pick.info?.efforts;
+  const refusesEffort = body.effort !== undefined && levels !== undefined && !levels.includes(body.effort);
+  if (refusesEffort) return badRequest(`${pick.start.model} doesn't take effort ${body.effort}.`);
+  const effortPicked = (created: EventData["thread.created"]) => (body.effort ? { ...created, effort: body.effort } : created);
 
   const { how, clientId } = body;
   const isAgent = agentName(pick.start.provider) !== undefined;
@@ -267,7 +273,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     }
     const continues: Continues = { record, through: carried.through, how };
     if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
-    const created = summaryCreated(deps, pick, checked.folder, found.facts.title, continues);
+    const created = effortPicked(summaryCreated(deps, pick, checked.folder, found.facts.title, continues));
     return startChat(deps, record, created, carried.text, { text: SUMMARY_ASK, clientId });
   }
   if (how === "memories") {
@@ -278,7 +284,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     // Stored as a recent continuation, so redaction and the record's links treat it as one.
     const continues: Continues = { record, through: carried.through, how: "recent" };
     if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
-    const created = chatCreated(deps, pick, checked.folder, `Memories from ${found.facts.title}`, continues, { askAlways: true });
+    const created = effortPicked(chatCreated(deps, pick, checked.folder, `Memories from ${found.facts.title}`, continues, { askAlways: true }));
     // Saved memories off, or remember turned off, would leave a chat that can only talk.
     const canRemember = created.tools!.some((tool) => tool.name === "remember");
     if (!canRemember) return new Response("Find memories needs the remember tool: turn Saved memories on in Settings → Memory.", { status: 409 });
@@ -312,7 +318,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   // Redaction reads it: a message before it isn't in the note (src/store/redact.ts).
   if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
   if (how === "summary") continues.summary = body.summary;
-  const created = chatCreated(deps, pick, checked.folder, found.facts.title, continues);
+  const created = effortPicked(chatCreated(deps, pick, checked.folder, found.facts.title, continues));
   const agentPicked = isAgent ? agentStart(rememberedFile(settingsFile(deps)), pick.start.provider, undefined) : [];
   if (typeof agentPicked === "string") return badRequest(agentPicked);
   return startChat(deps, record, created, carried.text, { text: body.text, clientId }, agentPicked);
@@ -337,5 +343,9 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   // False when the window has no room for any message beside a summary, so summarize is refused.
   const summarizeFits = forSummary.leftOut < found.messages.length;
   const folder = found.facts.cwd ? { recordFolder: recordFolder(found.facts.cwd) } : {};
-  return Response.json({ model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits, ...folder });
+  // The effort a new chat on this model starts at, and the levels it takes, for the edit box's picker.
+  const efforts: Effort[] = pick.info?.efforts ?? [];
+  const effort = effortFor(pick.defaults, pick.start.model, pick.info?.efforts);
+  const model = { model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, effort, efforts };
+  return Response.json({ ...model, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits, ...folder });
 }

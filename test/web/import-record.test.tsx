@@ -34,7 +34,7 @@ const page = [
 ];
 
 type Call = { method: string; url: string; body?: any };
-const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
+const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", effort: "high", efforts: ["low", "high"], tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
 
 function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }[]; estimate?: object; file?: Response } = {}) {
   const calls: Call[] = [];
@@ -183,6 +183,18 @@ test("Continue from here on a reply starts empty, and Carry all of it goes back 
   await view.type("go on");
   await view.click("Send");
   expect(calls.find((call) => call.method === "POST")!.body.at).toBeUndefined();
+  await view.done();
+});
+
+test("the edit box picks the new chat's effort, starting at the model's default", async () => {
+  const calls = fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  const select = () => find(view.dom.container, (node) => node.tagName === "select" && node.attributes["aria-label"] === "Effort");
+  expect(reactProps(select()).value).toBe("high");
+  await act(async () => reactProps(select()).onChange({ target: { value: "low" } }));
+  await view.type("go on");
+  await view.click("Send");
+  expect(calls.find((call) => call.method === "POST")!.body).toMatchObject({ effort: "low" });
   await view.done();
 });
 
