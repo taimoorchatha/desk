@@ -218,6 +218,38 @@ export function forkPoint(view: StoredEvent[], at: string, how: "after" | "edit"
   return { after, through: view[through]!.id };
 }
 
+// What "Rewind files to this point" restores for a fork through `through`
+// in the branch's `folder`, and whether files there may have changed since
+// the fork point. A step snapshots before it changes files, so that is the
+// first later checkpoint of the folder. An agent snapshots once, before its
+// whole turn (src/agents/turn.ts): when the fork falls inside a turn whose
+// agent ran tools after it, files may have changed, and the turn's own
+// checkpoint holds the fork point's files only if no call came before it.
+export function filesSinceFork(view: StoredEvent[], through: string, folder: string | undefined): { changed: boolean; checkpoint?: StoredEvent } {
+  const throughIndex = view.findIndex((event) => event.id === through);
+  const before = view.slice(0, throughIndex + 1);
+  const later = view.slice(throughIndex + 1);
+  const inFolder = (event: StoredEvent) => ((event.data as EventData["checkpoint.created"]).workspace ?? folder) === folder;
+  const isCheckpoint = (event: StoredEvent) => event.type === "checkpoint.created" && inFolder(event);
+
+  const modelCalls = new Set(view.filter((event) => event.type === "msg.assistant").flatMap(toolCalls));
+  const openTurn = before.findLast((event) => event.type === "execution.started")?.data as Fields | undefined;
+  const turnEnded = before.some((event) => event.type === "execution.ended" && (event.data as Fields).executionId === openTurn?.executionId);
+  const turn = openTurn && !turnEnded ? openTurn.executionId : undefined;
+  const isTurnsAgentCall = (event: StoredEvent) => {
+    const data = event.data as Fields;
+    return event.type === "tool.started" && data.executionId === turn && !modelCalls.has(data.callId!);
+  };
+  const turnWentOn = turn !== undefined && later.some(isTurnsAgentCall);
+  if (!turnWentOn) {
+    const checkpoint = later.find(isCheckpoint);
+    return { changed: checkpoint !== undefined, checkpoint };
+  }
+  if (before.some(isTurnsAgentCall)) return { changed: true };
+  const own = before.find((event) => isCheckpoint(event) && (event.data as Fields).executionId === turn);
+  return own ? { changed: true, checkpoint: own } : { changed: true };
+}
+
 // The newest item a side question (/btw, /subtask) forks after: everything
 // but the step still running. A reply stands for its results. null when the
 // conversation has no item yet.

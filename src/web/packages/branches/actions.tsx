@@ -3,7 +3,7 @@
 // branched from stays as it is. When later steps changed files, a small form
 // first asks whether the branch keeps the files as they are or rewinds them.
 import { useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { forkPoint } from "../../../branches/view.ts";
+import { filesSinceFork, forkPoint } from "../../../branches/view.ts";
 import { replyText } from "../../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { currentWorkspace } from "../../../workspace/current.ts";
@@ -22,8 +22,8 @@ function leaveDraft(thread: string, text: string) {
   sessionStorage.setItem(`desk.draft.${thread}`, text);
 }
 
-// The first checkpoint after the fork point in the folder the branch starts in:
-// a step there may have changed files since. The server picks the same one.
+// The checkpoint "Rewind files to this point" would restore, in the folder
+// the branch starts in. The server picks the same one.
 function laterCheckpoint(store: Store, tab: string, at: string, how: How): StoredEvent | undefined {
   const view = store.viewOf(tab);
   const point = forkPoint(view, at, how);
@@ -31,11 +31,7 @@ function laterCheckpoint(store: Store, tab: string, at: string, how: How): Store
   const throughIndex = view.findIndex((event) => event.id === point.through);
   const root = store.get().events.get(store.get().threads.get(tab)?.chat ?? tab)?.[0];
   const folder = currentWorkspace([...(root ? [root] : []), ...view.slice(0, throughIndex + 1)]);
-  return view.slice(throughIndex + 1).find((event) => {
-    if (event.type !== "checkpoint.created") return false;
-    const { workspace } = event.data as EventData["checkpoint.created"];
-    return (workspace ?? folder) === folder;
-  });
+  return filesSinceFork(view, point.through, folder).checkpoint;
 }
 
 // The server refuses a branch from a side question's own thread, not from a

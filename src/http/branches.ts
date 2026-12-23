@@ -6,7 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { agentName } from "../agents/names.ts";
-import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem, sideTopicPoint } from "../branches/view.ts";
+import { branchOf, branchView, filesSinceFork, forkPoint, forkPrefix, joinView, lastCompleteItem, sideTopicPoint } from "../branches/view.ts";
 import { carryNote } from "../children/carry.ts";
 import { replyText } from "../llm/content.ts";
 import { conversationOrder } from "../loop/request.ts";
@@ -55,6 +55,8 @@ const NOT_FROM_A_SIDE_QUESTION = "A side question can't be branched. Continue it
 // A record of another program's chat is never sent to a model, so nothing
 // may reply in it or fork it (docs/spec/import.md, decision 3).
 const IMPORTED = "This chat was imported. Continue it to reply.";
+const MID_TURN =
+  "The agent ran tools earlier in this turn, and desk snapshots files only before each turn, so they can't be rewound to this point. Keep the files, or branch from the message that started the turn.";
 // An agent names no window; import.md's decision 4 assumes this one for it.
 const AGENT_WINDOW = 200_000;
 
@@ -323,24 +325,18 @@ export function createBranchRoutes(deps: HttpDeps) {
     const throughIndex = view.findIndex((event) => event.id === point.through);
     const thread = Bun.randomUUIDv7();
     const created = createdFor(view.slice(0, throughIndex + 1), branch);
-    // A later step's checkpoint of the branch's folder: files there may have
-    // changed since the fork point. One the parent took after moving to
-    // another folder doesn't count, and rewinding to it would undo the
-    // parent's work there. One stored before chats could move is of the
-    // folder they never left.
-    const laterCheckpoints = view.slice(throughIndex + 1).filter((event) => event.type === "checkpoint.created");
-    const checkpoint = laterCheckpoints.find((event) => {
-      const { workspace } = event.data as EventData["checkpoint.created"];
-      return (workspace ?? created.workspace) === created.workspace;
-    });
+    // Only the branch's folder counts: rewinding to a checkpoint the parent
+    // took after moving elsewhere would undo the parent's work there. One
+    // stored before chats could move is of the folder they never left.
+    const files = filesSinceFork(view, point.through, created.workspace);
     const carried = agentName(created.provider) ? agentCarry(from, forkPrefix(view, point.after, point.through)) : undefined;
     const notes = carried ? [carried] : [];
     if (body.files === "rewind") {
-      if (!checkpoint) return badRequest("No step after this point changed files, so there is nothing to rewind.");
-      const refused = await forkRewinding(from, thread, created, notes, checkpoint, body.checkpointFiles ?? []);
+      if (!files.checkpoint) return badRequest(files.changed ? MID_TURN : "No step after this point changed files, so there is nothing to rewind.");
+      const refused = await forkRewinding(from, thread, created, notes, files.checkpoint, body.checkpointFiles ?? []);
       if (refused) return refused;
     } else {
-      if (checkpoint) notes.push({ text: FILES_NOTE });
+      if (files.changed) notes.push({ text: FILES_NOTE });
       const events = appendAll.immediate(branchEvents(thread, created, notes));
       for (const event of events) deps.bus.publish({ type: "event", event });
     }
