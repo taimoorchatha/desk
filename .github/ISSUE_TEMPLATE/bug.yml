@@ -28,6 +28,6 @@ body:
     id: version
     attributes:
       label: Version and system
-      placeholder: desk 0.1.0, macOS 15 on Apple silicon
+      placeholder: desk 0.2.0, macOS 15 on Apple silicon
     validations:
       required: true

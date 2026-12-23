@@ -16,7 +16,7 @@ To build from source instead, see `CONTRIBUTING.md` for `bun install`, then buil
 
 ```sh
 bun run build darwin-arm64    # or darwin-x64, linux-x64, linux-arm64
-mkdir -p ~/.local/bin && cp dist/desk-0.1.0-darwin-arm64 ~/.local/bin/desk
+mkdir -p ~/.local/bin && cp dist/desk-0.2.0-darwin-arm64 ~/.local/bin/desk
 desk service install          # optional: run desk as your login service (on Linux, after enable-linger)
 ```
 
