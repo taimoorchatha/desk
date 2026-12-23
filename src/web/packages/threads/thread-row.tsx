@@ -155,8 +155,11 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
   const canRedactTitle = newestRename !== undefined && label !== REDACTED;
   const isPinned = thread.pinOrder !== undefined;
   const canPin = !thread.archived;
-  const moveUpTo = isPinned ? orderAfterMove(store.get().threads.values(), thread.id, -1) : undefined;
-  const moveDownTo = isPinned ? orderAfterMove(store.get().threads.values(), thread.id, 1) : undefined;
+  // Each scans every thread, and the row re-renders on every event of its chat,
+  // so they are worked out when the menu opens, which re-renders the row.
+  const showsMoves = isPinned && menuOpen;
+  const moveUpTo = showsMoves ? orderAfterMove(store.get().threads.values(), thread.id, -1) : undefined;
+  const moveDownTo = showsMoves ? orderAfterMove(store.get().threads.values(), thread.id, 1) : undefined;
   const canStartChild = onNewUnder !== undefined && !thread.archived && thread.kind !== "imported";
   // Redacting can't be undone, so the menu asks first.
   const menu = confirmingRedact ? (

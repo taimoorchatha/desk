@@ -216,3 +216,29 @@ test("a notice from under a pinned chat lands on the pinned chat's row, not its 
   await apply(pinned("k", 1));
   expect(topRowOf(store.get().threads.get("g")!, store.get().threads).id).toBe("k");
 });
+
+// Rows re-render on every stored event of their chat, so a closed menu must not
+// scan every thread for the places Move up and Move down would take.
+test("a pinned row works out its Move targets only while its menu is open", async () => {
+  await apply(pinned("a", 1), pinned("b", 2));
+  await mount();
+  const threadScans = { count: 0 };
+  const realValues = Map.prototype.values;
+  Map.prototype.values = function (this: Map<unknown, unknown>) {
+    if (this === store.get().threads) threadScans.count++;
+    return realValues.call(this);
+  } as typeof Map.prototype.values;
+  try {
+    // What an event costs a chat that is not pinned is the most it may cost one that is.
+    await apply(event("c", "msg.user", { text: "hi", clientId: "x" }));
+    const scansBesideUnpinned = threadScans.count;
+    threadScans.count = 0;
+    await apply(event("a", "msg.user", { text: "hi", clientId: "x" }));
+    expect(threadScans.count).toBe(scansBesideUnpinned);
+    threadScans.count = 0;
+    await act(async () => reactProps(find(link("a").parentNode, (node) => node.attributes?.["aria-label"] === "Thread actions")).onClick());
+    expect(threadScans.count).toBeGreaterThan(0);
+  } finally {
+    Map.prototype.values = realValues;
+  }
+});
