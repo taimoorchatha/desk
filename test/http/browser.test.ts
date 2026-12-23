@@ -212,7 +212,7 @@ test("leaving YOLO + network closes a browser that has the network, and nothing 
 test("watching sends the browser's frames as live.browser, keeps going while renewed, and expires", async () => {
   expect((await send("POST", "/api/threads/nope/browser/watch")).status).toBe(404);
   const first = await send("POST", `/api/threads/${thread}/browser/watch`);
-  expect([first.status, await first.json()]).toEqual([200, { open: false, network: false }]);
+  expect([first.status, await first.json()]).toEqual([200, { open: false, network: false, owner: false }]);
   const watcher = stub.log.watchers.get(thread)!;
   const view = { jpeg: "/9j/4AAQ", tabs: [{ id: "t1", url: "https://example.com/<b>", title: "<script>" }], current: "t1", network: true };
   watcher(view);
@@ -223,7 +223,7 @@ test("watching sends the browser's frames as live.browser, keeps going while ren
   stub.log.open.add(thread);
   stub.log.network.add(thread);
   await Bun.sleep(150);
-  expect(await (await send("POST", `/api/threads/${thread}/browser/watch`)).json()).toEqual({ open: true, network: true });
+  expect(await (await send("POST", `/api/threads/${thread}/browser/watch`)).json()).toEqual({ open: true, network: true, owner: false });
   await Bun.sleep(150);
   await send("POST", `/api/threads/${thread}/browser/watch`);
   await Bun.sleep(150);

@@ -1,8 +1,10 @@
 // The agent's browser, as the owner sees it (docs/spec/browser.md, BR9):
-// install and remove Chromium, watch a chat's browser and close it, all
-// through guarded routes that no tool can reach. A bus listener closes a
-// chat's browser on Stop, archive, a move, and when YOLO + network ends.
+// install and remove Chromium, watch a chat's browser and close it, take it
+// over and hand it back (#109), all through guarded routes that no tool can
+// reach. A bus listener closes a chat's browser on Stop, archive, a move, and
+// when YOLO + network ends.
 import { CHROMIUM_VERSION, currentPin, install, installed, type Progress, remove } from "../browser/install.ts";
+import { ownerInput } from "../browser/owner-input.ts";
 import type { Sessions } from "../browser/sessions.ts";
 import { browserSessions } from "../browser/tools.ts";
 import type { EventData, StoredEvent } from "../types.ts";
@@ -27,6 +29,8 @@ const DISK_BYTES = 200_000_000;
 // The panel renews its watch; a closed tab stops renewing, and its frames stop.
 const WATCH_MS = 30_000;
 const MB = 1_000_000;
+// What the waiting reply shows while the owner has its browser.
+const OWNER_HAS_IT = "The owner has the browser";
 
 export function createBrowserRoutes(deps: HttpDeps) {
   const options = deps.browser ?? {};
@@ -127,20 +131,78 @@ export function createBrowserRoutes(deps: HttpDeps) {
   }
 
   // Watching keeps the browser open (sessions.ts) and its frames coming,
-  // until watchMs pass with no renewal.
-  function postWatch(req: ThreadRequest): Response {
-    const thread = req.params.id;
-    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+  // until watchMs pass with no renewal. A watch that lapses while the owner
+  // has the browser hands it back: the owner's tab has gone, and the agent
+  // shouldn't wait for nobody.
+  function keepWatching(thread: string) {
     const browsers = sessions();
     if (!watching.has(thread)) browsers.watch(thread, (view) => deps.bus.publish({ type: "live.browser", thread, view }));
     clearTimeout(watching.get(thread));
     const expire = () => {
       watching.delete(thread);
       browsers.watch(thread, undefined);
+      if (browsers.ownerHas(thread)) void handBack(thread);
     };
     watching.set(thread, setTimeout(expire, watchMs));
+  }
+
+  function postWatch(req: ThreadRequest): Response {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    keepWatching(thread);
+    const browsers = sessions();
     const isOpen = browsers.hostPid(thread) !== undefined;
-    return Response.json({ open: isOpen, network: isOpen && browsers.hasNetwork(thread) });
+    return Response.json({ open: isOpen, network: isOpen && browsers.hasNetwork(thread), owner: browsers.ownerHas(thread) });
+  }
+
+  // The running reply's line says why it waits. Its execution comes from the
+  // reply loop, which alone knows whether the chat is running.
+  const saidHeld = new Set<string>();
+  function replyStatus(thread: string, text: string) {
+    const running = deps.replies.snapshots().find((frame) => frame.type === "live.snapshot" && frame.thread === thread);
+    if (running?.type !== "live.snapshot") return;
+    deps.bus.publish({ type: "live.status", thread, executionId: running.executionId, text });
+  }
+
+  async function handBack(thread: string): Promise<string | undefined> {
+    const refusal = await sessions().handBack(thread);
+    if (saidHeld.delete(thread)) replyStatus(thread, "");
+    return refusal;
+  }
+
+  // The owner's turn (#109). Guarded like every route here, so only the
+  // owner's own session can take a browser over or send it input.
+  async function postTake(req: ThreadRequest): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const onHeld = () => {
+      saidHeld.add(thread);
+      replyStatus(thread, OWNER_HAS_IT);
+    };
+    const refusal = await sessions().takeOver(thread, onHeld);
+    if (refusal) return new Response(refusal, { status: 409 });
+    keepWatching(thread);
+    return Response.json({ owner: true });
+  }
+
+  async function postHandBack(req: ThreadRequest): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const refusal = await handBack(thread);
+    if (refusal) return new Response(refusal, { status: 409 });
+    return Response.json({ owner: false });
+  }
+
+  // What the owner types is passed on and dropped: never logged, stored,
+  // published or put in an answer, a refusal of a bad body included.
+  async function postInput(req: ThreadRequest): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = ownerInput.safeParse(await req.json().catch(() => undefined));
+    if (!body.success) return new Response("desk takes one input: a click, text, a key, a wheel scroll, back, forward, reload or an address.", { status: 400 });
+    const sent = await sessions().input(thread, body.data);
+    if (!sent.ok) return new Response(sent.error, { status: 409 });
+    return Response.json({ done: true });
   }
 
   async function postClose(req: ThreadRequest): Promise<Response> {
@@ -159,5 +221,8 @@ export function createBrowserRoutes(deps: HttpDeps) {
     "/api/browser/install": { POST: guarded(postInstall) },
     "/api/threads/:id/browser/watch": { POST: guarded(postWatch) },
     "/api/threads/:id/browser/close": { POST: guarded(postClose) },
+    "/api/threads/:id/browser/take": { POST: guarded(postTake) },
+    "/api/threads/:id/browser/hand-back": { POST: guarded(postHandBack) },
+    "/api/threads/:id/browser/input": { POST: guarded(postInput) },
   };
 }
