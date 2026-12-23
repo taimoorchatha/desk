@@ -10,7 +10,7 @@ import type { Browser, LaunchOptions, Page, Response } from "playwright-core";
 import { z } from "zod";
 import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
-import { FIELD_ROLES, fieldAttributes, fieldKind, type FieldInfo, fieldName, typingTarget } from "./fields.ts";
+import { credentialMasks, FIELD_ROLES, fieldKind, type FieldInfo, fieldName, MASKED, typingTarget } from "./fields.ts";
 import { onPage, ownerInput, type OwnerInput } from "./owner-input.ts";
 import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addTab, agentUrl, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, noteOwnerPages, observed, type Session, type Tab, tabTitle } from "./tabs.ts";
@@ -204,7 +204,7 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
   const findFields = async (list: (SnapNode | string)[]) => {
     for (const node of list) {
       if (typeof node === "string") continue;
-      if (node.ref && FIELD_ROLES.includes(node.role)) fields[node.ref] = await page.getByRef(node.ref).evaluate(fieldAttributes);
+      if (node.ref && FIELD_ROLES.includes(node.role)) fields[node.ref] = await page.getByRef(node.ref).evaluate(typingTarget);
       await findFields(node.children ?? []);
     }
   };
@@ -212,16 +212,14 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
   return { url: pageUrl(session, page), content: renderSnapshot(nodes, fields).slice(0, HOST_TEXT_CAP) };
 }
 
-// Password fields already draw as dots; payment and one-time-code fields are
-// painted over, in every frame, since card fields usually live in an iframe.
-const MASKED = '[autocomplete*="cc-" i], [autocomplete*="one-time-code" i], input[type="password" i]';
 const IMAGE_CAP = 150_000;
 
 // The viewport's own pixels, never scaled, so a click's x and y match the image.
 async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>) {
   const page = currentPage(session);
+  const mask = await credentialMasks(page);
   for (const quality of [70, 50, 35]) {
-    const options = { type: "jpeg" as const, quality, mask: page.frames().map((frame) => frame.locator(MASKED)) };
+    const options = { type: "jpeg" as const, quality, mask };
     const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
     if (image.length <= IMAGE_CAP) return { url: pageUrl(session, page), jpeg: image.toString("base64") };
   }

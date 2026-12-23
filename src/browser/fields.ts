@@ -1,5 +1,7 @@
 // Decides whether the agent may type into a form field, from what the field says
 // about itself. fieldKind stays pure; the readers at the end run in the page.
+import type { Locator, Page } from "playwright-core";
+
 export interface FieldInfo {
   type?: string;
   autocomplete?: string;
@@ -46,9 +48,8 @@ export function fieldKind(field: FieldInfo): FieldKind {
 
 // ---------- Read in the page by the host ----------
 
-// The roles a typed value shows under, so a password's value can be hidden.
+// The roles a typed value shows under, so a credential field's value can be hidden.
 export const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
-export const fieldAttributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
 
 // What Playwright's fill types into: for an element that isn't a control, the
 // control of the label around it, so a label can't stand in for a password
@@ -73,3 +74,37 @@ export const typingTarget = (el: Element) => {
 
 // How the owner's card names a field: what its label says, or failing that its name.
 export const fieldName = (field: FieldInfo & { tag: string }) => (field.label || field.name || field.id || field.placeholder || field.tag).trim().slice(0, 120);
+
+// ---------- Masks for the agent's screenshots ----------
+
+// Password fields already draw as dots; payment and one-time-code fields are
+// painted over, in every frame, since card fields usually live in an iframe.
+export const MASKED = '[autocomplete*="cc-" i], [autocomplete*="one-time-code" i], input[type="password" i]';
+const TYPED_FIELDS = 'input, textarea, [contenteditable]:not([contenteditable="false" i])';
+// Each field is checked with its own round trip to the page, so a frame with
+// more than this has every field painted over instead.
+const FIELDS_CHECKED = 100;
+const CHECK_MS = 1_000;
+
+// MASKED, plus every field whose label, name, id or placeholder makes it a
+// credential field (fieldKind's asked kind), since the owner may have typed
+// a code into one. A field desk couldn't check is painted over too.
+export async function credentialMasks(page: Page): Promise<Locator[]> {
+  const masks: Locator[] = [];
+  for (const frame of page.frames()) {
+    masks.push(frame.locator(MASKED));
+    const fields = frame.locator(TYPED_FIELDS);
+    const count = await fields.count().catch(() => 0);
+    if (count > FIELDS_CHECKED) {
+      masks.push(fields);
+      continue;
+    }
+    for (let n = 0; n < count; n += 1) {
+      const field = fields.nth(n);
+      const info = await field.evaluate(typingTarget, undefined, { timeout: CHECK_MS }).catch(() => undefined);
+      const isPlain = info !== undefined && fieldKind(info) === "plain";
+      if (!isPlain) masks.push(field);
+    }
+  }
+  return masks;
+}

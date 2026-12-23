@@ -57,16 +57,17 @@ test("a cut through an emoji leaves no lone surrogate", () => {
   expect(cleanUrl(`https://x.test/${"a".repeat(484)}${emoji}`)).toHaveLength(500);
 });
 
-test("a refused field shows (hidden by desk) and none of its value", () => {
+test("a refused or asked-kind field shows (hidden by desk) and none of its value; a plain one shows its value", () => {
   const tree: SnapNode[] = [
     { role: "textbox", name: "Password", ref: "e1", text: "hunter2", children: [{ role: "text", text: "hunter2" }] },
     { role: "textbox", name: "Card", ref: "e2", text: "4111" },
     { role: "textbox", name: "API key", ref: "e3", text: "abc123" },
+    { role: "textbox", name: "Name", ref: "e4", text: "Ada" },
   ];
-  const fields = { e1: { type: "password" }, e2: { autocomplete: "cc-number" }, e3: { label: "API key" } };
+  const fields = { e1: { type: "password" }, e2: { autocomplete: "cc-number" }, e3: { label: "API key" }, e4: { label: "Name" } };
   const text = renderSnapshot(tree, fields);
-  expect(text).toBe(['- textbox "Password" [ref=e1]: (hidden by desk)', '- textbox "Card" [ref=e2]: (hidden by desk)', '- textbox "API key" [ref=e3]: abc123'].join("\n"));
-  expect(text).not.toContain("hunter2");
+  expect(text).toBe(['- textbox "Password" [ref=e1]: (hidden by desk)', '- textbox "Card" [ref=e2]: (hidden by desk)', '- textbox "API key" [ref=e3]: (hidden by desk)', '- textbox "Name" [ref=e4]: Ada'].join("\n"));
+  for (const value of ["hunter2", "4111", "abc123"]) expect(text).not.toContain(value);
 });
 
 test("the frame names the source and marker, and has one closing line, last", () => {

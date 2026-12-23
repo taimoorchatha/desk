@@ -108,3 +108,45 @@ test.skipIf(!chromium)("the owner signs in with a password and a one-time code, 
     site.stop(true);
   }
 }, 60_000);
+
+// A code field that only its label marks as one (desk's asked kind), and a
+// plain notes field, on a GET form, so what is sent lands in the address.
+const VERIFY = `<!doctype html><form method="get" action="/verify">
+<input name="otp" inputmode="numeric" aria-label="Verification code" style="position:absolute;left:10px;top:10px;width:300px;height:30px">
+<input name="note" aria-label="Notes" style="position:absolute;left:10px;top:60px;width:300px;height:30px">
+<button style="position:absolute;left:10px;top:110px">Verify</button>
+</form>`;
+
+test.skipIf(!chromium)("what the owner typed into a code field stays out of the agent's reads, screenshots and addresses", async () => {
+  const site = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => new Response(new URL(req.url).pathname === "/verify" ? "<p>Checked</p>" : VERIFY, { headers: { "content-type": "text/html" } }),
+  });
+  const origin = `http://127.0.0.1:${site.port}`;
+  const host = startHost();
+  try {
+    expect(await host.call("start", { chromium, workspace: join(base, "ws"), readEnvFiles: false, localPorts: [site.port] })).toMatchObject({ ok: true });
+    expect(await host.call("navigate", { url: `${origin}/?from=agent` })).toMatchObject({ ok: true, result: { url: `${origin}/?from=agent` } });
+    expect(await host.call("owner", { on: true })).toMatchObject({ ok: true });
+    for (const input of [{ kind: "click", x: 100, y: 25 }, { kind: "text", text: CODE }, { kind: "click", x: 100, y: 75 }, { kind: "text", text: "plain words" }]) {
+      expect(await host.call("input", input)).toMatchObject({ ok: true });
+    }
+    expect(await host.call("owner", { on: false })).toMatchObject({ ok: true });
+    const read = String((await host.call("read", { as: "snapshot" })).result?.content);
+    expect(read).toContain('textbox "Verification code" [ref=e1]: (hidden by desk)');
+    expect(read).toContain("plain words");
+    expect(await host.call("screenshot", {})).toMatchObject({ ok: true, result: { jpeg: expect.any(String) } });
+
+    // The owner sends the form in a second turn; the agent gets the address without its query.
+    await host.call("owner", { on: true });
+    await host.call("input", { kind: "click", x: 30, y: 120 });
+    await Bun.sleep(500);
+    expect(await host.call("owner", { on: false })).toMatchObject({ ok: true, result: { tab: { url: `${origin}/verify` } } });
+    expect(await host.call("read", { as: "text" })).toMatchObject({ ok: true, result: { url: `${origin}/verify`, content: "Checked" } });
+    for (const line of host.lines.filter((each) => !each.startsWith('{"event":"frame"'))) expect(line).not.toContain(CODE);
+  } finally {
+    host.proc.kill();
+    site.stop(true);
+  }
+}, 60_000);

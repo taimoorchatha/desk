@@ -26,7 +26,7 @@ export const newMarker = (): string => randomBytes(4).toString("hex");
 // A page can't start a line of its own: every string from a node goes through this.
 const singleLine = (text: string): string => text.replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
 
-// fields maps a ref to what desk saw of that field, so refused ones can be hidden.
+// fields maps a ref to what desk saw of that field, so credential fields can be hidden.
 export function renderSnapshot(nodes: (SnapNode | string)[], fields: Record<string, FieldInfo> = {}): string {
   const lines: string[] = [];
   const walk = (list: (SnapNode | string)[], indent: string) => {
@@ -37,7 +37,8 @@ export function renderSnapshot(nodes: (SnapNode | string)[], fields: Record<stri
         continue;
       }
       const field = node.ref ? fields[node.ref] : undefined;
-      const isHidden = field !== undefined && fieldKind(field) === "refused";
+      // An asked-kind field (a verification code, a PIN) may hold what the owner typed in their turn.
+      const isHidden = field !== undefined && fieldKind(field) !== "plain";
       const children = isHidden ? [] : (node.children ?? []);
       const state = STATE_KEYS.filter((k) => node[k] !== undefined && node[k] !== false).map((k) => (node[k] === true ? `[${k}]` : `[${k}=${singleLine(String(node[k]))}]`));
       const parts = [node.role, node.name ? JSON.stringify(singleLine(node.name)) : "", ...state, node.ref ? `[ref=${node.ref}]` : ""];

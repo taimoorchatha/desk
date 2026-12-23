@@ -86,29 +86,44 @@ test("desk browser-host answers on stdout and exits when stdin ends", async () =
   expect(await proc.exited).toBe(0);
 }, 20_000);
 
-// A page with a password field, an email field and some text, for read and
-// screenshot. Its text is read through `document`, given here as a parameter.
+// An element as the host's typingTarget sees it in the page.
+function element(attributes: Record<string, string>) {
+  const ownerDocument = { getElementById: () => null, defaultView: { origin: "https://example.com" }, location: { href: "https://example.com/" } };
+  return { tagName: "INPUT", isContentEditable: false, matches: () => true, closest: () => null, getAttribute: (name: string) => attributes[name] ?? null, labels: [], ownerDocument };
+}
+
+// A page with a password field, an email field, a field labelled as a
+// verification code and some text, for read and screenshot. Its text is read
+// through `document`, given here as a parameter.
 function formPage(sizes: Record<number, number> = {}, document: object = { body: { innerText: "Welcome\nSign in" } }) {
-  const attributes: Record<string, Record<string, string>> = { e2: { type: "password" }, e3: { type: "email" } };
-  const nodes = [{ role: "textbox", name: "Password", ref: "e2", text: "hunter2" }, { role: "textbox", name: "Email", ref: "e3", text: "me@example.com" }, "Welcome"];
+  const elements: Record<string, ReturnType<typeof element>> = { e2: element({ type: "password" }), e3: element({ type: "email" }), e4: element({ "aria-label": "Verification code", inputmode: "numeric" }) };
+  const nodes = [{ role: "textbox", name: "Password", ref: "e2", text: "hunter2" }, { role: "textbox", name: "Email", ref: "e3", text: "me@example.com" }, { role: "textbox", name: "Verification code", ref: "e4", text: "424242" }, "Welcome"];
   const seen = { snapshots: [] as unknown[], shots: [] as { from: string; options: { quality: number; mask: { selector: string }[] } }[] };
   const shoot = (from: string) => async (options: { quality: number; mask: { selector: string }[] }) => {
     seen.shots.push({ from, options });
     return Buffer.alloc(sizes[options.quality] ?? 10, 1);
   };
   const getByRef = (ref: string) => ({
-    count: async () => (ref in attributes || ref === "e1" ? 1 : 0),
-    evaluate: async (read: (el: unknown) => unknown) => read({ getAttribute: (name: string) => attributes[ref]?.[name] ?? null }),
+    count: async () => (ref in elements || ref === "e1" ? 1 : 0),
+    evaluate: async (read: (el: unknown) => unknown) => read(elements[ref]),
     innerText: async () => `text of ${ref}`,
-    ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push([ref, options]), nodes.slice(2)),
+    ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push([ref, options]), nodes.slice(3)),
     screenshot: shoot(ref),
+  });
+  // The main frame holds the three fields; the card frame none.
+  const fields = Object.values(elements);
+  const locator = (frame: string, selector: string) => ({
+    frame,
+    selector,
+    count: async () => (frame === "main" ? fields.length : 0),
+    nth: (n: number) => ({ frame, selector, n, evaluate: async (read: (el: unknown) => unknown) => read(fields[n]) }),
   });
   const parts = {
     ariaSnapshotJSON: async (options: unknown) => (seen.snapshots.push(["page", options]), [{ role: "main", ref: "e1", children: nodes }]),
     getByRef,
     evaluate: async (read: () => unknown) => new Function("document", `return (${read})()`)(document),
     locator: (selector: string) => ({ selector }),
-    frames: () => ["main", "card"].map((frame) => ({ url: () => "about:blank", locator: (selector: string) => ({ frame, selector }) })),
+    frames: () => ["main", "card"].map((frame) => ({ url: () => "about:blank", locator: (selector: string) => locator(frame, selector) })),
     screenshot: shoot("page"),
   };
   return { fake: standIn(null, parts), seen };
@@ -117,20 +132,23 @@ test("a snapshot read hides a password field's value and keeps the rest; a text 
   const { fake, seen } = formPage();
   const replies = results(await run(fake, [START, { id: 2, op: "read", args: { as: "snapshot", depth: 4 } }, { id: 3, op: "read", args: { as: "text" } }, { id: 4, op: "read", args: { as: "text", ref: "e3" } }, { id: 5, op: "read", args: { as: "text", ref: "#x" } }]));
   const snapshot = (replies[0] as { content: string }).content;
-  expect(snapshot.split("\n")).toEqual(['- main [ref=e1]:', '  - textbox "Password" [ref=e2]: (hidden by desk)', '  - textbox "Email" [ref=e3]: me@example.com', "  - text: Welcome"]);
+  // A field labelled as a code may hold what the owner typed in their turn.
+  expect(snapshot.split("\n")).toEqual(['- main [ref=e1]:', '  - textbox "Password" [ref=e2]: (hidden by desk)', '  - textbox "Email" [ref=e3]: me@example.com', '  - textbox "Verification code" [ref=e4]: (hidden by desk)', "  - text: Welcome"]);
+  expect(snapshot).not.toContain("424242");
   expect(seen.snapshots).toEqual([["page", { mode: "ai", depth: 4 }]]);
   expect(replies.slice(1, 3)).toEqual([{ url: "about:blank", content: "Welcome\nSign in" }, { url: "about:blank", content: "text of e3" }]);
   expect(replies[3]).toMatchObject({ ok: false, error: expect.stringMatching(/^bad args for read: ref:/) });
 });
 
-test("a screenshot steps its JPEG quality down until it fits, and masks credential fields in every frame", async () => {
+test("a screenshot steps its JPEG quality down until it fits, and masks credential fields in every frame, by what each field says", async () => {
   const { fake, seen } = formPage({ 70: 200_000, 50: 150_000 });
   const replies = results(await run(fake, [START, { id: 2, op: "screenshot", args: {} }, { id: 3, op: "screenshot", args: { ref: "e3" } }]));
   expect(replies[0]).toEqual({ url: "about:blank", jpeg: Buffer.alloc(150_000, 1).toString("base64") });
   expect(seen.shots.map((shot) => [shot.from, shot.options.quality])).toEqual([["page", 70], ["page", 50], ["e3", 70], ["e3", 50]]);
-  const masks = seen.shots[0]!.options.mask as unknown as { frame: string; selector: string }[];
-  expect(masks.map((mask) => mask.frame)).toEqual(["main", "card"]);
-  const mask = masks[1]!.selector;
+  const masks = seen.shots[0]!.options.mask as unknown as { frame: string; selector: string; n?: number }[];
+  // The password field (0) and the verification code (2) of the main frame; never the email field (1).
+  expect(masks.map((mask) => [mask.frame, mask.n])).toEqual([["main", undefined], ["main", 0], ["main", 2], ["card", undefined]]);
+  const mask = masks[0]!.selector;
   for (const field of ['[autocomplete*="cc-" i]', '[autocomplete*="one-time-code" i]', 'input[type="password" i]']) expect(mask).toContain(field);
 });
 
