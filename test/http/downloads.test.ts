@@ -30,12 +30,15 @@ afterEach(() => desk.stop());
 
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
 
-function append(type: string, data: unknown): StoredEvent {
-  return appendEvent(desk.db, "node-test", desk.deps.clock, { thread, type, data });
+function append(type: string, data: unknown, parent?: string, on = thread): StoredEvent {
+  return appendEvent(desk.db, "node-test", desk.deps.clock, { thread: on, type, data, parent });
 }
 
-function reply(text: string): StoredEvent {
-  return append("msg.assistant", { executionId: "x1", model: "fake", content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage });
+// A reply, with a tool_use block for each call id it asks for.
+function reply(text: string, parent?: string, calls: string[] = [], executionId = "x1"): StoredEvent {
+  const uses = calls.map((id) => ({ type: "tool_use", id, name: "write_file", input: {} }));
+  const content = [{ type: "text", text, citations: null }, ...uses];
+  return append("msg.assistant", { executionId, model: "fake", content, stopReason: "end_turn", usage }, parent);
 }
 
 function expectInert(res: Response) {
@@ -119,14 +122,48 @@ test("a reply's code block downloads by its number, nested ones counted, named b
   expect((await desk.api(`/api/threads/${thread}/download/code?event=${user.id}&block=0`)).status).toBe(404);
 });
 
-test("the whole chat downloads as Markdown: each message's source, and a line per tool step", async () => {
-  append("msg.user", { text: "Make a **table**", clientId: "c1" });
+test("the whole chat downloads as Markdown: each message's source, and a line per tool step after the reply that ran it", async () => {
+  const ask = append("msg.user", { text: "Make a **table**", clientId: "c1" });
+  append("execution.started", { executionId: "x1", trigger: ask.id });
+  const first = reply("Writing it.", ask.id, ["a"]);
   append("tool.started", { executionId: "x1", callId: "a", name: "write_file", input: {}, title: "write notes.md", kind: "edit" });
-  reply("| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two");
+  const result = append("tool.ended", { executionId: "x1", callId: "a", status: "completed", output: "ok", ms: 1 }, first.id);
+  reply("| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two", result.id);
+  append("execution.ended", { executionId: "x1", outcome: "done" });
   const res = await desk.api(`/api/threads/${thread}/download`);
   expectInert(res);
   expect(res.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''New%20thread.md");
-  expect(await res.text()).toBe("# New thread\n\n## You\n\nMake a **table**\n\n> Tool: write notes.md\n\n## Assistant\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n");
+  expect(await res.text()).toBe("# New thread\n\n## You\n\nMake a **table**\n\n## Assistant\n\nWriting it.\n\n> Tool: write notes.md\n\n## Assistant\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n");
+});
+
+// Both are stored while a reply streams, so before it in the log.
+test("a queued message and a steer sit where the model saw them, and one still queued comes last", async () => {
+  const a = append("msg.user", { text: "A", clientId: "c1" });
+  append("execution.started", { executionId: "x1", trigger: a.id });
+  append("msg.user", { text: "Q", clientId: "c2", delivery: "queue" });
+  reply("R1", a.id);
+  append("execution.ended", { executionId: "x1", outcome: "done" });
+  const b = append("msg.user", { text: "B", clientId: "c3" });
+  append("execution.started", { executionId: "x2", trigger: b.id });
+  append("msg.user", { text: "S", clientId: "c4" });
+  reply("R2", b.id, [], "x2");
+  append("execution.ended", { executionId: "x2", outcome: "done" });
+  const c = append("msg.user", { text: "C", clientId: "c5" });
+  append("execution.started", { executionId: "x3", trigger: c.id });
+  append("msg.user", { text: "W", clientId: "c6", delivery: "queue" });
+  append("msg.user", { text: "T", clientId: "c7" });
+  const markdown = await (await desk.api(`/api/threads/${thread}/download`)).text();
+  const said = markdown.split("\n\n").filter((part) => !part.startsWith("#"));
+  expect(said).toEqual(["A", "R1", "Q", "B", "R2", "S", "C", "T", "W\n"]);
+});
+
+test("an imported chat's messages keep the order they were read in", async () => {
+  append("import.message", { i: 0, role: "user", text: "Hi" });
+  append("import.message", { i: 1, role: "call", text: "{}", name: "grep", call: "g" });
+  append("import.message", { i: 2, role: "result", text: "found", call: "g" });
+  append("import.message", { i: 3, role: "assistant", text: "Found it" });
+  const markdown = await (await desk.api(`/api/threads/${thread}/download`)).text();
+  expect(markdown).toBe("# New thread\n\n## You\n\nHi\n\n> Tool: grep\n\n## Assistant\n\nFound it\n");
 });
 
 test("every download needs the owner's session", async () => {
