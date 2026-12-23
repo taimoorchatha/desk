@@ -129,9 +129,22 @@ function readSmall(path: string): Buffer | undefined {
   }
 }
 
+// The scan pins a SKILL.md that links to a file inside its own folder, so it
+// is read here by its real path, held to that folder as file reads are.
+function readSkillFile(skill: SkillRef): Buffer | undefined {
+  let target: string;
+  try {
+    target = realish(join(skill.path, "SKILL.md"));
+  } catch {
+    return undefined;
+  }
+  if (!isInside(skill.path, target)) return undefined;
+  return readSmall(target);
+}
+
 function loadBody(skill: SkillRef, pinned: Pinned, ctx: ToolCtx, args: string) {
-  const bytes = readSmall(join(skill.path, "SKILL.md"));
-  if (!bytes) return { output: `The skill ${skill.name} can't be read any more: ${join(skill.path, "SKILL.md")} is gone, moved, or over 256 KB.`, isError: true };
+  const bytes = readSkillFile(skill);
+  if (!bytes) return { output: `The skill ${skill.name} can't be read any more: ${join(skill.path, "SKILL.md")} is gone, moved, links outside its folder, or is over 256 KB.`, isError: true };
   const changed = createHash("sha256").update(bytes).digest("hex") !== skill.hash;
   const body = substitute(parseFrontmatter(bytes.toString("utf8")).body.trim(), skill, ctx, args);
   const files = folderFiles(skill.path);
