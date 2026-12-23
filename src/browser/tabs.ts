@@ -18,6 +18,7 @@ const DOWNLOAD_CAP = 100 * 1024 * 1024;
 // click stays well inside the session's 10 s limit for a call.
 const SETTLE_MS = 300;
 const DOWNLOAD_WAIT_MS = 3_000;
+const OWNER_TURN_HIDDEN = "(desk hid what the page logged while the owner had the browser)";
 
 export interface ConsoleEntry {
   n: number;
@@ -174,15 +175,22 @@ export function addTab(session: Session, page: Page): Tab | undefined {
   // A refused frame's scripts wrote these, or a script it loaded from an allowed
   // site, so while any frame is refused nothing is kept.
   const fromRefused = (urls: string[]) => urls.some((url) => isRefused(url, session.rules)) || page.frames().some((frame) => isRefused(frame.url(), session.rules));
+  // A page can log what the owner types (its oninput, an analytics script), so
+  // nothing it logs in the owner's turn is kept: one line says so instead.
+  const keepConsole = (entry: Omit<ConsoleEntry, "n">) => {
+    if (!session.owner) return keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, entry);
+    if (tab.console.at(-1)?.text === OWNER_TURN_HIDDEN) return;
+    keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: "info", text: OWNER_TURN_HIDDEN });
+  };
   page.on("console", (message) => {
     if (fromRefused([message.location().url])) return;
-    keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: message.type(), text: message.text().slice(0, ENTRY_CHARS) });
+    keepConsole({ type: message.type(), text: message.text().slice(0, ENTRY_CHARS) });
   });
   page.on("pageerror", (error) => {
     // A stack names each script as its URL with :line:column after it.
     const scripts = (error.stack ?? "").match(/\b(https?|file|blob):[^\s)]+/gi) ?? [];
     if (fromRefused(scripts.map((url) => url.replace(/(:\d+){1,2}$/, "")))) return;
-    keep<ConsoleEntry>(tab, tab.console, CONSOLE_KEPT, { type: "error", text: error.message.slice(0, ENTRY_CHARS) });
+    keepConsole({ type: "error", text: error.message.slice(0, ENTRY_CHARS) });
   });
   page.on("requestfinished", (request) => void noteRequest(session, tab, request));
   page.on("requestfailed", (request) => void noteRequest(session, tab, request, request.failure()?.errorText ?? "failed"));

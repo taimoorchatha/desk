@@ -450,3 +450,26 @@ test("an upload takes up to 10 workspace files of 50 MB in all, never a folder, 
     { id: 2, ok: false, error: expect.stringMatching(/^bad args for upload: paths:/) },
   ]);
 });
+
+test("nothing the page logs while the owner has the browser is kept: one line says so", async () => {
+  const fake = standIn();
+  const page = () => fake.pages[0] as FakePage;
+  const replies = results(
+    await run(fake, [
+      START,
+      () => page().emit("console", message("log", "before")),
+      call("owner", { on: true }),
+      () => {
+        page().emit("console", message("log", "pw field now hunter2"));
+        page().emit("console", message("log", "pw field now hunter2-pw"));
+        page().emit("pageerror", new Error("bad code 424242"));
+      },
+      call("owner", { on: false }),
+      () => page().emit("console", message("log", "after")),
+      call("console", {}),
+    ]),
+  );
+  const shown = replies.at(-1) as { entries: { type: string; text: string }[] };
+  expect(shown.entries.map((e) => e.text)).toEqual(["before", "(desk hid what the page logged while the owner had the browser)", "after"]);
+  for (const secret of ["hunter2", "424242"]) expect(JSON.stringify(replies)).not.toContain(secret);
+});

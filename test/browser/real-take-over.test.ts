@@ -109,10 +109,11 @@ test.skipIf(!chromium)("the owner signs in with a password and a one-time code, 
   }
 }, 60_000);
 
-// A code field that only its label marks as one (desk's asked kind), and a
-// plain notes field, on a GET form, so what is sent lands in the address.
+// A code field that only its label marks as one (desk's asked kind) and logs
+// what is typed, and a plain notes field, on a GET form, so what is sent lands
+// in the address.
 const VERIFY = `<!doctype html><form method="get" action="/verify">
-<input name="otp" inputmode="numeric" aria-label="Verification code" style="position:absolute;left:10px;top:10px;width:300px;height:30px">
+<input name="otp" inputmode="numeric" aria-label="Verification code" oninput="console.log('code now', this.value)" style="position:absolute;left:10px;top:10px;width:300px;height:30px">
 <input name="note" aria-label="Notes" style="position:absolute;left:10px;top:60px;width:300px;height:30px">
 <button style="position:absolute;left:10px;top:110px">Verify</button>
 </form>`;
@@ -137,6 +138,7 @@ test.skipIf(!chromium)("what the owner typed into a code field stays out of the 
     expect(read).toContain('textbox "Verification code" [ref=e1]: (hidden by desk)');
     expect(read).toContain("plain words");
     expect(await host.call("screenshot", {})).toMatchObject({ ok: true, result: { jpeg: expect.any(String) } });
+    expect(await host.call("console", {})).toMatchObject({ ok: true, result: { entries: [{ text: "(desk hid what the page logged while the owner had the browser)" }] } });
 
     // The owner sends the form in a second turn; the agent gets the address without its query.
     await host.call("owner", { on: true });
