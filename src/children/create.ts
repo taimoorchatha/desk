@@ -14,6 +14,8 @@ import { isPinnedIndexCurrent } from "../memory/section.ts";
 import { cleanTitle } from "../peers/seam.ts";
 import type { Limits } from "../permissions/limits.ts";
 import { loadYoloSetting } from "../permissions/rules.ts";
+import { profileEffort, profileModel, profileSection, shapeTools } from "../profiles/child.ts";
+import { findProfiles, profileList } from "../profiles/find.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effectiveDefaults, effortFor, readSettings } from "../settings/file.ts";
 import { eventsOfTypes } from "../store/events.ts";
@@ -154,6 +156,7 @@ function followUp(deps: ChildrenDeps, ctx: ToolCtx, next: { chat: string; task: 
 export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx: ToolCtx): Promise<Started> {
   if (ctx.peer) return { refused: "Only the owner's own messages can start chats under this one." };
   if (!ctx.ask || !ctx.call) return { refused: "This chat can't start chats from here." };
+  if (input.chat && input.profile) return { refused: "A chat keeps the agent profile it started as; leave profile out to give it its next task." };
   if (input.chat) return followUp(deps, ctx, { chat: input.chat, task: input.task, call: ctx.call });
   const family = deps.db.query<Family, [string]>("SELECT depth, root FROM threads WHERE id = ?").get(ctx.thread)!;
   const limited = refusedByLimits(deps, ctx.thread, family);
@@ -177,11 +180,20 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const listOnce = () => (listing ??= listModelsQuickly(() => deps.llm.listModels()));
   const view = deps.viewOf(ctx.thread);
   const current = currentOf(view);
+  // An agent profile shapes the new chat, and can only take away (src/profiles/).
+  const found = input.profile ? findProfiles(ctx.workspace) : undefined;
+  const profile = found?.profiles.find((each) => each.name === input.profile);
+  if (found && !profile) return { refused: `This chat can't use an agent profile named "${input.profile}", so no chat was started. ${profileList(found)}` };
   const isOnAgent = agentName(providerOf(current.created)) !== undefined;
   const parentsStart = { provider: input.provider ?? providerOf(current.created), model: input.model ?? current.model, effort: { effort: current.effort, efforts: {} } };
   const start = isOnAgent ? agentChildStart(await listOnce(), input) : parentsStart;
   if ("refused" in start) return start;
-  const { provider, model } = start;
+  const { provider } = start;
+  // A profile's model stands in for the one the child would start on, unless the call names one.
+  const profileWantsModel = !input.model && profile?.model !== undefined && profile.model !== "inherit";
+  const early = profileWantsModel ? await listOnce() : undefined;
+  const picked = profile && !input.model ? profileModel(profile, early, provider, start.model) : undefined;
+  const model = picked?.model ?? start.model;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so
   // its first request reads the parent's cache, unless a memory that prompt
@@ -201,7 +213,8 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const title = cleanTitle(input.title ?? input.task.trim().split("\n")[0]!) || "Chat under another";
   if (!isInside(ctx.workspace, folder)) {
     const reason = `The model wants to start a chat that works in ${folder}, outside this chat's folder ${ctx.workspace}.`;
-    const summary = `start chat "${title}" on ${model}, in ${folder}\n\n${input.task}`;
+    const as = profile ? ` as agent profile "${profile.name}"` : "";
+    const summary = `start chat "${title}"${as} on ${model}, in ${folder}\n\n${input.task}`;
     const allowed = await ctx.ask({ tool: "start_chat", reason, summary, once: true });
     if (!allowed) return { refused: `No chat was started in ${folder}: the owner didn't allow it (denied, stopped, or desk restarted while asking).` };
   }
@@ -210,7 +223,13 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const cap = deps.limits().children.budgetTokens;
   // Never more than the owner's cap, nor than a budgeted parent has left.
   const budget = Math.min(cap, input.budgetTokens ?? cap, budgetLeft(deps.db, ctx.thread) ?? cap);
-  const line = `Started chat "${title}" (id ${chat}) under this one, in ${folder}, on ${model} (${provider}), budget ${thousands(budget)} tokens. It works on its own. Read its reply with read_chat.`;
+  const fromProfile = profile ? profileEffort(profile) : {};
+  const shaped = profile ? shapeTools(profile, current.created.tools ?? []) : undefined;
+  const ignored = profile && profile.ignored.length > 0 ? `ignored ${profile.ignored.join(", ")}: desk doesn't act on them yet` : undefined;
+  const notes = [picked?.note, fromProfile.note, ...(shaped?.notes ?? []), ignored].filter((note) => note !== undefined);
+  const as = profile ? ` as agent profile "${profile.name}" (${profile.source})` : "";
+  const leftOut = notes.length > 0 ? ` From the profile, desk ${notes.join("; ")}.` : "";
+  const line = `Started chat "${title}" (id ${chat}) under this one${as}, in ${folder}, on ${model} (${provider}), budget ${thousands(budget)} tokens.${leftOut} It works on its own. Read its reply with read_chat.`;
   // A retried call finds the chat its first try made.
   const exists = deps.db.query("SELECT 1 FROM threads WHERE id = ?").get(chat) !== null;
   if (exists) return { chat, title, line };
@@ -220,13 +239,16 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const limitedNow = refusedByLimits(deps, ctx.thread, family);
   if (limitedNow) return { refused: limitedNow };
 
-  const effort = effortFor(input.effort ? { effort: input.effort, efforts: {} } : start.effort, model, info?.efforts);
+  const wantedEffort = input.effort ?? fromProfile.effort;
+  const effort = effortFor(wantedEffort ? { effort: wantedEffort, efforts: {} } : start.effort, model, info?.efforts);
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
   // Keeping the parent's prompt keeps what it pinned from instructions, memory and skills too.
   const { instructions, memory, skills, trusted } = current.created;
   const kept = { system: current.created.system, pinned: { instructions, memory, skills, trusted } };
   const composed = keepsSystem ? kept : composedSystem(deps.db, provider, model, folder, listed);
-  const created: Created = { title, model, effort, system: composed.system, workspace: folder, tools: current.created.tools, parent };
+  const system = composed.system + (profile ? profileSection(profile) : "");
+  const created: Created = { title, model, effort, system, workspace: folder, tools: shaped?.tools ?? current.created.tools, parent };
+  if (profile) created.profile = { name: profile.name, source: profile.source, path: profile.path, hash: profile.hash, ...(notes.length > 0 ? { notes } : {}) };
   if (composed.pinned.instructions) created.instructions = composed.pinned.instructions;
   if (composed.pinned.memory) created.memory = composed.pinned.memory;
   // The skill tool reads these, so the skills the child's prompt lists can load.

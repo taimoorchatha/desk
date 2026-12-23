@@ -27,6 +27,7 @@ const startInput = z.object({
   carry: z.boolean().optional(),
   budgetTokens: z.number().int().positive().optional(),
   chat: z.string().optional(),
+  profile: z.string().trim().min(1).optional(),
 });
 const readInput = z.object({ chat: z.string().min(1), wait: z.boolean().optional() });
 type ReadInput = z.infer<typeof readInput>;
@@ -46,7 +47,10 @@ export const startChatTool: ToolDef<StartChatInput> = {
     "chat's tools and never looser permissions, on this chat's folder, model and provider unless you name " +
     "others; a folder outside this chat's asks the owner. Returns the new chat's id at once; read its reply " +
     "later with read_chat, or set wait to get the reply as this call's result. With chat, gives an idle chat " +
-    "this one started its next task instead. The owner can open the chat and join in.",
+    "this one started its next task instead. With profile, it runs as an agent profile (the owner's " +
+    "~/.claude/agents or this folder's .claude/agents, or desk's explore): that profile's role, tools, model " +
+    "and effort, never more than this chat has. A name desk doesn't know returns the list. The owner can open " +
+    "the chat and join in.",
   inputSchema: {
     type: "object",
     properties: {
@@ -60,6 +64,7 @@ export const startChatTool: ToolDef<StartChatInput> = {
       carry: { type: "boolean", description: "true: also give the new chat this conversation so far, as text, its newest part if long" },
       budgetTokens: { type: "integer", description: "Fewer tokens than the owner's default for it, never more" },
       chat: { type: "string", description: "Instead of a new chat: the id of an idle chat this one started, for its next task" },
+      profile: { type: "string", description: "The name of an agent profile to run as; this chat's own role and tools if absent" },
     },
     required: ["task"],
   },

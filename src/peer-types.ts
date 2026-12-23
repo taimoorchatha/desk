@@ -67,6 +67,7 @@ export type StartChatInput = {
   carry?: boolean;
   budgetTokens?: number;
   chat?: string;
+  profile?: string; // an agent profile from .claude/agents (src/profiles/)
 };
 
 // File claims among chats sharing a workspace (src/peers/claims.ts), bound to

@@ -82,6 +82,7 @@ export type EventData = ContextEventData & {
     branch?: BranchPoint;
     // parent: present on a chat started under another (docs/spec/child-chats.md).
     parent?: ChildOf;
+    profile?: ProfileRef; // the agent profile a model started it as (src/profiles/)
     kind?: "chat" | "btw" | "imported";
     // An imported chat (docs/spec/import.md, decision 3): a record of another
     // tool's chat, never sent to a model. cwd is text; desk never opens it.
@@ -315,6 +316,11 @@ export type BtwQuote = { event: string; text: string; offset?: number };
 // A server's tools as a chat pinned them. readOnly is the server's word, shown,
 // never obeyed; headers maps a parameter's JSON pointer to its x-mcp-header name.
 export type PinnedConnector = { id: string; name: string; tools: { name: string; mcpName: string; readOnly: boolean; headers?: Record<string, string> }[] };
+
+// What a chat started as a profile read (docs/spec/m5a.md, "Profiles"). Its
+// prompt, tools, model and effort are in thread.created itself; notes say
+// what desk left out of the file, and why.
+export type ProfileRef = { name: string; source: "desk" | "home" | "workspace"; path: string; hash: string; notes?: string[] };
 
 // Present on a chat that was started under another (docs/spec/child-chats.md).
 // The parent is any thread that can reply: a chat, a branch or another child.
