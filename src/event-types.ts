@@ -50,6 +50,8 @@ export type InstructionRef = {
 // One Agent Skill a new chat found (docs/spec/m5a.md, "Pinning"). path: the
 // real path of its folder; hash: sha256 of its SKILL.md then. modelInvocable
 // false: the skill said disable-model-invocation, so the model can't load it.
+// approved: a trusted folder's skill whose SKILL.md hash the owner approved in
+// trust.json, so its text counts as the owner's.
 export type SkillRef = {
   name: string;
   description: string;
@@ -57,6 +59,7 @@ export type SkillRef = {
   path: string;
   hash: string;
   modelInvocable: boolean;
+  approved?: true;
 };
 
 // Data shapes of the M1 event types, keyed by type. Long chats' events are in
