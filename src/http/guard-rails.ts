@@ -27,6 +27,9 @@ export function createGuardRailRoutes(deps: GuardRailRouteDeps) {
   const permissionsFile = deps.permissionsFile ?? join(config.home, "permissions.json");
 
   const yolo = deps.yolo ?? (() => loadYoloSetting(permissionsFile));
+  // Names this run of desk, so the page can show a hidden "unsandboxed" warning
+  // again after a restart (the status answer has nothing that differs per run).
+  const startedAt = Date.now();
 
   // The numbers and switches the form shows. alwaysAsk is left out: its
   // rows are the owner's own words, and the page shows only their count.
@@ -60,7 +63,7 @@ export function createGuardRailRoutes(deps: GuardRailRouteDeps) {
   function getState(): Response {
     const settingsFile = deps.settingsFile ?? join(config.home, "settings.json");
     const rails = guardRailState({ permissionsFile, settingsFile, yolo, peerCheckOff: deps.peerCheckOff });
-    return Response.json({ rails, versions: listPermissionVersions(permissionsFile), sandbox: sandboxFields(), yolo: yoloFields(), terminal: terminalFields() });
+    return Response.json({ rails, versions: listPermissionVersions(permissionsFile), sandbox: sandboxFields(), yolo: yoloFields(), terminal: terminalFields(), startedAt });
   }
 
   // Fields of one section; null puts a field back to desk's default. The
