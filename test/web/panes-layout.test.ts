@@ -7,6 +7,7 @@ import {
   EMPTY_LAYOUT,
   focusPane,
   itemKey,
+  joinChatTab,
   leaves,
   moveThread,
   openAt,
@@ -73,6 +74,18 @@ test("opening a chat open on another branch shows it in that tab, and opens noth
   expectValid(next);
   // Without chatOf every thread is its own chat, as before.
   expect(shape(openThread(layout, "c").root)).toBe("row(b1,x,*c | *y)");
+});
+
+// A page load opens the URL's thread before the replay says which chat it is in.
+test("a thread opened before its chat was known joins the tab its chat already had", () => {
+  const loaded = openThread(openBeside(open("b1", "x"), "y"), "c");
+  const next = joinChatTab(loaded, "c", chatOf);
+  expect(shape(next.root)).toBe("row(*c,x | *y)");
+  expect(activeThread(next)).toBe("c");
+  expectValid(next);
+  // With no other tab of its chat, or no tab of its own, nothing moves.
+  expect(joinChatTab(loaded, "x", chatOf)).toBe(loaded);
+  expect(joinChatTab(loaded, "b2", chatOf)).toBe(loaded);
 });
 
 test("a chat's tab in a minimized pane is restored and focused, on the tab the chat is in", () => {

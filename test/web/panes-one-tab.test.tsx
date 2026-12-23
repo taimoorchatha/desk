@@ -15,9 +15,9 @@ function event(thread: string, type: string, data: unknown): StoredEvent {
 }
 const created = (title: string, more = {}) => ({ title, model: "m", effort: "medium", system: "s", ...more });
 
-// Chat t1 with its branch t2, and chats x and y.
-function storeOf(): Store {
-  const store = createStore();
+// Chat t1 with its branch t2, and chats x and y, as the socket replays them.
+function replay(store: Store) {
+  cursor = 0;
   store.apply({ type: "event", event: event("t1", "thread.created", created("Trip")) });
   store.apply({ type: "event", event: event("t1", "msg.user", { text: "Plan it", clientId: "c1" }) });
   const branch = { chat: "t1", from: "t1", after: "e2", through: "e2", how: "after" };
@@ -25,6 +25,11 @@ function storeOf(): Store {
   store.apply({ type: "event", event: event("x", "thread.created", created("Other")) });
   store.apply({ type: "event", event: event("y", "thread.created", created("Third")) });
   store.apply({ type: "synced", cursor });
+}
+
+function storeOf(): Store {
+  const store = createStore();
+  replay(store);
   return store;
 }
 
@@ -178,4 +183,27 @@ test("a package asking to show a chat beside moves its tab, never copies it", as
     expect(tabsOf(layout).filter((key) => key === "t2")).toEqual(["t2"]);
     expect(activeThread(layout)).toBe("t2");
   });
+});
+
+// main.tsx renders the page before the socket's replay arrives, so on load no
+// thread knows its chat yet. A URL naming t1 while the saved layout shows its
+// branch t2 (a pasted link, a middle-click, a reload) still ends with one tab.
+test("a page loaded on a URL naming a branch of a chat open on another keeps one tab once the replay arrives", async () => {
+  saved.set("desk.panes", JSON.stringify(openThread(EMPTY_LAYOUT, "t2")));
+  location.hash = "#t-t1";
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const store = createStore();
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={store} />));
+    await act(async () => replay(store));
+    expect(tabsOf(savedLayout())).toEqual(["t1"]);
+    expect(activeThread(savedLayout())).toBe("t1");
+    expect(location.hash).toBe("#t-t1");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
 });

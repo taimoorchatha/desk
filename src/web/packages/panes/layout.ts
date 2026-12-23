@@ -173,6 +173,18 @@ export function openThread(layout: Layout, thread: string, chatOf: (thread: stri
   return { ...layout, root, focused: layout.main };
 }
 
+// A thread opened before desk knew its chat, as the URL's is on a page load
+// before the first replay, may have a tab of its own beside its chat's tab.
+// Once the chat is known, it is shown in that tab instead.
+export function joinChatTab(layout: Layout, thread: string, chatOf: (thread: string) => string): Layout {
+  const tabs = leaves(layout.root).flatMap((leaf) => leaf.tabs);
+  const isOpen = tabs.some((tab) => itemKey(tab) === thread);
+  const chat = chatOf(thread);
+  const hasChatTab = tabs.some((tab) => tab.kind === "chat" && tab.thread !== thread && chatOf(tab.thread) === chat);
+  if (!isOpen || !hasChatTab) return layout;
+  return openThread(closeThread(layout, thread), thread, chatOf);
+}
+
 // Shows `to` in the tab that held `from`, in place and selected, so jumping
 // between a chat's branches doesn't pile up tabs. A thread that's already open gets focus.
 export function switchThread(layout: Layout, leaf: string, from: string, to: string): Layout {

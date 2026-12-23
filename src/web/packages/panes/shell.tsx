@@ -31,6 +31,7 @@ import {
   leaves as leavesOf,
   focusPane,
   itemKey,
+  joinChatTab,
   minimizePane,
   moveThread,
   openAt,
@@ -89,16 +90,22 @@ function useNarrow(): boolean {
   return useSyncExternalStore(subscribeToWidth, () => matchMedia(NARROW).matches, () => false);
 }
 
-// The URL's thread opens on load, so a link to a chat still works.
-function initialLayout(chatOf: (thread: string) => string): Layout {
+// The URL's thread opens on load, so a link to a chat still works. Before the first
+// replay no thread knows its chat, so a new tab here is named to join its chat's after it.
+function initialLayout(chatOf: (thread: string) => string): { layout: Layout; added: string | null } {
+  const saved = loadLayout();
   const thread = threadFromHash();
-  return thread ? openThread(loadLayout(), thread, chatOf) : loadLayout();
+  if (!thread) return { layout: saved, added: null };
+  const wasOpen = leavesOf(saved.root).some((leaf) => leaf.tabs.some((tab) => itemKey(tab) === thread));
+  return { layout: openThread(saved, thread, chatOf), added: wasOpen ? null : thread };
 }
 
 function PaneShell({ store, status, banner }: ShellProps) {
   // A branch knows its chat; a first thread is its own. openThread uses it so a chat has one tab.
   const chatOf = (thread: string) => store.get().threads.get(thread)?.chat ?? thread;
-  const [layout, setLayout] = useState(() => initialLayout(chatOf));
+  const [loaded] = useState(() => initialLayout(chatOf));
+  const [layout, setLayout] = useState(loaded.layout);
+  const addedOnLoad = useRef(loaded.added);
   const synced = useSynced(store);
   const current = activeThread(layout);
   const narrow = useNarrow();
@@ -163,10 +170,16 @@ function PaneShell({ store, status, banner }: ShellProps) {
     saveLayout(layout);
   }, [layout]);
 
-  // Before the first replay every thread looks missing, so tabs are checked only after it.
+  // Before the first replay every thread looks missing and is its own chat, so
+  // tabs are checked only after it.
   useEffect(() => {
     if (!synced) return;
-    setLayout((now) => dropMissing(now, new Set(store.get().threads.keys())));
+    const thread = addedOnLoad.current;
+    addedOnLoad.current = null;
+    setLayout((now) => {
+      const kept = dropMissing(now, new Set(store.get().threads.keys()));
+      return thread ? joinChatTab(kept, thread, chatOf) : kept;
+    });
   }, [synced, store]);
 
   // Every chat with a tab counts as open, visible or not: desk turns YOLO off
