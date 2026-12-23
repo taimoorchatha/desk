@@ -79,7 +79,7 @@ test("a sidebar row is marked as a chat with its thread", () => {
 });
 
 test("a chat's menu offers Under this chat, Rename and Archive; Redact title only after a rename", async () => {
-  expect(titles(rowsFor(chat("a")))).toEqual(["New chat", "Under this chat", "Rename…", "Archive"]);
+  expect(titles(rowsFor(chat("a")))).toEqual(["New chat", "Under this chat", "Rename…", "Pin", "Archive"]);
   await apply(event("a", "thread.renamed", { title: "Lisbon" }));
   expect(titles(rowsFor(chat("a")))).toContain("Redact title…");
 });

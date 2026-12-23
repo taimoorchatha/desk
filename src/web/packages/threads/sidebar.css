@@ -9,6 +9,10 @@
 .sidebar .row-menu span { padding: 4px 8px; font-size: 13px; color: var(--muted); }
 .sidebar input.rename { flex: 1; min-width: 0; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
 .sidebar li .error { position: absolute; top: 100%; left: 8px; z-index: 10; padding: 2px 6px; background: var(--surface); }
+/* Pinned threads, folded at the top of the list. */
+.sidebar .pinned { margin-bottom: var(--gap); }
+.sidebar .pinned summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.sidebar .pinned ul { margin-top: 4px; }
 /* Archived threads, folded at the bottom of the list. */
 .sidebar .archived { margin-top: var(--gap); }
 .sidebar .archived summary { cursor: pointer; color: var(--muted); font-size: 13px; }

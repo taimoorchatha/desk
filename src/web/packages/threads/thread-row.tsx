@@ -1,5 +1,5 @@
 // One row of the thread list: the label and folder, the running dot, other
-// packages' marks, and a menu to rename, archive, restore or redact the title (also asked for by
+// packages' marks, and a menu to rename, pin, move, archive, restore or redact the title (also asked for by
 // the right-click menu, threads/menu.ts). A
 // double-click on the label renames it in place: Enter saves, Esc cancels.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
@@ -11,6 +11,7 @@ import { Slot } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
 import { indentOf, NeedsYouMark } from "../children/line.tsx";
 import { useMenuRequests } from "./menu.ts";
+import { orderAfterMove } from "./pinned.ts";
 
 // level: how many chats it sits under. needsYou: it, or a chat folded under it,
 // asks the owner. onNewUnder: the menu's New chat under this one.
@@ -85,6 +86,16 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
     }
   }
 
+  // The row moves into or out of Pinned, or within it, when the event comes back.
+  async function pin(body: { pinned: boolean; order?: number }) {
+    setMenuOpen(false);
+    try {
+      await postJson(`/api/threads/${thread.id}/pin`, body);
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
   // The server blanks this rename and every title before it, and the row
   // relabels when its event.redacted comes back.
   async function redactTitle(rename: StoredEvent) {
@@ -142,6 +153,10 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
   // came from a rename, or one already blanked, has nothing to redact.
   const newestRename = store.get().events.get(thread.id)?.findLast((event) => event.type === "thread.renamed");
   const canRedactTitle = newestRename !== undefined && label !== REDACTED;
+  const isPinned = thread.pinOrder !== undefined;
+  const canPin = !thread.archived;
+  const moveUpTo = isPinned ? orderAfterMove(store.get().threads.values(), thread.id, -1) : undefined;
+  const moveDownTo = isPinned ? orderAfterMove(store.get().threads.values(), thread.id, 1) : undefined;
   const canStartChild = onNewUnder !== undefined && !thread.archived && thread.kind !== "imported";
   // Redacting can't be undone, so the menu asks first.
   const menu = confirmingRedact ? (
@@ -154,6 +169,9 @@ export function ThreadRow({ store, thread, active, level = 0, needsYou = false, 
     <div className="row-menu" role="menu">
       <button role="menuitem" onClick={startRename}>Rename</button>
       {canStartChild && <button role="menuitem" onClick={startChildHere}>New chat under this one</button>}
+      {canPin && <button role="menuitem" onClick={() => pin({ pinned: !isPinned })}>{isPinned ? "Unpin" : "Pin"}</button>}
+      {moveUpTo !== undefined && <button role="menuitem" onClick={() => pin({ pinned: true, order: moveUpTo })}>Move up in Pinned</button>}
+      {moveDownTo !== undefined && <button role="menuitem" onClick={() => pin({ pinned: true, order: moveDownTo })}>Move down in Pinned</button>}
       <button role="menuitem" onClick={() => setArchived(!thread.archived)}>{thread.archived ? "Restore" : "Archive"}</button>
       {canRedactTitle && <button role="menuitem" onClick={() => setConfirmingRedact(true)}>Redact title</button>}
     </div>

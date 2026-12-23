@@ -1,11 +1,13 @@
-// The thread list: desk's name, New thread, every thread with its marks, the
-// archived ones folded away at the bottom, a Settings link and desk's version.
+// The thread list: desk's name, New thread, the pinned chats, every other
+// thread with its marks, the archived ones folded away at the bottom, a Settings link and desk's version.
 // Under 700 px, where the panes become a list of rows (docs/spec/mobile.md),
 // everything below New thread is a drawer under a top bar, opened by its
 // Threads button and closed again by picking a link; the bar's Commands button
 // opens the palette, which a phone has no keys for.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
+import { postJson } from "../../api.ts";
+import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { commandById, threadInUrl } from "../../keys.ts";
 import { Logo } from "../../logo.tsx";
 import { Slot, useRegistry, type ThreadsPanelProps } from "../../slots.tsx";
@@ -16,12 +18,15 @@ import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads } from "../
 import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
+import { orderAt, pinnedChats, withoutPinned } from "./pinned.ts";
 import { SearchBox, SearchResults } from "./search.tsx";
 import { CollapsedSidebar, HideControl, outOfSightReasons, setDrawerOpen, setSidebarHidden, useDrawerOpen, useNarrow, useSidebarHidden } from "./sidebar-hide.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
 const lastBranchKey = (chat: string) => `desk.lastBranch.${chat}`;
+// Whether this browser folded the Pinned section; per browser, so not in the log.
+const PINNED_FOLDED_KEY = "desk.pinnedFolded";
 
 // An import can list thousands of rows, and every event in any chat changes
 // the thread list. A row whose props are unchanged keeps its last render; its
@@ -84,7 +89,13 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   // Archiving a chat hides it with all its branches and the chats under it.
   // Imported records mix in, nested as their source had them (docs/spec/import.md, decision 9).
   const listed = useMemo(() => listedThreads(threads), [threads]);
-  const tree = useMemo(() => buildTree(listed), [listed]);
+  const pinned = useMemo(() => pinnedChats(listed), [listed]);
+  const tree = useMemo(() => withoutPinned(buildTree(listed), pinned), [listed, pinned]);
+  const [isPinnedFolded, setPinnedFolded] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(PINNED_FOLDED_KEY) === "1");
+  const rememberPinnedFold = (isOpen: boolean) => {
+    setPinnedFolded(!isOpen);
+    if (typeof localStorage !== "undefined") localStorage.setItem(PINNED_FOLDED_KEY, isOpen ? "0" : "1");
+  };
   const activeSummary = threads.find((thread) => thread.id === active);
   const activeChat = activeSummary?.chat ?? active;
   const activeChatSummary = listed.find((thread) => thread.id === activeChat);
@@ -131,6 +142,20 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     setDrawerOpen(false);
     const isOnPage = location.hash !== "" && !location.hash.startsWith("#t-");
     if (isOnPage) location.hash = "";
+  };
+  // Dropping a pinned chat's row on another's puts it in that place.
+  const allowPinnedDrop = (e: DragEvent) => {
+    if (Array.from(e.dataTransfer.types).includes(THREAD_DRAG_TYPE)) e.preventDefault();
+  };
+  const dropOnPinned = (e: DragEvent) => {
+    const dragged = e.dataTransfer.getData(THREAD_DRAG_TYPE);
+    const chat = threads.find((thread) => thread.id === dragged)?.chat ?? dragged;
+    const overId = (e.target as Element).closest?.("[data-thread]")?.getAttribute("data-thread");
+    const to = pinned.findIndex((thread) => thread.id === overId);
+    const isReorder = to !== -1 && chat !== overId && pinned.some((thread) => thread.id === chat);
+    if (!isReorder) return;
+    e.preventDefault();
+    void postJson(`/api/threads/${chat}/pin`, { pinned: true, order: orderAt(pinned, chat, to) });
   };
   const row = (thread: ThreadSummary, level = 0, needsYou = false) => (
     <Row key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={openIdOf} />
@@ -183,6 +208,12 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
       )}
       <div className="drawer">
         {isSearching && <SearchResults query={query.trim()} store={store} onPick={pick} />}
+        {!isSearching && pinned.length > 0 && (
+          <details className="pinned" open={!isPinnedFolded} onToggle={(e) => rememberPinnedFold(e.currentTarget.open)}>
+            <summary>Pinned ({pinned.length})</summary>
+            <ul onDragOver={allowPinnedDrop} onDrop={dropOnPinned}>{pinned.flatMap((thread) => treeRows(thread, 0))}</ul>
+          </details>
+        )}
         {!isSearching && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}
         {!isSearching && tree.archived.length > 0 && (
           <details className="archived">
