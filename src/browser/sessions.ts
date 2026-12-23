@@ -14,7 +14,7 @@ import { defaultHostArgv } from "./dev-host.ts";
 import { endLeftoverHosts, identityOf, writeHostEntries } from "./host-pids.ts";
 import { chromiumPath, installed } from "./install.ts";
 import type { OwnerInput } from "./owner-input.ts";
-import { cleanUrl } from "./page-text.ts";
+import { handBackNote, type OwnerTurn, tabUrl, waitForTurn } from "./owner-turn.ts";
 
 // network is whether this call needs it; readEnvFiles and localPorts are the owner's.
 export interface BrowserChat {
@@ -113,31 +113,6 @@ interface Host {
   exited: boolean;
   gone: Promise<void>;
 }
-
-// The owner has the chat's browser: the agent's calls wait for ended.
-interface OwnerTurn {
-  ended: Promise<void>;
-  end: () => void;
-  onHeld: () => void;
-}
-
-// True when Stop came first.
-function waitForTurn(turn: OwnerTurn, signal: AbortSignal | undefined): Promise<boolean> {
-  if (signal?.aborted) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const onAbort = () => resolve(true);
-    signal?.addEventListener("abort", onAbort, { once: true });
-    void turn.ended.then(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve(false);
-    });
-  });
-}
-
-// Where the owner left the agent, without the query or fragment, which hold
-// what a sign-in sends back and what the owner searched for.
-const handBackNote = (url: string | undefined) => (url ? `The owner used the browser: now on ${cleanUrl(url.split(/[?#]/, 1)[0]!)}` : "The owner used the browser.");
-const tabUrl = z.object({ tab: z.object({ url: z.string().max(5_000) }).nullable() });
 
 function closedNote(reason: string): string {
   const why = reason === "room" ? "to make room" : `(${reason})`;
