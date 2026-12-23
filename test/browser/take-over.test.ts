@@ -1,0 +1,133 @@
+// The owner's turn at a chat's browser in the session manager (GitHub issue
+// #109): the agent's calls wait, the owner's input goes only to a browser the
+// owner has taken, and handing back leaves the agent one note. Against the
+// stub host, inside the real sandbox; no Chromium is needed.
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type BrowserChat, type CallResult, createSessions, type Sessions } from "../../src/browser/sessions.ts";
+import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
+import type { BrowserView } from "../../src/types.ts";
+import { skipWithoutSandbox } from "../sandbox/required.ts";
+
+const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-take-over-")));
+const workspace = join(base, "ws");
+mkdirSync(join(base, "home"));
+mkdirSync(workspace);
+const savedHome = process.env.HOME;
+process.env.HOME = join(base, "home");
+const STUB = [process.execPath, "--no-env-file", join(import.meta.dir, "fixtures/stub-host.ts")];
+const run = `${process.pid}-${Date.now()}`;
+const SECRET = "hunter2-the-owners-own";
+
+let open: Sessions[] = [];
+const threadTemps: string[] = [];
+afterEach(async () => {
+  await Promise.all(open.map((sessions) => sessions.closeAll()));
+  open = [];
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  for (const folder of threadTemps) rmSync(folder, { recursive: true, force: true });
+  rmSync(base, { recursive: true, force: true });
+});
+
+function sessions(): Sessions {
+  const made = createSessions({ hostArgv: async () => STUB, chromium: "/stub/chrome-headless-shell", pidFile: join(base, `pids-${open.length}.json`) });
+  open.push(made);
+  return made;
+}
+
+function chat(name: string): BrowserChat {
+  const thread = `t-take-over-${name}-${run}`;
+  threadTemps.push(threadTempDir(thread));
+  return { thread, workspace, network: false, readEnvFiles: false, localPorts: [] };
+}
+
+// Whether the promise has settled within a moment.
+async function settled(promise: Promise<unknown>): Promise<boolean> {
+  return Promise.race([promise.then(() => true), Bun.sleep(300).then(() => false)]);
+}
+
+test.skipIf(noSandbox)("an agent's call waits while the owner has the browser, then goes on with one note that never holds what the owner typed", async () => {
+  const browsers = sessions();
+  const a = chat("wait");
+  await browsers.call(a, "echo", {});
+  let held = 0;
+  expect(await browsers.takeOver(a.thread, () => (held += 1))).toBeUndefined();
+  expect(browsers.ownerHas(a.thread)).toBe(true);
+
+  const waiting = browsers.call(a, "echo", { n: 2 });
+  expect(await settled(waiting)).toBe(false);
+  expect(held).toBe(1);
+  expect(await browsers.input(a.thread, { kind: "text", text: SECRET })).toMatchObject({ ok: true, result: { done: true } });
+  expect(await browsers.input(a.thread, { kind: "key", key: "Enter" })).toMatchObject({ ok: true });
+
+  expect(await browsers.handBack(a.thread)).toBeUndefined();
+  const resumed = (await waiting) as CallResult;
+  expect(resumed).toMatchObject({ ok: true, result: { args: { n: 2 } } });
+  // The address without its query: a sign-in's code and a search stay out.
+  expect(resumed.note).toBe("The owner used the browser: now on https://example.com/signed-in");
+  expect(JSON.stringify(resumed)).not.toContain(SECRET);
+  expect(browsers.ownerHas(a.thread)).toBe(false);
+  // One note: the call after has none, and runs at once.
+  const after = await browsers.call(a, "inputs", {});
+  expect(after).toMatchObject({ ok: true, result: { inputs: 2 } });
+  expect(after.note).toBeUndefined();
+}, 30_000);
+
+test.skipIf(noSandbox)("input is refused while the owner hasn't taken over, and an agent's call can never send it", async () => {
+  const browsers = sessions();
+  const a = chat("refused");
+  const notTaken = { ok: false as const, error: "The owner hasn't taken over this chat's browser." };
+  expect(await browsers.takeOver(a.thread, () => {})).toBe("No browser is open in this chat.");
+  expect(await browsers.input(a.thread, { kind: "text", text: SECRET })).toEqual(notTaken);
+  await browsers.call(a, "echo", {});
+  expect(await browsers.input(a.thread, { kind: "text", text: SECRET })).toEqual(notTaken);
+  expect(await browsers.call(a, "input", { kind: "text", text: SECRET })).toEqual({ ok: false, error: "input is the owner's alone." });
+  expect(await browsers.call(a, "owner", { on: true })).toEqual({ ok: false, error: "owner is the owner's alone." });
+  expect(await browsers.handBack(a.thread)).toBe("The owner hasn't taken over this chat's browser.");
+
+  await browsers.takeOver(a.thread, () => {});
+  await browsers.handBack(a.thread);
+  expect(await browsers.input(a.thread, { kind: "key", key: "Tab" })).toEqual(notTaken);
+  // Nothing refused here reached the page.
+  expect(await browsers.call(a, "inputs", {})).toMatchObject({ ok: true, result: { inputs: 0 } });
+}, 30_000);
+
+test.skipIf(noSandbox)("Stop ends an agent's wait, and a closed browser ends the owner's turn", async () => {
+  const browsers = sessions();
+  const a = chat("stop");
+  await browsers.call(a, "echo", {});
+  await browsers.takeOver(a.thread, () => {});
+  const stop = new AbortController();
+  const stopped = browsers.call({ ...a, signal: stop.signal }, "echo", {});
+  expect(await settled(stopped)).toBe(false);
+  stop.abort();
+  expect(await stopped).toEqual({ ok: false, error: "The chat was stopped while the owner had the browser." });
+
+  const waiting = browsers.call(a, "echo", { n: 3 });
+  expect(await settled(waiting)).toBe(false);
+  await browsers.close(a.thread, "the owner closed it");
+  expect(browsers.ownerHas(a.thread)).toBe(false);
+  expect(await browsers.input(a.thread, { kind: "key", key: "Enter" })).toMatchObject({ ok: false });
+  // The waiting call goes on in a new, empty browser, and says so.
+  expect(await waiting).toMatchObject({ ok: true, note: "The browser was closed (the owner closed it); this is a new, empty one." });
+}, 30_000);
+
+test.skipIf(noSandbox)("the owner's view says the owner has the browser, until hand back", async () => {
+  const browsers = sessions();
+  const a = chat("view");
+  const views: (BrowserView | null)[] = [];
+  browsers.watch(a.thread, (view) => views.push(view));
+  await browsers.call(a, "echo", {});
+  expect(views.at(-1)).not.toHaveProperty("owner");
+  await browsers.takeOver(a.thread, () => {});
+  await Bun.sleep(200);
+  expect(views.at(-1)).toMatchObject({ owner: true });
+  await browsers.handBack(a.thread);
+  await browsers.call(a, "frame", {});
+  expect(views.at(-1)).not.toHaveProperty("owner");
+}, 30_000);

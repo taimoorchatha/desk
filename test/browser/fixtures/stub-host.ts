@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
 let chromium: ReturnType<typeof spawn> | undefined;
+let owner = false;
+let inputs = 0;
 const send = (reply: object) => process.stdout.write(`${JSON.stringify(reply)}\n`);
 const FRAME = { event: "frame", jpeg: "/9j/4AAQ", tabs: [{ id: "t1", url: "https://example.com/", title: "Example" }], current: "t1" };
 
@@ -30,6 +32,16 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     // One frame as watching starts, where the real host sends one a second.
     send({ id, ok: true, result: { watching: args.on } });
     if (args.on) send(FRAME);
+  } else if (op === "owner") {
+    // The real host's answer names the tab the owner leaves the agent on.
+    owner = args.on;
+    send({ id, ok: true, result: { owner, tab: { id: "t1", url: "https://example.com/signed-in?code=from-the-sign-in#done", title: "Signed in", of: 1 } } });
+    if (owner) send(FRAME);
+  } else if (op === "input") {
+    if (owner) inputs += 1;
+    send(owner ? { id, ok: true, result: { done: true } } : { id, ok: false, error: "not the owner's" });
+  } else if (op === "inputs") {
+    send({ id, ok: true, result: { inputs } });
   } else if (op === "bad-frame") {
     send({ ...FRAME, tabs: [{ id: "t1", url: "https://example.com", title: "x", html: "<b>" }] });
   } else if (op === "malformed") {

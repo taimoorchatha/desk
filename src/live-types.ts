@@ -12,8 +12,9 @@ export type PoolState = Extract<ServerFrame, { type: "pool.state" }>;
 
 // The owner's live view of a chat's browser (docs/spec/browser.md, "Watching
 // the agent's browser"): the page as a JPEG, the tabs as plain text, which tab
-// is current, and whether the browser has the network.
-export type BrowserView = { jpeg: string; tabs: { id: string; url: string; title: string }[]; current: string; network: boolean };
+// is current, and whether the browser has the network. owner is set while the
+// owner has taken the browser over (GitHub issue #109).
+export type BrowserView = { jpeg: string; tabs: { id: string; url: string; title: string }[]; current: string; network: boolean; owner?: true };
 
 export type ServerFrame =
   | { type: "event"; event: StoredEvent } // durable, replayed then live

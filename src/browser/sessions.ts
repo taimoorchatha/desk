@@ -13,6 +13,8 @@ import { allowedEnv } from "../tools/run-command.ts";
 import { bundleHost } from "./dev-host.ts";
 import { endLeftoverHosts, identityOf, writeHostEntries } from "./host-pids.ts";
 import { chromiumPath, installed } from "./install.ts";
+import type { OwnerInput } from "./owner-input.ts";
+import { cleanUrl } from "./page-text.ts";
 
 // network is whether this call needs it; readEnvFiles and localPorts are the owner's.
 export interface BrowserChat {
@@ -21,6 +23,7 @@ export interface BrowserChat {
   network: boolean;
   readEnvFiles: boolean;
   localPorts: number[];
+  signal?: AbortSignal; // Stop: ends a wait while the owner has the browser
 }
 
 // note is for the chat's next result: why its browser is a new, empty one.
@@ -47,6 +50,12 @@ export interface Sessions {
   hasNetwork(thread: string): boolean;
   // A watcher keeps the chat's browser from idling out; undefined stops watching.
   watch(thread: string, watcher: Watcher | undefined): void;
+  // The owner's turn (#109). Each returns why it was refused, or nothing.
+  // onHeld runs whenever an agent call starts waiting for the owner.
+  takeOver(thread: string, onHeld: () => void): Promise<string | undefined>;
+  handBack(thread: string): Promise<string | undefined>;
+  input(thread: string, input: OwnerInput): Promise<CallResult>;
+  ownerHas(thread: string): boolean;
 }
 
 const MAX_LINE = 1_000_000;
@@ -54,6 +63,11 @@ const MAX_LINE = 1_000_000;
 const CLOSE_GRACE_MS = 3_000;
 const NOT_INSTALLED = "The browser isn't installed. The owner can install it in Settings → Browser.";
 const RESTARTED = "The browser restarted with the network, which closed its tabs; this is a new, empty one.";
+const NO_BROWSER = "No browser is open in this chat.";
+const NOT_TAKEN = "The owner hasn't taken over this chat's browser.";
+const STOPPED_WAITING = "The chat was stopped while the owner had the browser.";
+// Only the owner's routes send these; an agent's call never can.
+const OWNER_OPS = new Set(["owner", "input"]);
 const RESTARTED_SETTINGS = "The browser restarted under new settings (the workspace, .env files or local ports), which closed its tabs; this is a new, empty one.";
 const RESTARTED_SANDBOX = "The browser restarted because the sandbox was turned on or off, which closed its tabs; this is a new, empty one.";
 
@@ -94,6 +108,31 @@ interface Host {
   gone: Promise<void>;
 }
 
+// The owner has the chat's browser: the agent's calls wait for ended.
+interface OwnerTurn {
+  ended: Promise<void>;
+  end: () => void;
+  onHeld: () => void;
+}
+
+// True when Stop came first.
+function waitForTurn(turn: OwnerTurn, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(true);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    void turn.ended.then(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(false);
+    });
+  });
+}
+
+// Where the owner left the agent, without the query or fragment, which hold
+// what a sign-in sends back and what the owner searched for.
+const handBackNote = (url: string | undefined) => (url ? `The owner used the browser: now on ${cleanUrl(url.split(/[?#]/, 1)[0]!)}` : "The owner used the browser.");
+const tabUrl = z.object({ tab: z.object({ url: z.string().max(5_000) }).nullable() });
+
 function closedNote(reason: string): string {
   const why = reason === "room" ? "to make room" : `(${reason})`;
   return `The browser was closed ${why}; this is a new, empty one.`;
@@ -123,6 +162,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   const notes = new Map<string, string>();
   const pids = new Map<number, string>();
   const watchers = new Map<string, Watcher>();
+  const owners = new Map<string, OwnerTurn>();
   if (pidFile) endLeftoverHosts(pidFile);
 
   const savePids = () => pidFile && writeHostEntries(pidFile, [...pids].map(([pid, identity]) => ({ pid, identity })));
@@ -133,6 +173,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     hosts.delete(host.thread);
     clearTimeout(host.idle);
     if (note) notes.set(host.thread, note);
+    endTurn(host.thread);
     watchers.get(host.thread)?.(null);
     for (const settle of host.pending.values()) settle({ ok: false, error });
     host.pending.clear();
@@ -196,7 +237,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     }
     if ("event" in parsed) {
       const { jpeg, tabs, current } = parsed;
-      watchers.get(host.thread)?.({ jpeg, tabs, current, network: host.network });
+      const owner = owners.has(host.thread) ? { owner: true as const } : {};
+      watchers.get(host.thread)?.({ jpeg, tabs, current, network: host.network, ...owner });
       return true;
     }
     const settle = host.pending.get(parsed.id);
@@ -326,6 +368,12 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   }
 
   async function call(chat: BrowserChat, op: string, args: object): Promise<CallResult> {
+    if (OWNER_OPS.has(op)) return { ok: false, error: `${op} is the owner's alone.` };
+    // A new turn may start as one ends, so each is waited out.
+    for (let turn = owners.get(chat.thread); turn; turn = owners.get(chat.thread)) {
+      turn.onHeld();
+      if (await waitForTurn(turn, chat.signal)) return { ok: false, error: STOPPED_WAITING };
+    }
     const host = await ready(chat);
     // Kept until a browser opens, so the result that says so comes from a new one.
     if (typeof host === "string") return { ok: false, error: host };
@@ -349,7 +397,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     if (!isIdle) return;
     clearTimeout(host.idle);
     host.idle = setTimeout(() => {
-      if (watchers.has(host.thread)) return armIdle(host);
+      if (watchers.has(host.thread) || owners.has(host.thread)) return armIdle(host);
       void stopGently(host, "The browser was closed (idle).", closedNote("idle"));
     }, idleMs);
   }
@@ -380,6 +428,51 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     await Promise.all([...hosts.keys()].map((thread) => close(thread, "desk is closing it")));
   }
 
+  function endTurn(thread: string) {
+    owners.get(thread)?.end();
+    owners.delete(thread);
+  }
+
+  // Only an open browser can be taken over; a call already sent finishes
+  // first, since the host answers in order.
+  async function takeOver(thread: string, onHeld: () => void): Promise<string | undefined> {
+    await opening.get(thread);
+    const host = hosts.get(thread);
+    if (!host) return NO_BROWSER;
+    if (owners.has(thread)) return undefined;
+    let end = () => {};
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    owners.set(thread, { ended, end, onHeld });
+    const taken = await send(host, "owner", { on: true }, callMs);
+    if (taken.ok) return undefined;
+    endTurn(thread);
+    return taken.error;
+  }
+
+  // The agent's next call carries the note, and goes on from the page as the
+  // owner left it. It never learns what the owner typed.
+  async function handBack(thread: string): Promise<string | undefined> {
+    if (!owners.has(thread)) return NOT_TAKEN;
+    const host = hosts.get(thread);
+    const answer = host ? await send(host, "owner", { on: false }, callMs) : undefined;
+    const where = answer?.ok ? tabUrl.safeParse(answer.result) : undefined;
+    const note = handBackNote(where?.success ? where.data.tab?.url : undefined);
+    const earlier = notes.get(thread);
+    notes.set(thread, earlier ? `${earlier} ${note}` : note);
+    endTurn(thread);
+    return undefined;
+  }
+
+  // Refused here, before the host, unless the owner has the browser.
+  function input(thread: string, owned: OwnerInput): Promise<CallResult> {
+    const host = hosts.get(thread);
+    if (!owners.has(thread) || !host) return Promise.resolve({ ok: false, error: NOT_TAKEN });
+    host.lastUsed = performance.now();
+    const navigates = owned.kind === "open" || owned.kind === "go";
+    return send(host, "input", owned, navigates ? navigateMs : callMs);
+  }
+
   const hasNetwork = (thread: string) => hosts.get(thread)?.network === true;
-  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch };
+  const ownerHas = (thread: string) => owners.has(thread);
+  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch, takeOver, handBack, input, ownerHas };
 }

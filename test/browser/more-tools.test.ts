@@ -43,6 +43,10 @@ function setup(answer: (op: string, args: Record<string, unknown>) => CallResult
     hostPid: () => undefined,
     hasNetwork: () => false,
     watch: () => {},
+    takeOver: async () => undefined,
+    handBack: async () => undefined,
+    input: async () => ({ ok: false, error: "no owner in this test" }),
+    ownerHas: () => false,
   };
   const tools: Record<string, ToolDef> = Object.fromEntries(createBrowserTools({ sessions: () => sessions, localPorts: () => [] }).map((tool) => [tool.name, tool]));
   return { tools, sent };

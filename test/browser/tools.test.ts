@@ -36,6 +36,10 @@ function fakeSessions(answer: (op: string, args: Record<string, unknown>) => Cal
     hostPid: (thread) => (thread === "open" ? 1234 : undefined),
     hasNetwork: () => false,
     watch: () => {},
+    takeOver: async () => undefined,
+    handBack: async () => undefined,
+    input: async () => ({ ok: false, error: "no owner in this test" }),
+    ownerHas: () => false,
   };
   return { sessions, sent, closed };
 }
@@ -304,6 +308,10 @@ function hostSessions(elements: Record<string, object>, pageParts: object = {}) 
     hostPid: () => undefined,
     hasNetwork: () => false,
     watch: () => {},
+    takeOver: async () => undefined,
+    handBack: async () => undefined,
+    input: async () => ({ ok: false, error: "no owner in this test" }),
+    ownerHas: () => false,
   };
   return { sessions, filled, sent, fake };
 }

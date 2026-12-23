@@ -35,6 +35,10 @@ function stubSessions() {
     hostPid: (thread) => (log.open.has(thread) ? 4242 : undefined),
     hasNetwork: (thread) => log.network.has(thread),
     watch: (thread, watcher) => void (watcher ? log.watchers.set(thread, watcher) : log.watchers.delete(thread)),
+    takeOver: async () => undefined,
+    handBack: async () => undefined,
+    input: async () => ({ ok: false, error: "no owner in this test" }),
+    ownerHas: () => false,
   };
   return { log, get: () => (log.made++, sessions) };
 }
