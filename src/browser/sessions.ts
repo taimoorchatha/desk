@@ -10,7 +10,7 @@ import { config } from "../config.ts";
 import type { BrowserView } from "../types.ts";
 import { browserPolicy, browsersFolder, defaultPolicy, killTree, sandboxedSpawn, startedUnsandboxed, threadTempDir, unsandboxedBy } from "../sandbox/index.ts";
 import { allowedEnv } from "../tools/run-command.ts";
-import { bundleHost } from "./dev-host.ts";
+import { defaultHostArgv } from "./dev-host.ts";
 import { endLeftoverHosts, identityOf, writeHostEntries } from "./host-pids.ts";
 import { chromiumPath, installed } from "./install.ts";
 import type { OwnerInput } from "./owner-input.ts";
@@ -139,18 +139,6 @@ const tabUrl = z.object({ tab: z.object({ url: z.string().max(5_000) }).nullable
 function closedNote(reason: string): string {
   const why = reason === "room" ? "to make room" : `(${reason})`;
   return `The browser was closed ${why}; this is a new, empty one.`;
-}
-
-// The installed binary runs itself; `bun run dev` runs a bundle, made once per run.
-let devBundle: Promise<string> | undefined;
-async function defaultHostArgv(): Promise<string[]> {
-  const isCompiled = import.meta.dir.startsWith("/$bunfs/");
-  if (isCompiled) return [process.execPath, "browser-host"];
-  devBundle ??= bundleHost().catch((err) => {
-    devBundle = undefined;
-    throw err;
-  });
-  return [process.execPath, "--no-env-file", await devBundle];
 }
 
 export function createSessions(options: SessionOptions = {}): Sessions {

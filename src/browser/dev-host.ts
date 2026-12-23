@@ -35,3 +35,15 @@ export async function bundleHost(outdir = join(browsersFolder(), "dev-host")): P
   if (embedded !== EXPECTED_READS) throw new Error("playwright-core no longer reads package.json and browsers.json the way src/browser/dev-host.ts expects");
   return built.outputs[0]!.path;
 }
+
+// The installed binary runs itself; `bun run dev` runs a bundle, made once per run.
+let devBundle: Promise<string> | undefined;
+export async function defaultHostArgv(): Promise<string[]> {
+  const isCompiled = import.meta.dir.startsWith("/$bunfs/");
+  if (isCompiled) return [process.execPath, "browser-host"];
+  devBundle ??= bundleHost().catch((err) => {
+    devBundle = undefined;
+    throw err;
+  });
+  return [process.execPath, "--no-env-file", await devBundle];
+}
