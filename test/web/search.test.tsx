@@ -2,7 +2,9 @@
 // list (titles, then messages), and Mod+Shift+F.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
+import { renderToString } from "react-dom/server";
 import type { StoredEvent } from "../../src/types.ts";
+import { jumpDone, useJump } from "../../src/web/jump.ts";
 import { onKeyDown } from "../../src/web/keys.ts";
 import { threads } from "../../src/web/packages/threads/index.ts";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
@@ -105,11 +107,20 @@ test("no matches and a refusal are said in words", async () => {
   expect(dom.container.textContent).toContain("Search is off");
 });
 
-test("picking a match opens its thread and puts the list back", async () => {
-  await type("ferry");
+test("picking a match opens its thread at the message, and puts the list back", async () => {
+  await type("Lisbon ferry");
   await pause();
   await act(async () => reactProps(hit()).onClick({ preventDefault() {} }));
   expect(picked).toEqual(["t1"]);
+  // The chat that opens finds the message and the words to mark waiting for it.
+  let waiting: unknown;
+  const Probe = () => {
+    waiting = useJump("t1");
+    return null;
+  };
+  renderToString(<Probe />);
+  expect(waiting).toEqual({ thread: "t1", eventId: "e9", cursor: 9, words: ["Lisbon", "ferry"] });
+  jumpDone(waiting as any);
   expect(box().value ?? reactProps(box()).value).toBe("");
   expect(find((node) => node.attributes?.["aria-label"] === "Search results")).toBeUndefined();
 });

@@ -1,6 +1,6 @@
 // One thread's chat: its messages in the order the model saw them, the reply
 // being written, and the composer.
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
 import { branchOf } from "../../../branches/view.ts";
 import { replyText } from "../../../llm/content.ts";
@@ -12,6 +12,7 @@ import { StreamingMarkdown } from "../../markdown.tsx";
 import { Slot, type ChatPanelProps, type MessageRendererProps, type TimelineIndex } from "../../slots.tsx";
 import { TabThreadContext, useLive, useRunning, useThreadKind, useView, useWorkspace, type Store } from "../../store.ts";
 import { useBranchLabel } from "../../branch-labels.ts";
+import { jumpDone, showJump, useJump } from "../../jump.ts";
 import "./chat.css";
 import { ConnectorsMenu } from "./connectors.tsx";
 import { Composer } from "./composer.tsx";
@@ -19,6 +20,8 @@ import { Composer } from "./composer.tsx";
 // A long thread renders only its newest events, so each new event costs the
 // same however long the thread is. The reader can ask for more.
 const WINDOW = 200;
+// A jump to an older message shows this many rows on each side of it.
+const AROUND = 100;
 
 // An imported record takes no messages, so a package draws it as a panel of
 // kind "record" instead (docs/spec/import.md, decision 9).
@@ -51,10 +54,14 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
   const seenHeight = useRef(0);
   // Content arrived below while the reader was scrolled up.
   const [hasNew, setHasNew] = useState(false);
+  // The last row shown after a jump to an older message; null shows every
+  // row to the newest. While it is set the reader is never at the bottom.
+  const [until, setUntil] = useState<string | null>(null);
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;
     seenHeight.current = view.scrollHeight;
-    atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    const isAtEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    atBottom.current = isAtEnd && until === null;
     if (atBottom.current) setHasNew(false);
   }
   // Only the message box scrolls. scrollIntoView would also scroll every
@@ -76,8 +83,13 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
   function jumpToLatest() {
     atBottom.current = true;
     setHasNew(false);
+    setUntil(null);
     scrollToEnd();
   }
+  // The rows below a jump's window arrive with the render, so the scroll waits for it.
+  useLayoutEffect(() => {
+    if (until === null && atBottom.current) scrollToEnd();
+  }, [until]);
   // The newest finished reply that arrived while this chat was open: the only
   // thing a screen reader announces. Making the whole list a live region read
   // out the history as it loaded, earlier messages, and every button label.
@@ -92,6 +104,7 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
     if (arrived.some(isOwnersMessage)) {
       atBottom.current = true;
       setHasNew(false);
+      setUntil(null);
     }
     const newestReply = arrived.findLast((event) => textOfReply(event) !== "");
     if (wasLoaded && newestReply) setAnnouncedId(newestReply.id);
@@ -107,6 +120,35 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
   const isFrozen = !atBottom.current && frozenAt !== undefined;
   if (isFrozen) start = Math.min(start, frozenAt);
   firstShown.current = shown[start]?.id ?? null;
+  const untilAt = until === null ? undefined : index.position.get(until);
+  const end = untilAt === undefined ? shown.length : untilAt + 1;
+  const showLater = () => {
+    const laterAt = end - 1 + WINDOW;
+    setUntil(laterAt < shown.length - 1 ? shown[laterAt]!.id : null);
+  };
+
+  // A jump (a search hit) first moves the window to the rows around its
+  // message, if they aren't shown, then scrolls to it once they are drawn.
+  const jump = useJump(thread);
+  useLayoutEffect(() => {
+    const at = jump && index.position.get(jump.eventId);
+    // Not here yet: the chat is still loading.
+    if (at === undefined) return;
+    atBottom.current = false;
+    const isShown = at >= start && at < end;
+    if (!isShown) {
+      firstShown.current = shown[Math.max(0, at - AROUND)]!.id;
+      const lastAt = at + AROUND;
+      setUntil(lastAt < shown.length - 1 ? shown[lastAt]!.id : null);
+      return;
+    }
+    const box = list.current;
+    if (box) showJump(box, jump!);
+    // So the history that just loaded isn't taken for news below.
+    seenHeight.current = box?.scrollHeight ?? 0;
+    setHasNew(false);
+    jumpDone(jump!);
+  });
   const thinkingSince = running ? openThinking(shown, index) : null;
   // `some` stops at the first message, which in a used thread is near the start.
   const hasMessages = events.some((event) => event.type === "msg.user" || event.type === "msg.assistant");
@@ -131,13 +173,14 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
       <div className="messages" ref={list} onScroll={onScroll}>
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
-        {shown.slice(start).map((event) => (
+        {shown.slice(start, end).map((event) => (
           <Fragment key={event.id}>
             {branch && event.id === ownStart && <BranchDivider store={store} thread={thread} root={branch.chat} parent={branch.from} />}
             <Row event={event} events={shown} store={store} index={index} />
           </Fragment>
         ))}
-        <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />
+        {end < shown.length && <button className="earlier" onClick={showLater}>Show later messages</button>}
+        {end === shown.length && <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />}
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
       </div>
       {!agent && <ConnectorsMenu thread={thread} events={events} running={running} />}

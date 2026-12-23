@@ -1,10 +1,12 @@
 // Searching every chat: a box under New thread, and while it holds words the
 // matches stand in for the thread list: the chats whose title matches first,
 // then the messages that hold the words. Mod+Shift+F and the palette focus the
-// box from anywhere, a page such as Settings included.
+// box from anywhere, a page such as Settings included. A message opens its chat
+// scrolled to it, with the words marked (src/web/jump.ts).
 import { Fragment, useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { SearchHit, TitleHit } from "../../../search/index.ts";
 import { deskFetch } from "../../api.ts";
+import { jumpTo } from "../../jump.ts";
 import type { Command, Keybinding } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
 import "./search.css";
@@ -28,7 +30,7 @@ async function loadHits(query: string): Promise<Found> {
 }
 
 // The words as the server reads them: split at spaces, any case.
-export function wordsOf(query: string): string[] {
+function wordsOf(query: string): string[] {
   return query.split(/\s+/).filter((word) => word !== "");
 }
 
@@ -78,9 +80,14 @@ function TitleRow({ hit, words, onPick }: { hit: TitleHit; words: string[]; onPi
 
 function MessageRow({ store, hit, words, onPick }: { store: Store; hit: SearchHit; words: string[]; onPick: Pick }) {
   const title = useThreadLabel(store, hit.thread);
+  // Asked before the chat opens, so a chat that mounts now finds it waiting.
+  const open = (e: MouseEvent) => {
+    jumpTo({ thread: hit.thread, eventId: hit.eventId, cursor: hit.cursor, words });
+    onPick(hit.thread, e);
+  };
   return (
     <li>
-      <a href={`#t-${hit.thread}`} onClick={(e) => onPick(hit.thread, e)}>
+      <a href={`#t-${hit.thread}`} onClick={open}>
         <span className="hit-title">{title}</span>
         <span className="hit-snippet">{marked(hit.snippet, words)}</span>
         <span className="hit-date">{dateText(hit.at)}</span>

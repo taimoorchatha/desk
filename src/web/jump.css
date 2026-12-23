@@ -1,0 +1,7 @@
+/* A message a search hit went to (jump.ts): outlined for a moment, its words marked. */
+[data-search-hit] > * { border-radius: var(--radius); animation: search-hit 2.5s ease-out; }
+@keyframes search-hit {
+  from { box-shadow: 0 0 0 2px var(--accent); }
+  to { box-shadow: 0 0 0 2px transparent; }
+}
+::highlight(search-hit) { background-color: color-mix(in srgb, var(--accent) 30%, transparent); }
