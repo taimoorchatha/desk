@@ -30,6 +30,9 @@ export type AcpClientOptions = {
 export type AcpClient = {
   request(method: string, params?: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): void;
+  // Resolves once every request the agent has sent so far is answered and
+  // the answer written, so a message sent after it reaches the agent after them.
+  answered(): Promise<void>;
   // Resolves when the agent's output ends; every open request has failed by then.
   closed: Promise<void>;
   // The last few lines the agent printed that were not JSON-RPC (Kiro logs to stdout).
@@ -41,6 +44,8 @@ type Message = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unk
 
 export function createAcpClient(options: AcpClientOptions): AcpClient {
   const pending = new Map<number, Pending>();
+  // The agent's requests still being answered.
+  const answering = new Set<Promise<void>>();
   const noise: string[] = [];
   let nextId = 1;
   let ended = false;
@@ -132,8 +137,11 @@ export function createAcpClient(options: AcpClientOptions): AcpClient {
     if (!message) return addNoise(line);
     if (typeof message.method !== "string") return settle(message);
     const hasId = message.id !== undefined && message.id !== null;
-    if (hasId) void answer(message, message.method);
-    else options.onNotification?.(message.method, message.params);
+    if (hasId) {
+      const answered = answer(message, message.method);
+      answering.add(answered);
+      void answered.then(() => answering.delete(answered));
+    } else options.onNotification?.(message.method, message.params);
   }
 
   // A line is kept as pieces and the newline is searched for in each new chunk
@@ -184,7 +192,11 @@ export function createAcpClient(options: AcpClientOptions): AcpClient {
     failAll("the agent exited");
   }
 
-  return { request, notify, closed: readLines(), noise: () => [...noise] };
+  async function answered(): Promise<void> {
+    await Promise.all(answering);
+  }
+
+  return { request, notify, answered, closed: readLines(), noise: () => [...noise] };
 }
 
 const isObject = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);

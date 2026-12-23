@@ -74,6 +74,22 @@ test("the agent's request goes to its handler and the result goes back with its 
   expect(a.sent).toEqual([{ jsonrpc: "2.0", id: "p1", result: { got: { n: 1 } } }]);
 });
 
+test("answered() resolves only once every request the agent sent is answered and written", async () => {
+  let answerNow!: (value: unknown) => void;
+  const a = agent({ requests: { "session/request_permission": () => new Promise((resolve) => (answerNow = resolve)) } });
+  a.sayJson({ id: "p1", method: "session/request_permission", params: {} });
+  await Bun.sleep(5);
+  let isAnswered = false;
+  const answered = a.client.answered().then(() => (isAnswered = true));
+  await Bun.sleep(5);
+  expect(isAnswered).toBe(false);
+  answerNow({ outcome: { outcome: "cancelled" } });
+  await answered;
+  expect(a.sent).toEqual([{ jsonrpc: "2.0", id: "p1", result: { outcome: { outcome: "cancelled" } } }]);
+  // With nothing open it resolves at once.
+  await a.client.answered();
+});
+
 test("a request nobody handles gets -32601", async () => {
   const a = agent();
   a.sayJson({ id: 7, method: "_kiro.dev/whatever" });

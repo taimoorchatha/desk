@@ -277,9 +277,11 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     if (signal?.aborted) return { stopReason: "cancelled" };
     let graceTimer: Timer | undefined;
     const onStop = () => {
-      // A timer, not a microtask, so the permission answers above are written first.
-      setTimeout(() => entry.agent.client.notify("session/cancel", { sessionId: entry.sessionId }), 0);
       graceTimer = setTimeout(() => entry.agent.stop(), STOP_GRACE_MS);
+      // The same abort answers each open request "cancelled" (askOwner), and
+      // the cancel waits until those answers are written.
+      const cancel = () => entry.agent.client.notify("session/cancel", { sessionId: entry.sessionId });
+      void entry.agent.client.answered().then(cancel);
     };
     signal?.addEventListener("abort", onStop, { once: true });
     entry.turn = { handlers, signal };
