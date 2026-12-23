@@ -83,6 +83,34 @@ test("turning the sandbox off in Settings shows the banner at once, with no relo
   }
 });
 
+// Another tab's Settings, or the owner's editor on permissions.json: this tab hears no GUARD_RAILS_CHANGED.
+test("the sandbox turned off outside this tab shows the banner on coming back, or on opening another chat", async () => {
+  let sandbox: object = { kind: "seatbelt" };
+  spyOn(globalThis, "fetch").mockImplementation((async () => Response.json({ llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox })) as any);
+  (globalThis as any).location = { hash: "#t-a", pathname: "/", search: "" };
+  (globalThis as any).history = { replaceState() {} };
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={createStore()} />));
+    expect(dom.container.textContent).not.toContain("Unsandboxed");
+
+    sandbox = { unsandboxed: true, by: "settings" };
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(dom.container.textContent).toContain("Unsandboxed: you turned the sandbox off");
+
+    sandbox = { kind: "seatbelt" };
+    (globalThis as any).location.hash = "#t-b";
+    await act(async () => window.dispatchEvent(new Event("hashchange")));
+    expect(dom.container.textContent).not.toContain("Unsandboxed");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
+
 test("a sandboxed desk shows no such banner", async () => {
   const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { kind: "seatbelt" } };
   expect(await renderWithStatus(Response.json(status))).not.toContain("Unsandboxed");

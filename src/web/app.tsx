@@ -31,8 +31,7 @@ export function App({ store }: { store: Store }) {
 
 function Desk({ store }: { store: Store }) {
   const page = pageFromHash(useHash());
-  // Read again on leaving a page, which may have connected a model.
-  const { status, expired } = useStatus(page);
+  const { status, expired } = useStatus();
   const restart = useRestart(store);
   const lostSession = useSignedOut(store);
   useKeys(store);
@@ -106,16 +105,21 @@ function SingleChat({ store, status, banner }: ShellProps) {
   );
 }
 
-// Read again on a change of page, and when Settings announces a guard rail's
-// switch changed, so turning the sandbox off shows its banner at once.
-function useStatus(page: string | null): { status: Status; expired: boolean } {
+// Read again on a change of page or chat (leaving a page may have connected a
+// model), when Settings announces a guard rail's switch changed, and on coming
+// back to the tab, so the sandbox turned off in another tab or by hand in
+// permissions.json shows its banner too.
+function useStatus(): { status: Status; expired: boolean } {
   const [status, setStatus] = useState<Status>(null);
   const [expired, setExpired] = useState(false);
   const [changes, setChanges] = useState(0);
   useEffect(() => {
     const reread = () => setChanges((n) => n + 1);
-    window.addEventListener(GUARD_RAILS_CHANGED, reread);
-    return () => window.removeEventListener(GUARD_RAILS_CHANGED, reread);
+    const events = [GUARD_RAILS_CHANGED, "hashchange", "focus"];
+    for (const name of events) window.addEventListener(name, reread);
+    return () => {
+      for (const name of events) window.removeEventListener(name, reread);
+    };
   }, []);
   useEffect(() => {
     void deskFetch("/api/status").then(async (res) => {
@@ -124,7 +128,7 @@ function useStatus(page: string | null): { status: Status; expired: boolean } {
       setExpired((await res.text()) === "Session expired");
       setStatus("signed-out");
     });
-  }, [page, changes]);
+  }, [changes]);
   return { status, expired };
 }
 
