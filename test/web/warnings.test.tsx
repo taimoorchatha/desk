@@ -204,6 +204,19 @@ test("two tabs: a hide in one never brings back a hide the other undid, and an o
   await ui.unmount();
 });
 
+test("unsandboxed: the banner says what turned the sandbox off, and a new cause shows it again", async () => {
+  let ui = await mount(<UnsandboxedBanner by="settings" />);
+  expect(ui.text()).toContain("Unsandboxed: you turned the sandbox off in Settings → Guard rails");
+  await ui.press(HIDE);
+  expect(ui.text()).not.toContain("Settings → Guard rails");
+  await ui.unmount();
+
+  ui = await mount(<UnsandboxedBanner by="still-running" />);
+  expect(ui.text()).toContain("Unsandboxed: the sandbox is back on, but programs started while it was off still run");
+  await ui.unmount();
+  showWarning("unsandboxed");
+});
+
 test("Claude isn't connected: hidden by its ✕, back from its mark", async () => {
   desk.models = [{ id: "gpt-x", provider: "openai", name: "GPT", label: "GPT" }];
   const status = { llm: "fake", version: "1", defaultWorkspace: "/w" } as any;
