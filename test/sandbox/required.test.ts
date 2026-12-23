@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { config } from "../../src/config.ts";
 import { skipWithoutSandbox } from "./required.ts";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "desk-required-")));
@@ -34,4 +35,22 @@ test("a missing sandbox skips the file unless one is required", () => {
 
 test("an available sandbox never skips", () => {
   expect(skipWithoutSandbox(true)).toBe(false);
+});
+
+// A sandbox test run against a data folder whose switch is off would run its commands unconfined.
+test("a sandbox turned off fails the test instead of running it unconfined", () => {
+  const saved = { home: config.home, unsandboxed: config.unsandboxed };
+  const home = join(dir, "desk-home");
+  mkdirSync(home);
+  try {
+    Object.assign(config, { home, unsandboxed: false });
+    writeFileSync(join(home, "permissions.json"), JSON.stringify({ rules: [], sandbox: { on: false } }));
+    expect(() => skipWithoutSandbox(true)).toThrow(`the sandbox is off in ${join(home, "permissions.json")}`);
+    writeFileSync(join(home, "permissions.json"), JSON.stringify({ rules: [] }));
+    expect(skipWithoutSandbox(true)).toBe(false);
+    config.unsandboxed = true;
+    expect(() => skipWithoutSandbox(true)).toThrow("DESK_UNSANDBOXED=1 is set");
+  } finally {
+    Object.assign(config, saved);
+  }
 });
