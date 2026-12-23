@@ -1,5 +1,5 @@
 // Searching threads from the sidebar: the box, the matches that replace the
-// list, and Mod+Shift+F.
+// list (titles, then messages), and Mod+Shift+F.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import type { StoredEvent } from "../../src/types.ts";
@@ -22,7 +22,7 @@ const created: StoredEvent = { id: "e1", origin: "n", originSeq: 1, thread: "t1"
 beforeEach(async () => {
   asked = [];
   picked = [];
-  answer = () => Response.json([{ thread: "t1", eventId: "e9", snippet: "the Lisbon ferry" }]);
+  answer = () => Response.json({ titles: [], messages: [{ thread: "t1", eventId: "e9", cursor: 9, at: Date.UTC(2026, 2, 4, 12), snippet: "the Lisbon ferry" }] });
   globalThis.fetch = (async (path: string) => {
     if (!path.startsWith("/api/search")) return Response.json([]);
     asked.push(path);
@@ -52,6 +52,10 @@ function find(match: (node: any) => boolean, at: any = dom.container): any {
     if (found) return found;
   }
 }
+function findAll(match: (node: any) => boolean, at: any = dom.container): any[] {
+  const own = match(at) ? [at] : [];
+  return [...own, ...[...(at.childNodes ?? [])].flatMap((child: any) => findAll(match, child))];
+}
 const box = () => find((node) => node.tagName === "input" && node.attributes["aria-label"] === "Search threads");
 const type = (value: string) => act(async () => reactProps(box()).onChange({ target: { value } }));
 const pause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 300))));
@@ -61,8 +65,25 @@ test("typing words shows the matches in place of the list, with each thread's ti
   await type("lisbon ferry");
   await pause();
   expect(asked).toEqual(["/api/search?q=lisbon%20ferry"]);
-  expect(hit().textContent).toBe("Plan the tripthe Lisbon ferry");
+  expect(hit().textContent).toBe("Plan the tripthe Lisbon ferryMar 4, 2026");
+  expect(findAll((node) => node.tagName === "mark").map((node) => node.textContent)).toEqual(["Lisbon", "ferry"]);
   expect(find((node) => node.attributes?.["aria-label"] === "Thread name")).toBeUndefined();
+});
+
+test("chats whose title matches come first, then the messages, and a title opens its chat", async () => {
+  answer = () =>
+    Response.json({
+      titles: [{ thread: "t2", title: "Lisbon packing list", at: Date.UTC(2026, 0, 2, 12) }],
+      messages: [{ thread: "t1", eventId: "e9", cursor: 9, at: Date.UTC(2026, 2, 4, 12), snippet: "the Lisbon ferry" }],
+    });
+  await type("lisbon");
+  await pause();
+  const text = dom.container.textContent as string;
+  expect(text.indexOf("Lisbon packing list")).toBeLessThan(text.indexOf("the Lisbon ferry"));
+  expect(find((node) => node.attributes?.["aria-label"] === "Chats by title").textContent).toBe("Lisbon packing listJan 2, 2026");
+  const title = find((node) => node.tagName === "a" && node.attributes.href === "#t-t2");
+  await act(async () => reactProps(title).onClick({ preventDefault() {} }));
+  expect(picked).toEqual(["t2"]);
 });
 
 test("each key press doesn't ask; only the pause after it does", async () => {
@@ -74,7 +95,7 @@ test("each key press doesn't ask; only the pause after it does", async () => {
 });
 
 test("no matches and a refusal are said in words", async () => {
-  answer = () => Response.json([]);
+  answer = () => Response.json({ titles: [], messages: [] });
   await type("nothing");
   await pause();
   expect(dom.container.textContent).toContain("No matches.");

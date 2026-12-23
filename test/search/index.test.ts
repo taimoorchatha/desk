@@ -46,9 +46,8 @@ test("a message is found by a word in it, with its thread and event", () => {
   expect(hit!.snippet).toContain("Lisbon");
 });
 
-test("the model's text and a title are found, its thinking and tool calls are not", () => {
+test("the model's text is found, its thinking and tool calls are not", () => {
   created("t1");
-  append("t1", "thread.renamed", { title: "Holiday budget" });
   const content = [
     { type: "thinking", thinking: "secretplan", signature: "s" },
     { type: "tool_use", id: "x", name: "run_command", input: { command: "echo toolword" } },
@@ -57,7 +56,6 @@ test("the model's text and a title are found, its thinking and tool calls are no
   append("t1", "msg.assistant", { executionId: "e", model: "fake", content, stopReason: "end_turn", usage: {} });
   const index = indexed();
   expect(index.search("ferry", 50)).toHaveLength(1);
-  expect(index.search("budget", 50)).toHaveLength(1);
   expect(index.search("secretplan toolword", 50)).toEqual([]);
 });
 
@@ -162,20 +160,45 @@ test("a NUL separates words like a space", () => {
   expect(indexed().search("\u0000invoice\u0000quarterly", 50)).toHaveLength(1);
 });
 
-test("a thread's default title is not indexed, so it can't crowd out messages", () => {
+test("a thread's default title is not found, so it can't crowd out messages", () => {
   for (let i = 0; i < 60; i++) created(`t${i}`);
   const real = say("t7", "Rotate the new API key before Friday");
-  const hits = indexed().search("new", 50);
-  expect(hits.map((hit) => hit.eventId)).toEqual([real.id]);
+  const index = indexed();
+  expect(index.search("new", 50).map((hit) => hit.eventId)).toEqual([real.id]);
+  expect(index.titles("new", 20, ["New thread"])).toEqual([]);
 });
 
-test("a rename is found, and the newest match comes first", () => {
+test("the newest message comes first, with its cursor and date", () => {
   created("t1");
-  const rename = append("t1", "thread.renamed", { title: "Holiday budget" });
   const older = say("t1", "budget draft one");
   const newer = say("t1", "budget draft two");
   const hits = indexed().search("budget", 50);
-  expect(hits.map((hit) => hit.eventId)).toEqual([newer.id, older.id, rename.id]);
+  expect(hits.map((hit) => hit.eventId)).toEqual([newer.id, older.id]);
+  expect(hits[0]).toMatchObject({ cursor: newer.cursor, at: parseInt(newer.at, 10) });
+});
+
+test("titles are found by part of a word, automatic ones too, and a title starting with the words ranks first", () => {
+  created("t1");
+  append("t1", "thread.renamed", { title: "Book the Lisbon ferry", auto: true });
+  created("t2");
+  append("t2", "thread.renamed", { title: "Lisbon trip budget", auto: true });
+  created("t3");
+  append("t3", "thread.renamed", { title: "Notes on ferries in Lisbon" });
+  const index = indexed();
+  // t3 is the newest, t2 starts with the words.
+  expect(index.titles("lisb", 20, []).map((hit) => hit.thread)).toEqual(["t2", "t3", "t1"]);
+  expect(index.titles("FERR lisbon", 20, []).map((hit) => hit.thread)).toEqual(["t3", "t1"]);
+  expect(index.titles("lisbon", 1, []).map((hit) => hit.thread)).toEqual(["t2"]);
+  expect(index.titles("ferry", 20, [])).toMatchObject([{ thread: "t1", title: "Book the Lisbon ferry" }]);
+});
+
+test("a rename left in an index from before titles had their own search is not a message hit", () => {
+  created("t1");
+  const rename = append("t1", "thread.renamed", { title: "Holiday budget" });
+  const message = say("t1", "budget draft");
+  const index = indexed();
+  db.run("INSERT INTO search.search_index (rowid, text, thread, event) VALUES (?, 'Holiday budget', 't1', ?)", [rename.cursor, rename.id]);
+  expect(index.search("budget", 50).map((hit) => hit.eventId)).toEqual([message.id]);
 });
 
 test("a query's repeated and surplus words don't multiply the work", () => {

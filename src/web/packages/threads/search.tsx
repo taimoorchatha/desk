@@ -1,26 +1,49 @@
-// Searching every thread: a box under New thread, and while it holds words the
-// matches stand in for the thread list. Mod+Shift+F focuses the box.
-import { useEffect, useState, type KeyboardEvent, type MouseEvent } from "react";
+// Searching every chat: a box under New thread, and while it holds words the
+// matches stand in for the thread list: the chats whose title matches first,
+// then the messages that hold the words. Mod+Shift+F and the palette focus the
+// box from anywhere, a page such as Settings included.
+import { Fragment, useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import type { SearchHit, TitleHit } from "../../../search/index.ts";
 import { deskFetch } from "../../api.ts";
 import type { Command, Keybinding } from "../../slots.tsx";
 import { useThreadLabel, type Store } from "../../store.ts";
+import "./search.css";
 import { isNarrowWindow, isSidebarHidden, setSidebarHidden } from "./sidebar-hide.tsx";
 
 const BOX_LABEL = "Search threads";
 const TYPING_PAUSE_MS = 250;
 
-type Hit = { thread: string; eventId: string; snippet: string };
 // What the server said about `query`; a newer query makes it stale.
-type Found = { query: string; hits: Hit[] } | { query: string; problem: string };
+type Found = { query: string; titles: TitleHit[]; messages: SearchHit[] } | { query: string; problem: string };
 
 async function loadHits(query: string): Promise<Found> {
   try {
     const res = await deskFetch(`/api/search?q=${encodeURIComponent(query)}`);
     if (!res.ok) return { query, problem: (await res.text()) || "Search failed." };
-    return { query, hits: await res.json() };
+    const { titles, messages } = await res.json();
+    return { query, titles, messages };
   } catch {
     return { query, problem: "Can't reach desk. Is it running?" };
   }
+}
+
+// The words as the server reads them: split at spaces, any case.
+export function wordsOf(query: string): string[] {
+  return query.split(/\s+/).filter((word) => word !== "");
+}
+
+// The text with each word in a <mark>, built as text nodes, never as HTML.
+function marked(text: string, words: string[]): ReactNode {
+  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (escaped.length === 0) return text;
+  const parts = text.split(new RegExp(`(${escaped.join("|")})`, "gi"));
+  // split with one group puts the matches at the odd places.
+  return parts.map((part, at) => (at % 2 === 1 ? <mark key={at}>{part}</mark> : <Fragment key={at}>{part}</Fragment>));
+}
+
+function dateText(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function SearchBox({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
@@ -42,13 +65,25 @@ export function SearchBox({ query, onQuery }: { query: string; onQuery: (query: 
 
 type Pick = (thread: string, e: MouseEvent) => void;
 
-function HitRow({ store, hit, onPick }: { store: Store; hit: Hit; onPick: Pick }) {
+function TitleRow({ hit, words, onPick }: { hit: TitleHit; words: string[]; onPick: Pick }) {
+  return (
+    <li>
+      <a href={`#t-${hit.thread}`} onClick={(e) => onPick(hit.thread, e)}>
+        <span className="hit-title">{marked(hit.title, words)}</span>
+        <span className="hit-date">{dateText(hit.at)}</span>
+      </a>
+    </li>
+  );
+}
+
+function MessageRow({ store, hit, words, onPick }: { store: Store; hit: SearchHit; words: string[]; onPick: Pick }) {
   const title = useThreadLabel(store, hit.thread);
   return (
     <li>
       <a href={`#t-${hit.thread}`} onClick={(e) => onPick(hit.thread, e)}>
         <span className="hit-title">{title}</span>
-        <span className="hit-snippet">{hit.snippet}</span>
+        <span className="hit-snippet">{marked(hit.snippet, words)}</span>
+        <span className="hit-date">{dateText(hit.at)}</span>
       </a>
     </li>
   );
@@ -70,11 +105,24 @@ export function SearchResults({ query, store, onPick }: { query: string; store: 
 
   if (found?.query !== query) return <p className="notice" role="status">Searching…</p>;
   if ("problem" in found) return <p className="error" role="alert">{found.problem}</p>;
-  if (found.hits.length === 0) return <p className="notice" role="status">No matches.</p>;
+  const isEmpty = found.titles.length === 0 && found.messages.length === 0;
+  if (isEmpty) return <p className="notice" role="status">No matches.</p>;
+  const words = wordsOf(query);
   return (
-    <ul aria-label="Search results">
-      {found.hits.map((hit) => <HitRow key={hit.eventId} store={store} hit={hit} onPick={onPick} />)}
-    </ul>
+    <div className="search-results" aria-label="Search results" role="region">
+      {found.titles.length > 0 && <h3 className="hit-group">Chats</h3>}
+      {found.titles.length > 0 && (
+        <ul aria-label="Chats by title">
+          {found.titles.map((hit) => <TitleRow key={hit.thread} hit={hit} words={words} onPick={onPick} />)}
+        </ul>
+      )}
+      {found.messages.length > 0 && <h3 className="hit-group">Messages</h3>}
+      {found.messages.length > 0 && (
+        <ul aria-label="Messages">
+          {found.messages.map((hit) => <MessageRow key={hit.eventId} store={store} hit={hit} words={words} onPick={onPick} />)}
+        </ul>
+      )}
+    </div>
   );
 }
 

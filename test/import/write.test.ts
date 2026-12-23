@@ -101,7 +101,7 @@ test("between slices it yields, catches search up, and never publishes import.me
   const bus = createBus();
   bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
   let catchUps = 0;
-  const deps = setup({ bus, search: { catchUp: () => catchUps++, search: () => [] }, now: () => 0 });
+  const deps = setup({ bus, search: { catchUp: () => catchUps++, search: () => [], titles: () => [] }, now: () => 0 });
   let slicesBeforeYield = -1;
   let slices = 0;
   setImmediate(() => (slicesBeforeYield = slices));

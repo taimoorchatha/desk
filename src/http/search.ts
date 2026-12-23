@@ -1,10 +1,13 @@
-// GET /api/search?q=: finds words in any thread. The index (src/search) is a
-// package of its own; this file only keeps it current and serves it.
+// GET /api/search?q=: the chats whose title matches, then the messages that
+// hold the words, in every chat. The index (src/search) is a package of its
+// own; this file only keeps it current and serves it.
 import { z } from "zod";
 import { createSearchIndex } from "../search/index.ts";
 import { badRequest, type HttpDeps, withSecurityHeaders } from "./routes.ts";
+import { newThreadDefaults } from "./settings.ts";
 
 const HIT_LIMIT = 50;
+const TITLE_LIMIT = 20;
 
 const searchQuery = z.object({ q: z.string().max(200) });
 
@@ -38,7 +41,9 @@ export function createSearchRoutes(deps: HttpDeps) {
     const params = Object.fromEntries(new URL(req.url).searchParams);
     const query = searchQuery.safeParse(params);
     if (!query.success) return badRequest(z.prettifyError(query.error));
-    return Response.json(index!.search(query.data.q, HIT_LIMIT));
+    const untitled = [deps.defaults.title, newThreadDefaults(deps).title];
+    const titles = index!.titles(query.data.q, TITLE_LIMIT, untitled);
+    return Response.json({ titles, messages: index!.search(query.data.q, HIT_LIMIT) });
   }
 
   return { "/api/search": { GET: guarded(getSearch) } };

@@ -119,8 +119,8 @@ test("an import writes records, never publishes their messages, and search finds
   expect(published).toContain("import.complete");
   expect(published).not.toContain("import.message");
   // Search's catch-up ran while the job wrote: the messages were never published.
-  const hits = (await (await desk.api("/api/search?q=walrus")).json()) as unknown[];
-  expect(hits).toHaveLength(3);
+  const hits = (await (await desk.api("/api/search?q=walrus")).json()) as { messages: unknown[] };
+  expect(hits.messages).toHaveLength(3);
   // The key was replaced before it was written.
   const raw = desk.db.query<{ raw: string }, []>("SELECT raw FROM events").all();
   expect(raw.some((row) => row.raw.includes(KEY))).toBe(false);
@@ -272,7 +272,7 @@ test("a record's messages come a page at a time, and only a record's", async () 
 test("undo hides a batch from the list and search, and restore brings it back", async () => {
   const batch = await importNow("undo.jsonl", 2);
   const hide = (hidden: unknown) => desk.api(`/api/imports/batches/${batch}/hide`, { hidden });
-  const walrus = async () => ((await (await desk.api("/api/search?q=walrus")).json()) as unknown[]).length;
+  const walrus = async () => ((await (await desk.api("/api/search?q=walrus")).json()) as { messages: unknown[] }).messages.length;
   expect(await walrus()).toBe(2);
 
   expect(await (await hide(true)).json()).toEqual({ batch, hidden: true, chats: 2, memories: 0, full: 0 });

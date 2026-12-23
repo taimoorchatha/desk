@@ -11,12 +11,18 @@ import { eventsAfter, threadEvents } from "../store/events.ts";
 import { REDACTED } from "../store/redact.ts";
 import type { EventData, StoredEvent } from "../types.ts";
 
-export type SearchHit = { thread: string; eventId: string; snippet: string };
+// `at` is in ms: when the message was written, by its source's clock for an
+// imported one. `cursor` lets a record load the page around the hit.
+export type SearchHit = { thread: string; eventId: string; cursor: number; at: number; snippet: string };
+export type TitleHit = { thread: string; title: string; at: number };
 
 export type SearchIndex = {
   // Indexes every event written since the last call. Cheap when there are none.
   catchUp(): void;
   search(query: string, limit: number): SearchHit[];
+  // Chats whose title holds every word, automatic titles included. `untitled`
+  // lists the default titles, which a new chat has and which would match "new".
+  titles(query: string, limit: number, untitled: string[]): TitleHit[];
 };
 
 const BATCH = 500;
@@ -24,18 +30,12 @@ const MAX_WORDS = 10;
 // snippet() counts tokens, so one pasted key or dump would come back whole.
 const SNIPPET_CHARS = 300;
 
-// What a search finds in an event: the owner's words, the model's text blocks
-// (never its thinking or tool calls) and titles. An imported record's user and
+// What a search finds in an event: the owner's words and the model's text
+// blocks (never its thinking or tool calls). An imported record's user and
 // assistant messages count the same way; its tool calls, results, system notes
-// and thinking do not. An automatic title is the
-// first message's own first line, so it would only make that hit appear twice.
-// A new thread's title is not indexed: it is nearly always the default, which
-// would crowd every search for "new" or "thread" with one row per thread.
+// and thinking do not. Titles are not indexed: titles() reads them from the
+// threads table, which always holds the current one.
 function textOf(event: StoredEvent): string {
-  if (event.type === "thread.renamed") {
-    const { title, auto } = event.data as EventData["thread.renamed"];
-    return auto ? "" : title;
-  }
   if (event.type === "msg.user") return (event.data as EventData["msg.user"]).text;
   if (event.type === "import.message") {
     const { role, text } = event.data as EventData["import.message"];
@@ -52,11 +52,17 @@ function textOf(event: StoredEvent): string {
 // would end the quoted string, so it separates words like a space. Each
 // phrase costs time in proportion to its matches, so repeats are dropped and
 // only the first few words are used.
-function asPhrases(query: string): string {
+function wordsOf(query: string): string[] {
   const words = query.split(/[\s\u0000]+/).filter((word) => word !== "");
-  const distinct = [...new Set(words.map((word) => word.toLowerCase()))].slice(0, MAX_WORDS);
-  return distinct.map((word) => `"${word.replaceAll('"', '""')}"`).join(" ");
+  return [...new Set(words.map((word) => word.toLowerCase()))].slice(0, MAX_WORDS);
 }
+
+function asPhrases(query: string): string {
+  return wordsOf(query).map((word) => `"${word.replaceAll('"', '""')}"`).join(" ");
+}
+
+// An event's time is a clock string that starts with its milliseconds.
+const msOf = (clock: string) => parseInt(clock, 10);
 
 function searchFilePath(db: Database): string {
   const isInMemory = db.filename === "" || db.filename === ":memory:";
@@ -98,12 +104,18 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   // row), and the rows of a hidden thread's later events would come back.
   const markHidden = db.query("INSERT OR IGNORE INTO search.search_hidden (thread) VALUES (?)");
   const unmarkHidden = db.query("DELETE FROM search.search_hidden WHERE thread = ?");
-  const find = db.query<SearchHit, [string, number]>(
+  const find = db.query<Omit<SearchHit, "at">, [string, number]>(
     // Newest first: bm25 ranking reads every match, which freezes desk on a common word.
-    `SELECT thread, event AS eventId, substr(snippet(search_index, 0, '', '', '…', 16), 1, ${SNIPPET_CHARS}) AS snippet
+    `SELECT thread, event AS eventId, rowid AS cursor, substr(snippet(search_index, 0, '', '', '…', 16), 1, ${SNIPPET_CHARS}) AS snippet
      FROM search.search_index
      WHERE search_index MATCH ? AND thread NOT IN (SELECT thread FROM search.search_hidden)
      ORDER BY rowid DESC LIMIT ?`,
+  );
+  type Facts = { type: string; at: string; sourceAt: string | null };
+  const factsOf = db.query<Facts, [number]>("SELECT type, json_extract(raw, '$.at') AS at, json_extract(raw, '$.data.at') AS sourceAt FROM events WHERE cursor = ?");
+  type TitleRow = { thread: string; title: string; updatedAt: string };
+  const listTitles = db.query<TitleRow, []>(
+    "SELECT id AS thread, title, updated_at AS updatedAt FROM threads WHERE id NOT IN (SELECT thread FROM search.search_hidden) ORDER BY updated_at DESC",
   );
 
   // Rows whose text is unchanged are left alone: with secure-delete, replacing
@@ -164,12 +176,44 @@ export function createSearchIndex(db: Database): SearchIndex | null {
     if (needsScrub) scrub();
   }
 
+  // An index made before titles had their own search holds renames too; only
+  // messages are hits, since a rename has no message to scroll to.
+  function withDate(hit: Omit<SearchHit, "at">): SearchHit | null {
+    const facts = factsOf.get(hit.cursor);
+    if (!facts || facts.type === "thread.renamed") return null;
+    const sourceAt = facts.sourceAt === null ? NaN : Date.parse(facts.sourceAt);
+    return { ...hit, at: Number.isNaN(sourceAt) ? msOf(facts.at) : sourceAt };
+  }
+
+  // Every title is read, as there is one row per chat, so a word can match
+  // anywhere in it, as part of a word too, and in any script, which LIKE and
+  // FTS5 tokens can't both give. A title that starts with the query ranks
+  // first; otherwise the newest chat does.
+  function titles(query: string, limit: number, untitled: string[]): TitleHit[] {
+    const words = wordsOf(query);
+    if (words.length === 0) return [];
+    const whole = words.join(" ");
+    const starting: TitleHit[] = [];
+    const containing: TitleHit[] = [];
+    for (const row of listTitles.all()) {
+      const lowered = row.title.toLowerCase();
+      const isMatch = !untitled.includes(row.title) && words.every((word) => lowered.includes(word));
+      if (!isMatch) continue;
+      const hit = { thread: row.thread, title: row.title, at: msOf(row.updatedAt) };
+      if (lowered.startsWith(whole)) starting.push(hit);
+      else containing.push(hit);
+      if (starting.length >= limit) break;
+    }
+    return [...starting, ...containing].slice(0, limit);
+  }
+
   return {
     catchUp,
     search(query, limit) {
       const phrases = asPhrases(query);
       if (phrases === "") return [];
-      return find.all(phrases, limit);
+      return find.all(phrases, limit).flatMap((hit) => withDate(hit) ?? []);
     },
+    titles,
   };
 }

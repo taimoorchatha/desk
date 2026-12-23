@@ -162,19 +162,24 @@ test("hiding a record leaves its rows in place, so it costs nothing in proportio
   expect(index.search("tamarind", 50)).toEqual([]);
 });
 
-test("a rename after a hide does not bring the hidden record back, and a restore finds it", () => {
+test("a hidden record's title is not found, and a restore finds it", () => {
   importRecord("r1", "b1", [{ role: "user", text: "ordinary words" }]);
   const index = indexed();
+  append("r1", "thread.renamed", { title: "mangosteen", auto: false });
   hide("r1", "b1", true);
   index.catchUp();
-
-  append("r1", "thread.renamed", { title: "mangosteen", auto: false });
-  index.catchUp();
-  expect(index.search("mangosteen", 50)).toEqual([]);
+  expect(index.titles("mangosteen", 20, [])).toEqual([]);
 
   hide("r1", "b1", false);
   index.catchUp();
-  expect(index.search("mangosteen", 50)).toMatchObject([{ thread: "r1" }]);
+  expect(index.titles("mangosteen", 20, [])).toMatchObject([{ thread: "r1", title: "mangosteen" }]);
+});
+
+test("a hit carries its cursor, and an imported message's date is the source's", () => {
+  importRecord("r1", "b1", [{ role: "user", text: "durian question", at: "2025-04-01T10:00:00Z" }]);
+  const message = threadEvents(db, "r1").find((event) => event.type === "import.message")!;
+  const [hit] = indexed().search("durian", 50);
+  expect(hit).toMatchObject({ eventId: message.id, cursor: message.cursor, at: Date.parse("2025-04-01T10:00:00Z") });
 });
 
 test("a hidden record's hits are skipped without hiding a limit's worth of others", () => {

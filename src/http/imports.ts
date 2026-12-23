@@ -38,6 +38,9 @@ const hideBody = z.object({ hidden: z.boolean() });
 const PAGE = 200;
 const pageQuery = z.object({
   after: z.coerce.number().int().min(0).default(0),
+  // Set, the page is the messages just before this cursor instead, so a search
+  // hit can load the messages above it.
+  before: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(PAGE).default(PAGE),
 });
 
@@ -227,15 +230,26 @@ export function createImportRoutes(deps: HttpDeps) {
   // A record's messages are cold: never on the live socket, so the record
   // view loads them here as it scrolls (decision 6). after: the cursor of the
   // last one the page has; a grown record's new messages come after it.
+  // before: the cursor of the first one the page has, with `previous` the
+  // cursor to ask before next. Both pages are oldest first.
   function getMessages(req: Request & { params: { thread: string } }): Response {
     const { thread } = req.params;
     if (!isRecord(thread)) return new Response("No such imported chat", { status: 404 });
     const query = pageQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
     if (!query.success) return badRequest(z.prettifyError(query.error));
-    const { after, limit } = query.data;
+    const { after, before, limit } = query.data;
+    type Row = { cursor: number; raw: string };
+    const asMessage = (row: Row): StoredEvent => ({ ...(JSON.parse(row.raw) as StoredEvent), cursor: row.cursor });
+    if (before !== undefined) {
+      const sql = "SELECT cursor, raw FROM events WHERE type = 'import.message' AND thread = ? AND cursor < ? ORDER BY cursor DESC LIMIT ?";
+      const rows = deps.db.query<Row, [string, number, number]>(sql).all(thread, before, limit);
+      const messages = rows.reverse().map(asMessage);
+      const hasEarlier = messages.length === limit;
+      return Response.json({ messages, previous: hasEarlier ? messages[0]!.cursor : null });
+    }
     const sql = "SELECT cursor, raw FROM events WHERE type = 'import.message' AND thread = ? AND cursor > ? ORDER BY cursor LIMIT ?";
-    const rows = deps.db.query<{ cursor: number; raw: string }, [string, number, number]>(sql).all(thread, after, limit);
-    const messages: StoredEvent[] = rows.map((row) => ({ ...(JSON.parse(row.raw) as StoredEvent), cursor: row.cursor }));
+    const rows = deps.db.query<Row, [string, number, number]>(sql).all(thread, after, limit);
+    const messages = rows.map(asMessage);
     const isFull = messages.length === limit;
     return Response.json({ messages, next: isFull ? messages.at(-1)!.cursor : null });
   }
