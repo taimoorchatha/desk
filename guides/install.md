@@ -10,6 +10,15 @@ desk is one binary, installed to `~/.local/bin/desk` by `install.sh`, which chec
 curl -fsSL https://raw.githubusercontent.com/taimoorchatha/desk/main/install.sh | sh
 ```
 
+### With Homebrew
+
+```sh
+brew install taimoorchatha/tap/desk
+desk service install          # optional: run desk as your login service
+```
+
+The formula installs the same signed release binaries, checked against their checksums. Upgrade with `brew upgrade desk`, not `desk update`, so Homebrew keeps track of the version.
+
 ## Building from source
 
 To build from source instead, see `CONTRIBUTING.md` for `bun install`, then build the binary for your machine and install it by hand:

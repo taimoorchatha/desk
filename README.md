@@ -16,6 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/taimoorchatha/desk/main/install.sh 
 
 This checks the download against the release's checksums, installs `~/.local/bin/desk` without sudo, starts desk as your login service and opens a signed-in tab (on Linux it prints the link). Pass `--no-service` to install the binary only.
 
+- **With Homebrew:** `brew install taimoorchatha/tap/desk`, then `desk service install` to keep it running at login. Upgrade with `brew upgrade desk`.
 - **On Linux,** install bubblewrap first (`apt install bubblewrap`); the service needs one more step. See [On Linux](guides/install.md#on-linux).
 - **From source:** see [Building from source](guides/install.md#building-from-source).
 - **Before the first run,** read [these three tips](guides/install.md#before-the-first-run), then [connect a model](guides/using.md#connecting-a-model).
