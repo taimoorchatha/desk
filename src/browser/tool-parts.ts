@@ -40,6 +40,8 @@ export const downloadSchema = z.object({
 export const effectsSchema = z.object({ navigated: z.boolean(), opened: z.array(z.string().regex(/^t([1-9]|10)$/)).max(10), downloads: z.array(downloadSchema).max(20) });
 export type Effects = z.infer<typeof effectsSchema>;
 export const withTab = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, tab: tabSchema.nullable() });
+// What a click or typing caused, and the tab it left the agent on.
+export const acted = withTab({}).extend(effectsSchema.shape);
 
 const UNREADABLE = "The browser sent a result desk couldn't read.";
 
