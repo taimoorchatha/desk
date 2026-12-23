@@ -2,9 +2,10 @@
 // .claude/agents, in its parent's folder and sandbox, never with more than its
 // parent, and whose reply comes back as the call's report (issue #23).
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createChild } from "../../src/children/create.ts";
+import { config } from "../../src/config.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { childId } from "../../src/store/lineage.ts";
 import type { EventData, LlmRequest, OwnerAsk } from "../../src/types.ts";
@@ -91,6 +92,26 @@ test("a profile's model alias picks from the list; the call's model and effort w
   expect(quick.system).toContain("You run on Fake (fake) from Anthropic.");
   await createChild(desk.deps, { task: TASK, profile: "quick", model: "m", effort: "medium" }, desk.ctx("a", ws, { call: "call-2" }));
   expect(desk.events(childId("a", "e-a", "call-2"), "thread.created")[0]).toMatchObject({ model: "m", effort: "medium" });
+});
+
+// A chat on an agent starts its child where a new chat would (create.test.ts), and a profile still shapes it.
+test("from a chat on an agent, a profile's model and effort win over the owner's defaults for new chats", async () => {
+  homeProfile("quick.md", "---\nname: quick\ndescription: Fast answers\nmodel: fake\neffort: high\n---\nBe quick.\n");
+  const desk = childDesk();
+  desk.chat("a", ws, { provider: "kiro", model: "kiro", effort: "medium" });
+  const listed = await desk.deps.llm.listModels();
+  desk.deps.llm.listModels = async () => [...listed, { id: "other", name: "Other", contextWindow: 1000, efforts: ["low", "high"] }];
+  const settingsFile = join(config.home, "settings.json");
+  writeFileSync(settingsFile, JSON.stringify({ defaults: { model: "other", effort: "high" } }));
+  try {
+    const quick = await createChild(desk.deps, { task: TASK, profile: "quick" }, desk.ctx("a", ws));
+    expect(desk.events(chatOf(quick), "thread.created")[0]).toMatchObject({ model: "fake", effort: "high", profile: { name: "quick" } });
+    // A profile that names no model keeps the owner's default, with its own effort.
+    const review = await createChild(desk.deps, { task: TASK, profile: "reviewer" }, desk.ctx("a", ws, { call: "call-2" }));
+    expect(desk.events(chatOf(review), "thread.created")[0]).toMatchObject({ model: "other", effort: "low", profile: { name: "reviewer" } });
+  } finally {
+    rmSync(settingsFile, { force: true });
+  }
 });
 
 test("an unknown profile starts nothing and lists what the chat can name; a follow-up can't change a chat's profile", async () => {
