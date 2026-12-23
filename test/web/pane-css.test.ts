@@ -59,3 +59,11 @@ test("in forced colours the frame takes the system's highlight", () => {
   expect(forced).toContain(".panes.split > .pane.focused { border-color: Highlight; }");
   expect(forced).toContain(".panes.split > .pane { border-color: GrayText; }");
 });
+
+// A divider straddles the line between two panes, over both panes' 2 px
+// borders, so a painted divider hid the focused frame on every side that meets
+// another pane. It is see-through until hovered; the borders draw the line.
+test("a divider is see-through, so the focused pane's frame shows on every side", () => {
+  expect(ruleFor(".divider")).toContain("background: transparent;");
+  expect(ruleFor(".divider:hover")).toContain("background: var(--accent);");
+});

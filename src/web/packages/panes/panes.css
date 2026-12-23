@@ -30,7 +30,9 @@
 .tab-menu .menu { position: fixed; z-index: 10; display: flex; flex-direction: column; min-width: 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
 .tab-menu .menu button { border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 4px 8px; cursor: pointer; border-radius: 4px; }
 .tab-menu .menu button:hover { background: var(--sunken); }
-.divider { position: absolute; z-index: 2; background: var(--border); }
+/* Dividers show only between split panes and lie over both panes' 2 px borders, which draw the line,
+   so a divider is see-through: painted, it hid the focused frame wherever that pane meets another. */
+.divider { position: absolute; z-index: 2; background: transparent; }
 .divider.row { width: 4px; cursor: col-resize; }
 .divider.column { height: 4px; cursor: row-resize; }
 .divider:hover { background: var(--accent); }
