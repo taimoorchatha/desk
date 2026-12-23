@@ -76,20 +76,75 @@ test("each refusal has its status", async () => {
   expect(await fork(from, { at: reply.id, how: "after" })).toEqual({ status: 409, text: "This branch is 16 forks deep. Branch from an earlier branch instead." });
 });
 
-test("a chat on an agent is never forked: no branch, edit, side question or subtask, and nothing written", async () => {
-  const onAgent = add("on-kiro", "thread.created", { ...createdOf(root), model: "kiro", provider: "kiro", system: "", tools: [] });
-  const asked = add("on-kiro", "msg.user", { text: "hello", clientId: "k1" });
-  const words = "This chat runs on Kiro, which keeps its own history, so it can't be forked.";
-  expect(await fork("on-kiro", { at: asked.id, how: "after" })).toEqual({ status: 409, text: words });
-  expect(await fork("on-kiro", { at: asked.id, how: "edit" })).toEqual({ status: 409, text: words });
-  expect(await fork("on-kiro", { at: asked.id, how: "after", files: "rewind" })).toEqual({ status: 409, text: words });
+// A Kiro chat of three turns: what each branch's transcript note carries.
+function kiroChat() {
+  add("on-kiro", "thread.created", { ...createdOf(root), title: "Kiro chat", model: "kiro", provider: "kiro", system: "", tools: [] });
+  const turns = ["one", "two", "three"].map((text, n) => {
+    const asked = add("on-kiro", "msg.user", { text, clientId: `k${n}` });
+    add("on-kiro", "execution.started", { executionId: `k${n}` });
+    const content = [{ type: "text", text: text.toUpperCase() }];
+    const answer = add("on-kiro", "msg.assistant", { executionId: `k${n}`, provider: "kiro", model: "kiro", content, stopReason: "end_turn", usage }, asked.id);
+    add("on-kiro", "execution.ended", { executionId: `k${n}`, outcome: "done" });
+    return { asked, answer };
+  });
+  return turns;
+}
+const notesOf = (thread: string) => ofType(thread, "msg.system").map((event) => event.data as EventData["msg.system"]);
+
+test("editing a Kiro chat's third message carries only the first two turns, for the branch's new session", async () => {
+  const turns = kiroChat();
+  const edit = await fork("on-kiro", { at: turns[2]!.asked.id, how: "edit" });
+  expect(edit.status).toBe(200);
+  expect(edit.json.draft).toBe("three");
+  expect(desk.started).toEqual([]);
+  const [note, ...others] = notesOf(edit.json.thread);
+  expect(others).toEqual([]);
+  expect(note!.carried).toEqual({ thread: "on-kiro", through: turns[1]!.answer.id });
+  expect(note!.text).toStartWith('The message above continues chat "Kiro chat" (id on-kiro) in a new branch');
+  expect(note!.text).toContain("[owner]\n  one\n\n[assistant · kiro]\n  ONE\n\n[owner]\n  two\n\n[assistant · kiro]\n  TWO");
+  expect(note!.text).not.toContain("[owner]\n  three");
+  expect(note!.text).not.toContain("THREE");
+});
+
+test("retrying a Kiro chat's second message carries the first turn and starts the reply; the message goes as itself", async () => {
+  const turns = kiroChat();
+  const retry = await fork("on-kiro", { at: turns[1]!.asked.id, how: "after" });
+  expect(desk.started).toEqual([retry.json.thread]);
+  const [note] = notesOf(retry.json.thread);
+  expect(note!.carried).toEqual({ thread: "on-kiro", through: turns[0]!.answer.id });
+  expect(note!.text).toContain("ONE");
+  expect(note!.text).not.toContain("[owner]\n  two");
+  // Retrying the first message carries nothing: nothing came before it.
+  const first = await fork("on-kiro", { at: turns[0]!.asked.id, how: "after" });
+  expect(notesOf(first.json.thread)).toEqual([]);
+});
+
+test("a Kiro branch from a later checkpoint is told files may have changed, after its transcript", async () => {
+  const turns = kiroChat();
+  add("on-kiro", "checkpoint.created", { executionId: "k2", step: 1, commit: "c", workspace: createdOf(root).workspace });
+  const edit = await fork("on-kiro", { at: turns[1]!.asked.id, how: "edit" });
+  expect(notesOf(edit.json.thread).map((note) => note.carried !== undefined)).toEqual([true, false]);
+});
+
+test("redacting a message in a Kiro chat blanks the transcript a branch carries of it", async () => {
+  const turns = kiroChat();
+  const edit = await fork("on-kiro", { at: turns[2]!.asked.id, how: "edit" });
+  expect(notesOf(edit.json.thread)[0]!.text).toContain("ONE");
+  const res = await desk.api("/api/threads/on-kiro/redact", { eventId: turns[0]!.answer.id, reason: "leaked key" });
+  expect(res.status).toBe(200);
+  const blanked = ofType(edit.json.thread, "event.redacted").map((event) => (event.data as { target: string }).target);
+  expect(blanked).toEqual([ofType(edit.json.thread, "msg.system")[0]!.id]);
+});
+
+test("a chat on an agent takes no side question or subtask, and nothing is written", async () => {
+  kiroChat();
+  const words = "This chat runs on Kiro, which keeps its own history, so it can't take a side question or subtask.";
   for (const how of ["btw", "subtask"]) {
     const res = await desk.api(`/api/threads/on-kiro/${how}`, { text: "a side question", clientId: crypto.randomUUID() });
     expect([res.status, await res.text()]).toEqual([409, words]);
   }
   const made = desk.db.query("SELECT count(*) AS n FROM events WHERE type = 'thread.created'").get() as { n: number };
   expect(made.n).toBe(2);
-  expect(onAgent.thread).toBe("on-kiro");
 });
 
 test("Branch from here starts nothing, Retry starts the reply, Edit returns your text", async () => {

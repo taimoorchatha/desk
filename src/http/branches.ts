@@ -7,7 +7,9 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { agentName } from "../agents/names.ts";
 import { branchOf, branchView, forkPoint, forkPrefix, joinView, lastCompleteItem, sideTopicPoint } from "../branches/view.ts";
+import { carryNote } from "../children/carry.ts";
 import { replyText } from "../llm/content.ts";
+import { conversationOrder } from "../loop/request.ts";
 import { createPeerSeam } from "../peers/seam.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../store/events.ts";
@@ -53,6 +55,8 @@ const NOT_FROM_A_SIDE_QUESTION = "A side question can't be branched. Continue it
 // A record of another program's chat is never sent to a model, so nothing
 // may reply in it or fork it (docs/spec/import.md, decision 3).
 const IMPORTED = "This chat was imported. Continue it to reply.";
+// An agent names no window; import.md's decision 4 assumes this one for it.
+const AGENT_WINDOW = 200_000;
 
 // The quote goes into the question's own text, so the model reads it as the
 // owner's words and the request builder needs nothing new. The panel takes
@@ -149,21 +153,35 @@ export function createBranchRoutes(deps: HttpDeps) {
     limits: () => loadLimits().limits.peers,
   });
 
-  // A fork would share the agent's one session with its parent, so a chat on
-  // an agent can't be branched, edited and resent, or asked on the side
-  // (docs/spec/acp.md, decision 7). Refused before anything is written.
+  // A side question declares the chat's tools but never runs them, and an
+  // agent runs its own, so a chat on an agent takes no side question or
+  // subtask (docs/spec/acp.md, decision 7). Refused before anything is written.
   function agentRefusal(thread: string): Response | undefined {
     const created = eventsOfTypes(db, ["thread.created"], thread)[0]?.data as EventData["thread.created"] | undefined;
     const agent = agentName(created?.provider);
     if (!agent) return undefined;
-    return new Response(`This chat runs on ${agent}, which keeps its own history, so it can't be forked.`, { status: 409 });
+    return new Response(`This chat runs on ${agent}, which keeps its own history, so it can't take a side question or subtask.`, { status: 409 });
   }
 
-  const storeBranch = db.transaction((thread: string, created: EventData["thread.created"], note: boolean) => {
-    const events = [appendEvent(db, deps.node, deps.clock, { thread, type: "thread.created", data: created })];
-    if (note) events.push(appendEvent(db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: FILES_NOTE } }));
-    return events;
-  });
+  // A branch on an agent opens a new session, which knows nothing of what came
+  // before the fork, so it carries that as text (#117), as a continued record
+  // does: a note the owner isn't shown, sent with the branch's first message.
+  // The messages still waiting for a reply are left out, since a Retry sends
+  // its message again; undefined when nothing came before.
+  function agentCarry(from: string, prefix: StoredEvent[]): EventData["msg.system"] | undefined {
+    const order = conversationOrder(prefix);
+    let answered = order.length;
+    while (order[answered - 1]?.type === "msg.user") answered--;
+    const resent = new Set(order.slice(answered).map((item) => item.id));
+    const { title } = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(from)!;
+    const carried = prefix.filter((event) => !resent.has(event.id));
+    return carryNote(carried, { thread: from, title, contextWindow: AGENT_WINDOW, branched: true });
+  }
+
+  // A branch's first events: its thread.created, then desk's notes for it.
+  function branchEvents(thread: string, created: EventData["thread.created"], notes: EventData["msg.system"][]): AppendInput[] {
+    return [{ thread, type: "thread.created", data: created }, ...notes.map((data) => ({ thread, type: "msg.system", data }))];
+  }
 
   // A side topic's first events: its thread.created, desk's notes, then your
   // text as its first message, which names the topic as a first message
@@ -189,13 +207,13 @@ export function createBranchRoutes(deps: HttpDeps) {
     return events;
   });
 
-  const storeRewindFork = db.transaction((from: string, restored: EventData["checkpoint.restored"], branch: string, created: EventData["thread.created"]) => {
+  const storeRewindFork = db.transaction((from: string, restored: EventData["checkpoint.restored"], branch: AppendInput[]) => {
     const count = restored.files.length === 1 ? "1 file was restored" : `${restored.files.length} files were restored`;
     const text = `The owner rewound workspace files to an earlier point of this conversation to start another branch from there; ${count}. Re-read files before editing them.`;
     return [
       appendEvent(db, deps.node, deps.clock, { thread: from, type: "checkpoint.restored", data: restored }),
       appendEvent(db, deps.node, deps.clock, { thread: from, type: "msg.system", data: { text } }),
-      appendEvent(db, deps.node, deps.clock, { thread: branch, type: "thread.created", data: created }),
+      ...branch.map((input) => appendEvent(db, deps.node, deps.clock, input)),
     ];
   });
 
@@ -204,7 +222,7 @@ export function createBranchRoutes(deps: HttpDeps) {
   // the parent, whose files are the ones that change. The branch forked
   // before it, so it never sees the note, and needs none. A Response when it
   // refused, else undefined.
-  async function forkRewinding(from: string, branch: string, created: EventData["thread.created"], checkpoint: StoredEvent, confirmed: string[]) {
+  async function forkRewinding(from: string, branch: string, created: EventData["thread.created"], notes: EventData["msg.system"][], checkpoint: StoredEvent, confirmed: string[]) {
     const { commit } = checkpoint.data as EventData["checkpoint.created"];
     // postBranch picks only a checkpoint of the branch's folder.
     const folder = created.workspace!;
@@ -218,7 +236,7 @@ export function createBranchRoutes(deps: HttpDeps) {
       const result = await restoreFiles(deps, folder, commit, { thread: from, checkpointEventId: checkpoint.id });
       if (result instanceof Response) return result;
       const restored = { checkpointEventId: checkpoint.id, ...result, workspace: folder, forBranch: branch };
-      for (const event of storeRewindFork.immediate(from, restored, branch, created)) deps.bus.publish({ type: "event", event });
+      for (const event of storeRewindFork.immediate(from, restored, branchEvents(branch, created, notes))) deps.bus.publish({ type: "event", event });
       return undefined;
     } finally {
       for (const thread of held) deps.replies.release(thread);
@@ -274,8 +292,6 @@ export function createBranchRoutes(deps: HttpDeps) {
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
     if (row.kind === "imported") return new Response(IMPORTED, { status: 409 });
-    const onAgent = agentRefusal(from);
-    if (onAgent) return onAgent;
     const body = await readBody(req, branchBody);
     if (typeof body === "string") return badRequest(body);
     await untilChatReleased(row.chat);
@@ -310,12 +326,15 @@ export function createBranchRoutes(deps: HttpDeps) {
       const { workspace } = event.data as EventData["checkpoint.created"];
       return (workspace ?? created.workspace) === created.workspace;
     });
+    const carried = agentName(created.provider) ? agentCarry(from, forkPrefix(view, point.after, point.through)) : undefined;
+    const notes = carried ? [carried] : [];
     if (body.files === "rewind") {
       if (!checkpoint) return badRequest("No step after this point changed files, so there is nothing to rewind.");
-      const refused = await forkRewinding(from, thread, created, checkpoint, body.checkpointFiles ?? []);
+      const refused = await forkRewinding(from, thread, created, notes, checkpoint, body.checkpointFiles ?? []);
       if (refused) return refused;
     } else {
-      const events = storeBranch.immediate(thread, created, checkpoint !== undefined);
+      if (checkpoint) notes.push({ text: FILES_NOTE });
+      const events = appendAll.immediate(branchEvents(thread, created, notes));
       for (const event of events) deps.bus.publish({ type: "event", event });
     }
     const isRetry = body.how === "after" && at.type === "msg.user";

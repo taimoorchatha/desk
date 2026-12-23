@@ -1,5 +1,5 @@
 // A chat on an agent (docs/spec/acp.md, decisions 7 to 9): the picker's
-// "Agents" group, the chat's own line, the hidden branch buttons, and the
+// "Agents" group, the chat's own line, the branch buttons, and the
 // composer's notice when the agent isn't available.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -167,27 +167,23 @@ test("the chat says what it runs on, and a Claude chat says nothing", () => {
   expect(render(created("claude-opus-5-5"))).not.toContain("Runs on");
 });
 
-test("the messages are marked as an agent chat so branch buttons hide, and a Claude chat's are not", () => {
-  expect(render(created("kiro", "kiro"))).toContain('class="messages agent-chat"');
-  expect(render(created("claude-opus-5-5"))).not.toContain("agent-chat");
-});
-
-test("chat.css hides exactly the titles BranchActions gives its buttons", async () => {
+// A branch of an agent chat opens a new session that carries what came before (#117).
+test("an agent chat shows Edit and Retry on the owner's messages, as any chat does", async () => {
   const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/chat-view/chat.css")).text();
-  const selector = /\.agent-chat \.safety-action button\[title\$="([^"]+)"\]/.exec(css);
-  expect(selector).not.toBeNull();
+  expect(css).not.toContain("safety-action button");
 
   const owners = { ...created("kiro", "kiro"), id: "m1", type: "msg.user", data: { text: "hi", clientId: "c" } };
   const store = createStore();
+  store.apply({ type: "event", event: created("kiro", "kiro") });
   store.apply({ type: "event", event: owners });
   const markup = renderToStaticMarkup(
     <StoreContext.Provider value={store}>
       <BranchActions event={owners} events={[owners]} />
     </StoreContext.Provider>,
   );
-  const titles = [...markup.matchAll(/<button title="([^"]+)"/g)].map((match) => match[1]!);
-  expect(titles.length).toBe(2);
-  for (const title of titles) expect(title.endsWith(selector![1]!)).toBe(true);
+  expect(markup).toContain(">Edit in new branch</button>");
+  expect(markup).toContain(">Retry in new branch</button>");
+  expect(render(created("kiro", "kiro"))).not.toContain("agent-chat");
 });
 
 test("an agent that is off or gone leaves the chat readable and says to turn it on in Settings", async () => {

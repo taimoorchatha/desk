@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentTurns } from "../../src/agents/turn.ts";
+import { branchView } from "../../src/branches/view.ts";
 import { createBus } from "../../src/bus.ts";
 import { createAsks } from "../../src/loop/asks.ts";
 import { createCalls } from "../../src/loop/calls.ts";
@@ -52,7 +53,7 @@ function chat(script: object, changes: Partial<EventData["thread.created"]> = {}
   const bus = createBus();
   bus.subscribe((frame) => frames.push(frame));
   const append = (...inputs: AppendInput[]) => inputs.forEach((input) => bus.publish({ type: "event", event: appendEvent(db, "n", clock, input) }));
-  const eventsOf = (id: string) => threadEvents(db, id);
+  const eventsOf = (id: string) => branchView((each) => threadEvents(db, each), id);
   const { endCalls } = createCalls({ append, eventsOf, readEnvFiles: () => false, imagesIn: () => 0 });
   const asks = createAsks({ db, eventsOf, append, endCalls });
   const agents = [{ profile: fake.profile, state: () => ({ on, found: fakeFound }) }];
@@ -80,10 +81,10 @@ describe("an agent turn", () => {
     expect(turns.handles({ title: "T", model: "m", effort: "high", system: "" })).toBe(false);
   });
 
-  test("a branch or a side question is refused, and so is an agent that is off", async () => {
-    const words = "This chat runs on Fake agent, which keeps its own history, so it can't be forked.";
-    const branch = { chat: "c", from: "c", after: null, through: "x", how: "after" as const };
-    expect(await chat({}, { branch }).run()).toMatchObject({ outcome: "failed", error: words });
+  test("a side question or subtask is refused, and so is an agent that is off", async () => {
+    const words = "This chat runs on Fake agent, which keeps its own history, so it can't take a side question or subtask.";
+    const subtask = { chat: "c", from: "c", after: null, through: "x", how: "subtask" as const };
+    expect(await chat({}, { branch: subtask }).run()).toMatchObject({ outcome: "failed", error: words });
     expect(await chat({}, { kind: "btw" }).run()).toMatchObject({ outcome: "failed", error: words });
     const off = chat({}, {}, false);
     expect(await off.run()).toMatchObject({ outcome: "failed", error: "This chat's agent, Fake agent, isn't available. Turn it on in Settings, Agents." });
@@ -146,6 +147,55 @@ describe.skipIf(noSandbox)("an agent turn on the fake agent", () => {
       [{ type: "text", text: "What did we decide?" }, { type: "text", text: "TRANSCRIPT" }],
       [{ type: "text", text: "And then?" }],
     ]);
+  });
+
+  // The fork route stores the transcript up to the fork point as a note (src/http/branches.ts).
+  describe("a branch of an agent chat", () => {
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    function root() {
+      const id = `t-root-${process.pid}-${++runs}`;
+      const add = (type: string, data: unknown) => appendEvent(db, "n", clock, { thread: id, type, data });
+      add("thread.created", { title: "Root", model: "fake", effort: "high", system: "", workspace, tools: [], provider: "fake" });
+      const said = (text: string, executionId: string) => {
+        const asked = add("msg.user", { text, clientId: text });
+        const answer = add("msg.assistant", { executionId, provider: "fake", model: "fake", content: [{ type: "text", text: text.toUpperCase() }], stopReason: "end_turn", usage });
+        return { asked, answer };
+      };
+      const first = said("one", "e1");
+      add("agent.session", { agent: "fake", sessionId: "parent-session", cwd: workspace });
+      const second = said("two", "e2");
+      return { id, first, second };
+    }
+    const carried = (from: string, through: string) => ({ text: "CARRIED", carried: { thread: from, through } });
+    const promptsOf = (fake: ReturnType<typeof chat>) => fake.received().filter((message) => message.method === "session/prompt").map((message) => message.params.prompt);
+
+    test("an edit sends its message then the transcript, in a new session, and later turns only what's new", async () => {
+      const parent = root();
+      const branch = { chat: parent.id, from: parent.id, after: parent.first.answer.id, through: parent.first.answer.id, how: "edit" as const };
+      const fake = chat({ prompts: [{ steps: [chunk("edited answer")] }, { steps: [chunk("more")] }] }, { branch });
+      fake.append({ thread: fake.thread, type: "msg.system", data: carried(parent.id, parent.first.answer.id) });
+      fake.send("two, edited");
+      expect(await fake.run()).toMatchObject({ outcome: "done" });
+      fake.send("next");
+      await fake.run();
+      expect(promptsOf(fake)).toEqual([
+        [{ type: "text", text: "two, edited" }, { type: "text", text: "CARRIED" }],
+        [{ type: "text", text: "next" }],
+      ]);
+      expect(fake.methods()).toContain("session/new");
+      // The transcript carries the earlier turns, so desk doesn't say the agent forgot them.
+      expect(fake.dataOf("msg.system")).toEqual([carried(parent.id, parent.first.answer.id)]);
+      expect(fake.dataOf("agent.session")).toMatchObject([{ sessionId: "fake-session-1" }]);
+    });
+
+    test("a retry sends the message it inherited, then the transcript", async () => {
+      const parent = root();
+      const branch = { chat: parent.id, from: parent.id, after: parent.second.asked.id, through: parent.second.asked.id, how: "after" as const };
+      const fake = chat({ prompts: [{ steps: [chunk("again")] }] }, { branch });
+      fake.append({ thread: fake.thread, type: "msg.system", data: carried(parent.id, parent.first.answer.id) });
+      expect(await fake.run()).toMatchObject({ outcome: "done" });
+      expect(promptsOf(fake)).toEqual([[{ type: "text", text: "two" }, { type: "text", text: "CARRIED" }]]);
+    });
   });
 
   test("a permission request starts its call, and a denied one ends once with the agent told reject_once", async () => {

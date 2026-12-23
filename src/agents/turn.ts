@@ -75,9 +75,12 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const { executionId } = reply;
     const { profile, state } = byId.get(data.provider!)!;
     const failed = (error: string): Ended => ({ executionId, outcome: "failed", error });
-    // A fork would share the agent's one session with its parent.
-    const isFork = data.branch !== undefined || data.kind === "btw";
-    if (isFork) return failed(`This chat runs on ${profile.name}, which keeps its own history, so it can't be forked.`);
+    // A branch from a message or a reply opens a session of its own, carrying
+    // what came before as text (#117). A side question or subtask would need
+    // desk's own tools declared but never run, which an agent can't do.
+    const isPlainBranch = data.branch?.how === "after" || data.branch?.how === "edit";
+    const isSideTopic = data.kind === "btw" || (data.branch !== undefined && !isPlainBranch);
+    if (isSideTopic) return failed(`This chat runs on ${profile.name}, which keeps its own history, so it can't take a side question or subtask.`);
     const { on, found, trustTools, deskTools } = state();
     if (!on || !found) return failed(`This chat's agent, ${profile.name}, isn't available. Turn it on in Settings, Agents.`);
     const workspace = threadWorkspace(deps.db, thread) ?? "";
@@ -86,9 +89,11 @@ export function createAgentTurns(deps: AgentTurnDeps) {
 
     const view = deps.eventsOf(thread);
     const order = conversationOrder(view);
-    const prompt = promptOf(view, order);
+    const prompt = promptOf(thread, view, order);
     const saved = view.findLast((event) => event.type === "agent.session" && (event.data as EventData["agent.session"]).agent === profile.id);
-    const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant"), picks: agentPicks(view) };
+    // A branch's inherited replies were another session's; its transcript note carries them.
+    const hadTurns = order.some((item) => item.type === "msg.assistant" && item.thread === thread);
+    const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns, picks: agentPicks(view) };
     if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
     const deskDefs = deskTools === true && deps.chatTools ? deskToolsOf(data) : [];
     chat.deskTools = deskDefs.map(mcpToolOf);
@@ -317,12 +322,19 @@ export function createAgentTurns(deps: AgentTurnDeps) {
 // also sends its transcript note, which the owner isn't shown, on its first
 // turn only: the agent's session remembers it from then on. It goes right
 // after the owner's first message, as a model chat's request places it.
-function promptOf(view: StoredEvent[], order: StoredEvent[]): { type: "text"; text: string }[] {
+//
+// A branch (#117) is a new session too, and its first turn sends the notes
+// the owner isn't shown in the same way: the transcript up to the fork point
+// the fork route stored, and any note it inherited, such as a record's. A
+// Retry's message is inherited, so the branch's own notes come after it.
+function promptOf(thread: string, view: StoredEvent[], order: StoredEvent[]): { type: "text"; text: string }[] {
   const lastReply = order.findLast((item) => item.type === "msg.assistant");
   const since = lastReply ? order.slice(order.indexOf(lastReply) + 1) : order;
   const unanswered = new Set(since.filter((item) => item.type === "msg.user").map((item) => item.id));
   const created = view.find((event) => event.type === "thread.created")?.data as EventData["thread.created"] | undefined;
-  const carriesRecord = !lastReply && created?.continues !== undefined;
+  const isFirstTurn = !order.some((item) => item.type === "msg.assistant" && item.thread === thread);
+  const startsCarried = created?.continues !== undefined || created?.branch !== undefined;
+  const carriesNotes = isFirstTurn && startsCarried;
   const texts: string[] = [];
   const transcripts: string[] = [];
   for (const event of view) {
@@ -330,8 +342,9 @@ function promptOf(view: StoredEvent[], order: StoredEvent[]): { type: "text"; te
     const isNewNote = note?.shown === true && (!lastReply || isBefore(lastReply, event));
     if (unanswered.has(event.id)) texts.push((event.data as EventData["msg.user"]).text, ...transcripts.splice(0));
     else if (isNewNote) texts.push(note!.text);
-    else if (carriesRecord && note) transcripts.push(note.text);
+    else if (carriesNotes && note) transcripts.push(note.text);
   }
+  texts.push(...transcripts);
   return texts.map((text) => ({ type: "text", text }));
 }
 

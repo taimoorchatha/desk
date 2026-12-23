@@ -8,6 +8,7 @@ import { type ObservationLog, observationLog } from "../../src/observe/log.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { redact } from "../../src/store/redact.ts";
 import type { StoredEvent } from "../../src/types.ts";
+import { forkPrefix } from "../../src/branches/view.ts";
 import { buildCorpus, type Corpus, fork, MAX_TOKENS, viewOf } from "./corpus.ts";
 
 let corpus: Corpus;
@@ -65,6 +66,19 @@ test("a chat's own business and unknown types aren't inherited", () => {
   for (const type of notInherited) expect(typesOf(view)).not.toContain(type);
   expect(typesOf(view).filter((type) => type === "thread.created")).toHaveLength(1);
   expect(typesOf(view)).toEqual(expect.arrayContaining(["event.redacted", "thread.workspace_changed", "perm.rule"]));
+});
+
+test("a branch of an agent chat keeps the agent's choices and the owner's picks, but not the agent's session", () => {
+  const event = (cursor: number, type: string, data: unknown): StoredEvent => ({ id: `a${cursor}`, origin: "n", originSeq: cursor, thread: "a", type, v: 1, at: `${String(cursor).padStart(13, "0")}-000000`, epoch: 0, data, cursor });
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const log = [
+    event(1, "msg.user", { text: "hi", clientId: "c" }),
+    event(2, "agent.session", { agent: "kiro", sessionId: "s", cwd: "/w" }),
+    event(3, "agent.options", { agent: "kiro", options: [] }),
+    event(4, "agent.option_set", { configId: "model", value: "fast" }),
+    event(5, "msg.assistant", { executionId: "e", provider: "kiro", model: "kiro", content: [{ type: "text", text: "yo" }], stopReason: "end_turn", usage }),
+  ];
+  expect(typesOf(forkPrefix(log, "a5", "a5"))).toEqual(["msg.user", "agent.options", "agent.option_set", "msg.assistant"]);
 });
 
 test("a later redaction reaches a branch that kept its target, at its own place", async () => {

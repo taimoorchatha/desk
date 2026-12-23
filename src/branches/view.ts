@@ -26,6 +26,9 @@ export const INHERITED = [
   // Observational memory: the log folds only passes whose end the branch kept, and
   // a branch keeps the owner's dismissals of what it inherited.
   "om.observed", "om.reflected", "om.suggestion_dismissed",
+  // A chat on an agent (#117): a branch starts on the choices the agent offered
+  // and the owner picked at the fork point, as a model chat keeps its model.
+  "agent.options", "agent.option_set",
 ];
 
 // The fields forkPrefix reads, across the types it looks into.

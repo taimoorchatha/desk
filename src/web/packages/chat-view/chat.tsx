@@ -128,8 +128,7 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
       <div className="chat-announcer" aria-live="polite">
         <span key={announcedId}>{announced}</span>
       </div>
-      {/* agent-chat lets chat.css hide the branch buttons: an agent keeps its own history, so desk can't fork it. */}
-      <div className={agent ? "messages agent-chat" : "messages"} ref={list} onScroll={onScroll}>
+      <div className="messages" ref={list} onScroll={onScroll}>
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start).map((event) => (

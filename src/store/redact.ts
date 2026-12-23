@@ -315,11 +315,14 @@ function quotingQuestions(db: Database, target: StoredEvent): StoredEvent[] {
 // A chat started under another with carry holds a copy of that chat's
 // conversation as it was then (src/children/carry.ts), so its note goes with
 // any event that copy may hold: one its parent's view held when the note was
-// written. Blanked in its own thread, by its own event.redacted. Read only
-// when redacting, never on the request path.
+// written. A branch of a chat on an agent carries the part before its fork
+// the same way (src/http/branches.ts). Blanked in its own thread, by its own
+// event.redacted. Read only when redacting, never on the request path.
 function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
-  // A view holds only events of its own chat, so only children of that chat's threads can have copied it.
-  const sql = "SELECT id FROM threads WHERE parent IN (SELECT id FROM threads WHERE chat = (SELECT chat FROM threads WHERE id = ?))";
+  // A view holds only events of its own chat, so only that chat's branches
+  // and the children of its threads can have copied it.
+  const sql = `SELECT id FROM threads WHERE parent IN (SELECT id FROM threads WHERE chat = (SELECT chat FROM threads WHERE id = ?1))
+    OR (branch_from IS NOT NULL AND chat = (SELECT chat FROM threads WHERE id = ?1))`;
   const children = db.query<{ id: string }, [string]>(sql).all(target.thread);
   const notes: StoredEvent[] = [];
   for (const child of children) {
