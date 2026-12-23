@@ -135,8 +135,9 @@ export function sharedBy(db: Database, thread: string, eventId: string): { id: s
 
 export function createBranchRoutes(deps: HttpDeps) {
   const { db } = deps;
-  type Row = { chat: string; branchFrom: string | null; kind: string | null; archived: number };
-  const findThread = db.query<Row, [string]>("SELECT chat, branch_from AS branchFrom, kind, archived FROM threads WHERE id = ?");
+  type Row = { chat: string; branchFrom: string | null; kind: string | null; archived: number; parent: string | null; parentBy: string | null };
+  const findThread = db.query<Row, [string]>("SELECT chat, branch_from AS branchFrom, kind, archived, parent, parent_by AS parentBy FROM threads WHERE id = ?");
+  const titleOf = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?");
   const chatThreads = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ?");
   const findByClientId = db.query<{ thread: string; how: string }, [string, string]>(
     "SELECT thread, json_extract(raw, '$.data.branch.how') AS how FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.branch.chat') = ? AND json_extract(raw, '$.data.branch.clientId') = ?",
@@ -173,7 +174,7 @@ export function createBranchRoutes(deps: HttpDeps) {
     let answered = order.length;
     while (order[answered - 1]?.type === "msg.user") answered--;
     const resent = new Set(order.slice(answered).map((item) => item.id));
-    const { title } = db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(from)!;
+    const { title } = titleOf.get(from)!;
     const carried = prefix.filter((event) => !resent.has(event.id));
     return carryNote(carried, { thread: from, title, contextWindow: AGENT_WINDOW, branched: true });
   }
@@ -292,6 +293,12 @@ export function createBranchRoutes(deps: HttpDeps) {
     const row = findThread.get(from);
     if (!row) return new Response("No such thread", { status: 404 });
     if (row.kind === "imported") return new Response(IMPORTED, { status: 409 });
+    // A workflow's agents and run thread are the runner's (ultracode.md): the
+    // owner steers the workflow from the chat it works for, so a branch starts there.
+    if (row.parentBy === "workflow") {
+      const parent = titleOf.get(row.parent!)?.title ?? "another chat";
+      return new Response(`This thread works for "${parent}". Branch the chat it works for.`, { status: 409 });
+    }
     const body = await readBody(req, branchBody);
     if (typeof body === "string") return badRequest(body);
     await untilChatReleased(row.chat);

@@ -136,6 +136,19 @@ test("redacting a message in a Kiro chat blanks the transcript a branch carries 
   expect(blanked).toEqual([ofType(edit.json.thread, "msg.system")[0]!.id]);
 });
 
+test("a workflow's agent can't be branched, on a model or on Kiro: the chat it works for can", async () => {
+  const words = 'This thread works for "New thread". Branch the chat it works for.';
+  for (const provider of [{}, { model: "kiro", provider: "kiro" }]) {
+    const agent = `wf-${crypto.randomUUID()}`;
+    add(agent, "thread.created", { ...createdOf(root), ...provider, parent: { thread: root, by: "workflow", depth: 1 } });
+    const asked = add(agent, "msg.user", { text: "review the diff", clientId: "w1" });
+    expect(await fork(agent, { at: asked.id, how: "edit" })).toEqual({ status: 409, text: words });
+    expect(await fork(agent, { at: asked.id, how: "after" })).toEqual({ status: 409, text: words });
+  }
+  const made = desk.db.query("SELECT count(*) AS n FROM events WHERE type = 'thread.created' AND json_extract(raw, '$.data.branch') IS NOT NULL").get() as { n: number };
+  expect(made.n).toBe(0);
+});
+
 test("a chat on an agent takes no side question or subtask, and nothing is written", async () => {
   kiroChat();
   const words = "This chat runs on Kiro, which keeps its own history, so it can't take a side question or subtask.";

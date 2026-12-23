@@ -186,6 +186,20 @@ test("an agent chat shows Edit and Retry on the owner's messages, as any chat do
   expect(render(created("kiro", "kiro"))).not.toContain("agent-chat");
 });
 
+test("a workflow's agent shows no branch buttons: the chat it works for has them", () => {
+  const agent = { ...created("kiro", "kiro"), data: { title: "T", model: "kiro", effort: "high", system: "s", provider: "kiro", parent: { thread: "main", by: "workflow", depth: 1 } } };
+  const asked = { ...created("kiro", "kiro"), id: "m2", type: "msg.user", data: { text: "hi", clientId: "c" } };
+  const store = createStore();
+  store.apply({ type: "event", event: agent });
+  store.apply({ type: "event", event: asked });
+  const markup = renderToStaticMarkup(
+    <StoreContext.Provider value={store}>
+      <BranchActions event={asked} events={[asked]} />
+    </StoreContext.Provider>,
+  );
+  expect(markup).toBe("");
+});
+
 test("an agent that is off or gone leaves the chat readable and says to turn it on in Settings", async () => {
   models = [claude];
   await refreshModels();

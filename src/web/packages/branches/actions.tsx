@@ -42,8 +42,11 @@ function laterCheckpoint(store: Store, tab: string, at: string, how: How): Store
 // branch that inherited its messages, so the tab decides, not the event's thread.
 // The side question's panel shows this message's other actions. A reply with no
 // words, a declined one, draws no actions row, so it has no branch button either.
+// A workflow's agents and run thread can't be branched either: the chat they work for can.
 export function branchKinds(store: Store, tab: string, event: StoredEvent): { isReply: boolean; isOwnersMessage: boolean } {
-  if (store.get().threads.get(tab)?.kind === "btw") return { isReply: false, isOwnersMessage: false };
+  const summary = store.get().threads.get(tab);
+  const isUnbranchable = summary?.kind === "btw" || summary?.childBy === "workflow";
+  if (isUnbranchable) return { isReply: false, isOwnersMessage: false };
   const isReply = event.type === "msg.assistant" && replyText((event.data as EventData["msg.assistant"]).content, "\n\n") !== "";
   const isOwnersMessage = event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
   return { isReply, isOwnersMessage };
