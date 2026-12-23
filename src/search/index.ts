@@ -142,11 +142,11 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   const factsOf = db.query<Facts, [number]>("SELECT type, json_extract(raw, '$.at') AS at, json_extract(raw, '$.data.at') AS sourceAt FROM events WHERE cursor = ?");
   const saveRecordAt = db.query("INSERT INTO search.search_record_at (thread, at) VALUES (?, ?) ON CONFLICT (thread) DO UPDATE SET at = max(at, excluded.at)");
   const recordDateEvents = db.query<{ raw: string }, [number]>("SELECT raw FROM events WHERE type IN ('thread.created', 'import.complete') AND cursor <= ? ORDER BY cursor");
-  // An event's clock string starts with 13 digits of milliseconds.
+  // An event's clock string starts with 13 digits of milliseconds. Within one millisecond, the full string still orders them.
   const listTitles = db.query<TitleHit, []>(
     `SELECT t.id AS thread, t.title, coalesce(r.at, CAST(substr(t.updated_at, 1, 13) AS INTEGER)) AS at
      FROM threads t LEFT JOIN search.search_record_at r ON r.thread = t.id
-     WHERE t.id NOT IN (SELECT thread FROM search.search_hidden) ORDER BY at DESC`,
+     WHERE t.id NOT IN (SELECT thread FROM search.search_hidden) ORDER BY at DESC, t.updated_at DESC`,
   );
 
   // The same date the sidebar sorts a record by (web/store.ts): the source's
