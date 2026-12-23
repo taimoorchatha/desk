@@ -46,7 +46,8 @@ beforeEach(() => {
   saved.clear();
   hits = [];
   globalThis.fetch = (async (url: string) => {
-    if (url.startsWith("/api/search")) return Response.json(hits);
+    // Search answers chats by title, then messages (SEARCH).
+    if (url.startsWith("/api/search")) return Response.json({ titles: [], messages: hits });
     return new Response("{}", { status: url === "/api/status" ? 500 : 200 });
   }) as unknown as typeof fetch;
   (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -116,7 +117,7 @@ test("the sidebar's row for an open chat focuses its tab in a minimized pane", a
 });
 
 test("a search hit in an open chat focuses its tab", async () => {
-  hits = [{ thread: "t1", eventId: "e2", snippet: "Plan it" }];
+  hits = [{ thread: "t1", eventId: "e2", cursor: 2, at: 0, snippet: "Plan it" }];
   await mounted(async ({ container }) => {
     const box = find((node) => node.tagName === "input" && node.attributes["aria-label"] === "Search threads", container);
     await act(async () => reactProps(box).onChange({ target: { value: "plan" } }));
