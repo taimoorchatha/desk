@@ -6,6 +6,7 @@
 import packageJson from "../../package.json";
 import { unsandboxedBy } from "../sandbox/index.ts";
 import { AcpError } from "./acp/client.ts";
+import { type DeskMcp, type McpCallResult, type McpServerEntry, type McpTool, startDeskMcp, textResult } from "./desk-mcp.ts";
 import { type AgentOption, readAgentOptions } from "./options.ts";
 import { type AgentProcess, startAgentProcess } from "./process.ts";
 import type { AgentProfile, Found } from "./profile.ts";
@@ -19,6 +20,7 @@ const DEFAULT_MAX_LIVE = 3;
 const DEFAULT_IDLE_MINUTES = 5;
 // desk records the id in the chat's log and resends it on every prompt.
 const MAX_SESSION_ID = 200;
+const BETWEEN_TURNS = textResult("This chat isn't answering a message now, so desk ran nothing.", true);
 
 // The turn can't go on, and the message says why in the owner's words.
 export class AgentFailed extends Error {}
@@ -31,11 +33,15 @@ export type ChatOnAgent = {
   saved?: { sessionId: string }; // from the chat's newest agent.session
   hadTurns: boolean;
   picks?: Record<string, string>; // the owner's agent.option_set picks, by option id
+  // desk's chat tools, offered through desk's own MCP server; none when the
+  // owner's switch is off or the chat pinned none (src/agents/desk-tools.ts).
+  deskTools?: McpTool[];
 };
 
 export type TurnHandlers = {
   onUpdate(update: unknown): void;
   onPermission(params: unknown): Promise<unknown>;
+  onDeskTool?(name: string, input: unknown): Promise<McpCallResult>;
 };
 
 export type AgentSession = {
@@ -59,6 +65,8 @@ type Live = {
   reported?: unknown; // the configOptions the agent sent as its session opened
   options?: AgentOption[]; // what it offers now: an option such as effort can come and go with the model
   applied: Map<string, string>; // each option's value as the agent last said or was told
+  desk?: DeskMcp; // desk's MCP server for this process's session, stopped with it
+  deskTools: string; // the names of the tools it offers, so a change starts a new process
 };
 export type Waiting = { signal?: AbortSignal; onWaiting?(status: string): void };
 type Opened = { isNew: boolean; note?: string };
@@ -87,10 +95,11 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     } catch (err) {
       throw new AgentFailed(`${chat.profile.name} couldn't start: ${(err as Error).message}`);
     }
-    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "", busy: true, lastUse: ++uses, applied: new Map() };
+    const entry: Live = { agent, profile: chat.profile, workspace: chat.workspace, sessionId: "", busy: true, lastUse: ++uses, applied: new Map(), deskTools: toolNames(chat) };
     live.set(chat.thread, entry);
     void agent.exited.then(() => {
       clearTimeout(entry.idleTimer);
+      entry.desk?.stop();
       if (live.get(chat.thread) === entry) live.delete(chat.thread);
       wakeWaiters();
     });
@@ -129,9 +138,10 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
       throw new AgentFailed(`${name} speaks ACP version ${String(init?.protocolVersion).slice(0, 20)}, and desk speaks version ${PROTOCOL_VERSION}.`);
     }
     await checkSignedIn(entry);
-    const isReopened = await reopen(entry, chat, init.agentCapabilities ?? {});
+    const mcpServers = await deskServers(entry, chat);
+    const isReopened = await reopen(entry, chat, init.agentCapabilities ?? {}, mcpServers);
     if (!isReopened) {
-      const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers: [] });
+      const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers });
       const isUsableId = typeof created?.sessionId === "string" && created.sessionId.length <= MAX_SESSION_ID;
       if (!isUsableId) throw new AgentFailed(`${name} gave no usable session id.`);
       entry.sessionId = created.sessionId;
@@ -155,11 +165,40 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     }
   }
 
+  // desk's chat tools, through desk's own MCP server for this session. Its
+  // calls go to the turn in progress; one between turns runs nothing.
+  async function deskServers(entry: Live, chat: ChatOnAgent): Promise<McpServerEntry[]> {
+    const tools = chat.deskTools ?? [];
+    if (tools.length === 0) return [];
+    const { name } = chat.profile;
+    let desk: DeskMcp;
+    try {
+      desk = await startDeskMcp(chat, tools, (tool, input) => callDeskTool(entry, tool, input));
+    } catch (err) {
+      const off = `To go on without them, turn off "Give ${name} desk's chat tools" in Settings, Agents.`;
+      throw new AgentFailed(`desk's chat tools couldn't start for ${name}: ${(err as Error).message}. ${off}`);
+    }
+    // The process may have gone while the server started, and its exit then found none to stop.
+    if (live.get(chat.thread) !== entry) {
+      desk.stop();
+      throw new AgentFailed(await entry.agent.exited);
+    }
+    entry.desk = desk;
+    return [desk.server];
+  }
+
+  function callDeskTool(entry: Live, name: string, input: unknown): Promise<McpCallResult> {
+    const turn = entry.turn;
+    const onDeskTool = turn?.signal?.aborted ? undefined : turn?.handlers.onDeskTool;
+    if (!onDeskTool) return Promise.resolve(BETWEEN_TURNS);
+    return onDeskTool(name, input);
+  }
+
   // Resume replays nothing. A load's replay arrives before any turn listens, so it is dropped.
-  async function reopen(entry: Live, chat: ChatOnAgent, capabilities: Capabilities): Promise<boolean> {
+  async function reopen(entry: Live, chat: ChatOnAgent, capabilities: Capabilities, mcpServers: McpServerEntry[]): Promise<boolean> {
     if (!chat.saved) return false;
     const { sessionId } = chat.saved;
-    const params = { sessionId, cwd: chat.workspace, mcpServers: [] };
+    const params = { sessionId, cwd: chat.workspace, mcpServers };
     const canResume = Boolean(capabilities.sessionCapabilities?.resume);
     const canLoad = capabilities.loadSession === true;
     if (!canResume && !canLoad) return false;
@@ -264,6 +303,7 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     if (!entry) return;
     clearTimeout(entry.idleTimer);
     entry.agent.stop();
+    entry.desk?.stop();
     live.delete(thread);
     wakeWaiters();
   }
@@ -312,7 +352,9 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     const isSameAgent = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
     // An agent started with the sandbox off must not keep running once it is back on, nor the other way.
     const isSameSandbox = current?.agent.unsandboxed === (unsandboxedBy() !== undefined);
-    if (current && isSameAgent && isSameSandbox) return use(chat, current, { isNew: false }, turn);
+    // The owner's switch for desk's tools holds from the next message, as the agent's own switch does.
+    const hasSameTools = current?.deskTools === toolNames(chat);
+    if (current && isSameAgent && isSameSandbox && hasSameTools) return use(chat, current, { isNew: false }, turn);
     stop(chat.thread);
     const entry = await startWhenRoom(chat, waiting);
     const opened = await openUnlessStopped(entry, chat, waiting.signal).catch((err) => {
@@ -373,6 +415,10 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
 
 function isThisSession(entry: { sessionId: string }, params: unknown): boolean {
   return (params as { sessionId?: unknown } | undefined)?.sessionId === entry.sessionId;
+}
+
+function toolNames(chat: ChatOnAgent): string {
+  return (chat.deskTools ?? []).map((tool) => tool.name).join(",");
 }
 
 function signedOut(profile: AgentProfile): string {

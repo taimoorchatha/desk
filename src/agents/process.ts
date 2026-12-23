@@ -63,7 +63,7 @@ export function startAgentProcess(
 
 // Bun reads a pipe for as long as it holds data, so an agent writing faster
 // than desk parses would keep desk's server, timers and Stop from ever running.
-function oneChunkPerTurn(stdout: Readable): ReadableStream<Uint8Array> {
+export function oneChunkPerTurn(stdout: Readable): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
       stdout.on("data", (chunk: Buffer) => {
@@ -78,7 +78,7 @@ function oneChunkPerTurn(stdout: Readable): ReadableStream<Uint8Array> {
 
 // An agent that stops reading while desk keeps answering it would make desk
 // queue answers without end. Bun keeps them out of writableLength, so desk counts.
-function boundedInput(stdin: Writable, stop: () => void): { write(text: string): void } {
+export function boundedInput(stdin: Writable, stop: () => void): { write(text: string): void } {
   let queued = 0;
   stdin.on("drain", () => (queued = 0));
   return {
