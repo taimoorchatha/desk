@@ -9,6 +9,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { config, homeNames, userHome } from "../config.ts";
 import { loadSandboxSwitch } from "../permissions/sandbox-switch.ts";
 import { isInside, realish } from "../tools/paths.ts";
+import { readTrust } from "../trust/file.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
 import { NICE, NICE_ARGS } from "./nice.ts";
@@ -117,7 +118,29 @@ export function hiddenPaths(): string[] {
 export function protectedPaths(): string[] {
   const rules = [join(config.home, "permissions.json"), ...homeNames().map((home) => join(home, ".desk", "permissions.json"))];
   const guardRails = GUARD_RAILS.map((path) => join(checkout, path));
-  return bothEnds([...guardRails, ...rules]);
+  return [...bothEnds([...guardRails, ...rules]), ...trustedSkillFolders()];
+}
+
+// A trusted folder's skills and agent profiles can reach a system prompt once
+// the owner approves them, so no chat may change them, or the files beside an
+// approved SKILL.md that it tells the model to run (#120; m5a.md review 2, 5).
+// Only tightens: the owner edits them by hand. On Linux bwrap protects only
+// paths that exist, so there a command can still create a missing folder; the
+// file tools refuse it everywhere, and a new skill still needs approval.
+const TRUSTED_FOLDER_PARTS = [".claude/skills", ".agents/skills", ".claude/agents"];
+function trustedSkillFolders(): string[] {
+  const { trust } = readTrust(join(config.home, "trust.json"));
+  const trusted = trust.folders.filter((entry) => entry.trusted === true);
+  const paths = trusted.flatMap((entry) => TRUSTED_FOLDER_PARTS.map((part) => join(entry.folder, part)));
+  const found: string[] = [];
+  for (const path of paths) {
+    found.push(path);
+    // A link loop there must not stop every write everywhere; the path as given is still protected.
+    try {
+      found.push(realish(path));
+    } catch {}
+  }
+  return [...new Set(found)];
 }
 
 // macOS volumes ignore letter case, so `DIST/x` is `dist/x` once `dist` exists,
