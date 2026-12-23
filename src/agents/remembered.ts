@@ -41,8 +41,13 @@ export function rememberOptions(file: string, agent: string, options: AgentOptio
   const byModel = Object.fromEntries([[model, options], ...others].slice(0, MAX_MODELS));
   all[agent] = { last: model, byModel };
   const temp = `${file}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
-  renameSync(temp, file);
+  // Best effort: the turn that offered these never waits on its cache.
+  try {
+    writeFileSync(temp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (error) {
+    console.error(`desk couldn't remember ${agent}'s options in ${file}:`, error);
+  }
 }
 
 export type AgentStart = { type: "agent.options"; data: EventData["agent.options"] } | { type: "agent.option_set"; data: EventData["agent.option_set"] };

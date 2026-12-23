@@ -46,7 +46,7 @@ afterAll(() => {
   for (const folder of [base, ...temps]) rmSync(folder, { recursive: true, force: true });
 });
 
-function agentChat(script: object, checkpoint = async () => "commit-1") {
+function agentChat(script: object, checkpoint = async () => "commit-1", agentOptionsFile?: string) {
   const thread = `t-agent-loop-${process.pid}-${++runs}`;
   const fake = fakeAgent(thread, script);
   temps.push(fake.temp);
@@ -56,7 +56,7 @@ function agentChat(script: object, checkpoint = async () => "commit-1") {
   const desk = () => {
     const agents = [{ profile: fake.profile, state: () => ({ on: true, found: fakeFound }) }];
     const llm = createFakeLlm([]); // never asked: an agent chat's reply runs on the agent
-    return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, agents, checkpoint });
+    return createReplies({ limits: () => DEFAULT_LIMITS, db, node: "node-a", clock, llm, bus: createBus(), maxTokens: 1000, agents, checkpoint, agentOptionsFile });
   };
   const replies = desk();
   const send = (text: string, on = replies) => {
@@ -226,5 +226,15 @@ describe.skipIf(noSandbox)("an agent chat on the reply loop", () => {
     await fake.replies.drain(10_000);
     expect(fake.dataOf("execution.ended")).toMatchObject([{ outcome: "done" }]);
     expect(fake.dataOf("msg.assistant")).toMatchObject([{ content: [{ type: "text", text: "Slow but done." }] }]);
+  });
+
+  test("a turn runs when what the agent offered can't be remembered, since that file is only a cache", async () => {
+    const model = { id: "model", name: "Model", category: "model", type: "select", currentValue: "auto", options: [{ value: "auto", name: "Auto" }] };
+    const unwritable = join(base, "no-such-folder", "agent-options.json");
+    const fake = agentChat({ configOptions: [model], prompts: [{ steps: [chunk("hello")] }] }, undefined, unwritable);
+    fake.send("hi");
+    await fake.idle();
+    expect(fake.dataOf("execution.ended")).toEqual([{ executionId: expect.any(String), outcome: "done" }]);
+    expect(fake.methods().filter((method) => method === "session/prompt")).toHaveLength(1);
   });
 });
