@@ -6,6 +6,7 @@
 // loosened or a desk restarted unsandboxed, the banner shows again.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { deskFetch } from "./api.ts";
+import { useLostAt, useStore } from "./store.ts";
 import "./warnings.css";
 
 const STORAGE_KEY = "desk.hiddenWarnings";
@@ -16,15 +17,17 @@ type Hidden = Record<string, string>;
 let hidden: Hidden | null = null;
 const listeners = new Set<() => void>();
 
+// Where the hides are really kept, which another tab may have changed since
+// this one read them. Without a readable store (tests, a blocked browser) the
+// hides this page made are all there is.
 function readStored(): Hidden {
-  // Tests render without a browser, where there is no localStorage.
-  if (typeof localStorage === "undefined") return {};
+  if (typeof localStorage === "undefined") return hidden ?? {};
   try {
     const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
     const entries = Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string");
     return Object.fromEntries(entries);
   } catch {
-    return {};
+    return hidden ?? {};
   }
 }
 
@@ -49,17 +52,30 @@ export function isHidden(warning: string, state: string): boolean {
 }
 
 export function hideWarning(warning: string, state: string): void {
-  change({ ...current(), [warning]: state });
+  // From the store, not the cached copy: another tab may have shown a warning since.
+  change({ ...readStored(), [warning]: state });
 }
 
 export function showWarning(warning: string): void {
-  const { [warning]: _gone, ...rest } = current();
+  const { [warning]: _gone, ...rest } = readStored();
   change(rest);
 }
 
+// Another tab hid or showed a warning: this one shows the same.
+function onStorage(event: StorageEvent): void {
+  const isOurs = event.key === STORAGE_KEY || event.key === null;
+  if (!isOurs) return;
+  hidden = readStored();
+  for (const listener of listeners) listener();
+}
+
 function subscribeToHidden(listener: () => void): () => void {
+  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage as EventListener);
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage as EventListener);
+  };
 }
 
 // The marks of the banners hidden right now. Each hidden banner adds one while
@@ -132,7 +148,8 @@ export function WarningMarks() {
 // When this desk started, from the guard rails' answer: the one thing that
 // differs between two runs of the same version. null until it arrives. The
 // last answer is kept, so a banner that remounts (a page opens or closes)
-// doesn't flash while it asks again.
+// doesn't flash while it asks again. It asks again each time the live socket
+// comes back, because a restart with the tab open never remounts the banner.
 let lastRun: string | null = null;
 
 async function askRun(): Promise<string | null> {
@@ -143,7 +160,9 @@ async function askRun(): Promise<string | null> {
 
 export function useRun(): string | null {
   const [run, setRun] = useState(lastRun);
+  const lostAt = useLostAt(useStore());
   useEffect(() => {
+    if (lostAt !== null) return;
     let isCurrent = true;
     void askRun().then((answer) => {
       if (!isCurrent || answer === null) return;
@@ -153,7 +172,7 @@ export function useRun(): string | null {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [lostAt]);
   return run;
 }
 

@@ -9,7 +9,7 @@ import { LoosenedBadge } from "../../src/web/packages/guard-rails/badge.tsx";
 import { reloadGuardRails } from "../../src/web/packages/guard-rails/state.ts";
 import { NetworkBadge } from "../../src/web/packages/safety/approvals.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
-import { hideWarning, isHidden, showWarning, UnsandboxedBanner, WarningMarks } from "../../src/web/warnings.tsx";
+import { HideableBanner, hideWarning, isHidden, showWarning, UnsandboxedBanner, WarningMarks } from "../../src/web/warnings.tsx";
 import { installDom } from "./dom.ts";
 import { event } from "./yolo-mount.tsx";
 
@@ -69,6 +69,14 @@ async function mount(node: ReactNode, store = createStore()) {
 }
 
 const HIDE = "Hide this warning";
+
+function WarningBox({ warning }: { warning: string }) {
+  return (
+    <HideableBanner warning={warning} state="s1" mark="Box">
+      a box
+    </HideableBanner>
+  );
+}
 
 test("a hide holds for its warning and its state only", () => {
   hideWarning("w-key", "state A");
@@ -142,6 +150,58 @@ test("unsandboxed: a restart is another run, so the banner shows again", async (
   expect(ui.text()).toContain("DESK_UNSANDBOXED=1");
   await ui.unmount();
   showWarning("unsandboxed");
+});
+
+test("unsandboxed: a restart with the tab open, seen as the socket dropping and returning, shows the banner again", async () => {
+  desk.run = 111;
+  const store = createStore();
+  store.apply({ type: "synced", cursor: 0 });
+  const ui = await mount(
+    <>
+      <UnsandboxedBanner />
+      <WarningMarks />
+    </>,
+    store,
+  );
+  await ui.press(HIDE);
+  expect(ui.text()).toBe("Unsandboxed");
+
+  await act(async () => store.setConnection("lost"));
+  desk.run = 222;
+  await act(async () => store.setConnection("connecting"));
+  await act(async () => store.apply({ type: "synced", cursor: 0 }));
+  await act(async () => Bun.sleep(20));
+  expect(ui.text()).toContain("DESK_UNSANDBOXED=1");
+
+  await ui.unmount();
+  showWarning("unsandboxed");
+});
+
+test("two tabs: a hide in one never brings back a hide the other undid, and an open tab follows the other", async () => {
+  const ui = await mount(<WarningBox warning="w-tabs" />);
+  const anotherTab = (key: string, value: string | null) => {
+    if (value === null) kept.delete(key);
+    else kept.set(key, value);
+    globalThis.dispatchEvent(Object.assign(new Event("storage"), { key }));
+  };
+
+  // Another tab hid it: this tab shows the hide at once.
+  await act(async () => anotherTab("desk.hiddenWarnings", JSON.stringify({ "w-tabs": "s1" })));
+  expect(ui.has(HIDE)).toBe(false);
+  // Another tab showed it again.
+  await act(async () => anotherTab("desk.hiddenWarnings", "{}"));
+  expect(ui.has(HIDE)).toBe(true);
+
+  // This tab's copy is old: another tab hid w-other, and this tab never heard.
+  // Hiding something here must keep it, and showing must not bring back a hide undone elsewhere.
+  kept.set("desk.hiddenWarnings", JSON.stringify({ "w-other": "s9" }));
+  await act(async () => hideWarning("w-tabs", "s1"));
+  expect(JSON.parse(kept.get("desk.hiddenWarnings")!)).toEqual({ "w-other": "s9", "w-tabs": "s1" });
+  kept.set("desk.hiddenWarnings", JSON.stringify({ "w-other": "s9", "w-tabs": "s1", "w-third": "s2" }));
+  await act(async () => showWarning("w-tabs"));
+  expect(JSON.parse(kept.get("desk.hiddenWarnings")!)).toEqual({ "w-other": "s9", "w-third": "s2" });
+
+  await ui.unmount();
 });
 
 test("Claude isn't connected: hidden by its ✕, back from its mark", async () => {
