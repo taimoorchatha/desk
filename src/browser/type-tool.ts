@@ -1,23 +1,26 @@
 // browser_type (docs/spec/browser.md, "The tools" and "Credential fields"):
 // typing into a field or pressing a key, with the owner's card in front of
-// any field that looks like a credential field.
+// any field that looks like a credential field. With askOwner it asks the
+// owner to take the browser over for a step only they can do (#109).
 import { z } from "zod";
 import type { ToolCtx, ToolDef, ToolResult } from "../types.ts";
 import { cleanTitle, cleanUrl } from "./page-text.ts";
 import type { BrowserChat } from "./sessions.ts";
-import { acted, actionResult, type BrowserToolDeps, chatOf, effectLines, parser, ref, refSchema, resultOf, tabSchema, UNTRUSTED } from "./tool-parts.ts";
+import { acted, actionResult, type BrowserToolDeps, chatOf, effectLines, parser, ref, refSchema, resultOf, tabSchema, UNTRUSTED, withTab } from "./tool-parts.ts";
 
 const KEYS = ["Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"] as const;
 
 // Strict, so the model can't send the owner's approval (approvedField) itself.
 const typeInput = z
-  .object({ ref: ref.optional(), text: z.string().max(10_000).optional(), key: z.enum(KEYS).optional() })
+  .object({ ref: ref.optional(), text: z.string().max(10_000).optional(), key: z.enum(KEYS).optional(), askOwner: z.string().min(1).max(500).optional() })
   .strict()
   .refine((input) => {
-    const typesText = input.ref !== undefined && input.text !== undefined;
-    const pressesKey = input.ref === undefined && input.text === undefined && input.key !== undefined;
-    return typesText || pressesKey;
-  }, "give ref and text, ref and text and key, or key alone");
+    const typesNothing = input.ref === undefined && input.text === undefined;
+    const typesText = input.ref !== undefined && input.text !== undefined && input.askOwner === undefined;
+    const pressesKey = typesNothing && input.key !== undefined && input.askOwner === undefined;
+    const asksOwner = typesNothing && input.key === undefined && input.askOwner !== undefined;
+    return typesText || pressesKey || asksOwner;
+  }, "give ref and text, ref and text and key, key alone, or askOwner alone");
 type TypeInput = z.infer<typeof typeInput>;
 
 const asked = z.object({ ask: z.object({ field: z.string().max(1_000), site: z.string().max(4_096) }), tab: tabSchema.nullable() });
@@ -44,27 +47,54 @@ async function typeAfterAsking(input: TypeInput & { ref: string; text: string },
   return actionResult(parsed.note, `The owner allowed it, and desk typed into ${input.ref}.`, parsed.value.tab, [`The field: ${field}`, ...effectLines(parsed.value)]);
 }
 
+// The ask card's own tool name, so the browser package draws it with a Take
+// over button in place of the usual answers.
+const TAKE_OVER_ASK = "browser_take_over";
+const TAKE_OVER_REASON = "The agent asks you to take over its browser for a step only you can do. It waits until you hand the browser back, and never sees what you type.";
+
+// The owner takes over from the card; the agent's call waits in the session
+// manager until they hand back, and comes back with where they left it.
+async function askOwnerToTakeOver(request: string, ctx: ToolCtx, deps: BrowserToolDeps): Promise<ToolResult> {
+  const sessions = deps.sessions();
+  if (sessions.hostPid(ctx.thread) === undefined) return { output: "No browser is open in this chat. Open the page first, then ask the owner.", isError: true };
+  // Another chat's message can't put the owner to work in this chat's browser.
+  if (!ctx.ask || ctx.peer) return { output: "Only a reply to the owner's own message can ask the owner to take over the browser.", isError: true };
+  const allowed = await ctx.ask({ tool: TAKE_OVER_ASK, reason: TAKE_OVER_REASON, summary: request, once: true });
+  if (!allowed) return { output: "The owner didn't take over the browser (not now, stopped, or desk restarted while asking). Go on without that step, or ask in your reply.", isError: true };
+  if (!sessions.ownerHas(ctx.thread)) return { output: "The owner answered but didn't take over the browser.", isError: true };
+  const parsed = resultOf(withTab({}), await sessions.call(chatOf(ctx, deps, false), "tabs", { action: "list" }));
+  if (!parsed.ok) return parsed.result;
+  return actionResult(parsed.note, "The owner handed the browser back. Read the page to see where things stand.", parsed.value.tab, []);
+}
+
 export function typeTool(deps: BrowserToolDeps): ToolDef<TypeInput> {
   return {
     name: "browser_type",
     description:
       "Type text into a field by its ref from browser_read (on a select it picks the option with that label), then " +
       "press key if given; or press key alone. desk refuses password, one-time-code and payment fields: ask the " +
-      `owner to do those steps. A field that looks like another credential field asks the owner first. ${UNTRUSTED}`,
+      "owner to do those steps with askOwner alone, which asks the owner to take over this browser (for a sign-in, a " +
+      "password, a one-time code) and returns once they hand it back, on the page they left. A field that looks like " +
+      `another credential field asks the owner first. ${UNTRUSTED}`,
     inputSchema: {
       type: "object",
       properties: {
         ref: refSchema,
         text: { type: "string", description: "The text to type, replacing what the field holds" },
         key: { type: "string", enum: [...KEYS], description: "A key to press after the text, or alone" },
+        askOwner: { type: "string", description: "Alone: what to ask the owner to do in this browser, such as \"Please sign in here, then hand back\"" },
       },
     },
     parse: parser(typeInput),
     kind: "other",
     parallel: false,
     checkpoint: false,
-    title: (input) => (input.ref ? `type into ${input.ref}` : `press ${input.key}`),
+    title: (input) => {
+      if (input.askOwner) return "ask the owner to take over the browser";
+      return input.ref ? `type into ${input.ref}` : `press ${input.key}`;
+    },
     async run(input, ctx) {
+      if (input.askOwner !== undefined) return askOwnerToTakeOver(input.askOwner, ctx, deps);
       const chat = chatOf(ctx, deps, false);
       const args = input.ref === undefined ? { key: input.key } : input;
       const call = await deps.sessions().call(chat, "type", args);

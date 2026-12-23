@@ -241,7 +241,7 @@ async function click(session: Session, args: z.infer<typeof clickArgs>) {
   return withoutRefused(session, () => observed(session, act));
 }
 
-export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step.";
+export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step (browser_type with askOwner).";
 
 
 async function type(session: Session, args: z.infer<typeof typeArgs>) {

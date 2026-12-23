@@ -7,6 +7,7 @@ import type { BrowserView, StoredEvent } from "../../src/types.ts";
 import "../../src/web/packages/index.ts";
 import { inputSender, keyInput, pagePoint } from "../../src/web/packages/browser/control.tsx";
 import { BrowserPanel } from "../../src/web/packages/browser/panel.tsx";
+import { Slot } from "../../src/web/slots.tsx";
 import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -152,4 +153,48 @@ test("a click maps to the page's own pixels, and shortcuts stay the owner's", ()
   expect(key({ key: "Backspace" })).toEqual({ kind: "key", key: "Backspace" });
   expect(key({ key: "c", ctrlKey: true })).toBeUndefined();
   expect(key({ key: "F5" })).toBeUndefined();
+});
+
+// ---------- The agent's ask ----------
+
+const ASKED = { executionId: "x", callId: "c9", askId: "k1", tool: "browser_take_over", reason: "The agent asks you to take over its browser.", summary: "Sign in <b>here</b>, then hand back", asks: [], once: true };
+
+async function mountedAsk(events: StoredEvent[], check: (container: any) => Promise<void>) {
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<Slot name="message.renderer" keyedBy="perm.asked" props={{ event: events[0], events }} />));
+    await check(dom.container);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+}
+
+test("the agent's ask shows one card, with Take over: it takes the browser, then answers the ask", async () => {
+  const ask = event("d", "perm.asked", ASKED);
+  await mountedAsk([ask], async (container) => {
+    expect(findAll(container, (node) => node.attributes?.class === "msg approval")).toHaveLength(1);
+    expect(button(container, "Allow once")).toBeUndefined();
+    expect(container.textContent).toContain("Sign in <b>here</b>, then hand back");
+    expect(findAll(container, (node) => node.tagName === "b")).toEqual([]);
+    await act(async () => props(button(container, "Take over")).onClick());
+    expect(posted).toEqual([
+      ["/api/threads/d/browser/take", {}],
+      ["/api/threads/d/permissions/k1", { decision: "allow_once" }],
+    ]);
+  });
+});
+
+test("Not now denies the ask and takes nothing; an answered ask says what happened", async () => {
+  const ask = event("e", "perm.asked", ASKED);
+  await mountedAsk([ask], async (container) => {
+    await act(async () => props(button(container, "Not now")).onClick());
+    expect(posted).toEqual([["/api/threads/e/permissions/k1", { decision: "deny" }]]);
+  });
+  await mountedAsk([ask, event("e", "perm.answered", { askId: "k1", decision: "allow_once" })], async (container) => {
+    expect(container.textContent).toContain("You took over the browser.");
+    expect(props(button(container, "Take over")).disabled).toBe(true);
+  });
 });

@@ -66,6 +66,8 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   // message caused, which may not be allowed always. One card each.
   const isPeerAsk = asked.tool === "peer" || asked.tool === "list_chats" || asked.peer !== undefined;
   if (isPeerAsk) return null;
+  // The browser package draws the agent's ask to take over its browser, with Take over for an answer.
+  if (asked.tool === "browser_take_over") return null;
   // A connector's tool is named <server>__<tool>; desk's own names never hold "__".
   const isConnectorCall = asked.tool.includes("__");
   const decision = decisionFor(asked, events);

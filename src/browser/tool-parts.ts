@@ -107,7 +107,7 @@ export function actionResult(note: string | undefined, own: string, tab: Tab | n
 // ---------- Shared by every tool ----------
 
 export function chatOf(ctx: ToolCtx, deps: BrowserToolDeps, network: boolean): BrowserChat {
-  return { thread: ctx.thread, workspace: ctx.workspace, network, readEnvFiles: ctx.readEnvFiles === true, localPorts: deps.localPorts() };
+  return { thread: ctx.thread, workspace: ctx.workspace, network, readEnvFiles: ctx.readEnvFiles === true, localPorts: deps.localPorts(), signal: ctx.signal };
 }
 
 // The same rules the host runs, checked here first, with desk's own workspace
