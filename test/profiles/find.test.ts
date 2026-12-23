@@ -141,3 +141,49 @@ test("a FIFO named like a profile, or a link to one, never blocks the read", () 
   expect(performance.now() - started).toBeLessThan(2000);
   expect(found.skipped).toEqual([{ path: join(home, ".claude", "agents", "y.md"), reason: "is not a file" }]);
 });
+
+// desk walks .claude/agents in its own unsandboxed process, so a linked folder
+// could list, and read, what the sandbox keeps from chats.
+test("a folder's .claude/agents or .claude that links out of the folder is read not at all", () => {
+  const privateDir = join(home, "private");
+  mkdirSync(join(privateDir, "agents"), { recursive: true });
+  writeFileSync(join(privateDir, "agents", "offer-letter.md"), profileText("offer", "private"));
+  writeFileSync(join(privateDir, "notes.md"), "not a profile");
+  mkdirSync(join(ws, ".claude"), { recursive: true });
+  symlinkSync(privateDir, join(ws, ".claude", "agents"));
+  const reason = "links outside the folder, so desk read nothing under it";
+  expect(findProfiles(ws)).toMatchObject({ unusable: 0, skipped: [{ path: join(ws, ".claude", "agents"), reason }] });
+  rmSync(join(ws, ".claude"), { recursive: true });
+  symlinkSync(privateDir, join(ws, ".claude"));
+  expect(findProfiles(ws)).toMatchObject({ unusable: 0, skipped: [{ path: join(ws, ".claude", "agents"), reason }] });
+  expect(profileList(findProfiles(ws))).not.toContain("offer");
+});
+
+test("a link that stays inside the folder still reads; nothing under desk's data folder ever does", () => {
+  mkdirSync(join(ws, "agents-real"), { recursive: true });
+  writeFileSync(join(ws, "agents-real", "a.md"), profileText("a", "in the folder"));
+  mkdirSync(join(ws, ".claude"), { recursive: true });
+  symlinkSync(join(ws, "agents-real"), join(ws, ".claude", "agents"));
+  expect(findProfiles(ws)).toMatchObject({ unusable: 1, skipped: [] });
+  mkdirSync(join(config.home, "history"), { recursive: true });
+  writeFileSync(join(config.home, "history", "a.md"), profileText("secret", "desk's own data"));
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  symlinkSync(join(config.home, "history"), join(home, ".claude", "agents"));
+  const found = findProfiles(ws);
+  expect(found.skipped).toEqual([{ path: join(home, ".claude", "agents"), reason: "is hidden from chats, so desk read nothing under it" }]);
+  rmSync(join(home, ".claude", "agents"));
+  mkdirSync(join(home, ".claude", "agents"));
+  symlinkSync(join(config.home, "history", "a.md"), join(home, ".claude", "agents", "linked.md"));
+  expect(findProfiles(ws).skipped).toEqual([{ path: join(home, ".claude", "agents", "linked.md"), reason: "hidden from chats" }]);
+  expect(named("secret")).toBeUndefined();
+});
+
+test("the walk stops after 1,000 entries, with one line saying so", () => {
+  const dir = join(home, ".claude", "agents");
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < 1005; i++) writeFileSync(join(dir, `x${String(i).padStart(4, "0")}.txt`), "");
+  writeFileSync(join(dir, "zz.md"), profileText("late", "past the cap"));
+  const found = findProfiles(ws);
+  expect(found.skipped).toEqual([{ path: dir, reason: "holds over 1000 entries; desk read no further" }]);
+  expect(named("late")).toBeUndefined();
+});

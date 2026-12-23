@@ -12,9 +12,10 @@
 // only counted, never named, since its name and description are its text.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { config, userHome } from "../config.ts";
 import { trustFilePath } from "../instructions/section.ts";
+import { hiddenPaths, isHidden, isSecretEnvName } from "../sandbox/index.ts";
 import { isInside } from "../tools/paths.ts";
 import { readTrust } from "../trust/file.ts";
 import { type Fields, parseFrontmatter } from "./frontmatter.ts";
@@ -45,6 +46,9 @@ export type Found = { profiles: Profile[]; unusable: number; skipped: Skipped[] 
 const AGENTS = join(".claude", "agents");
 const MAX_FILE = 256 * 1024;
 const MAX_PROFILES = 200;
+// Entries walked per .claude/agents, so a folder of 20,000 files or a link
+// to /usr can't hold desk's only thread for seconds.
+const MAX_ENTRIES = 1000;
 const MAX_DESCRIPTION = 1536;
 // Letters, digits, `.`, `_` and `-`, with single spaces inside, not starting with `-`.
 const NAME = /^(?!-)[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*$/;
@@ -72,10 +76,11 @@ export function findProfiles(workspace: string): Found {
   const skipped: Skipped[] = [];
   const homeRoot = join(userHome(), AGENTS);
   const folderRoot = join(workspace, AGENTS);
-  const home = readFolder(homeRoot, "home", skipped);
+  const hidden = hiddenPaths();
+  const home = readFolder(homeRoot, "home", { skipped, hidden });
   // A chat in the home folder itself finds the home's profiles only once.
   const isHomeAgain = realOrUndefined(folderRoot) === realOrUndefined(homeRoot);
-  const folder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", skipped);
+  const folder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", { skipped, hidden, workspace });
   const usable = folder.filter(approvedHere(workspace));
   const byName = new Map<string, Profile>();
   for (const profile of [...BUILT_IN, ...home, ...usable]) byName.set(profile.name, profile);
@@ -96,14 +101,33 @@ function approvedHere(workspace: string): (profile: Profile) => boolean {
   };
 }
 
+type Reading = { skipped: Skipped[]; hidden: string[]; workspace?: string };
+
 // Sorted, so which of two same-named files wins never depends on the disk.
-function readFolder(root: string, source: ProfileSource, skipped: Skipped[]): Profile[] {
+// A folder's .claude/agents (or .claude) that links out of the folder is
+// skipped whole, as m5a's skills rule says: desk walks it in its own
+// unsandboxed process, so a link could list any folder the sandbox hides.
+function readFolder(root: string, source: ProfileSource, reading: Reading): Profile[] {
+  const { skipped, hidden, workspace } = reading;
   const realRoot = realOrUndefined(root);
   if (!realRoot) return [];
+  const realWorkspace = workspace === undefined ? undefined : realOrUndefined(workspace);
+  const linksOut = workspace !== undefined && (!realWorkspace || !isInside(realWorkspace, realRoot));
+  if (linksOut) {
+    skipped.push({ path: root, reason: "links outside the folder, so desk read nothing under it" });
+    return [];
+  }
+  if (isHidden(realRoot, hidden)) {
+    skipped.push({ path: root, reason: "is hidden from chats, so desk read nothing under it" });
+    return [];
+  }
+  const walk: Walk = { files: [], left: MAX_ENTRIES, cut: false };
+  markdownFiles(realRoot, walk);
+  if (walk.cut) skipped.push({ path: root, reason: `holds over ${MAX_ENTRIES} entries; desk read no further` });
   const profiles: Profile[] = [];
   const names = new Set<string>();
-  for (const path of markdownFiles(realRoot)) {
-    const read = readProfile(realRoot, path, source);
+  for (const path of walk.files) {
+    const read = readProfile(realRoot, path, source, hidden);
     if ("reason" in read) {
       skipped.push({ path, reason: read.reason });
       continue;
@@ -118,33 +142,41 @@ function readFolder(root: string, source: ProfileSource, skipped: Skipped[]): Pr
   return profiles;
 }
 
+type Walk = { files: string[]; left: number; cut: boolean };
+
 // Recursive, as Claude Code scans. A linked folder isn't followed, so a link
 // loop can't hang a start; a linked file is read, and checked where it lands.
-function markdownFiles(dir: string): string[] {
+function markdownFiles(dir: string, walk: Walk): void {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return;
   }
   const sorted = entries.sort((a, b) => (a.name < b.name ? -1 : 1));
-  const files: string[] = [];
   for (const entry of sorted) {
+    if (walk.left === 0) {
+      walk.cut = true;
+      return;
+    }
+    walk.left -= 1;
     const path = join(dir, entry.name);
     // Only files and links to them: a FIFO or socket named x.md isn't a profile.
     const isFileOrLink = entry.isFile() || entry.isSymbolicLink();
-    if (entry.isDirectory()) files.push(...markdownFiles(path));
-    else if (isFileOrLink && entry.name.endsWith(".md")) files.push(path);
+    if (entry.isDirectory()) markdownFiles(path, walk);
+    else if (isFileOrLink && entry.name.endsWith(".md")) walk.files.push(path);
   }
-  return files;
 }
 
 // A folder's file whose real path leaves its .claude/agents is skipped: a
-// link could make any file of the machine a trusted prompt. Home is the owner's.
-function readProfile(root: string, path: string, source: ProfileSource): Profile | { reason: string } {
+// link could make any file of the machine a trusted prompt. Home is the
+// owner's, but no file the sandbox hides from chats becomes a prompt.
+function readProfile(root: string, path: string, source: ProfileSource, hidden: string[]): Profile | { reason: string } {
   const real = realOrUndefined(path);
   if (!real) return { reason: "can't be read" };
   if (source === "workspace" && !isInside(root, real)) return { reason: "links outside the folder's .claude/agents" };
+  const isSecret = isHidden(real, hidden) || isSecretEnvName(basename(real));
+  if (isSecret) return { reason: "hidden from chats" };
   let text: string | { reason: string };
   try {
     text = readSmall(real);
