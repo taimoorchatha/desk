@@ -7,6 +7,7 @@ import { awarenessBlock, type ChatFacts } from "../awareness/prompt.ts";
 import { instructionsSection } from "../instructions/section.ts";
 import { memorySection } from "../memory/section.ts";
 import type { Settings } from "../settings/file.ts";
+import { skillsSection } from "../skills/section.ts";
 import type { EventData } from "../types.ts";
 
 // The new-chat panel's per-chat switches, and Find memories' askAlways.
@@ -14,6 +15,8 @@ export type NewChatOptions = { instructions?: false; memory?: false; askAlways?:
 // ownerSystem: the settings' defaults.system, or the built-in line.
 // dataDir: desk's data folder, which holds the owner's AGENTS.md and trust.json.
 // db: where saved memories are kept; without it a chat pins no memory index.
+// provider: the chat's, absent for Anthropic; a chat on an agent program
+// loads no skills, since the agent brings its own.
 export type SectionInput = {
   facts: ChatFacts;
   settings: Settings;
@@ -23,6 +26,7 @@ export type SectionInput = {
   isYoloOn: boolean;
   dataDir: string;
   db?: Database;
+  provider?: string;
 };
 // pinned: the fields a section adds to thread.created.
 export type Section = {
@@ -47,7 +51,7 @@ const ownerPrompt: Section = {
   compose: ({ ownerSystem }) => ({ text: ownerSystem }),
 };
 
-export const builtinSections: Section[] = [awareness, ownerPrompt, instructionsSection, memorySection];
+export const builtinSections: Section[] = [awareness, ownerPrompt, instructionsSection, memorySection, skillsSection];
 
 // Sections join with one blank line; an empty one adds nothing.
 export function composeSystem(sections: Section[], input: SectionInput) {

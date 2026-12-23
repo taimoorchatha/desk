@@ -147,7 +147,7 @@ export function createThreadRoutes(deps: HttpDeps) {
     const isYoloOn = isYoloOffered(deps.yoloSetting ?? (() => YOLO_DEFAULTS));
     const options = { instructions: body.instructions, memory: body.memory };
     const dataDir = dirname(settingsFile(deps));
-    const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir, db: deps.db };
+    const sectionInput = { facts, settings, workspace, options, ownerSystem: defaults.system, isYoloOn, dataDir, db: deps.db, provider: start.provider };
     const composed = composeSystem(builtinSections, sectionInput);
     const forChat = newThreadTools(deps, body.connectors, options);
     const data: EventData["thread.created"] = {

@@ -1,9 +1,22 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chatSystem } from "../../src/awareness/prompt.ts";
 import { builtinSections, composeSystem, type Section, type SectionInput } from "../../src/prompt/sections.ts";
 import type { Settings } from "../../src/settings/file.ts";
 
 const workspace = "/Users/someone/desk-workspace/project";
+// An empty home, so the owner's own ~/.claude/skills never reach these prompts.
+const fakeHome = mkdtempSync(join(tmpdir(), `desk-sections-home-${process.pid}-`));
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 const facts = { label: "fake", provider: "Anthropic", price: "price unknown", workspace };
 
 function input(settings: Settings, ownerSystem: string, isYoloOn = false): SectionInput {
@@ -28,8 +41,8 @@ test("the built-in sections give exactly the prompt AWARE's chatSystem gave", ()
   }
 });
 
-test("awareness comes first, then the owner's prompt, then the project's instructions, then saved memories", () => {
-  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions", "memory"]);
+test("awareness comes first, then the owner's prompt, the project's instructions, saved memories and skills", () => {
+  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions", "memory", "skills"]);
   const { system } = composeSystem(builtinSections, input({}, "Be brief."));
   expect(system).toStartWith("You are a chat in desk");
   expect(system).toEndWith("\n\nBe brief.");

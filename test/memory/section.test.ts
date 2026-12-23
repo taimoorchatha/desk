@@ -40,8 +40,8 @@ function compose(workspace: string, extra: Partial<SectionInput> = {}) {
   return memorySection.compose({ facts, settings: {}, workspace, options: {}, ownerSystem: "", isYoloOn: false, dataDir: base, db, ...extra });
 }
 
-test("the section is registered last, after the instructions", () => {
-  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions", "memory"]);
+test("the section is registered after the instructions, with only skills after it", () => {
+  expect(builtinSections.map((section) => section.id)).toEqual(["awareness", "owner", "instructions", "memory", "skills"]);
 });
 
 test("the chat's folder comes first, then its parents', then every chat's, the newest first in each", () => {

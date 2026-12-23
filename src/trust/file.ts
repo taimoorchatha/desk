@@ -50,6 +50,12 @@ function entryFor(trust: Trust, folder: string) {
   return trust.folders.find((entry) => entry.folder === real);
 }
 
+// Whether the owner trusted this exact folder, so its skills reach the
+// system prompt by name (docs/spec/m5a.md). A broken file trusts nothing.
+export function isFolderTrusted(file: string, folder: string): boolean {
+  return entryFor(readTrust(file).trust, folder)?.trusted === true;
+}
+
 // Each approved file's hash, by its path from the folder.
 export function approvedFiles(file: string, folder: string): Map<string, string> {
   const entry = entryFor(readTrust(file).trust, folder);

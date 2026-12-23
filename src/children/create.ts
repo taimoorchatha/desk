@@ -67,7 +67,7 @@ function composedSystem(db: Database, provider: string, model: string, folder: s
   const facts = { ...modelFacts(provider, model, listed, settings), workspace: folder };
   const isYoloOn = isYoloOffered(() => loadYoloSetting(join(config.home, "permissions.json")));
   const ownerSystem = effectiveDefaults(settings, config.defaults).system;
-  return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home, db });
+  return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home, db, provider });
 }
 
 // A chat on an agent runs on no model of desk's, so a chat it starts goes
@@ -222,12 +222,16 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
 
   const effort = effortFor(input.effort ? { effort: input.effort, efforts: {} } : start.effort, model, info?.efforts);
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
-  // Keeping the parent's prompt keeps what it pinned from instructions and memory too.
-  const kept = { system: current.created.system, pinned: { instructions: current.created.instructions, memory: current.created.memory } };
+  // Keeping the parent's prompt keeps what it pinned from instructions, memory and skills too.
+  const { instructions, memory, skills, trusted } = current.created;
+  const kept = { system: current.created.system, pinned: { instructions, memory, skills, trusted } };
   const composed = keepsSystem ? kept : composedSystem(deps.db, provider, model, folder, listed);
   const created: Created = { title, model, effort, system: composed.system, workspace: folder, tools: current.created.tools, parent };
   if (composed.pinned.instructions) created.instructions = composed.pinned.instructions;
   if (composed.pinned.memory) created.memory = composed.pinned.memory;
+  // The skill tool reads these, so the skills the child's prompt lists can load.
+  if (composed.pinned.skills) created.skills = composed.pinned.skills;
+  if (composed.pinned.trusted) created.trusted = composed.pinned.trusted;
   if (provider !== ANTHROPIC) created.provider = provider;
   // The child runs the parent's tools, so it needs the pins that make its connector tools work.
   if (current.created.connectors) created.connectors = current.created.connectors;

@@ -290,3 +290,13 @@ test("a child composed for another folder gets the owner's own instructions, pin
   expect(created.system).toContain("Always answer in haiku.");
   expect(created.instructions).toEqual([expect.objectContaining({ path: ownerFile })]);
 });
+
+// The skill tool reads the child's own pins, so the skills its copied prompt lists can load.
+test("a child that keeps the parent's prompt keeps its pinned skills", async () => {
+  const desk = childDesk();
+  const skills = [{ name: "greet", description: "Hi", source: "home", path: "/skills/greet", hash: "h", modelInvocable: true }];
+  desk.chat("a", ws, { skills, trusted: true });
+  const started = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws));
+  const [created] = desk.events((started as { chat: string }).chat, "thread.created");
+  expect(created).toMatchObject({ system: "sys-a", skills, trusted: true });
+});
