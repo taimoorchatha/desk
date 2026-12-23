@@ -131,14 +131,23 @@ const TRUSTED_FOLDER_PARTS = [".claude/skills", ".agents/skills", ".claude/agent
 function trustedSkillFolders(): string[] {
   const { trust } = readTrust(join(config.home, "trust.json"));
   const trusted = trust.folders.filter((entry) => entry.trusted === true);
-  const paths = trusted.flatMap((entry) => TRUSTED_FOLDER_PARTS.map((part) => join(entry.folder, part)));
   const found: string[] = [];
-  for (const path of paths) {
-    found.push(path);
-    // A link loop there must not stop every write everywhere; the path as given is still protected.
-    try {
-      found.push(realish(path));
-    } catch {}
+  for (const entry of trusted) {
+    for (const part of TRUSTED_FOLDER_PARTS) {
+      const path = join(entry.folder, part);
+      found.push(path);
+      // The repository decides where a link leads: one to ~/.ssh would be
+      // bound readable into chats on Linux, one to / would stop every write.
+      // So a part that links out is protected only as the link itself; the
+      // scan and agent profiles already skip what links out of the folder.
+      // A link loop must not stop every write everywhere either.
+      try {
+        const real = realish(path);
+        const folder = realish(entry.folder);
+        const staysInside = isInside(folder, real) && real !== folder;
+        if (staysInside) found.push(real);
+      } catch {}
+    }
   }
   return [...new Set(found)];
 }

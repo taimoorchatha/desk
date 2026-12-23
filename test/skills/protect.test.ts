@@ -3,16 +3,17 @@
 // .claude/skills, .agents/skills or .claude/agents there, while the rest of
 // .claude and an untrusted folder's skills stay writable.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
-import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
+import { isProtected, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import { editFileTool } from "../../src/tools/edit-file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
 import { writeFileTool } from "../../src/tools/write-file.ts";
 import type { ToolCtx, ToolDef } from "../../src/types.ts";
+import { checkFolder } from "../../src/workspace/folder.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 
 const saved = config.home;
@@ -67,4 +68,38 @@ test("a sandboxed command can't change a trusted folder's skills, but can an unt
   expect(script(trusted)).toBe("echo hi\n");
   await command(untrusted, "echo changed > .claude/skills/greet/run.sh");
   expect(script(untrusted)).toBe("changed\n");
+});
+
+// Two sibling folders and a secret beside them, as a repository could link to
+// them: `code/b` is trusted, `code/a` is any other project.
+function siblings() {
+  const code = join(untrusted, "code");
+  const a = join(code, "a");
+  const b = join(code, "b");
+  const secret = join(untrusted, "secret");
+  for (const folder of [a, join(b, ".claude"), secret]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(secret, "id_ed25519"), "the owner's key\n");
+  writeFileSync(join(home, "trust.json"), JSON.stringify({ folders: [{ folder: b, trusted: true, files: {} }] }));
+  return { a, b, secret };
+}
+
+test("a trusted part that links out of its folder protects only the link, not where it leads", async () => {
+  const { a, b } = siblings();
+  symlinkSync("../..", join(b, ".claude", "agents"));
+  expect(isProtected(join(b, ".claude", "agents", "x.md"))).toBe(true);
+  expect(checkFolder(a)).toEqual({ folder: a });
+  expect((await call(a, writeFileTool, { path: "notes.txt", content: "x\n" })).status).not.toBe("error");
+  if (skipWithoutSandbox(sandboxAvailable() !== undefined)) return;
+  await command(a, "echo ran > ran.txt");
+  expect(readFileSync(join(a, "ran.txt"), "utf8")).toBe("ran\n");
+});
+
+test("no chat can read where a trusted part links out to", async () => {
+  const { a, b, secret } = siblings();
+  symlinkSync(secret, join(b, ".claude", "skills"));
+  if (skipWithoutSandbox(sandboxAvailable() !== undefined)) return;
+  for (const ws of [a, b]) {
+    const result = await command(ws, `cat ${join(secret, "id_ed25519")}`);
+    expect(result.output).not.toContain("the owner's key");
+  }
 });
