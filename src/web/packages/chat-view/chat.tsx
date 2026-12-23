@@ -97,11 +97,12 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
   // The owner's own message always comes into view, even sent while scrolled up.
   const seenCount = useRef(events.length);
   useEffect(() => {
-    // A chat opened before the first sync gets the whole history in one go; that isn't news.
+    // A chat opened before the first sync gets the whole history in one go;
+    // that isn't news, and its old messages mustn't undo a search hit's jump.
     const wasLoaded = seenCount.current > 0;
     const arrived = events.slice(seenCount.current);
     seenCount.current = events.length;
-    if (arrived.some(isOwnersMessage)) {
+    if (wasLoaded && arrived.some(isOwnersMessage)) {
       atBottom.current = true;
       setHasNew(false);
       setUntil(null);

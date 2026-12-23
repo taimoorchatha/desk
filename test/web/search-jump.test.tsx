@@ -174,6 +174,38 @@ function fakeHighlights(): FakeRange[] {
 
 const Probe = () => <>{useJump("t1") ? "waiting" : "taken"}</>;
 
+// The search box works before the tab's first sync, so a chat can open empty
+// and then get its whole history at once, the owner's old messages included.
+async function mountBeforeSync(hit: number, count: number) {
+  const store = createStore();
+  jumpTo(jumpOf(hit));
+  const unmount = await mount(store);
+  await act(async () => {
+    store.apply({ type: "event", event: created("t1", "Long chat") });
+    for (let n = 0; n < count; n++) store.apply({ type: "event", event: message(n) });
+    store.apply({ type: "synced", cursor: store.get().cursor });
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  return unmount;
+}
+
+test("a hit among the newest rows, clicked before the first sync, stays in view", async () => {
+  const unmount = await mountBeforeSync(450, 500);
+  expect(messagesBox().scrollTop).toBe(ROW_Y - BOX_HEIGHT / 3);
+  expect(marked().map((row) => row.attributes["data-event"])).toEqual(["msg450"]);
+  await unmount();
+});
+
+test("an older hit, clicked before the first sync, moves the window to it", async () => {
+  const unmount = await mountBeforeSync(100, 500);
+  expect(labels()[0]).toBe("[m0000]");
+  expect(labels().at(-1)).toBe("[m0200]");
+  expect(messagesBox().scrollTop).toBe(ROW_Y - BOX_HEIGHT / 3);
+  expect(marked().map((row) => row.attributes["data-event"])).toEqual(["msg100"]);
+  expect(renderToString(<Probe />)).toBe("taken");
+  await unmount();
+});
+
 test("the words are marked with a highlight where the browser has one", async () => {
   const ranges = fakeHighlights();
   const store = longChat(10);
