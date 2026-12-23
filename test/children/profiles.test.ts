@@ -105,6 +105,25 @@ test("an unknown profile starts nothing and lists what the chat can name; a foll
   expect(desk.started).toEqual([]);
 });
 
+// Each role says "It sets your role", so two in one prompt contradict each other.
+test("a chat started as a profile that starts another gets only the second role; general keeps the first", async () => {
+  homeProfile("lead.md", "---\nname: lead\ndescription: Leads\n---\nSplit the work and delegate it.\n");
+  homeProfile("tester.md", "---\nname: tester\ndescription: Tests\n---\nYou only write tests. Never delegate.\n");
+  const desk = childDesk();
+  desk.chat("a", ws);
+  await createChild(desk.deps, { task: TASK, profile: "lead" }, desk.ctx("a", ws));
+  const lead = childId("a", "e-a", "call-1");
+  desk.append({ thread: lead, type: "execution.started", data: { executionId: "e-lead" } });
+  await createChild(desk.deps, { task: TASK, profile: "tester" }, desk.ctx(lead, ws, { call: "call-2" }));
+  const [tester] = desk.events(childId(lead, "e-lead", "call-2"), "thread.created");
+  expect(tester.system).toEndWith("It sets your role:\n\nYou only write tests. Never delegate.");
+  expect(tester.system).not.toContain("Agent profile: lead");
+  expect(tester.system).not.toStartWith("sys-a");
+  await createChild(desk.deps, { task: TASK, profile: "general" }, desk.ctx(lead, ws, { call: "call-3" }));
+  const [general] = desk.events(childId(lead, "e-lead", "call-3"), "thread.created");
+  expect(general.system).toBe(desk.events(lead, "thread.created")[0].system);
+});
+
 test("the owner's card for a folder outside names the profile", async () => {
   const desk = childDesk();
   desk.chat("a", ws);

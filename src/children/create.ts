@@ -199,7 +199,11 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   // its first request reads the parent's cache, unless a memory that prompt
   // lists was forgotten or edited since.
   const isParentsPlace = model === current.created.model && folder === current.created.workspace;
-  const keepsSystem = isParentsModel && isParentsPlace && isPinnedIndexCurrent(deps.db, current.created);
+  const isParentsPrompt = isParentsModel && isParentsPlace && isPinnedIndexCurrent(deps.db, current.created);
+  // A chat started as a profile ends with that profile's role, so a second
+  // role starts from desk's prompt instead of stacking on the first.
+  const stacksRoles = current.created.profile !== undefined && profile !== undefined && profile.prompt !== "";
+  const keepsSystem = isParentsPrompt && !stacksRoles;
   // A carried transcript is capped by the child's model's window, so carry needs the list on the parent's model too.
   const needsList = !keepsSystem || input.carry === true;
   const listed = needsList ? await listOnce() : undefined;
