@@ -46,6 +46,7 @@ function stubSessions() {
       return { ok: true, result: { done: true } };
     },
     ownerHas: (thread) => log.owner.has(thread),
+    waitForOwner: async () => undefined,
   };
   return { log, sessions };
 }

@@ -47,6 +47,7 @@ function setup(answer: (op: string, args: Record<string, unknown>) => CallResult
     handBack: async () => undefined,
     input: async () => ({ ok: false, error: "no owner in this test" }),
     ownerHas: () => false,
+    waitForOwner: async () => undefined,
   };
   const tools: Record<string, ToolDef> = Object.fromEntries(createBrowserTools({ sessions: () => sessions, localPorts: () => [] }).map((tool) => [tool.name, tool]));
   return { tools, sent };

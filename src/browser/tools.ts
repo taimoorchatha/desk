@@ -395,6 +395,9 @@ export function closeTool(deps: BrowserToolDeps): ToolDef<Record<string, never>>
     async run(_input, ctx) {
       const sessions = deps.sessions();
       if (sessions.hostPid(ctx.thread) === undefined) return { output: "No browser is open in this chat." };
+      // Like every agent call, never in the middle of the owner's turn (a sign-in).
+      const stopped = await sessions.waitForOwner(ctx.thread, ctx.signal);
+      if (stopped) return { output: stopped, isError: true };
       await sessions.close(ctx.thread, "the agent closed it");
       return { output: "Closed the browser. The next browser call starts a new, empty one." };
     },

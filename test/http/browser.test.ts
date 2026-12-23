@@ -39,6 +39,7 @@ function stubSessions() {
     handBack: async () => undefined,
     input: async () => ({ ok: false, error: "no owner in this test" }),
     ownerHas: () => false,
+    waitForOwner: async () => undefined,
   };
   return { log, get: () => (log.made++, sessions) };
 }

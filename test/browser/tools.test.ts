@@ -40,6 +40,7 @@ function fakeSessions(answer: (op: string, args: Record<string, unknown>) => Cal
     handBack: async () => undefined,
     input: async () => ({ ok: false, error: "no owner in this test" }),
     ownerHas: () => false,
+    waitForOwner: async () => undefined,
   };
   return { sessions, sent, closed };
 }
@@ -312,6 +313,7 @@ function hostSessions(elements: Record<string, object>, pageParts: object = {}) 
     handBack: async () => undefined,
     input: async () => ({ ok: false, error: "no owner in this test" }),
     ownerHas: () => false,
+    waitForOwner: async () => undefined,
   };
   return { sessions, filled, sent, fake };
 }

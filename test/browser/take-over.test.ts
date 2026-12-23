@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserChat, type CallResult, createSessions, type Sessions } from "../../src/browser/sessions.ts";
+import { createBrowserTools } from "../../src/browser/tools.ts";
 import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import type { BrowserView } from "../../src/types.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
@@ -130,4 +131,29 @@ test.skipIf(noSandbox)("the owner's view says the owner has the browser, until h
   await browsers.handBack(a.thread);
   await browsers.call(a, "frame", {});
   expect(views.at(-1)).not.toHaveProperty("owner");
+}, 30_000);
+
+test.skipIf(noSandbox)("the agent's browser_close waits for the owner's turn too, and Stop ends that wait", async () => {
+  const browsers = sessions();
+  const a = chat("close");
+  const close = createBrowserTools({ sessions: () => browsers, localPorts: () => [] }).find((tool) => tool.name === "browser_close")!;
+  const ctxOf = (signal: AbortSignal) => ({ workspace, thread: a.thread, signal, seen: new Map() });
+  await browsers.call(a, "echo", {});
+  let held = 0;
+  await browsers.takeOver(a.thread, () => (held += 1));
+  const stop = new AbortController();
+  const stopped = close.run({}, ctxOf(stop.signal));
+  expect(await settled(stopped)).toBe(false);
+  stop.abort();
+  expect(await stopped).toEqual({ output: "The chat was stopped while the owner had the browser.", isError: true });
+  expect(browsers.ownerHas(a.thread)).toBe(true);
+
+  const closing = close.run({}, ctxOf(new AbortController().signal));
+  expect(await settled(closing)).toBe(false);
+  expect(held).toBe(2);
+  // The owner's sign-in goes on while the agent waits.
+  expect(await browsers.input(a.thread, { kind: "key", key: "Enter" })).toMatchObject({ ok: true });
+  await browsers.handBack(a.thread);
+  expect((await closing).output).toBe("Closed the browser. The next browser call starts a new, empty one.");
+  expect(browsers.hostPid(a.thread)).toBeUndefined();
 }, 30_000);

@@ -56,6 +56,9 @@ export interface Sessions {
   handBack(thread: string): Promise<string | undefined>;
   input(thread: string, input: OwnerInput): Promise<CallResult>;
   ownerHas(thread: string): boolean;
+  // Waits out the owner's turn, as every agent call does; returns why it
+  // stopped early (Stop), or nothing.
+  waitForOwner(thread: string, signal: AbortSignal | undefined): Promise<string | undefined>;
 }
 
 const MAX_LINE = 1_000_000;
@@ -367,13 +370,21 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return mismatched ? ready(chat) : host;
   }
 
+  // A new turn may start as one ends, so each is waited out.
+  async function waitForOwner(thread: string, signal: AbortSignal | undefined): Promise<string | undefined> {
+    for (let turn = owners.get(thread); turn; turn = owners.get(thread)) {
+      turn.onHeld();
+      if (await waitForTurn(turn, signal)) return STOPPED_WAITING;
+    }
+    return undefined;
+  }
+
   async function call(chat: BrowserChat, op: string, args: object): Promise<CallResult> {
     if (OWNER_OPS.has(op)) return { ok: false, error: `${op} is the owner's alone.` };
-    // A new turn may start as one ends, so each is waited out.
-    for (let turn = owners.get(chat.thread); turn; turn = owners.get(chat.thread)) {
-      turn.onHeld();
-      if (await waitForTurn(turn, chat.signal)) return { ok: false, error: STOPPED_WAITING };
-    }
+    // Without a turn to wait for, the call reaches ready() before it yields,
+    // so a close that comes right after it sees the browser start.
+    const stopped = owners.has(chat.thread) ? await waitForOwner(chat.thread, chat.signal) : undefined;
+    if (stopped) return { ok: false, error: stopped };
     const host = await ready(chat);
     // Kept until a browser opens, so the result that says so comes from a new one.
     if (typeof host === "string") return { ok: false, error: host };
@@ -474,5 +485,5 @@ export function createSessions(options: SessionOptions = {}): Sessions {
 
   const hasNetwork = (thread: string) => hosts.get(thread)?.network === true;
   const ownerHas = (thread: string) => owners.has(thread);
-  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch, takeOver, handBack, input, ownerHas };
+  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch, takeOver, handBack, input, ownerHas, waitForOwner };
 }
