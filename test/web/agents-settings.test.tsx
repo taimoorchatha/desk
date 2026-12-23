@@ -2,6 +2,7 @@
 // that saves through the settings route without losing the owner's other keys.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
+import { GUARD_RAILS_CHANGED } from "../../src/web/api.ts";
 import { emptyModelLists } from "./models-kit.ts";
 import { AgentsSection } from "../../src/web/packages/settings/agents.tsx";
 import { ProvidersSection } from "../../src/web/packages/settings/providers.tsx";
@@ -146,9 +147,13 @@ test("an agent that is on gets a switch to run its tools without asking, saved b
   expect(ui.text()).toContain("Kiro runs its tools without asking");
   const trust = ui.switches().find((input) => ui.props(input)["aria-label"] === "Kiro runs its tools without asking")!;
   server.calls.length = 0;
+  let announced = 0;
+  window.addEventListener(GUARD_RAILS_CHANGED, () => announced++);
   await act(async () => ui.props(trust).onChange({ target: { checked: true } }));
   const put = server.calls.find((call) => call.method === "PUT");
   expect(put?.body).toEqual({ settings: { agents: { kiro: { on: true, path: "/opt/kiro-cli", trustTools: true } } } });
+  // The loosened badge reads the rails again at once.
+  expect(announced).toBe(1);
   await ui.done();
 });
 

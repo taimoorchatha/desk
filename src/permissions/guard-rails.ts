@@ -30,11 +30,13 @@ export type YoloSwitches = {
   available?: boolean;
   network?: boolean;
   capTokens?: number;
+  capTurns?: number;
   offAfterClosedMinutes?: number;
   minFreeGB?: number;
   riskCheck?: boolean;
   alwaysAsk?: unknown[];
   inDevCheckout?: boolean;
+  newChats?: boolean;
 };
 
 // yolo is handed in by the package that reads YOLO's setting, so showing it
@@ -242,12 +244,13 @@ function limitRails(file: string): GuardRail[] {
   return rails.map((rail) => ({ ...rail, detail: `${rail.detail} Your limits aren't in use: ${problem}` }));
 }
 
-// yolo.md's defaults: the tokens a session may spend, the minutes YOLO
-// outlasts its closed chat, and the free disk it needs.
-const YOLO_STANDARD = { capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2 };
-const YOLO = { id: "yolo", title: "YOLO, per chat", howToChange: "The chat's Permissions picker turns it on for that chat. yolo.available: false in permissions.json takes it away everywhere; yolo.network: false takes away YOLO + network." };
+// yolo.md's defaults: the tokens a session may spend, the turns an agent
+// chat's session may take, the minutes YOLO outlasts its closed chat, and
+// the free disk it needs.
+const YOLO_STANDARD = { capTokens: 2_000_000, capTurns: 200, offAfterClosedMinutes: 10, minFreeGB: 2 };
+const YOLO = { id: "yolo", title: "YOLO, per chat", howToChange: "The chat's Permissions picker turns it on for that chat. yolo.newChats: true in permissions.json (Settings → Guard rails) starts every new chat in it. yolo.available: false takes it away everywhere; yolo.network: false takes away YOLO + network." };
 const YOLO_RISK = { id: "yolo-risk-check", title: "YOLO's risk check", howToChange: "yolo.riskCheck: false in permissions.json turns it off." };
-const YOLO_CAPS = { id: "yolo-caps", title: "YOLO's spending cap, grace period and low-disk stop", howToChange: "yolo.capTokens, yolo.offAfterClosedMinutes and yolo.minFreeGB in permissions.json." };
+const YOLO_CAPS = { id: "yolo-caps", title: "YOLO's spending cap, grace period and low-disk stop", howToChange: "yolo.capTokens, yolo.capTurns, yolo.offAfterClosedMinutes and yolo.minFreeGB in permissions.json." };
 const YOLO_ASKS = { id: "yolo-always-ask", title: "Calls that still ask under YOLO", howToChange: "yolo.alwaysAsk in permissions.json, a list of rules." };
 const YOLO_DEV = { id: "yolo-dev-checkout", title: "YOLO in desk's own source, in dev mode", howToChange: "Settings → Guard rails, under YOLO (yolo.inDevCheckout in permissions.json)." };
 
@@ -264,12 +267,14 @@ function yoloRails(file: string, load: (() => YoloSwitches) | undefined): GuardR
   const source = `${file}, yolo`;
   const asks = yolo.alwaysAsk?.length ?? 0;
   let perChat: GuardRail = { ...YOLO, state: "default", detail: "Off until you turn it on in a chat. While it's on, that chat's badge says so.", source: BUILT_IN };
+  if (yolo.newChats === true) perChat = { ...YOLO, state: "loosened", detail: "Every chat you start begins in YOLO + network, pinned, where YOLO may run. That chat's badge says so.", source };
   if (yolo.network === false) perChat = { ...YOLO, state: "tightened", detail: "YOLO + network isn't offered.", source };
   if (yolo.available === false) perChat = { ...YOLO, state: "tightened", detail: "Off for every chat.", source };
   let risk: GuardRail = { ...YOLO_RISK, state: "default", detail: "On: under YOLO, a risky command still asks.", source: BUILT_IN };
   if (yolo.riskCheck === false) risk = { ...YOLO_RISK, state: "loosened", detail: "Off: under YOLO, a risky command runs with no card.", source };
   const caps = capsRail(YOLO_CAPS, [
     { label: "tokens a session may spend", now: yolo.capTokens ?? YOLO_STANDARD.capTokens, standard: YOLO_STANDARD.capTokens },
+    { label: "turns an agent chat's session may take", now: yolo.capTurns ?? YOLO_STANDARD.capTurns, standard: YOLO_STANDARD.capTurns },
     { label: "minutes YOLO outlasts its closed chat", now: yolo.offAfterClosedMinutes ?? YOLO_STANDARD.offAfterClosedMinutes, standard: YOLO_STANDARD.offAfterClosedMinutes },
     { label: "GB of free disk YOLO needs", now: yolo.minFreeGB ?? YOLO_STANDARD.minFreeGB, standard: YOLO_STANDARD.minFreeGB, looserWhenLower: true },
   ], source);
@@ -296,6 +301,24 @@ function terminalRail(file: string): GuardRail {
   const devMode = setting.inDevMode ? "Allowed in dev mode too." : "Refused in dev mode.";
   const detail = `On: your signed-in browser can open your login shell, as you, outside the sandbox. ${devMode} ${caps}`;
   return { ...rail, state: "loosened", detail, source };
+}
+
+// One row for each agent the owner lets run its tools without asking: no
+// rules, cards, risk check or cap for it (docs/spec/acp.md, decision 4).
+// Read from settings.json as the agents package reads it, without its schema.
+function agentTrustRails(settingsFile: string): GuardRail[] {
+  const agents = readSettings(settingsFile).settings.agents;
+  if (typeof agents !== "object" || agents === null) return [];
+  const isTrusted = (setting: unknown) => typeof setting === "object" && setting !== null && "trustTools" in setting && setting.trustTools === true;
+  const trusted = Object.entries(agents).filter(([, setting]) => isTrusted(setting));
+  return trusted.map(([id]): GuardRail => ({
+    id: `agent-trust:${id}`,
+    title: `The ${id} agent runs its tools without asking`,
+    state: "loosened",
+    detail: "desk answers each of its asks \"allow once\", without your rules, cards, YOLO's risk check or its cap. Its calls still show in the chat and run in the sandbox.",
+    source: `${settingsFile}, agents.${id}.trustTools`,
+    howToChange: `Settings → Agents, "runs its tools without asking" on that agent (agents.${id}.trustTools in settings.json).`,
+  }));
 }
 
 // Its switch lasts for one setup and lives in that setup, not in a file.
@@ -352,6 +375,7 @@ export function guardRailState(deps: GuardRailDeps): GuardRail[] {
     ...ownerFileRails(file),
     ...limitRails(file),
     ...yoloRails(file, deps.yolo),
+    ...agentTrustRails(deps.settingsFile),
     terminalRail(file),
     REMOTE_SETUP,
     turnedOffRail(deps.settingsFile),

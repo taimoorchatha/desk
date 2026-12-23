@@ -193,6 +193,29 @@ test("YOLO's switches show once its setting is handed in: looser, tighter, or as
   expect(rail("yolo")).toMatchObject({ state: "tightened", detail: "Off for every chat." });
 });
 
+test("new chats that start in YOLO, and a raised turn cap, read as loosened", () => {
+  yolo = () => ({});
+  expect(rail("yolo-caps").detail).toContain("turns an agent chat's session may take: 200");
+  yolo = () => ({ newChats: true, capTurns: 1_000_000 });
+  expect(rail("yolo")).toMatchObject({ state: "loosened", source: `${file}, yolo` });
+  expect(rail("yolo").detail).toContain("Every chat you start begins in YOLO + network");
+  expect(rail("yolo-caps").state).toBe("loosened");
+  expect(rail("yolo-caps").detail).toContain("1000000 (desk's default is 200)");
+  // Only YOLO + network is what a new chat starts in, so with it taken away nothing is loosened.
+  yolo = () => ({ newChats: true, network: false });
+  expect(rail("yolo")).toMatchObject({ state: "tightened", detail: "YOLO + network isn't offered." });
+});
+
+test("an agent trusted to run its tools without asking gets a loosened row of its own", () => {
+  writeFileSync(settingsFile, JSON.stringify({ agents: { kiro: { on: true, trustTools: true }, codex: { on: true, trustTools: false }, maxLive: 3 } }));
+  const trusted = rails().filter((row) => row.id.startsWith("agent-trust"));
+  expect(trusted).toEqual([expect.objectContaining({ id: "agent-trust:kiro", state: "loosened", source: `${settingsFile}, agents.kiro.trustTools` })]);
+  expect(trusted[0]!.title).toContain("kiro");
+  expect(trusted[0]!.howToChange).toContain("Settings → Agents");
+  writeFileSync(settingsFile, JSON.stringify({ agents: { kiro: { on: true } } }));
+  expect(rails().filter((row) => row.id.startsWith("agent-trust"))).toEqual([]);
+});
+
 test("a YOLO setting that can't be read adds no rows beside the broken file's own", () => {
   writeFileSync(file, "{ broken");
   yolo = () => {

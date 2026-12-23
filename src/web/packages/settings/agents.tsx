@@ -3,7 +3,7 @@
 // that desk doesn't know: no version or sign-in state until the route has one.
 import { useEffect, useState, type ReactNode } from "react";
 import type { AgentRow } from "../../../http/agents.ts";
-import { deskFetch } from "../../api.ts";
+import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { refreshModels } from "../../models.ts";
 import { SettingRow } from "./row.tsx";
 
@@ -78,6 +78,8 @@ export function AgentsSection() {
     setError(null);
     try {
       await saveSwitch(row.id, change);
+      // Trusting an agent loosens a guard rail, so the badge reads them again.
+      if ("trustTools" in change) announceGuardRailsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
