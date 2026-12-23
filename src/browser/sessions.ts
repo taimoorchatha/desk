@@ -282,15 +282,19 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return host;
   }
 
-  // The host idle longest goes first; one in the middle of a call only if all are.
-  function makeRoom() {
+  // The host idle longest goes first; one in the middle of a call only if all
+  // are. Never one the owner has or is asked to take over: with only those
+  // open, returns why no browser can open.
+  function makeRoom(): string | undefined {
     while (hosts.size >= maxOpen) {
-      const all = [...hosts.values()];
-      const idle = all.filter((host) => host.pending.size === 0);
-      const candidates = idle.length > 0 ? idle : all;
+      const closable = [...hosts.values()].filter((host) => !owners.has(host.thread) && !holds.has(host.thread));
+      if (closable.length === 0) return `desk keeps at most ${maxOpen} browsers open, and the owner has or is asked to take over each of them, so desk opened no other. Try again once the owner hands one back.`;
+      const idle = closable.filter((host) => host.pending.size === 0);
+      const candidates = idle.length > 0 ? idle : closable;
       const oldest = candidates.reduce((a, b) => (b.lastUsed < a.lastUsed ? b : a));
       void stopGently(oldest, "The browser was closed to make room for another chat's.", closedNote("room"));
     }
+    return undefined;
   }
 
   async function launch(chat: BrowserChat): Promise<Host | string> {
@@ -310,7 +314,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
       // Chromium makes its temporary files in MAC_CHROMIUM_TMPDIR, not TMPDIR;
       // outside the chat's folder the sandbox refuses them and downloads fail.
       const env = { ...allowedEnv(), TMPDIR: tmp, MAC_CHROMIUM_TMPDIR: tmp };
-      makeRoom();
+      const noRoom = makeRoom();
+      if (noRoom) return noRoom;
       host = track(chat, sandboxedSpawn(argv, policy, { cwd, env, stdin: "pipe" }));
     } catch (err) {
       return `desk couldn't start the browser: ${(err as Error).message}`;

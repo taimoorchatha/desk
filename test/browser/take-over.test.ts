@@ -177,3 +177,35 @@ test.skipIf(noSandbox)("the browser stays open while the agent's take-over ask w
   await Bun.sleep(700);
   expect(browsers.hostPid(a.thread)).toBeUndefined();
 }, 30_000);
+
+test.skipIf(noSandbox)("the browser limit never closes one the owner has or is asked to take over", async () => {
+  const browsers = sessions({ maxOpen: 1 });
+  const [a, b] = [chat("room-a"), chat("room-b")];
+  const full = "desk keeps at most 1 browsers open, and the owner has or is asked to take over each of them, so desk opened no other. Try again once the owner hands one back.";
+  await browsers.call(a, "echo", {});
+  await browsers.takeOver(a.thread, () => {});
+  expect(await browsers.call(b, "echo", {})).toEqual({ ok: false, error: full });
+  expect(browsers.ownerHas(a.thread)).toBe(true);
+  expect(await browsers.input(a.thread, { kind: "key", key: "Enter" })).toMatchObject({ ok: true });
+  await browsers.handBack(a.thread);
+
+  // An ask waiting for the owner holds the browser the same way.
+  const release = browsers.hold(a.thread);
+  expect(await browsers.call(b, "echo", {})).toEqual({ ok: false, error: full });
+  release();
+  expect(await browsers.call(b, "echo", {})).toMatchObject({ ok: true });
+  expect(browsers.hostPid(a.thread)).toBeUndefined();
+}, 30_000);
+
+test.skipIf(noSandbox)("with room to make elsewhere, the limit closes another chat's browser, not the owner's", async () => {
+  const browsers = sessions({ maxOpen: 2 });
+  const [a, b, c] = [chat("room2-a"), chat("room2-b"), chat("room2-c")];
+  await browsers.call(a, "echo", {});
+  await browsers.call(c, "echo", {});
+  await browsers.takeOver(a.thread, () => {});
+  expect(await browsers.call(b, "echo", {})).toMatchObject({ ok: true });
+  expect(browsers.ownerHas(a.thread)).toBe(true);
+  expect(browsers.hostPid(a.thread)).toBeDefined();
+  await Bun.sleep(100);
+  expect(browsers.hostPid(c.thread)).toBeUndefined();
+}, 30_000);
