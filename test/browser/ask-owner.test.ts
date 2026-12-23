@@ -27,6 +27,7 @@ function fakeSessions(owner: { open: boolean; takes: boolean }) {
     input: async () => ({ ok: false, error: "not in this test" }),
     ownerHas: () => owns,
     waitForOwner: async () => undefined,
+    hold: () => () => {},
   };
   return { sessions, sent, take: () => (owns = owner.takes) };
 }

@@ -40,6 +40,8 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   } else if (op === "input") {
     if (owner) inputs += 1;
     send(owner ? { id, ok: true, result: { done: true } } : { id, ok: false, error: "not the owner's" });
+  } else if (op === "tabs") {
+    send({ id, ok: true, result: { tabs: [], current: "t1", tab: { id: "t1", url: "https://example.com/", title: "Example", of: 1 } } });
   } else if (op === "inputs") {
     send({ id, ok: true, result: { inputs } });
   } else if (op === "bad-frame") {

@@ -59,7 +59,14 @@ async function askOwnerToTakeOver(request: string, ctx: ToolCtx, deps: BrowserTo
   if (sessions.hostPid(ctx.thread) === undefined) return { output: "No browser is open in this chat. Open the page first, then ask the owner.", isError: true };
   // Another chat's message can't put the owner to work in this chat's browser.
   if (!ctx.ask || ctx.peer) return { output: "Only a reply to the owner's own message can ask the owner to take over the browser.", isError: true };
-  const allowed = await ctx.ask({ tool: TAKE_OVER_ASK, reason: TAKE_OVER_REASON, summary: request, once: true });
+  // The owner may answer much later; the page they were asked to use must still be open.
+  const release = sessions.hold(ctx.thread);
+  let allowed: boolean;
+  try {
+    allowed = await ctx.ask({ tool: TAKE_OVER_ASK, reason: TAKE_OVER_REASON, summary: request, once: true });
+  } finally {
+    release();
+  }
   if (!allowed) return { output: "The owner didn't take over the browser (not now, stopped, or desk restarted while asking). Go on without that step, or ask in your reply.", isError: true };
   if (!sessions.ownerHas(ctx.thread)) return { output: "The owner answered but didn't take over the browser.", isError: true };
   const parsed = resultOf(withTab({}), await sessions.call(chatOf(ctx, deps, false), "tabs", { action: "list" }));

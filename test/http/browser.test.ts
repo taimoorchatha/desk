@@ -40,6 +40,7 @@ function stubSessions() {
     input: async () => ({ ok: false, error: "no owner in this test" }),
     ownerHas: () => false,
     waitForOwner: async () => undefined,
+    hold: () => () => {},
   };
   return { log, get: () => (log.made++, sessions) };
 }

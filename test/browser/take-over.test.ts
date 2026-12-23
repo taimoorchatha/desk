@@ -6,7 +6,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BrowserChat, type CallResult, createSessions, type Sessions } from "../../src/browser/sessions.ts";
+import { type BrowserChat, type CallResult, createSessions, type SessionOptions, type Sessions } from "../../src/browser/sessions.ts";
 import { createBrowserTools } from "../../src/browser/tools.ts";
 import { sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import type { BrowserView } from "../../src/types.ts";
@@ -35,8 +35,8 @@ afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function sessions(): Sessions {
-  const made = createSessions({ hostArgv: async () => STUB, chromium: "/stub/chrome-headless-shell", pidFile: join(base, `pids-${open.length}.json`) });
+function sessions(options: SessionOptions = {}): Sessions {
+  const made = createSessions({ hostArgv: async () => STUB, chromium: "/stub/chrome-headless-shell", pidFile: join(base, `pids-${open.length}.json`), ...options });
   open.push(made);
   return made;
 }
@@ -155,5 +155,25 @@ test.skipIf(noSandbox)("the agent's browser_close waits for the owner's turn too
   expect(await browsers.input(a.thread, { kind: "key", key: "Enter" })).toMatchObject({ ok: true });
   await browsers.handBack(a.thread);
   expect((await closing).output).toBe("Closed the browser. The next browser call starts a new, empty one.");
+  expect(browsers.hostPid(a.thread)).toBeUndefined();
+}, 30_000);
+
+test.skipIf(noSandbox)("the browser stays open while the agent's take-over ask waits, and idles out again once it is answered", async () => {
+  const browsers = sessions({ idleMs: 300 });
+  const a = chat("ask-idle");
+  const type = createBrowserTools({ sessions: () => browsers, localPorts: () => [] }).find((tool) => tool.name === "browser_type")!;
+  await browsers.call(a, "echo", {});
+  let tookOver: string | undefined = "not tried";
+  // The owner comes to the card well past the idle time, takes over and hands back.
+  const ask = async () => {
+    await Bun.sleep(1_000);
+    tookOver = await browsers.takeOver(a.thread, () => {});
+    setTimeout(() => void browsers.handBack(a.thread), 100);
+    return true;
+  };
+  const result = await type.run({ askOwner: "Please sign in here, then hand back" }, { workspace, thread: a.thread, signal: new AbortController().signal, seen: new Map(), ask });
+  expect(tookOver).toBeUndefined();
+  expect(result.output).toContain("The owner handed the browser back.");
+  await Bun.sleep(700);
   expect(browsers.hostPid(a.thread)).toBeUndefined();
 }, 30_000);

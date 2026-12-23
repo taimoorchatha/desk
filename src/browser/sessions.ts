@@ -59,6 +59,9 @@ export interface Sessions {
   // Waits out the owner's turn, as every agent call does; returns why it
   // stopped early (Stop), or nothing.
   waitForOwner(thread: string, signal: AbortSignal | undefined): Promise<string | undefined>;
+  // Keeps the chat's browser open while the agent's take-over ask waits for
+  // the owner; call the function it returns once the ask is answered.
+  hold(thread: string): () => void;
 }
 
 const MAX_LINE = 1_000_000;
@@ -154,6 +157,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   const pids = new Map<number, string>();
   const watchers = new Map<string, Watcher>();
   const owners = new Map<string, OwnerTurn>();
+  const holds = new Map<string, number>(); // asks waiting, by thread
   if (pidFile) endLeftoverHosts(pidFile);
 
   const savePids = () => pidFile && writeHostEntries(pidFile, [...pids].map(([pid, identity]) => ({ pid, identity })));
@@ -389,6 +393,9 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return { ...result, note };
   }
 
+  // Watched, the owner's, or waiting for the owner to take it over.
+  const isKept = (thread: string) => watchers.has(thread) || owners.has(thread) || holds.has(thread);
+
   // Bound to this host, not the thread: it must never close a newer browser.
   // While someone watches, the timer starts again instead.
   function armIdle(host: Host) {
@@ -396,7 +403,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     if (!isIdle) return;
     clearTimeout(host.idle);
     host.idle = setTimeout(() => {
-      if (watchers.has(host.thread) || owners.has(host.thread)) return armIdle(host);
+      if (isKept(host.thread)) return armIdle(host);
       void stopGently(host, "The browser was closed (idle).", closedNote("idle"));
     }, idleMs);
   }
@@ -471,7 +478,22 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return send(host, "input", owned, navigates ? navigateMs : callMs);
   }
 
+  // The idle time counts again from the release, as from the end of a watch.
+  function hold(thread: string): () => void {
+    holds.set(thread, (holds.get(thread) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = holds.get(thread)! - 1;
+      if (left > 0) holds.set(thread, left);
+      else holds.delete(thread);
+      const host = hosts.get(thread);
+      if (host) armIdle(host);
+    };
+  }
+
   const hasNetwork = (thread: string) => hosts.get(thread)?.network === true;
   const ownerHas = (thread: string) => owners.has(thread);
-  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch, takeOver, handBack, input, ownerHas, waitForOwner };
+  return { call, close, closeAll, hostPid: (thread) => hosts.get(thread)?.child.pid, hasNetwork, watch, takeOver, handBack, input, ownerHas, waitForOwner, hold };
 }
