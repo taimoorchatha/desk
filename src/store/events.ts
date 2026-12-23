@@ -269,8 +269,7 @@ function projectPin(db: Database, event: DeskEvent): void {
     db.query("UPDATE threads SET pin_order = NULL WHERE id = ?").run(event.thread);
     return;
   }
-  const last = "(SELECT COALESCE(MAX(pin_order), 0) + 1 FROM threads)";
-  db.query(`UPDATE threads SET pin_order = COALESCE(?, ${last}) WHERE id = ?`).run(data.order ?? null, event.thread);
+  db.query("UPDATE threads SET pin_order = ? WHERE id = ?").run(data.order, event.thread);
 }
 
 export function appendEvent(

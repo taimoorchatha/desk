@@ -96,8 +96,8 @@ test("thread.pinned sets and clears the pin order without moving the chat in the
   store.apply(created("b"));
   store.apply(synced);
   const activity = store.get().threads.get("a")!.updatedAt;
-  store.apply(event("a", "thread.pinned", { pinned: true }));
-  store.apply(event("b", "thread.pinned", { pinned: true }));
+  store.apply(event("a", "thread.pinned", { pinned: true, order: 1 }));
+  store.apply(event("b", "thread.pinned", { pinned: true, order: 2 }));
   expect(store.get().threads.get("a")?.pinOrder).toBe(1);
   expect(store.get().threads.get("b")?.pinOrder).toBe(2);
   store.apply(event("b", "thread.pinned", { pinned: true, order: 0.5 }));

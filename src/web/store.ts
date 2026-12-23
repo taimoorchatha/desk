@@ -123,13 +123,6 @@ export function createStore() {
     state = { ...state, threads };
   }
 
-  // A pin with no place goes after every pinned chat.
-  function pinOrderOf(pin: EventData["thread.pinned"]): number | undefined {
-    if (!pin.pinned) return undefined;
-    if (pin.order !== undefined) return pin.order;
-    return Math.max(0, ...[...state.threads.values()].map((each) => each.pinOrder ?? 0)) + 1;
-  }
-
   function updateThread(thread: string, change: Partial<ThreadSummary>): boolean {
     const summary = state.threads.get(thread);
     if (!summary) return false;
@@ -206,7 +199,8 @@ export function createStore() {
     const change: Partial<ThreadSummary> = summary?.imported ? importChange(summary, event) : { updatedAt: event.at };
     if (event.type === "thread.pinned") {
       delete change.updatedAt;
-      change.pinOrder = pinOrderOf(event.data as EventData["thread.pinned"]);
+      const pin = event.data as EventData["thread.pinned"];
+      change.pinOrder = pin.pinned ? pin.order : undefined;
     }
     if (event.type === "thread.renamed") change.title = (event.data as EventData["thread.renamed"]).title;
     if (event.type === "thread.archived") change.archived = (event.data as EventData["thread.archived"]).archived;

@@ -19,7 +19,7 @@ let dom: ReturnType<typeof installDom>;
 let root: any;
 let store: Store;
 
-const pinned = (thread: string, order?: number) => event(thread, "thread.pinned", order === undefined ? { pinned: true } : { pinned: true, order });
+const pinned = (thread: string, order: number) => event(thread, "thread.pinned", { pinned: true, order });
 const apply = (...events: ReturnType<typeof event>[]) => act(async () => events.forEach((each) => store.apply({ type: "event", event: each })));
 const mount = () => act(async () => root.render(<Sidebar store={store} active={null} defaultWorkspace="/home/me" version="" />));
 
@@ -54,7 +54,7 @@ const idsIn = (at: any) => findAll(at, (node) => node.tagName === "li" && node.a
 const mainList = () => find(dom.container, (node) => node.tagName === "ul" && node.parentNode.attributes?.class === "drawer");
 
 test("pinned chats sit at the top in the order pinned, whatever their activity; the rest keeps its order", async () => {
-  await apply(pinned("b"), pinned("a"), event("a", "msg.user", { text: "hi", clientId: "x" }));
+  await apply(pinned("b", 1), pinned("a", 2), event("a", "msg.user", { text: "hi", clientId: "x" }));
   await mount();
   expect(section().textContent).toContain("Pinned (2)");
   expect(idsIn(section())).toEqual(["b", "a"]);
@@ -65,7 +65,7 @@ test("pinned chats sit at the top in the order pinned, whatever their activity; 
 test("there is no Pinned section until a chat is pinned, and unpinning the last one removes it", async () => {
   await mount();
   expect(section()).toBeUndefined();
-  await apply(pinned("a"));
+  await apply(pinned("a", 1));
   expect(section()).toBeDefined();
   await apply(event("a", "thread.pinned", { pinned: false }));
   expect(section()).toBeUndefined();
@@ -73,7 +73,7 @@ test("there is no Pinned section until a chat is pinned, and unpinning the last 
 });
 
 test("a pinned chat keeps its running dot, its ! and its folded chats line, which unfolds in place", async () => {
-  await apply(created("k", "Kid", childOf("a")), event("k", "perm.asked", { askId: "q1" }), event("a", "execution.started", { executionId: "x1" }), pinned("a"));
+  await apply(created("k", "Kid", childOf("a")), event("k", "perm.asked", { askId: "q1" }), event("a", "execution.started", { executionId: "x1" }), pinned("a", 1));
   await mount();
   const row = link("a").parentNode;
   expect(row.textContent).toContain("replying");
@@ -88,20 +88,20 @@ test("a pinned chat keeps its running dot, its ! and its folded chats line, whic
 });
 
 test("a pinned chat that sat under another leaves that chat's family and shows in Pinned", async () => {
-  await apply(created("k", "Kid", childOf("a")), pinned("k"));
+  await apply(created("k", "Kid", childOf("a")), pinned("k", 1));
   await mount();
   expect(idsIn(section())).toEqual(["k"]);
   expect(find(dom.container, (node) => node.attributes?.class === "child-line")).toBeUndefined();
 });
 
 test("an archived chat is not in Pinned, even if a stale pin is left", async () => {
-  await apply(pinned("a"), event("a", "thread.archived", { archived: true }));
+  await apply(pinned("a", 1), event("a", "thread.archived", { archived: true }));
   await mount();
   expect(section()).toBeUndefined();
 });
 
 test("the fold is remembered in this browser", async () => {
-  await apply(pinned("a"));
+  await apply(pinned("a", 1));
   await mount();
   expect(reactProps(section()).open).toBe(true);
   await act(async () => reactProps(section()).onToggle({ currentTarget: { open: false } }));
@@ -119,7 +119,7 @@ test("the fold is remembered in this browser", async () => {
 });
 
 test("a row's ⋯ menu pins, moves and unpins", async () => {
-  await apply(pinned("a"), pinned("b"));
+  await apply(pinned("a", 1), pinned("b", 2));
   await mount();
   const menuOf = async (thread: string) => {
     await act(async () => reactProps(find(link(thread).parentNode, (node) => node.attributes?.["aria-label"] === "Thread actions")).onClick());
@@ -145,7 +145,7 @@ test("a row's ⋯ menu pins, moves and unpins", async () => {
 });
 
 test("dropping a pinned row on another's puts it in that place; anything else does nothing", async () => {
-  await apply(pinned("a"), pinned("b"), pinned("c"));
+  await apply(pinned("a", 1), pinned("b", 2), pinned("c", 3));
   await mount();
   const list = find(section(), (node) => node.tagName === "ul");
   const drop = (dragged: string, over: string, types = [THREAD_DRAG_TYPE]) => {
@@ -170,7 +170,7 @@ test("dropping a pinned row on another's puts it in that place; anything else do
 });
 
 test("the right-click menu offers Pin, Unpin and moving, each posting to the pin route", async () => {
-  await apply(pinned("a"), pinned("b"));
+  await apply(pinned("a", 1), pinned("b", 2));
   const element = dom.container as unknown as Element;
   const rows = (thread: string): ItemRow[] => {
     const built: Row[] = buildMenu({ target: { kind: "chat", thread }, element }, { store, thread }, { items: menuItems, commands: new Set(), bindings: [] });
@@ -213,6 +213,6 @@ test("orderAt places a chat between its new neighbours, or past either end", () 
 test("a notice from under a pinned chat lands on the pinned chat's row, not its parent's", async () => {
   await apply(created("k", "Kid", childOf("a")), created("g", "Grandkid", childOf("k")));
   expect(topRowOf(store.get().threads.get("g")!, store.get().threads).id).toBe("a");
-  await apply(pinned("k"));
+  await apply(pinned("k", 1));
   expect(topRowOf(store.get().threads.get("g")!, store.get().threads).id).toBe("k");
 });

@@ -1,5 +1,6 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
 import type { Database } from "bun:sqlite";
+import type { EventData } from "../../src/event-types.ts";
 import { createClock } from "../../src/node/clock.ts";
 import { migrate, openDb } from "../../src/store/db.ts";
 import { appendEvent, COLD_TYPES, coreMigrations, eventsAfter, eventsOfTypes, listThreads, newestAt, newestCursor, threadEvents } from "../../src/store/events.ts";
@@ -146,13 +147,13 @@ test("thread.archived sets and clears the summary's archived flag", () => {
   expect(listThreads(db)[0]).not.toHaveProperty("archived");
 });
 
-const pin = (thread: string, data: { pinned: boolean; order?: number }) => appendEvent(db, "node-a", clock, { thread, type: "thread.pinned", data });
+const pin = (thread: string, data: EventData["thread.pinned"]) => appendEvent(db, "node-a", clock, { thread, type: "thread.pinned", data });
 const pinOrders = () => Object.fromEntries(listThreads(db).map((thread) => [thread.id, thread.pinOrder]));
 
-test("thread.pinned sets, moves and clears the pin order; a pin with no order goes last", () => {
+test("thread.pinned sets, moves and clears the pin order, whatever its sign", () => {
   for (const id of ["t1", "t2", "t3"]) createThread(id, id);
-  pin("t1", { pinned: true });
-  pin("t2", { pinned: true });
+  pin("t1", { pinned: true, order: 1 });
+  pin("t2", { pinned: true, order: 2 });
   expect(pinOrders()).toEqual({ t1: 1, t2: 2, t3: undefined });
   pin("t3", { pinned: true, order: 1.5 });
   expect(pinOrders()).toEqual({ t1: 1, t2: 2, t3: 1.5 });
@@ -161,10 +162,20 @@ test("thread.pinned sets, moves and clears the pin order; a pin with no order go
   expect(listThreads(db).find((thread) => thread.id === "t1")).not.toHaveProperty("pinOrder");
 });
 
+// The server and the browser read the order off the event, so they cannot
+// disagree about a pin that carries none: there is no such pin.
+test("a pin carries its order", () => {
+  createThread("t1", "One");
+  // @ts-expect-error a pin without an order does not type-check
+  void (() => pin("t1", { pinned: true }));
+  pin("t1", { pinned: true, order: -5 });
+  expect(pinOrders()).toEqual({ t1: -5 });
+});
+
 test("pinning is not activity: the chat keeps its place among the rest", () => {
   createThread("t1", "One");
   const before = listThreads(db)[0]!.updatedAt;
-  pin("t1", { pinned: true });
+  pin("t1", { pinned: true, order: 1 });
   pin("t1", { pinned: false });
   expect(listThreads(db)[0]!.updatedAt).toBe(before);
 });
