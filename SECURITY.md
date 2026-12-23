@@ -173,6 +173,13 @@ Such a note is unreviewed: it **reaches later chats only through `recall`**, as 
 
 **Redaction:** redacting a message offers to redact the observations and condensed texts that may quote it. A memory already kept or saved from one of those lines is a separate note and stays; forget it or delete it for good in Settings → Memory.
 
+## Skills
+
+- **The skill tool runs without asking, as shipped.** It only reads a skill's text and files from the chat's own skill folders, held there by real path, and never a hidden file; nothing in a skill runs when it loads. Settings → Guard rails → "Skills run without asking" off makes it ask, under YOLO too, and a rule on `skill` in `permissions.json` decides it either way.
+- **Only skill text the owner approved reaches a system prompt.** A folder's skills are only counted in new chats until the owner trusts that exact folder and approves each SKILL.md's hash in Settings → Skills; a changed one is the repository's text again. The owner's own `~/.claude/skills` and `~/.agents/skills` count as theirs, third-party skills installed there too.
+- **Chats can't change a trusted folder's skills or agents.** Its `.claude/skills`, `.agents/skills` and `.claude/agents` are protected from the file tools and from commands. On Linux bwrap protects only folders that exist, so a command there can create a missing skill folder; the file tools refuse it, and a new skill still needs approval.
+- **Open:** a chat whose folder is `~/.claude` itself, which the owner can pick, can write the owner's own skills, which count as the owner's with no approval.
+
 ## The agent's browser
 
 A chat can drive a headless Chromium (see `guides/using.md`, "The agent's browser"). It is not your browser: it starts empty in the chat's temp folder and is thrown away when it closes.
