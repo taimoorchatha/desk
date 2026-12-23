@@ -57,16 +57,28 @@ function noSuchSkill(name: string, pinned: Pinned): string {
   return `There is no skill named ${name} in this chat. ${known} A skill added after the chat started loads in a new chat.`;
 }
 
-// Claude Code's substitutions, made in one pass, so a value is never expanded again.
+// Claude Code's substitutions, made in one pass, so a value is never expanded
+// again. A numbered placeholder with no word for it stays as written, as in
+// Claude Code, so a skill's SQL `$1` or awk `{print $1}` survives a load with
+// no args; `\$` before a placeholder keeps it literal.
+const PLACEHOLDER = /\\(\$(?:\{CLAUDE_(?:SKILL_DIR|PROJECT_DIR|SESSION_ID)\}|ARGUMENTS(?:\[\d+\])?|\d+))|\$\{CLAUDE_(?:SKILL_DIR|PROJECT_DIR|SESSION_ID)\}|\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)/g;
+
 function substitute(body: string, skill: SkillRef, ctx: ToolCtx, args: string): string {
   const words = args.trim() === "" ? [] : args.trim().split(/\s+/);
-  const values: Record<string, string> = { "${CLAUDE_SKILL_DIR}": skill.path, "${CLAUDE_PROJECT_DIR}": ctx.workspace, "${CLAUDE_SESSION_ID}": ctx.thread, $ARGUMENTS: args };
+  const values: Record<string, string> = { "${CLAUDE_SKILL_DIR}": skill.path, "${CLAUDE_PROJECT_DIR}": ctx.workspace, "${CLAUDE_SESSION_ID}": ctx.thread };
   let usedArguments = false;
-  const filled = body.replace(/\$\{CLAUDE_(?:SKILL_DIR|PROJECT_DIR|SESSION_ID)\}|\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)/g, (match, index?: string, position?: string) => {
-    if (match.startsWith("$ARGUMENTS")) usedArguments = true;
+  const filled = body.replace(PLACEHOLDER, (match, escaped?: string, index?: string, position?: string) => {
+    if (escaped !== undefined) return escaped;
+    if (match === "$ARGUMENTS") {
+      usedArguments = true;
+      return args;
+    }
     const nth = index ?? position;
-    if (nth !== undefined) return words[Number(nth)] ?? "";
-    return values[match]!;
+    if (nth === undefined) return values[match]!;
+    const word = words[Number(nth)];
+    if (word === undefined) return match;
+    usedArguments = true;
+    return word;
   });
   // As Claude Code does: arguments the body never asks for still reach the model.
   const isUnplaced = !usedArguments && args.trim() !== "";
