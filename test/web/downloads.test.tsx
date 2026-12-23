@@ -165,6 +165,22 @@ test("a step's Download file shows only for a step that wrote a file", async () 
   expect(requested).toEqual(["/api/threads/b1/download/file?path=a.md"]);
 });
 
+// write_file keeps no diff of a change over 200 KB, so a big new file has none.
+test("a step that wrote a file with no diff downloads it by the path it was given", async () => {
+  const item = (downloads.slots!["context.menu"] as any[]).find((each) => each.id === "downloads.file");
+  const big = event("tool.started", { executionId: "x1", callId: "a", name: "write_file", input: { path: "data.csv" }, title: "write data.csv", kind: "edit" }, 1);
+  const bigEnded = event("tool.ended", { executionId: "x1", callId: "a", status: "completed", output: "Created data.csv", ms: 1 }, 2);
+  const redacted = event("tool.started", { executionId: "x1", callId: "b", name: "edit_file", input: {}, title: "edit", kind: "edit" }, 3);
+  const read = event("tool.started", { executionId: "x1", callId: "c", name: "read_file", input: { path: "a.md" }, title: "read a.md", kind: "read" }, 4);
+  const store = { viewOf: () => [big, bigEnded, redacted, read] };
+  const ctx = (id: string) => ({ store, thread: "t1", picked: { target: { kind: "tool", thread: "t1", event: id }, element: null } });
+  expect(item.hidden(ctx("e1"))).toBe(false);
+  expect(item.hidden(ctx("e3"))).toBe(true);
+  expect(item.hidden(ctx("e4"))).toBe(true);
+  await render(<div />, () => item.run(ctx("e1")));
+  expect(requested).toEqual(["/api/threads/t1/download/file?path=data.csv"]);
+});
+
 test("download names the file from desk's header, and falls back when there is none", async () => {
   await render(<div />, async () => {
     answer = () => new Response("é", { headers: { "content-type": "text/html", "content-disposition": "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.md" } });
