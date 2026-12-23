@@ -200,6 +200,33 @@ describe.skipIf(noSandbox)("desk's MCP server for an agent session", () => {
     }
   });
 
+  test("an agent that kills its server, which no trap catches, and starts another goes on talking to desk", async () => {
+    const thread = `t-desk-mcp-killed-${process.pid}`;
+    temps.push(threadTempDir(thread));
+    const desk = await startDeskMcp({ thread }, [listChats], async () => textResult("ran", false));
+    try {
+      const first = Bun.spawn([desk.server.command, ...desk.server.args], { env: { PATH: "/usr/bin:/bin" }, stdin: "pipe", stdout: "pipe" });
+      const answers = first.stdout.getReader();
+      first.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+      first.stdin.flush();
+      expect(new TextDecoder().decode((await answers.read()).value)).toContain('"id":1');
+      // As a client that kills its server on drop does: SIGKILL, then both pipes closed.
+      first.kill("SIGKILL");
+      await first.exited;
+      first.stdin.end();
+      await answers.cancel();
+      // A reader the first left behind would race for each answer, and the request whose answer it took would wait forever.
+      const second = startServer(desk.server);
+      const initialize = second.client.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+      expect(await answeredWithin(initialize, 2000)).toBe(true);
+      for (let i = 0; i < 10; i++) expect(await answeredWithin(second.client.request("ping", {}), 2000)).toBe(true);
+      second.child.stdin.end();
+      await second.child.exited;
+    } finally {
+      desk.stop();
+    }
+  });
+
   test("if desk's own process dies, its relay ends, so nothing is left holding the FIFOs", async () => {
     const thread = `t-desk-mcp-dies-${process.pid}`;
     temps.push(threadTempDir(thread));
@@ -234,4 +261,9 @@ function startServer(server: { command: string; args: string[] }) {
     child.stdin.flush();
   };
   return { child, client: createAcpClient({ input: child.stdout, output: { write } }) };
+}
+
+// False if no answer comes in time, rather than waiting for the test's timeout.
+function answeredWithin(asked: Promise<unknown>, ms: number): Promise<boolean> {
+  return Promise.race([asked.then(() => true), Bun.sleep(ms).then(() => false)]);
 }

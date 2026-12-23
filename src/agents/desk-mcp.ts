@@ -43,19 +43,18 @@ const DESK_SIDE = [
   "kill $reader 2>/dev/null",
 ].join("\n");
 
-// The server the agent starts, inside its own sandbox: it copies the agent's
-// requests into one FIFO and desk's answers out of the other. Closing its
-// stdin or stopping it ends both copies, so no stray reader is left to take
-// the answers meant for a server the agent starts next.
+// The server the agent starts, inside its own sandbox: a background copy
+// forwards the agent's requests into one FIFO, and the server's own process
+// copies desk's answers out of the other. So however the agent stops it,
+// even with SIGKILL, which no trap catches, no reader is left to take the
+// answers meant for a server the agent starts next. Closing its stdin ends
+// the copy, which then ends the server. A copy a kill leaves behind holds
+// none of the agent's output pipes, and only forwards a pipe nobody writes to.
 const AGENT_SIDE = [
   "exec 3<&0",
-  'cat "$1" &',
-  "reader=$!",
-  'cat <&3 >"$2" &',
-  "writer=$!",
-  "trap 'kill $reader $writer 2>/dev/null; exit 0' TERM INT HUP",
-  "wait $writer",
-  "kill $reader 2>/dev/null",
+  "server=$$",
+  '( cat <&3; kill $server ) >"$2" 2>/dev/null &',
+  'exec cat "$1"',
 ].join("\n");
 
 export type McpTool = { name: string; description: string; inputSchema: Record<string, unknown> };
