@@ -53,7 +53,9 @@ export function buildTree(threads: ThreadSummary[]): Tree {
   for (const thread of threads) {
     if (!isChatRoot(thread) && !thread.archived) {
       const chat = thread.chat!;
-      tree.branches.set(chat, [...(tree.branches.get(chat) ?? []), thread]);
+      const branches = tree.branches.get(chat);
+      if (branches) branches.push(thread);
+      else tree.branches.set(chat, [thread]);
     }
     // A workflow's agents show on the run's card, never in the list.
     if (!isChatRoot(thread) || thread.childBy === "workflow") continue;
@@ -68,7 +70,10 @@ export function buildTree(threads: ThreadSummary[]): Tree {
       tree.top.push(thread);
       continue;
     }
-    tree.under.set(anchor.id, [...(tree.under.get(anchor.id) ?? []), thread]);
+    // Pushed, not copied: an import can put thousands of chats under one.
+    const under = tree.under.get(anchor.id);
+    if (under) under.push(thread);
+    else tree.under.set(anchor.id, [thread]);
   }
   return tree;
 }

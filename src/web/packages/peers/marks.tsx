@@ -49,10 +49,13 @@ function marksNow(byThread: Map<string, StoredEvent[]>): Map<string, PeerMarks> 
   return cached.marks;
 }
 
+// Any chat's events can change this chat's mark, but only a change to this
+// chat's own mark re-renders it: a row for each of thousands of imported
+// records reads the marks on every event.
 export function ThreadMark({ thread }: ThreadMarkProps) {
   const store = useStore();
-  useThreads(store);
-  const mark = marksNow(store.get().events).get(thread);
+  const snapshot = () => JSON.stringify(marksNow(store.get().events).get(thread) ?? null);
+  const mark = JSON.parse(useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot)) as PeerMarks | null;
   if (!mark) return null;
   const showSent = mark.sending && !mark.asking;
   return (

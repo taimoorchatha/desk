@@ -4,7 +4,7 @@
 // everything below New thread is a drawer under a top bar, opened by its
 // Threads button and closed again by picking a link; the bar's Commands button
 // opens the palette, which a phone has no keys for.
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { ThreadSummary } from "../../../types.ts";
 import { commandById, threadInUrl } from "../../keys.ts";
 import { Logo } from "../../logo.tsx";
@@ -22,6 +22,11 @@ import { ThreadRow } from "./thread-row.tsx";
 import "./sidebar.css";
 
 const lastBranchKey = (chat: string) => `desk.lastBranch.${chat}`;
+
+// An import can list thousands of rows, and every event in any chat changes
+// the thread list. A row whose props are unchanged keeps its last render; its
+// marks follow their own chat.
+const Row = memo(ThreadRow);
 
 // A chat is one row; clicking it goes back to the branch you last viewed, if it still exists.
 function lastBranchOf(store: Store, chat: string): string {
@@ -59,12 +64,15 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
   const [under, setUnder] = useState<Under | undefined>();
   const isSearching = query.trim() !== "";
-  const pick = (thread: string, e: MouseEvent) => {
+  // The latest of what a click uses, so the rows' callbacks never change.
+  const clickWith = useRef({ onThreadClick, isNarrow });
+  clickWith.current = { onThreadClick, isNarrow };
+  const pick = useCallback((thread: string, e: MouseEvent) => {
     setDrawerOpen(false);
     setQuery("");
-    onThreadClick?.(thread, e);
-    if (isNarrow) showRow(thread);
-  };
+    clickWith.current.onThreadClick?.(thread, e);
+    if (clickWith.current.isNarrow) showRow(thread);
+  }, []);
   // Run by id, as a key press is, so this package needs nothing of the palette's
   // but its command's name; with the palette switched off there is no button.
   useRegistry();
@@ -96,10 +104,10 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     if (!next.delete(chat)) next.add(chat);
     setUnfolded(next);
   };
-  const askNewUnder = (parent: ThreadSummary) => {
+  const askNewUnder = useCallback((parent: ThreadSummary) => {
     setDrawerOpen(false);
-    setUnder({ ...underChoices(store, parent), request: (under?.request ?? 0) + 1 });
-  };
+    setUnder((now) => ({ ...underChoices(store, parent), request: (now?.request ?? 0) + 1 }));
+  }, [store]);
   // The right-click menu's Under this chat asks for the same panel as the row's ⋯.
   // A hidden sidebar has no New thread to show it, so it is shown first.
   useMenuRequests("under", (chat) => {
@@ -108,12 +116,13 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     if (isHidden) setSidebarHidden(false);
     askNewUnder(parent);
   });
-  const pickChat = (chat: string, e: MouseEvent) => {
+  const pickChat = useCallback((chat: string, e: MouseEvent) => {
     const branch = lastBranchOf(store, chat);
     // The link would open the chat's first thread, whatever this click opens.
     if (branch !== chat) e.preventDefault();
     pick(branch, e);
-  };
+  }, [store, pick]);
+  const openIdOf = useCallback((chat: string) => lastBranchOf(store, chat), [store]);
   // From a page (#settings) a cleared hash brings the shell back,
   // and the pane shell reopens the layout it saved. On the chats view the
   // link does nothing, so it never drops the chat in focus.
@@ -124,7 +133,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     if (isOnPage) location.hash = "";
   };
   const row = (thread: ThreadSummary, level = 0, needsYou = false) => (
-    <ThreadRow key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={(chat) => lastBranchOf(store, chat)} />
+    <Row key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={openIdOf} />
   );
   // A chat, then the line that unfolds the chats under it, then those chats.
   function treeRows(thread: ThreadSummary, level: number): ReactNode[] {
