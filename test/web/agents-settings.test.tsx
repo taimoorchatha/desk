@@ -161,5 +161,22 @@ test("an agent that is off has no such switch", async () => {
   fakeServer([kiro]);
   const ui = await render();
   expect(ui.text()).not.toContain("runs its tools without asking");
+  expect(ui.text()).not.toContain("desk's chat tools");
+  await ui.done();
+});
+
+// Issue #115: on by default; turning it off saves false beside the agent's other keys.
+test("an agent that is on has desk's chat tools, on until the owner turns them off", async () => {
+  const file = { agents: { kiro: { on: true, path: "/opt/kiro-cli" } } };
+  const server = fakeServer([{ ...kiro, on: true, trustTools: false, deskTools: true }], file);
+  const ui = await render();
+  expect(ui.text()).toContain("Give Kiro desk's chat tools");
+  expect(ui.text()).toContain("runs as that chat, with your rules and desk's cards, never as you");
+  const tools = ui.switches().find((input) => ui.props(input)["aria-label"] === "Give Kiro desk's chat tools")!;
+  expect(ui.props(tools).checked).toBe(true);
+  server.calls.length = 0;
+  await act(async () => ui.props(tools).onChange({ target: { checked: false } }));
+  const put = server.calls.find((call) => call.method === "PUT");
+  expect(put?.body).toEqual({ settings: { agents: { kiro: { on: true, path: "/opt/kiro-cli", deskTools: false } } } });
   await ui.done();
 });

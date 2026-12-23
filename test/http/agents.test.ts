@@ -18,7 +18,7 @@ function start(opts: { agents?: object; env?: Record<string, string>; forceFake?
   desk = startDesk({ signedIn: opts.signedIn, extraRoutes: (guard) => createCredentialRoutes({ guard, connection }) });
 }
 const agents = async () => ((await (await desk.api("/api/agents")).json()) as { agents: Record<string, unknown>[] }).agents;
-const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, missing: null, version: null, signedIn: null, on: false, trustTools: false, personalOnly: false, ...more });
+const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, missing: null, version: null, signedIn: null, on: false, trustTools: false, deskTools: true, personalOnly: false, ...more });
 
 beforeEach(() => {
   fake = useFakeHome();
@@ -58,6 +58,13 @@ test("a program at the owner's path is found, switched off or on, and its path n
   start({ agents: { kiro: { on: true, path: program } }, forceFake: true });
   expect((await agents())[0]).toEqual(row("kiro", "Kiro", { found: true, on: true }));
   expect(JSON.stringify(await agents())).not.toContain(fake.home);
+});
+
+test("desk's chat tools are on for each agent unless the owner turned them off", async () => {
+  start({ agents: { kiro: { on: true, deskTools: false } } });
+  const [kiro, codex] = await agents();
+  expect(kiro).toMatchObject({ id: "kiro", on: true, deskTools: false });
+  expect(codex).toMatchObject({ id: "codex", deskTools: true });
 });
 
 test("a dev desk's fake agent is a row of its own, always on", async () => {

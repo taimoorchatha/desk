@@ -19,13 +19,20 @@ export const agentProfiles: AgentProfile[] = [kiro, codex, claudeAgent];
 // own path to its program; and the limits on live processes.
 // trustTools: the owner lets the agent run its tools without asking: desk
 // answers each of its asks "allow once" unchecked (docs/spec/acp.md, decision 4).
-const agentSwitch = z.looseObject({ on: z.boolean().optional(), path: z.string().min(1).max(4096).optional(), trustTools: z.boolean().optional() });
+// deskTools: false takes desk's chat tools away from the agent; they are on
+// unless the owner turns them off (docs/spec/acp.md, decision 12).
+const agentSwitch = z.looseObject({
+  on: z.boolean().optional(),
+  path: z.string().min(1).max(4096).optional(),
+  trustTools: z.boolean().optional(),
+  deskTools: z.boolean().optional(),
+});
 export const agentsSettingSchema = z.looseObject({
   ...Object.fromEntries(agentProfiles.map((profile) => [profile.id, agentSwitch.optional()])),
   maxLive: z.number().int().min(1).max(20).optional(),
   idleMinutes: z.number().positive().max(24 * 60).optional(),
 });
-type AgentSwitch = { on?: boolean; path?: string; trustTools?: boolean };
+type AgentSwitch = { on?: boolean; path?: string; trustTools?: boolean; deskTools?: boolean };
 type AgentsSetting = { maxLive?: number; idleMinutes?: number } & Record<string, unknown>;
 
 // file: the settings file, by default desk's own. fakeModel: tests and a
@@ -54,10 +61,11 @@ export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] 
       if (!isOn) return { on: false };
       const found = findProgram(profile, setting?.path);
       const trustTools = setting?.trustTools === true;
-      if (found) return { on: true, found, trustTools };
+      const deskTools = setting?.deskTools !== false;
+      if (found) return { on: true, found, trustTools, deskTools };
       // Claude Agent's adapter can be found without the claude it runs, so
       // doctor and Settings name the one missing.
-      return { on: true, missing: missingProgram(profile, setting?.path), trustTools };
+      return { on: true, missing: missingProgram(profile, setting?.path), trustTools, deskTools };
     },
   }));
   return fake ? [...real, fake] : real;

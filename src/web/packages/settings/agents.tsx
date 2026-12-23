@@ -1,7 +1,7 @@
 // "Agents" in Settings (docs/spec/acp.md, decision 9): one row per agent
 // program desk can run a chat on, with the owner's switch. Nothing is shown
 // that desk doesn't know: no version or sign-in state until the route has one.
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AgentRow } from "../../../http/agents.ts";
 import { announceGuardRailsChanged, deskFetch } from "../../api.ts";
 import { refreshModels } from "../../models.ts";
@@ -24,9 +24,11 @@ async function readRows(): Promise<AgentRow[]> {
   return Array.isArray(answer?.agents) ? answer.agents : [];
 }
 
+type Change = { on: boolean } | { trustTools: boolean } | { deskTools: boolean };
+
 // The server replaces `agents` whole, so the owner's other keys in it (a path,
 // the limits) are read and sent back with the one switch.
-async function saveSwitch(id: string, change: { on: boolean } | { trustTools: boolean }): Promise<void> {
+async function saveSwitch(id: string, change: Change): Promise<void> {
   const read = await deskFetch("/api/settings");
   if (!read.ok) throw new Error(await read.text());
   const agents = (await read.json()).file?.agents ?? {};
@@ -34,6 +36,9 @@ async function saveSwitch(id: string, change: { on: boolean } | { trustTools: bo
   const write = await deskFetch("/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ settings }) });
   if (!write.ok) throw new Error(await write.text());
 }
+
+const DESK_TOOLS_TEXT =
+  "The agent can start chats under its chat and read their replies, message your other chats and use your memories, through desk's own tools. Each call shows in the chat and runs as that chat, with your rules and desk's cards, never as you.";
 
 const TRUST_TEXT =
   "No approval cards for this agent: desk answers each of its asks \"allow once\", without your rules, YOLO's risk check or its cap. Its calls still show in the chat, its commands run as desk's do, in the sandbox unless desk runs without one, and Rewind still undoes its file edits. For a chat by chat choice with desk's checks, use YOLO + network instead.";
@@ -74,7 +79,7 @@ export function AgentsSection() {
     void load();
   }, []);
 
-  async function turn(row: AgentRow, change: { on: boolean } | { trustTools: boolean }) {
+  async function turn(row: AgentRow, change: Change) {
     setError(null);
     try {
       await saveSwitch(row.id, change);
@@ -100,9 +105,14 @@ export function AgentsSection() {
         </SettingRow>
       ))}
       {rows.filter((row) => row.on && row.id !== FAKE_AGENT_ID).map((row) => (
-        <SettingRow key={`${row.id}:trust`} label={`${row.name} runs its tools without asking`} help={TRUST_TEXT}>
-          <input type="checkbox" checked={row.trustTools} aria-label={`${row.name} runs its tools without asking`} onChange={(e) => void turn(row, { trustTools: e.target.checked })} />
-        </SettingRow>
+        <Fragment key={`${row.id}:switches`}>
+          <SettingRow label={`${row.name} runs its tools without asking`} help={TRUST_TEXT}>
+            <input type="checkbox" checked={row.trustTools} aria-label={`${row.name} runs its tools without asking`} onChange={(e) => void turn(row, { trustTools: e.target.checked })} />
+          </SettingRow>
+          <SettingRow label={`Give ${row.name} desk's chat tools`} help={DESK_TOOLS_TEXT}>
+            <input type="checkbox" checked={row.deskTools} aria-label={`Give ${row.name} desk's chat tools`} onChange={(e) => void turn(row, { deskTools: e.target.checked })} />
+          </SettingRow>
+        </Fragment>
       ))}
     </section>
   );
