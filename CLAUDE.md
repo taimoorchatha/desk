@@ -42,3 +42,13 @@ When you build a feature, write it as if it were already a package: its own file
 
 ## Commits
 Conventional commits (`feat(store): ...`), the why in the body. Run tests and typecheck first.
+
+## Issues, forks and getting work back here
+Work may be built in a private fork of this repo. Wherever it's built, it lands here the same way:
+1. **An issue here first.** Every feature or fix gets an issue on `taimoorchatha/desk`, written generically: what's wrong and what to build, with nothing private (no hosts, employers, people, chat titles, screenshots of private data).
+2. **A branch from this repo's `main`,** never from the fork's own history, so its commits apply here unchanged. Commits reference the issue (`taimoorchatha/desk#N`) and hold nothing private either: code, tests, specs and commit messages are all public-ready.
+3. **A PR in the fork** that references the issue, while the change is tried out there.
+4. **The same commits, as a PR here.** No rewrite, no squash into a different shape. Once it merges here, the issue closes.
+5. **The fork follows.** Its `main` fast-forwards to this `main`, and its PR closes as merged upstream. The fork carries no commits of its own; a fix made there that isn't here yet is a branch waiting for step 4.
+
+Anything specific to one machine (deploy scripts, host names, tunnels, private settings) lives outside the repo, never in a commit.
