@@ -49,7 +49,7 @@ type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 type Answer = Exclude<PermissionDecision, "cancelled">;
 type CallLedger = { executionId: string; endedCalls: Set<string> };
-type AskingReply = CallLedger & { stopped: boolean; controller: AbortController; peer?: PeerStart };
+type AskingReply = CallLedger & { peer?: PeerStart };
 
 export type AskDeps = {
   db: Database;
@@ -99,8 +99,10 @@ export function createAsks(deps: AskDeps) {
   // Asks waiting for the owner, by askId: each resolves its call's wait.
   const waiting = new Map<string, (decision: PermissionDecision) => void>();
 
-  // Resolves with the owner's answer, or "cancelled" once Stop fires; the stop
-  // path then records the cancellation along with the aborted call.
+  // Resolves with the owner's answer, or "cancelled" once the call's signal
+  // fires: Stop, or for an agent's call of desk's tools also the end of the
+  // agent's turn, which doesn't wait for its calls. Whatever fired it records
+  // the cancellation along with the aborted call.
   function waitForAnswer(askId: string, signal: AbortSignal): Promise<PermissionDecision> {
     return new Promise((resolve) => {
       function onAbort() {
@@ -117,8 +119,8 @@ export function createAsks(deps: AskDeps) {
   }
 
   // True when the call may run, after asking the owner if the rules say so. A
-  // refused call is ended here; one whose ask Stop cancelled is left to the
-  // stop path, which ends it.
+  // refused call is ended here; one whose ask its signal cancelled is left to
+  // whatever fired it, which ends it.
   // Working for another chat's message borrows nothing (peer mode): the
   // thread's own "always" rules don't apply, a deny still denies, and any
   // other call that isn't a read asks, once, saying which chat caused it.
@@ -127,7 +129,7 @@ export function createAsks(deps: AskDeps) {
   // watching; under YOLO rewind is the undo, so there it asks. A call that
   // asks anyway, for the network or by the owner's own rule, says so too:
   // otherwise its card would get a change nothing can undo approved unseen.
-  async function mayRun(thread: string, reply: AskingReply, call: ToolCall, workspace: string, about: { unrewindable: boolean; unrecorded?: () => Promise<Yolo["unrecorded"]> }): Promise<boolean> {
+  async function mayRun(thread: string, reply: AskingReply, call: ToolCall, workspace: string, about: { unrewindable: boolean; unrecorded?: () => Promise<Yolo["unrecorded"]> }, signal: AbortSignal): Promise<boolean> {
     const { executionId } = reply;
     const refuse = (output: string) => deps.endCalls(thread, reply, [{ executionId, callId: call.id, status: "error", output, ms: 0 }]);
     // Before the rules and before any ask, so no card can allow it.
@@ -173,7 +175,7 @@ export function createAsks(deps: AskDeps) {
       refuse(DENIED_BY_RULE);
       return false;
     }
-    if (reply.stopped) return false;
+    if (signal.aborted) return false;
 
     const wantsNetwork = asks.some((resource) => isNetworkAsk(call.name, resource, summary));
     const networkReason = call.name === "run_command" ? WANTS_NETWORK : BROWSER_WANTS_NETWORK;
@@ -189,16 +191,16 @@ export function createAsks(deps: AskDeps) {
     // upload paths can't name the site, so "Always" would send the same files
     // to any page (docs/spec/browser.md says "to that site, in that chat").
     if (asksUnrewindable || call.name === "browser_upload") request.once = true;
-    const decision = await askOwner(thread, reply, call, request, peer);
+    const decision = await askOwner(thread, reply, call, request, peer, signal);
     if (decision === "deny") refuse(DENIED_BY_OWNER);
     return decision === "allow_once" || decision === "allow_always";
   }
 
   // Asks the owner about a call and waits. In peer mode the ask names the
   // chat that caused it and can only be allowed once.
-  async function askOwner(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk & { asks?: string[] }, peer: Asked["peer"]) {
+  async function askOwner(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk & { asks?: string[] }, peer: Asked["peer"], signal: AbortSignal) {
     const askId = crypto.randomUUID();
-    const owner = waitForAnswer(askId, reply.controller.signal);
+    const owner = waitForAnswer(askId, signal);
     const data: Asked = { executionId: reply.executionId, callId: call.id, askId, asks: [], ...request };
     if (peer) {
       data.peer = peer;
@@ -225,10 +227,10 @@ export function createAsks(deps: AskDeps) {
   }
 
   // A tool's own ask; a refusal is the tool's to report.
-  async function askForTool(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk): Promise<boolean> {
-    if (reply.stopped) return false;
+  async function askForTool(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false;
     const peer = reply.peer ? causedBy(deps.eventsOf(thread), reply.peer) : undefined;
-    const decision = await askOwner(thread, reply, call, request, peer);
+    const decision = await askOwner(thread, reply, call, request, peer, signal);
     return decision === "allow_once" || decision === "allow_always";
   }
 

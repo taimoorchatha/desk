@@ -122,7 +122,7 @@ export async function answerPermission(deps: PermissionDeps, chat: AgentChatRef,
   if (chat.trustTools) return chooseOption(options, true);
   const mapped = checkedAs(profile, call, workspace);
   let allowed: boolean;
-  if (mapped) allowed = await deps.asks.mayRun(thread, reply, { id: call.callId, ...mapped }, workspace, { unrewindable: false });
+  if (mapped) allowed = await deps.asks.mayRun(thread, reply, { id: call.callId, ...mapped }, workspace, { unrewindable: false }, reply.controller.signal);
   else {
     const summary = directSummary(call);
     // checkedAs maps every command it can read, so this one it couldn't.
@@ -134,7 +134,7 @@ export async function answerPermission(deps: PermissionDeps, chat: AgentChatRef,
     }
     const reason = `${profile.name} asks before this, and desk can't tell what it does, so it asks every time.`;
     const request = { tool: call.name, reason, summary, once: true };
-    allowed = underYolo === "allow" || (await deps.asks.askForTool(thread, reply, { id: call.callId, name: call.name, input: call.input }, request));
+    allowed = underYolo === "allow" || (await deps.asks.askForTool(thread, reply, { id: call.callId, name: call.name, input: call.input }, request, reply.controller.signal));
   }
   if (allowed) return chooseOption(options, true);
   // Stop and a drain cancel the card; the stop path ends the call.

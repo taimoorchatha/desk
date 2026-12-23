@@ -296,4 +296,26 @@ describe.skipIf(noSandbox)("desk's chat tools in a chat on an agent", () => {
     expect(stopped.dataOf(stopped.thread, "tool.ended")[1]).toMatchObject({ callId: `${stopped.execution()}/desk-2`, status: "aborted" });
     await stopped.idle(childId(stopped.thread, stopped.execution(), `${stopped.execution()}/desk-1`));
   });
+
+  test("a call the agent leaves waiting on desk's card ends with its turn, and the agent gets that end", async () => {
+    // The list first, so the server is up and the card shows well before the turn ends.
+    const fake = agentDesk({ prompts: [{ steps: [
+      { mcp: { method: "tools/list" } },
+      call("remember", { text: "Tests run with bun test." }, { noWait: true }),
+      { sleep: 200 },
+      chunk("Not waiting."),
+    ] }] });
+    fake.send("Remember that the tests run with bun test.");
+    await until(() => fake.dataOf(fake.thread, "perm.asked").length === 1);
+    await fake.idle();
+    const abandoned = "Fake agent ended its turn before this returned.";
+    expect(fake.dataOf(fake.thread, "tool.ended")).toMatchObject([{ callId: `${fake.execution()}/desk-1`, status: "aborted", output: abandoned }]);
+    const [ask] = fake.dataOf(fake.thread, "perm.asked");
+    expect(fake.dataOf(fake.thread, "perm.answered")).toEqual([{ askId: ask.askId, decision: "cancelled" }]);
+    await until(() => fake.answers().length === 2);
+    expect(fake.answers()[1]).toEqual({ method: "tools/call", result: { content: [{ type: "text", text: abandoned }], isError: true } });
+    // The card closed with the call, so a late answer saves nothing.
+    expect(fake.replies.answer(fake.thread, ask.askId, "allow_once")).toBe("closed");
+    expect(listMemories(db)).toEqual([]);
+  });
 });

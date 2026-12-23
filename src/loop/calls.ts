@@ -17,7 +17,7 @@ type Asked = EventData["perm.asked"];
 type Answered = EventData["perm.answered"];
 // What the single writer needs: after a restart only the log has it.
 export type CallLedger = { executionId: string; endedCalls: Set<string> };
-type CallingReply = CallLedger & { stopped: boolean; controller: AbortController; peer?: PeerStart };
+type CallingReply = CallLedger & { stopped: boolean; peer?: PeerStart };
 // Passed to runCall rather than given here, since asks itself writes through endCalls.
 type Asks = Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
 
@@ -76,10 +76,12 @@ export function createCalls(deps: CallDeps) {
   }
 
   // `about` is what the step knows about this call that the rules don't.
+  // Its cards wait on the call's own signal, which for an agent's call of
+  // desk's tools also fires when the agent's turn ends (src/agents/desk-tools.ts).
   async function runCall(asks: Asks, thread: string, reply: CallingReply, call: ToolCall, defs: ToolDef[], ctx: ToolCtx, about: { unrewindable: boolean; unrecorded?: () => Promise<Unrecorded> }) {
-    if (!(await asks.mayRun(thread, reply, call, ctx.workspace, about))) return;
+    if (!(await asks.mayRun(thread, reply, call, ctx.workspace, about, ctx.signal))) return;
     const startedAt = Date.now();
-    const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request);
+    const ask = (request: OwnerAsk) => asks.askForTool(thread, reply, call, request, ctx.signal);
     // Read after any approval wait, so a switch turned off meanwhile holds.
     const callCtx = { ...ctx, call: call.id, ask, readEnvFiles: deps.readEnvFiles(ctx.workspace) };
     const result = await runTool(defs, { name: call.name, input: call.input }, callCtx);
