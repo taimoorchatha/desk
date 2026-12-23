@@ -1,8 +1,8 @@
 // "Run commands in the sandbox": the owner's guarded route writes it to
 // permissions.json (a version is kept each time), so a chat can't reach it.
-// Turning it off asks first, in words that say what it exposes. Only commands
-// started after the change follow it: a program already running keeps the
-// sandbox it started with until it restarts, which the row's help says.
+// Turning it off asks first, in words that say what it exposes. Programs
+// started after the change follow it; one already running restarts under it
+// on its next use, which the row's help says.
 import { useState } from "react";
 import { SettingRow } from "../settings/row.tsx";
 import { type SandboxFields, saveSandbox } from "./state.ts";
@@ -10,7 +10,7 @@ import { type SandboxFields, saveSandbox } from "./state.ts";
 const WARNING =
   "Off, every command a chat runs runs as you, with your whole account: every file in your home folder (SSH keys, .env files, other projects), the network, and desk's own files, permissions.json included. YOLO stops until it's back on. A red banner shows on every page while it's off.";
 const RESTART =
-  "It applies to commands started from now on. An agent (Claude Code, Codex, Kiro), a local connector or the agent's browser that is running now keeps the sandbox it started with until it restarts: an agent stops after a few idle minutes, or restart desk to apply it to everything at once.";
+  "It applies to commands started from now on. An agent (Claude Code, Codex, Kiro), a local connector or the agent's browser that is running now restarts under it on its next use, and stops after a few idle minutes; until then the red banner stays up and YOLO stays paused. Restart desk to apply it to everything at once.";
 
 export function SandboxSwitch({ sandbox }: { sandbox: SandboxFields }) {
   const [isAsking, setIsAsking] = useState(false);

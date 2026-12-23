@@ -235,6 +235,32 @@ test.skipIf(noSandbox)("a changed workspace, .env switch or local ports restart 
   expect(browsers.hostPid(a.thread)).toBe(pid);
 }, 30_000);
 
+// The host keeps the sandbox it started in (or its lack), so the sandbox's switch changing either way restarts it.
+test.skipIf(noSandbox)("turning the sandbox off or back on restarts the browser on its next call", async () => {
+  const savedDeskHome = config.home;
+  const deskHome = join(base, "desk-home-switch");
+  mkdirSync(deskHome);
+  config.home = deskHome;
+  const restarted = "The browser restarted because the sandbox was turned on or off, which closed its tabs; this is a new, empty one.";
+  try {
+    const browsers = sessions();
+    const a = chat("switch");
+    await browsers.call(a, "echo", {});
+    let pid = browsers.hostPid(a.thread)!;
+    for (const on of [false, true]) {
+      writeFileSync(join(deskHome, "permissions.json"), JSON.stringify({ rules: [], sandbox: { on } }));
+      expect(await browsers.call(a, "echo", {})).toMatchObject({ ok: true, note: restarted });
+      expect(browsers.hostPid(a.thread)).not.toBe(pid);
+      expect(await waitGone(pid)).toBe(true);
+      pid = browsers.hostPid(a.thread)!;
+    }
+    expect(await browsers.call(a, "echo", {})).toMatchObject({ ok: true, note: undefined });
+    expect(browsers.hostPid(a.thread)).toBe(pid);
+  } finally {
+    config.home = savedDeskHome;
+  }
+}, 30_000);
+
 test.skipIf(notMac)("a pid file naming a live, unrelated process kills nothing, and the entry is dropped", async () => {
   const sleeper = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
   const pidFile = join(base, "unrelated.json");

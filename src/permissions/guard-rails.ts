@@ -57,9 +57,14 @@ function sandboxRail(file: string): GuardRail {
   const rail = {
     id: "sandbox",
     title: "The sandbox commands run in",
-    howToChange: `Settings → Guard rails, "Run commands in the sandbox" (sandbox.on in ${file}), for commands started after the change. DESK_UNSANDBOXED=1 in the shell that starts desk turns it off for that run, whatever the switch says.`,
+    howToChange: `Settings → Guard rails, "Run commands in the sandbox" (sandbox.on in ${file}), for programs started after the change; a running agent, browser or local connector restarts under it on its next use. DESK_UNSANDBOXED=1 in the shell that starts desk turns it off for that run, whatever the switch says.`,
   };
   const status = sandboxStatus();
+  // Back on, but what started while it was off runs without it until it restarts or ends.
+  if ("unsandboxed" in status && status.by === "still-running") {
+    const detail = "On for new commands, but programs started while it was off still run with no sandbox, as you, until they restart on their next use or end.";
+    return { ...rail, state: "loosened", detail, source: `${file}, sandbox` };
+  }
   if ("unsandboxed" in status) {
     const source = status.by === "shell" ? `DESK_UNSANDBOXED=1 ${SHELL}` : `${file}, sandbox`;
     return { ...rail, state: "loosened", detail: "Off: commands run with no sandbox, as you.", source };

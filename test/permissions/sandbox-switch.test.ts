@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { config } from "../../src/config.ts";
 import { guardRailState } from "../../src/permissions/guard-rails.ts";
 import { loadSandboxSwitch } from "../../src/permissions/sandbox-switch.ts";
-import { defaultPolicy, launchArgv, sandboxAvailable, sandboxStatus, threadTempDir, unsandboxedBy } from "../../src/sandbox/index.ts";
+import { isYoloOffered } from "../../src/awareness/notes.ts";
+import { YOLO_DEFAULTS } from "../../src/permissions/rules.ts";
+import { defaultPolicy, killTree, launchArgv, sandboxAvailable, sandboxedSpawn, sandboxStatus, startedUnsandboxed, threadTempDir, unsandboxedBy } from "../../src/sandbox/index.ts";
 import { editFileTool } from "../../src/tools/edit-file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
@@ -59,6 +61,27 @@ test("sandbox.on false turns it off for the next call, and the guard-rail row sa
   expect(rail().howToChange).toContain(`"Run commands in the sandbox"`);
   write({ rules: [], sandbox: { on: true } });
   expect(sandboxStatus()).not.toHaveProperty("unsandboxed");
+});
+
+// An agent, the browser host or a local server outlives the switch turned back on; until it ends, nothing says "on".
+test("back on while a program started with it off still runs: status, row and YOLO stay off until it ends", async () => {
+  write({ rules: [], sandbox: { on: false } });
+  const child = sandboxedSpawn(["/bin/sh", "-c", "sleep 30"], defaultPolicy(ws, threadTempDir(thread), false), { cwd: ws, env: {} });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  try {
+    expect(startedUnsandboxed(child.pid)).toBe(true);
+    write({ rules: [], sandbox: { on: true } });
+    expect(unsandboxedBy()).toBeUndefined();
+    expect(sandboxStatus()).toEqual({ unsandboxed: true, by: "still-running" });
+    expect(isYoloOffered(() => YOLO_DEFAULTS)).toBe(false);
+    expect(rail()).toMatchObject({ state: "loosened", source: `${file}, sandbox` });
+    expect(rail().detail).toContain("programs started while it was off still run with no sandbox");
+  } finally {
+    killTree(child.pid!);
+    await exited;
+  }
+  expect(sandboxStatus()).toEqual({ kind: sandboxAvailable() ?? null });
+  expect(startedUnsandboxed(child.pid)).toBe(false);
 });
 
 test("a switch desk can't read keeps the sandbox on and says why", () => {

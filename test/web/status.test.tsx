@@ -62,6 +62,13 @@ test("a sandbox turned off in Settings shows the same red banner, naming where t
   expect(text).not.toContain("DESK_UNSANDBOXED");
 });
 
+test("a sandbox back on while programs started without it still run keeps the red banner, saying so", async () => {
+  const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { unsandboxed: true, by: "still-running" } };
+  const text = await renderWithStatus(Response.json(status));
+  expect(text).toContain("Unsandboxed: the sandbox is back on, but programs started while it was off still run");
+  expect(text).not.toContain("DESK_UNSANDBOXED");
+});
+
 test("turning the sandbox off in Settings shows the banner at once, with no reload", async () => {
   let sandbox: object = { kind: "seatbelt" };
   spyOn(globalThis, "fetch").mockImplementation((async () => Response.json({ llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox })) as any);

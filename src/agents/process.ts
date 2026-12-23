@@ -2,7 +2,7 @@
 // started through desk's sandbox with its profile's policy, stdin piped for
 // ACP, and the last 4 KB of its stderr kept so a crash can say why.
 import type { Readable, Writable } from "node:stream";
-import { sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { sandboxedSpawn, startedUnsandboxed, threadTempDir } from "../sandbox/index.ts";
 import { createAcpClient, type AcpClient, type AcpClientOptions } from "./acp/client.ts";
 import { agentEnv, agentPolicy, type AgentProfile, type Found } from "./profile.ts";
 
@@ -18,6 +18,7 @@ export type AgentProcess = {
   exited: Promise<string>;
   stderrTail(): string;
   stop(): void;
+  unsandboxed: boolean; // started with the sandbox off, so it can be restarted once it is back on
 };
 
 export type AgentChat = { thread: string; workspace: string };
@@ -34,6 +35,7 @@ export function startAgentProcess(
   const stop = () => stopper.abort();
   const env = agentEnv(profile, found, threadTmp);
   const child = sandboxedSpawn(profile.argv(found), policy, { cwd: chat.workspace, env, signal: stopper.signal, stdin: "pipe" });
+  const unsandboxed = startedUnsandboxed(child.pid);
 
   let stderr = "";
   child.stderr!.setEncoding("utf8");
@@ -56,7 +58,7 @@ export function startAgentProcess(
     });
   });
   const client = createAcpClient({ input: oneChunkPerTurn(child.stdout!), output: boundedInput(child.stdin!, stop), ...handlers });
-  return { client, exited, stderrTail: () => stderr, stop };
+  return { client, exited, stderrTail: () => stderr, stop, unsandboxed };
 }
 
 // Bun reads a pipe for as long as it holds data, so an agent writing faster

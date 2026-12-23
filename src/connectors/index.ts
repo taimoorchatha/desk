@@ -12,6 +12,7 @@ import { z } from "zod";
 import { type ConnectorSwitches, loadConnectorSwitches } from "../permissions/rules.ts";
 import { type ConnectorServer, readSettings, settingsSchema, writeSettings } from "../settings/file.ts";
 import { scrubKey } from "../llm/endpoints.ts";
+import { unsandboxedBy } from "../sandbox/index.ts";
 import { eventsOfTypes } from "../store/events.ts";
 import { startedAbove } from "../store/lineage.ts";
 import type { EventData, StoredEvent, ToolDef } from "../types.ts";
@@ -164,8 +165,10 @@ export function createConnectors(opts: ConnectorsOpts) {
   }
 
   // One connection per server, made again when what it was made from changes.
+  // A local server's process keeps the sandbox it started in (or its lack), so the switch is part of its key.
   function liveFor(server: ConnectorServer): Live {
-    const key = JSON.stringify([server.kind, server.url, server.command, server.env, server.secretEnv, switchesOf(server.id)]);
+    const isLocalUnsandboxed = server.kind === "local" && unsandboxedBy() !== undefined;
+    const key = JSON.stringify([server.kind, server.url, server.command, server.env, server.secretEnv, switchesOf(server.id), isLocalUnsandboxed]);
     const existing = lives.get(server.id);
     if (existing?.key === key) return existing;
     if (existing) dropLive(server.id, existing);

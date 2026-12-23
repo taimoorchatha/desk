@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config.ts";
 import type { BrowserView } from "../types.ts";
-import { browserPolicy, browsersFolder, defaultPolicy, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { browserPolicy, browsersFolder, defaultPolicy, killTree, sandboxedSpawn, startedUnsandboxed, threadTempDir, unsandboxedBy } from "../sandbox/index.ts";
 import { allowedEnv } from "../tools/run-command.ts";
 import { bundleHost } from "./dev-host.ts";
 import { endLeftoverHosts, identityOf, writeHostEntries } from "./host-pids.ts";
@@ -55,6 +55,7 @@ const CLOSE_GRACE_MS = 3_000;
 const NOT_INSTALLED = "The browser isn't installed. The owner can install it in Settings → Browser.";
 const RESTARTED = "The browser restarted with the network, which closed its tabs; this is a new, empty one.";
 const RESTARTED_SETTINGS = "The browser restarted under new settings (the workspace, .env files or local ports), which closed its tabs; this is a new, empty one.";
+const RESTARTED_SANDBOX = "The browser restarted because the sandbox was turned on or off, which closed its tabs; this is a new, empty one.";
 
 const reply = z.union([
   z.object({ id: z.number().int(), ok: z.literal(true), result: z.record(z.string(), z.unknown()) }).strict(),
@@ -80,6 +81,7 @@ interface Host {
   workspace: string;
   readEnvFiles: boolean;
   localPorts: number[];
+  unsandboxed: boolean; // started with the sandbox off
   pending: Map<number, (result: CallResult) => void>;
   // The last request in line; the next is written only once it is settled.
   queue: Promise<unknown>;
@@ -211,7 +213,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     let ended = () => {};
     const gone = new Promise<void>((resolve) => (ended = resolve));
     const { thread, network, workspace, readEnvFiles, localPorts } = chat;
-    const host: Host = { thread, child, network, workspace, readEnvFiles, localPorts, pending: new Map(), queue: Promise.resolve(), nextId: 1, calls: 0, lastUsed: performance.now(), exited: false, gone };
+    const unsandboxed = startedUnsandboxed(child.pid);
+    const host: Host = { thread, child, network, workspace, readEnvFiles, localPorts, unsandboxed, pending: new Map(), queue: Promise.resolve(), nextId: 1, calls: 0, lastUsed: performance.now(), exited: false, gone };
     let buffer = "";
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (text: string) => {
@@ -298,6 +301,8 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   // rules, so a call that needs other settings needs a new host. Returns the
   // note that tells the chat so.
   function restartNote(host: Host, chat: BrowserChat): string | undefined {
+    const isSameSandbox = host.unsandboxed === (unsandboxedBy() !== undefined);
+    if (!isSameSandbox) return RESTARTED_SANDBOX;
     if (chat.network && !host.network) return RESTARTED;
     const samePorts = host.localPorts.join() === chat.localPorts.join();
     const sameRules = host.workspace === chat.workspace && host.readEnvFiles === chat.readEnvFiles && samePorts;

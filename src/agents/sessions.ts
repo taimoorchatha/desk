@@ -1,8 +1,10 @@
 // One live agent process per chat (docs/spec/acp.md, decision 7). A chat's
 // first turn starts its program and opens its session. Later turns reuse the
-// process until the chat moves folder, the process exits or sits idle, or a
-// new chat needs its place under the cap on live processes.
+// process until the chat moves folder, the sandbox's switch changes, the
+// process exits or sits idle, or a new chat needs its place under the cap on
+// live processes.
 import packageJson from "../../package.json";
+import { unsandboxedBy } from "../sandbox/index.ts";
 import { AcpError } from "./acp/client.ts";
 import { type AgentOption, readAgentOptions } from "./options.ts";
 import { type AgentProcess, startAgentProcess } from "./process.ts";
@@ -307,8 +309,10 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
   // A turn on the chat's agent, with its process started and its session opened when needed.
   async function run<T>(chat: ChatOnAgent, turn: (session: AgentSession) => Promise<T>, waiting: Waiting = {}): Promise<T> {
     const current = live.get(chat.thread);
-    const isReusable = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
-    if (current && isReusable) return use(chat, current, { isNew: false }, turn);
+    const isSameAgent = current?.profile.id === chat.profile.id && current.workspace === chat.workspace;
+    // An agent started with the sandbox off must not keep running once it is back on, nor the other way.
+    const isSameSandbox = current?.agent.unsandboxed === (unsandboxedBy() !== undefined);
+    if (current && isSameAgent && isSameSandbox) return use(chat, current, { isNew: false }, turn);
     stop(chat.thread);
     const entry = await startWhenRoom(chat, waiting);
     const opened = await openUnlessStopped(entry, chat, waiting.signal).catch((err) => {

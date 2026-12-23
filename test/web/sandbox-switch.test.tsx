@@ -62,9 +62,9 @@ test("on as shipped; unticking asks first, Cancel writes nothing, and the yes tu
   const button = (text: string) => ui.all("button").find((each) => each.textContent === text);
   expect(ui.text()).toContain("Run commands in the sandbox");
   expect(props(box()).checked).toBe(true);
-  // Before anything is chosen, the row says which programs follow it and which need a restart.
+  // Before anything is chosen, the row says when running programs follow it.
   expect(ui.text()).toContain("It applies to commands started from now on.");
-  expect(ui.text()).toContain("keeps the sandbox it started with until it restarts");
+  expect(ui.text()).toContain("running now restarts under it on its next use");
 
   await act(async () => props(box()).onChange({ target: { checked: false } }));
   expect(ui.text()).toContain("Turn the sandbox off? Every command a chat runs will run as you, able to read and change every file in your home folder (SSH keys and .env files too), use the network");

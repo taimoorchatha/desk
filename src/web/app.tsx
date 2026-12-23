@@ -14,7 +14,7 @@ import { StoreContext, useRestart, type Store } from "./store.ts";
 import { useThemeApplier } from "./theme.ts";
 
 export type Status =
-  | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true; by?: "shell" | "settings" } }
+  | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true; by?: "shell" | "settings" | "still-running" } }
   | "signed-out"
   | null;
 
@@ -46,18 +46,20 @@ function Desk({ store }: { store: Store }) {
   if (status === "signed-out") return <SignedOut reason={expired ? "expired" : null} />;
   const sandbox = status?.sandbox;
   const isUnsandboxed = sandbox !== undefined && "unsandboxed" in sandbox;
-  const offInSettings = isUnsandboxed && sandbox.by === "settings";
+  const offBy = isUnsandboxed ? sandbox.by : undefined;
   const banner = (
     <>
       {isUnsandboxed && (
         <div className="banner danger">
-          {offInSettings ? (
+          {offBy === "settings" && (
             <>
               Unsandboxed: you turned the sandbox off in <a href="#settings/guard-rails">Settings → Guard rails</a>, so commands run with your whole account, your files and the network.
             </>
-          ) : (
-            "Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network."
           )}
+          {offBy === "still-running" &&
+            "Unsandboxed: the sandbox is back on, but programs started while it was off still run with your whole account, your files and the network. Each restarts in the sandbox on its next use; restart desk to end them all now."}
+          {(offBy === "shell" || offBy === undefined) &&
+            "Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network."}
         </div>
       )}
       {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}

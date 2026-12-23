@@ -70,8 +70,10 @@ test("the owner turns it off: saved as a version, the next command runs unsandbo
   const on = await state(await put({ on: true }));
   expect(on.sandbox?.on).toBe(true);
   expect(on.versions).toHaveLength(1);
-  expect(row(on.rails).state).toBe("default");
+  // The command's checkpoint git, started while it was off, may still run; the status says off until it ends.
+  for (let tries = 0; tries < 250 && "unsandboxed" in sandboxStatus(); tries++) await Bun.sleep(20);
   expect(sandboxStatus()).not.toHaveProperty("unsandboxed");
+  expect(row((await state()).rails).state).toBe("default");
 });
 
 test("a misspelt key or a value that isn't true or false is refused and changes nothing", async () => {

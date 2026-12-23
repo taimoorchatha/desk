@@ -309,8 +309,9 @@ export function sandboxAvailable(): "seatbelt" | "bwrap" | undefined {
 // Who turned the sandbox off, if anyone: the shell that started desk with
 // DESK_UNSANDBOXED=1, which wins for that run, or the owner's switch in
 // Settings → Guard rails. The switch is read per call, so a change applies
-// to the next command started; a program already running keeps the sandbox
-// it started in.
+// to the next program started. One already running keeps the sandbox it
+// started in; agents, the browser host and local connectors compare it with
+// this (startedUnsandboxed) and restart on their next use.
 export function unsandboxedBy(): "shell" | "settings" | undefined {
   if (config.unsandboxed) return "shell";
   const isSwitchedOff = !loadSandboxSwitch(join(config.home, "permissions.json")).on;
@@ -318,9 +319,13 @@ export function unsandboxedBy(): "shell" | "settings" | undefined {
 }
 
 // What /api/status reports. kind null means commands are refused.
-export function sandboxStatus(): { kind: "seatbelt" | "bwrap" | null } | { unsandboxed: true; by: "shell" | "settings" } {
+// "still-running": the switch is back on, but a program started while it was
+// off still runs without the sandbox, so YOLO stays paused and the banner
+// stays up until the last one restarts or ends.
+export function sandboxStatus(): { kind: "seatbelt" | "bwrap" | null } | { unsandboxed: true; by: "shell" | "settings" | "still-running" } {
   const by = unsandboxedBy();
   if (by) return { unsandboxed: true, by };
+  if (liveUnsandboxed.size > 0) return { unsandboxed: true, by: "still-running" };
   return { kind: sandboxAvailable() ?? null };
 }
 
@@ -334,12 +339,12 @@ export function launchArgv(
   policy: SandboxPolicy,
   cwd: string,
   kind = sandboxAvailable(),
-): { command: string[]; inPidNamespace: boolean } {
+): { command: string[]; inPidNamespace: boolean; unsandboxed: boolean } {
   const homes = bothEnds(homeNames());
   const lowPriority = [NICE, ...NICE_ARGS];
-  if (unsandboxedBy()) return { command: [...lowPriority, ...argv], inPidNamespace: false };
-  if (kind === "seatbelt") return { command: [...lowPriority, ...seatbeltArgs(argv, policy, homes)], inPidNamespace: false };
-  if (kind === "bwrap") return { command: [...lowPriority, ...bwrapArgs(argv, policy, homes, cwd)], inPidNamespace: true };
+  if (unsandboxedBy()) return { command: [...lowPriority, ...argv], inPidNamespace: false, unsandboxed: true };
+  if (kind === "seatbelt") return { command: [...lowPriority, ...seatbeltArgs(argv, policy, homes)], inPidNamespace: false, unsandboxed: false };
+  if (kind === "bwrap") return { command: [...lowPriority, ...bwrapArgs(argv, policy, homes, cwd)], inPidNamespace: true, unsandboxed: false };
   if (process.platform === "linux") throw new Error(BWRAP_MISSING);
   throw new Error(
     "desk found no sandbox for commands on this machine, so it won't run them. " +
@@ -356,6 +361,15 @@ process.on("exit", () => {
 // handler above then cleans up.
 process.on("SIGINT", () => process.exit(130));
 process.on("SIGTERM", () => process.exit(143));
+
+// The live processes started with the sandbox off (sandboxStatus).
+const liveUnsandboxed = new Set<number>();
+
+// Whether the program sandboxedSpawn started as pid ran with the sandbox off.
+// Asked right after the spawn, while it is sure to be in the set.
+export function startedUnsandboxed(pid: number | undefined): boolean {
+  return pid !== undefined && liveUnsandboxed.has(pid);
+}
 
 // Runs argv confined by the policy, in its own session, with stdout and
 // stderr piped. When it exits or the signal fires, everything it started is
@@ -386,11 +400,13 @@ export function sandboxedSpawn(
   const pid = child.pid;
   if (pid === undefined) return child; // it failed to start; the child emits "error"
   live.add(pid);
+  if (launch.unsandboxed) liveUnsandboxed.add(pid);
   const onAbort = () => killTree(pid);
   opts.signal?.addEventListener("abort", onAbort);
   if (opts.signal?.aborted) onAbort();
   child.once("exit", () => {
     live.delete(pid);
+    liveUnsandboxed.delete(pid);
     opts.signal?.removeEventListener("abort", onAbort);
     if (!launch.inPidNamespace) killLeftovers(pid);
   });
