@@ -102,10 +102,16 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
     const wasLoaded = seenCount.current > 0;
     const arrived = events.slice(seenCount.current);
     seenCount.current = events.length;
-    if (wasLoaded && arrived.some(isOwnersMessage)) {
+    const isOwnerSending = wasLoaded && arrived.some(isOwnersMessage);
+    // Below a window cut short by a jump nothing is drawn, so the list can't
+    // grow to tell onGrow; a message or a reply starting there is news.
+    const isNewsBelowCut = wasLoaded && until !== null && arrived.some(isNews);
+    if (isOwnerSending) {
       atBottom.current = true;
       setHasNew(false);
       setUntil(null);
+    } else if (isNewsBelowCut) {
+      setHasNew(true);
     }
     const newestReply = arrived.findLast((event) => textOfReply(event) !== "");
     if (wasLoaded && newestReply) setAnnouncedId(newestReply.id);
@@ -185,6 +191,7 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
         {end < shown.length && <button className="earlier" onClick={showLater}>Show later messages</button>}
         {end === shown.length && <LiveReply store={store} thread={thread} onGrow={onGrow} thinkingSince={thinkingSince} />}
         {hasNew && <button className="jump-latest" onClick={jumpToLatest}>New messages ↓</button>}
+        {!hasNew && end < shown.length && <button className="jump-latest" onClick={jumpToLatest}>Latest messages ↓</button>}
       </div>
       {!agent && <ConnectorsMenu thread={thread} events={events} running={running} />}
       <ComposerOrNotice store={store} thread={thread} running={running} events={events} autoFocus={autoFocus} />
@@ -266,6 +273,10 @@ function EmptyThread({ workspace }: { workspace: string | undefined }) {
 
 function isOwnersMessage(event: StoredEvent): boolean {
   return event.type === "msg.user" && !(event.data as EventData["msg.user"]).from;
+}
+
+function isNews(event: StoredEvent): boolean {
+  return event.type === "msg.user" || event.type === "msg.assistant" || event.type === "execution.started";
 }
 
 // A tool step without words has no text, so it isn't a finished reply.

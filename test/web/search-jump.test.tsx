@@ -133,6 +133,33 @@ test("a jump in a chat already open moves its window, and is taken only once", a
   // A newer message the owner sends brings the newest rows back.
   await act(async () => store.apply({ type: "event", event: message(2000) }));
   expect(labels().at(-1)).toBe("[m2000]");
+  expect(button("New messages ↓")).toBeUndefined();
+  await unmount();
+});
+
+// Rows below a cut-short window aren't drawn, so a reply there can't make the
+// list taller, which is how "New messages" otherwise learns of it.
+test("a window cut short by a jump offers the newest rows, and says when a reply lands below", async () => {
+  const store = longChat(2000);
+  const unmount = await mount(store);
+  await act(async () => jumpTo(jumpOf(100)));
+  expect(button("Latest messages ↓")).toBeDefined();
+  expect(button("New messages ↓")).toBeUndefined();
+
+  const reply = { executionId: "x1", model: "m", content: [{ type: "text", text: "a new reply" }], stopReason: "end_turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+  await act(async () => {
+    store.apply({ type: "event", event: event("t1", "execution.started", { executionId: "x1" }) });
+    store.apply({ type: "event", event: event("t1", "msg.assistant", reply) });
+    store.apply({ type: "event", event: event("t1", "execution.ended", { executionId: "x1", outcome: "done" }) });
+  });
+  expect(button("New messages ↓")).toBeDefined();
+
+  await act(async () => reactProps(button("New messages ↓")).onClick());
+  expect(labels().at(-1)).toBe("[m1999]");
+  expect(dom.container.textContent).toContain("a new reply");
+  expect(button("Show later messages")).toBeUndefined();
+  expect(button("New messages ↓")).toBeUndefined();
+  expect(button("Latest messages ↓")).toBeUndefined();
   await unmount();
 });
 
