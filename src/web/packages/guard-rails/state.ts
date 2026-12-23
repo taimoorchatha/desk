@@ -20,7 +20,9 @@ export type YoloFields = {
 };
 // The sandbox's switch as saved, and whether DESK_UNSANDBOXED=1 overrides it this run; null when desk can't read it.
 export type SandboxFields = { on: boolean; shellOff: boolean };
-export type GuardRails = { rails: GuardRail[]; versions: string[]; sandbox?: SandboxFields | null; yolo?: YoloFields | null };
+// "Skills run without asking" as saved; null when desk can't read it.
+export type SkillsFields = { runWithoutAsking: boolean };
+export type GuardRails = { rails: GuardRail[]; versions: string[]; sandbox?: SandboxFields | null; skills?: SkillsFields | null; yolo?: YoloFields | null };
 // `error` is why the last read failed. The rows from before it stay shown.
 type Shown = { answer: GuardRails | null; error: string | null };
 
@@ -55,6 +57,11 @@ async function save(path: string, changes: object): Promise<void> {
 
 export function saveYolo(changes: Partial<YoloFields>): Promise<void> {
   return save("/api/guard-rails/yolo", changes);
+}
+
+// The badge reads the rows, which this answer already carries.
+export function saveSkills(runWithoutAsking: boolean): Promise<void> {
+  return save("/api/guard-rails/skills", { runWithoutAsking });
 }
 
 // The unsandboxed banner reads desk's status, not this, so it is told too.
