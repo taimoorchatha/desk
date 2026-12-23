@@ -12,6 +12,7 @@ import { Slot } from "./slots.tsx";
 import { showingChats, useSignedOut } from "./socket.ts";
 import { StoreContext, useRestart, type Store } from "./store.ts";
 import { useThemeApplier } from "./theme.ts";
+import { UnsandboxedBanner, WarningMarks } from "./warnings.tsx";
 
 export type Status =
   | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true; by?: "shell" | "settings" | "still-running" } }
@@ -49,21 +50,10 @@ function Desk({ store }: { store: Store }) {
   const offBy = isUnsandboxed ? sandbox.by : undefined;
   const banner = (
     <>
-      {isUnsandboxed && (
-        <div className="banner danger">
-          {offBy === "settings" && (
-            <>
-              Unsandboxed: you turned the sandbox off in <a href="#settings/guard-rails">Settings → Guard rails</a>, so commands run with your whole account, your files and the network.
-            </>
-          )}
-          {offBy === "still-running" &&
-            "Unsandboxed: the sandbox is back on, but programs started while it was off still run with your whole account, your files and the network. Each restarts in the sandbox on its next use; restart desk to end them all now."}
-          {(offBy === "shell" || offBy === undefined) &&
-            "Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network."}
-        </div>
-      )}
+      {isUnsandboxed && <UnsandboxedBanner by={offBy} />}
       {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
       {restart === "failed" && <div className="banner">desk failed to start after a code change; fix it and save</div>}
+      <WarningMarks />
       <Slot name="status" props={{ store, status, page }} />
     </>
   );

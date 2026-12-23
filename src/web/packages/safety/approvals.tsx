@@ -7,7 +7,8 @@ import { deskFetch } from "../../api.ts";
 import { HiddenNote, Shown } from "../../hidden.tsx";
 import { agentOfChat } from "../../models.ts";
 import { type ChatHeaderProps, definePackage, type MessageRendererProps } from "../../slots.tsx";
-import { useStore, useThread } from "../../store.ts";
+import { useStore, useThread, useThreadLabel } from "../../store.ts";
+import { HideableBanner } from "../../warnings.tsx";
 import { sinceWorkspaceChange } from "../../../workspace/current.ts";
 
 type Asked = EventData["perm.asked"];
@@ -158,9 +159,17 @@ function allowsNetwork(event: StoredEvent): boolean {
 }
 
 export function NetworkBadge({ thread }: ChatHeaderProps) {
-  const events = useThread(useStore(), thread);
-  if (!sinceWorkspaceChange(events).some(allowsNetwork)) return null;
-  return <div className="banner">Network is allowed for every command and the browser in this chat: you chose "Always allow network in this chat".</div>;
+  const store = useStore();
+  const events = useThread(store, thread);
+  const title = useThreadLabel(store, thread);
+  const grant = sinceWorkspaceChange(events).find(allowsNetwork);
+  if (!grant) return null;
+  // The grant's id is the state: a grant in another folder, after a move, shows the banner again.
+  return (
+    <HideableBanner warning={`network:${thread}`} state={grant.id} mark={`Network allowed: ${title ?? "a chat"}`}>
+      Network is allowed for every command and the browser in this chat: you chose "Always allow network in this chat".
+    </HideableBanner>
+  );
 }
 
 export const approvals = definePackage({

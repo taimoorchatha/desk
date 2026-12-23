@@ -1,0 +1,7 @@
+/* The hide button is drawn by CSS, so a banner's text stays what it says. */
+.banner-hide { float: right; margin-left: var(--gap); padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; opacity: 0.7; }
+.banner-hide::before { content: "\2715"; }
+.banner-hide:hover, .banner-hide:focus-visible { opacity: 1; }
+.warning-marks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 2px var(--gap); }
+.warning-mark { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--warn-bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.warning-mark.danger { background: var(--danger); border-color: var(--danger); color: var(--bg); }

@@ -9,6 +9,7 @@ import { hasProviderModel, refreshModels, useModels } from "../models.ts";
 import { definePackage, type StatusItemProps } from "../slots.tsx";
 import { useSignedOut } from "../socket.ts";
 import { useLostAt, useRestart, type Store } from "../store.ts";
+import { HideableBanner } from "../warnings.tsx";
 import "./connect.css";
 
 // A reconnect that succeeds within this long is not worth a banner.
@@ -102,7 +103,7 @@ function useConnectOnStart(store: Store, status: StatusItemProps["status"]) {
   }, [store, status]);
 }
 
-function FakeModelBanner({ store, status, page }: StatusItemProps) {
+export function FakeModelBanner({ store, status, page }: StatusItemProps) {
   useConnectOnStart(store, status);
   const someProviderWorks = hasProviderModel(useModels());
   if (status?.llm !== "fake" || page) return null;
@@ -110,15 +111,15 @@ function FakeModelBanner({ store, status, page }: StatusItemProps) {
   // the note stays; a working provider only changes what it says.
   if (someProviderWorks) {
     return (
-      <div className="banner">
+      <HideableBanner warning="model-connection" state="claude-canned" mark="Claude isn't connected">
         Claude isn't connected: Claude chats get canned replies. <a href="#connect">Connect a model</a>
-      </div>
+      </HideableBanner>
     );
   }
   return (
-    <div className="banner">
+    <HideableBanner warning="model-connection" state="fake" mark="Fake model">
       Fake model: replies are canned. <a href="#connect">Connect a model</a> to talk to Claude.
-    </div>
+    </HideableBanner>
   );
 }
 
