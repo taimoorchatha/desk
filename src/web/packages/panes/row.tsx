@@ -60,7 +60,7 @@ function treeOf(threads: Map<string, ThreadSummary>): Tree {
 }
 
 // An open ask of a chat started under this row's chat, however deep, or of
-// one of their branches, as the sidebar's familyOf counts them. The row's
+// one of their branches, as the sidebar's familyOf looks for them. The row's
 // chat draws that ask's card, so folding the row must not hide it.
 export function familyAsk(state: ClientState, thread: string): string | null {
   const tree = treeOf(state.threads);

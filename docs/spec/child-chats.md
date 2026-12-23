@@ -233,7 +233,7 @@ The owner's decision: "don't ask me each time".
 
 ### 11. How the rest of desk sees a child
 
-- **Sidebar** (`src/web/packages/threads/`): children fold under their parent, collapsed by default: "▸ 3 chats · 1 running". Open, each is a row indented with ↳, newest first, with its own children folded the same way. A family where anyone needs the owner shows "!" on the top-most visible row, so a collapsed tree never hides an ask. Archived children leave with their parent. Workflow children never show.
+- **Sidebar** (`src/web/packages/threads/`): children fold under their parent, collapsed by default: "▸ 3 chats · 1 running", counting the chats directly under it, and as running each of those that runs or has a running chat under it (the owner chose direct counts on 2026-12-22). Open, each is a row indented with ↳, newest first, with its own children folded the same way. A family where anyone needs the owner shows "!" on the top-most visible row, so a collapsed tree never hides an ask. Archived children leave with their parent. Workflow children never show.
 - **The child's header:** one quiet line, "↳ under <parent title>" (a link), plus "budget 120k of 500k" for a model-started child until the owner takes it over. The parent's task message shows a "from <parent title>" tag.
 - **The parent's header:** "↳ 3 chats", only when it has children; it opens the same list as the sidebar.
 - **The `start_chat` card** in the parent's timeline: one line, "↳ Started "Fix the upload test" · GLM 5.4 · running · Open". While the parent waits and the child asks, the card grows a second line with the ask and its Allow, Deny and Always buttons, which answer through the child's own route. `read_chat`'s card shows the report folded.

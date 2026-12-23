@@ -63,13 +63,13 @@ test("the line unfolds the chats as indented rows, and folds them again", async 
   expect(link("b")).toBeUndefined();
 });
 
-test("the line counts a chat's chats at every depth and says how many are running", async () => {
+test("the line counts the chats directly under it, and a child as running when anything under it runs", async () => {
   await apply(created("d", "Compare prices", childOf("b")), event("d", "execution.started", { executionId: "x1" }));
   await mount();
-  expect(lines().map((line) => line.textContent)).toEqual(["▸ 3 chats · 1 running"]);
+  // b and c are under a; d, running, is under b.
+  expect(lines().map((line) => line.textContent)).toEqual(["▸ 2 chats · 1 running"]);
   await act(async () => reactProps(find(lines()[0], (node) => node.tagName === "button")).onClick());
-  // b has one of its own, folded the same way.
-  expect(lines().map((line) => line.textContent)).toEqual(["▾ 3 chats · 1 running", "▸ 1 chat · 1 running"]);
+  expect(lines().map((line) => line.textContent)).toEqual(["▾ 2 chats · 1 running", "▸ 1 chat · 1 running"]);
 });
 
 test("an ask in a folded chat puts a ! on the top visible row, and answering it takes the ! away", async () => {

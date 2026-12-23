@@ -119,19 +119,23 @@ export function hasOpenAsk(events: StoredEvent[] | undefined): boolean {
 
 export type Family = { count: number; running: number; needsYou: boolean };
 
-// Everything under a chat, however deep: what a folded line says. A branch or
-// side question of a chat under it counts for that chat, so a folded line
-// never hides an ask or a run.
+// What a folded line says: the chats directly under it, and how many of those
+// are running, themselves or anything under them. An ask is looked for at
+// every depth, with each chat's branches and side questions, so a folded line
+// never hides one.
 export function familyOf(tree: Tree, chat: string, events: Map<string, StoredEvent[]>): Family {
-  const family: Family = { count: 0, running: 0, needsYou: false };
-  const pending = [...(tree.under.get(chat) ?? [])];
-  for (let child = pending.pop(); child; child = pending.pop()) {
-    family.count += 1;
-    const branches = tree.branches.get(child.id) ?? [];
-    if (child.running || branches.some((branch) => branch.running)) family.running += 1;
-    const asks = [child, ...branches].some((each) => hasOpenAsk(events.get(each.id)));
-    if (asks) family.needsYou = true;
-    pending.push(...(tree.under.get(child.id) ?? []));
+  const children = tree.under.get(chat) ?? [];
+  const family: Family = { count: children.length, running: 0, needsYou: false };
+  for (const child of children) {
+    const below = [child];
+    let isRunning = false;
+    for (let next = below.pop(); next; next = below.pop()) {
+      const own = [next, ...(tree.branches.get(next.id) ?? [])];
+      if (own.some((each) => each.running)) isRunning = true;
+      if (own.some((each) => hasOpenAsk(events.get(each.id)))) family.needsYou = true;
+      below.push(...(tree.under.get(next.id) ?? []));
+    }
+    if (isRunning) family.running += 1;
   }
   return family;
 }
