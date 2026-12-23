@@ -252,7 +252,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
     openChat(thread, e.metaKey || e.ctrlKey);
   }
 
-  useEffect(() => followChatLinks(openChat), []);
+  useEffect(() => { return followChatLinks(openChat); }, []);
 
   // With no pane yet, a chat dropped anywhere on the page opens in the first one.
   function acceptChatDrag(e: DragEvent) {
