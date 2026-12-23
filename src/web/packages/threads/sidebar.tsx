@@ -106,8 +106,14 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   // A chat opened from a link or a notice shows, so its parents unfold.
   useEffect(() => {
     const byId = new Map(listed.map((thread) => [thread.id, thread]));
-    // A branch has no parent of its own: its chat does.
-    const parents = ancestorsOf(activeChatSummary, byId).filter((id) => !unfolded.has(id));
+    // A branch has no parent of its own: its chat does. A pinned chat sits in
+    // Pinned, so the families above it do not hold it: they stay as they are,
+    // and only the ones between the open chat and its nearest pinned chat unfold.
+    const pinnedIds = new Set(pinned.map((thread) => thread.id));
+    const chain = pinnedIds.has(activeChat!) ? [] : ancestorsOf(activeChatSummary, byId);
+    const firstPinned = chain.findIndex((id) => pinnedIds.has(id));
+    const holders = firstPinned === -1 ? chain : chain.slice(0, firstPinned + 1);
+    const parents = holders.filter((id) => !unfolded.has(id));
     if (parents.length > 0) setUnfolded(new Set([...unfolded, ...parents]));
   }, [activeChat, activeChatSummary?.parent]);
   const toggleFamily = (chat: string) => {

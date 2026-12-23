@@ -249,3 +249,16 @@ test("a pinned chat that sat under another keeps its ! in Pinned", async () => {
   const rowOfK = find(section(), (node) => node.tagName === "li" && node.attributes["data-thread"] === "k");
   expect(rowOfK.textContent).toContain("!");
 });
+
+test("opening a pinned chat that sat under another leaves that other chat's family folded", async () => {
+  await apply(created("k", "Kid", childOf("a")), created("j", "Jay", childOf("a")), pinned("k", 1));
+  await act(async () => root.render(<Sidebar store={store} active="k" defaultWorkspace="/home/me" version="" />));
+  expect(idsIn(mainList())).not.toContain("j");
+});
+
+test("opening a chat under a pinned chat unfolds only the families that hold it", async () => {
+  await apply(created("k", "Kid", childOf("a")), created("g", "Grandkid", childOf("k")), created("h", "Other grandkid", childOf("k")), pinned("k", 1));
+  await act(async () => root.render(<Sidebar store={store} active="g" defaultWorkspace="/home/me" version="" />));
+  expect(idsIn(section())).toContain("h");
+  expect(idsIn(mainList())).toEqual(["d", "c", "b", "a"]);
+});
