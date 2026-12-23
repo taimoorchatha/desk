@@ -3,7 +3,7 @@
 // later request. Each redacted event keeps the fields the API pairing needs, so
 // the conversation stays valid; only the fields that carry text are blanked.
 import type { Database } from "bun:sqlite";
-import { branchView } from "../branches/view.ts";
+import { branchOf, branchView } from "../branches/view.ts";
 import { redactedContent, replyCalls, withoutCallInput } from "../llm/content.ts";
 import { isBefore } from "../loop/order.ts";
 import { peerRedactFields } from "../peers/seam.ts";
@@ -316,8 +316,10 @@ function quotingQuestions(db: Database, target: StoredEvent): StoredEvent[] {
 // conversation as it was then (src/children/carry.ts), so its note goes with
 // any event that copy may hold: one its parent's view held when the note was
 // written. A branch of a chat on an agent carries the part before its fork
-// the same way (src/http/branches.ts). Blanked in its own thread, by its own
-// event.redacted. Read only when redacting, never on the request path.
+// the same way (src/http/branches.ts): only what the branch inherited, which
+// its own view holds, not the rest of its parent's. Blanked in its own
+// thread, by its own event.redacted. Read only when redacting, never on the
+// request path.
 function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
   // A view holds only events of its own chat, so only that chat's branches
   // and the children of its threads can have copied it.
@@ -326,11 +328,13 @@ function carryingNotes(db: Database, target: StoredEvent): StoredEvent[] {
   const children = db.query<{ id: string }, [string]>(sql).all(target.thread);
   const notes: StoredEvent[] = [];
   for (const child of children) {
-    const note = eventsOfTypes(db, ["msg.system"], child.id).find((event) => (event.data as EventData["msg.system"]).carried);
+    const own = threadEvents(db, child.id);
+    const note = own.find((event) => event.type === "msg.system" && (event.data as EventData["msg.system"]).carried);
     if (!note || !isBefore(target, note)) continue;
     const { text, carried } = note.data as EventData["msg.system"];
     if (text === REDACTED) continue;
-    const isCopied = branchView((id) => threadEvents(db, id), carried!.thread).some((event) => event.id === target.id);
+    const copiedFrom = branchOf(own) ? child.id : carried!.thread;
+    const isCopied = branchView((id) => threadEvents(db, id), copiedFrom).some((event) => event.id === target.id);
     if (isCopied) notes.push(note);
   }
   return notes;

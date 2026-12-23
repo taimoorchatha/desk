@@ -169,6 +169,17 @@ test("redacting a message in a Kiro chat blanks the transcript a branch carries 
   expect(blanked).toEqual([ofType(edit.json.thread, "msg.system")[0]!.id]);
 });
 
+test("redacting a Kiro chat's turn after the fork point leaves the branch's transcript, and a running branch doesn't hold it up", async () => {
+  const turns = kiroChat();
+  // Edit the third message: the branch carries turns 1 and 2 only.
+  const branch = (await fork("on-kiro", { at: turns[2]!.asked.id, how: "edit" })).json.thread;
+  desk.running.add(branch);
+  const res = await desk.api("/api/threads/on-kiro/redact", { eventId: turns[2]!.answer.id, reason: "leaked key" });
+  expect(res.status).toBe(200);
+  expect(ofType(branch, "event.redacted")).toEqual([]);
+  expect(notesOf(branch)[0]!.text).toContain("TWO");
+});
+
 test("a workflow's agent can't be branched, on a model or on Kiro: the chat it works for can", async () => {
   const words = 'This thread works for "New thread". Branch the chat it works for.';
   for (const provider of [{}, { model: "kiro", provider: "kiro" }]) {
