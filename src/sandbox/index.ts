@@ -112,13 +112,14 @@ export function hiddenPaths(): string[] {
 }
 
 // desk's guard rails and the owner's permission rules. `.env*` files are
-// protected too, by name, wherever they are (see isProtected).
+// protected too, by name, wherever they are (see isProtected), and so are
+// trusted folders' skills (trustedSkillFolders).
 // trust.json is left out: hidden with desk's data folder, it is out of reach
 // already.
 export function protectedPaths(): string[] {
   const rules = [join(config.home, "permissions.json"), ...homeNames().map((home) => join(home, ".desk", "permissions.json"))];
   const guardRails = GUARD_RAILS.map((path) => join(checkout, path));
-  return [...bothEnds([...guardRails, ...rules]), ...trustedSkillFolders()];
+  return bothEnds([...guardRails, ...rules]);
 }
 
 // A trusted folder's skills and agent profiles can reach a system prompt once
@@ -128,7 +129,7 @@ export function protectedPaths(): string[] {
 // paths that exist, so there a command can still create a missing folder; the
 // file tools refuse it everywhere, and a new skill still needs approval.
 const TRUSTED_FOLDER_PARTS = [".claude/skills", ".agents/skills", ".claude/agents"];
-function trustedSkillFolders(): string[] {
+export function trustedSkillFolders(): string[] {
   const { trust } = readTrust(join(config.home, "trust.json"));
   const trusted = trust.folders.filter((entry) => entry.trusted === true);
   const found: string[] = [];
@@ -150,6 +151,15 @@ function trustedSkillFolders(): string[] {
     }
   }
   return [...new Set(found)];
+}
+
+// Only the trusted parts inside a policy's own folders. Elsewhere both
+// sandboxes refuse every write already, while on Linux each part would be
+// bound readable over the home cover, opening another project's skills (and
+// .env files there) to every chat, and on macOS each adds rules to every
+// command's start-up.
+export function trustedSkillFoldersIn(roots: string[]): string[] {
+  return trustedSkillFolders().filter((path) => roots.some((root) => isInside(root, path)));
 }
 
 // macOS volumes ignore letter case, so `DIST/x` is `dist/x` once `dist` exists,
@@ -202,7 +212,8 @@ export function isProtected(path: string): boolean {
   const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(foldCase(candidate))));
   const isStray = candidates.some(isStrayHead);
   const isImportConfig = candidates.some(isImportConfigInCheckout);
-  return isEnvFile || isGitControl || isStray || isImportConfig || isUnderAny(path, protectedPaths());
+  const isGuarded = isUnderAny(path, [...protectedPaths(), ...trustedSkillFolders()]);
+  return isEnvFile || isGitControl || isStray || isImportConfig || isGuarded;
 }
 
 // Bun reads the nearest tsconfig.json or jsconfig.json, the nearest
@@ -288,15 +299,16 @@ export function threadTempDir(thread: string): string {
 // readEnvFiles comes from the owner's switch for this workspace, never from the model.
 export function defaultPolicy(workspace: string, threadTmp: string, network: boolean, readEnvFiles = false): SandboxPolicy {
   const readable = readablePaths();
+  const realWorkspace = realish(workspace);
   const policy: SandboxPolicy = {
-    workspace: realish(workspace),
+    workspace: realWorkspace,
     // As given, never resolved: if the temp folder has become a link, the
     // policy must name the link, which sandboxedSpawn refuses, and not the
     // link's target, which it would grant (audit B-1).
     writable: [threadTmp],
     readable,
     hidden: hiddenPaths(),
-    protected: protectedPaths(),
+    protected: [...protectedPaths(), ...trustedSkillFoldersIn([realWorkspace, threadTmp])],
     network,
     readEnvFiles,
   };

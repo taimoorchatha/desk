@@ -4,7 +4,7 @@
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { userHome } from "../config.ts";
-import { defaultPolicy, isHidden, workspaceProblem } from "../sandbox/index.ts";
+import { defaultPolicy, isHidden, trustedSkillFoldersIn, workspaceProblem } from "../sandbox/index.ts";
 import { realish } from "../tools/paths.ts";
 import { allowedEnv } from "../tools/run-command.ts";
 import type { SandboxPolicy } from "../types.ts";
@@ -137,7 +137,8 @@ export function agentPolicy(profile: AgentProfile, found: Found, workspace: stri
     ...policy,
     readable: [...new Set([...policy.readable, ...readable])],
     writable: [...policy.writable, ...writable],
-    protected: [...new Set([...policy.protected, ...readOnly])],
+    // A trusted folder inside one of the profile's writable folders keeps its skills protected.
+    protected: [...new Set([...policy.protected, ...readOnly, ...trustedSkillFoldersIn(writable)])],
   };
 }
 

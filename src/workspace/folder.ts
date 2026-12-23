@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { homeNames, userHome } from "../config.ts";
-import { protectedPaths, readablePaths, sharedFolders, workspaceProblem } from "../sandbox/index.ts";
+import { protectedPaths, readablePaths, sharedFolders, trustedSkillFolders, workspaceProblem } from "../sandbox/index.ts";
 import { expandHome, isInside, realish } from "../tools/paths.ts";
 
 export type FolderCheck = { folder: string } | { problem: string };
@@ -85,7 +85,7 @@ export function checkFolder(input: string, base?: string, opts: { forModel?: boo
   if (isInGit) return { problem: `${real} is inside a git folder's internals; pick the project folder` };
   // By location only. isProtected also matches file names (.env*, a stray
   // HEAD), and a folder named head or .env is written in like any other.
-  const isInProtected = protectedPaths().some((path) => isInside(path, real));
+  const isInProtected = [...protectedPaths(), ...trustedSkillFolders()].some((path) => isInside(path, real));
   if (isInProtected) return { problem: `${real} is protected by desk, so nothing in it could be written` };
   if (opts.forModel && isOwnerOnly(real)) {
     return { problem: `${real} holds settings or programs that run outside desk's sandbox, so only the owner can move this chat there, from the chat header.` };

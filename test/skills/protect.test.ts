@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
-import { isProtected, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
+import { defaultPolicy, isProtected, sandboxAvailable, threadTempDir } from "../../src/sandbox/index.ts";
 import { editFileTool } from "../../src/tools/edit-file.ts";
 import { runTool } from "../../src/tools/registry.ts";
 import { runCommandTool } from "../../src/tools/run-command.ts";
@@ -102,4 +102,22 @@ test("no chat can read where a trusted part links out to", async () => {
     const result = await command(ws, `cat ${join(secret, "id_ed25519")}`);
     expect(result.output).not.toContain("the owner's key");
   }
+});
+
+test("a chat's policy holds only the trusted parts inside its own folder", () => {
+  const { a, b } = siblings();
+  const parts = (ws: string) => defaultPolicy(ws, threadTempDir(thread), false).protected.filter((path) => path.startsWith(b));
+  expect(parts(a)).toEqual([]);
+  expect(parts(b)).toContain(join(b, ".claude", "skills"));
+  // A chat whose folder holds the trusted one still gets them.
+  expect(parts(join(b, ".."))).toContain(join(b, ".claude", "skills"));
+});
+
+test("a chat can't read another trusted folder's skill files", async () => {
+  const { a, b } = siblings();
+  mkdirSync(join(b, ".claude", "skills", "deploy"), { recursive: true });
+  writeFileSync(join(b, ".claude", "skills", "deploy", "token.txt"), "DEPLOY_TOKEN=secret-from-b\n");
+  if (skipWithoutSandbox(sandboxAvailable() !== undefined)) return;
+  const result = await command(a, `cat ${join(b, ".claude", "skills", "deploy", "token.txt")}`);
+  expect(result.output).not.toContain("secret-from-b");
 });
