@@ -93,7 +93,7 @@ test.skipIf(!chromium)("the owner signs in with a password and a one-time code, 
     // Frames came while the owner had the browser.
     expect(host.lines.some((line) => line.startsWith('{"event":"frame"'))).toBe(true);
     const handedBack = await host.call("owner", { on: false });
-    expect(handedBack).toMatchObject({ ok: true, result: { owner: false, tab: { url: `${origin}/account?from=login` } } });
+    expect(handedBack).toMatchObject({ ok: true, result: { owner: false, tab: { url: `${origin}/account` } } });
 
     // The agent's own calls go on with the owner's cookie, and can't type for the owner.
     await host.call("navigate", { url: `${origin}/account` });

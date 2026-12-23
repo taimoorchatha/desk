@@ -13,7 +13,7 @@ import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
 import { FIELD_ROLES, fieldAttributes, fieldKind, type FieldInfo, fieldName, typingTarget } from "./fields.ts";
 import { onPage, ownerInput, type OwnerInput } from "./owner-input.ts";
 import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
-import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab, tabTitle } from "./tabs.ts";
+import { addTab, agentUrl, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, noteOwnerPages, observed, type Session, type Tab, tabTitle } from "./tabs.ts";
 import { addressAllowed, CLOSED, checkUrl, isRefused, type UrlRules } from "./urls.ts";
 
 export interface HostIo {
@@ -109,7 +109,7 @@ async function start(io: HostIo, args: z.infer<typeof startArgs>): Promise<Sessi
     else socket.close({ code: 1008, reason: check.reason.slice(0, 120) });
   });
   // Saving never writes a .env file, whatever the owner's switch for reading them.
-  const session: Session = { browser, context, rules, saveRefusal: fileRefusal(args.workspace, false), tabs: [], current: "", downloads: [], owner: false };
+  const session: Session = { browser, context, rules, saveRefusal: fileRefusal(args.workspace, false), tabs: [], current: "", downloads: [], owner: false, ownerUrls: new Set() };
   context.on("page", (page) => void addTab(session, page));
   session.current = addTab(session, await context.newPage())!.id;
   return session;
@@ -156,6 +156,8 @@ async function withoutRefused<T>(session: Session, work: () => Promise<T>): Prom
   return result;
 }
 
+const pageUrl = (session: Session, page: Page) => cleanUrl(agentUrl(session, page.url()));
+
 async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   const page = currentPage(session);
   let response: Response | null;
@@ -167,7 +169,7 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   else if (args.go === "forward") response = await page.goForward();
   else response = await page.reload();
   await checkLanding(session, response);
-  return withoutRefused(session, async () => ({ url: cleanUrl(page.url()), title: cleanTitle(await page.title()), status: response?.status() ?? null }));
+  return withoutRefused(session, async () => ({ url: pageUrl(session, page), title: cleanTitle(await page.title()), status: response?.status() ?? null }));
 }
 
 // Playwright would wait its 30 s for a ref that isn't there, past desk's time
@@ -193,7 +195,7 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
   const page = currentPage(session);
   if (args.as === "text") {
     const content = await (args.ref ? (await byRef(page, args.ref)).innerText() : page.evaluate(PAGE_TEXT));
-    return { url: cleanUrl(page.url()), content: content.slice(0, HOST_TEXT_CAP) };
+    return { url: pageUrl(session, page), content: content.slice(0, HOST_TEXT_CAP) };
   }
   const options = { mode: "ai" as const, depth: args.depth };
   const json = await (args.ref ? (await byRef(page, args.ref)).ariaSnapshotJSON(options) : page.ariaSnapshotJSON(options));
@@ -207,7 +209,7 @@ async function read(session: Session, args: z.infer<typeof readArgs>) {
     }
   };
   await findFields(nodes);
-  return { url: cleanUrl(page.url()), content: renderSnapshot(nodes, fields).slice(0, HOST_TEXT_CAP) };
+  return { url: pageUrl(session, page), content: renderSnapshot(nodes, fields).slice(0, HOST_TEXT_CAP) };
 }
 
 // Password fields already draw as dots; payment and one-time-code fields are
@@ -221,9 +223,9 @@ async function screenshot(session: Session, args: z.infer<typeof screenshotArgs>
   for (const quality of [70, 50, 35]) {
     const options = { type: "jpeg" as const, quality, mask: page.frames().map((frame) => frame.locator(MASKED)) };
     const image = await (args.ref ? (await byRef(page, args.ref)).screenshot(options) : page.screenshot(options));
-    if (image.length <= IMAGE_CAP) return { url: cleanUrl(page.url()), jpeg: image.toString("base64") };
+    if (image.length <= IMAGE_CAP) return { url: pageUrl(session, page), jpeg: image.toString("base64") };
   }
-  return { url: cleanUrl(page.url()), tooDetailed: true };
+  return { url: pageUrl(session, page), tooDetailed: true };
 }
 
 // Playwright would wait 30 s for an element that never becomes clickable, past
@@ -242,7 +244,6 @@ async function click(session: Session, args: z.infer<typeof clickArgs>) {
 }
 
 export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step (browser_type with askOwner).";
-
 
 async function type(session: Session, args: z.infer<typeof typeArgs>) {
   const page = currentPage(session);
@@ -274,7 +275,7 @@ async function type(session: Session, args: z.infer<typeof typeArgs>) {
 async function describeTab(session: Session, tab: Tab) {
   const url = tab.page.url();
   if (isRefused(url, session.rules)) return { id: tab.id, url: "(a local or private address, closed to the browser)", title: "" };
-  return { id: tab.id, url: cleanUrl(url), title: cleanTitle(await tabTitle(tab)) };
+  return { id: tab.id, url: cleanUrl(agentUrl(session, url)), title: cleanTitle(await tabTitle(tab)) };
 }
 
 const tabNumber = (tab: Tab) => Number(tab.id.slice(1));
@@ -397,10 +398,15 @@ const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise
     return { entries: networkEntries(currentTab(session), after, failedOnly) };
   }],
   // The owner's turn (#109): an input's answer says nothing of what was sent.
-  ["owner", async (session, args) => ({ owner: (session.owner = argsOf(ownerArgs, "owner", args).on) })],
+  ["owner", async (session, args) => {
+    const { on } = argsOf(ownerArgs, "owner", args);
+    if (!on) noteOwnerPages(session);
+    return { owner: (session.owner = on) };
+  }],
   ["input", async (session, args) => {
     if (!session.owner) throw new Error("The owner hasn't taken over this browser, so desk sent the page nothing.");
     await ownerTurn(session, argsOf(ownerInput, "input", args));
+    noteOwnerPages(session);
     return { done: true };
   }],
   ["save_download", (session, args) => saveDownload(session, argsOf(saveArgs, "save_download", args))],

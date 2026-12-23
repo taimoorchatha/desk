@@ -64,7 +64,11 @@ async function askOwnerToTakeOver(request: string, ctx: ToolCtx, deps: BrowserTo
   if (!sessions.ownerHas(ctx.thread)) return { output: "The owner answered but didn't take over the browser.", isError: true };
   const parsed = resultOf(withTab({}), await sessions.call(chatOf(ctx, deps, false), "tabs", { action: "list" }));
   if (!parsed.ok) return parsed.result;
-  return actionResult(parsed.note, "The owner handed the browser back. Read the page to see where things stand.", parsed.value.tab, []);
+  // The host already cuts the query and fragment of a page the owner reached;
+  // this result follows the owner's turn directly, so it never relies on that.
+  const left = parsed.value.tab;
+  const tab = left && { ...left, url: left.url.split(/[?#]/, 1)[0]! };
+  return actionResult(parsed.note, "The owner handed the browser back. Read the page to see where things stand.", tab, []);
 }
 
 export function typeTool(deps: BrowserToolDeps): ToolDef<TypeInput> {

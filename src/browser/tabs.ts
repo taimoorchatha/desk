@@ -60,6 +60,21 @@ export interface Session {
   current: string;
   downloads: DownloadEntry[];
   owner: boolean; // the owner has taken the browser over (#109)
+  ownerUrls: Set<string>; // the addresses the owner's pages reached in their turns
+}
+
+// A page the owner reached in their turn can carry what they typed or what a
+// sign-in sent back in its address (a GET form's values, an OAuth code, a token
+// in the fragment), so the agent gets that address without its query and
+// fragment, as noteRequest does for every request.
+export function agentUrl(session: Session, url: string): string {
+  return session.ownerUrls.has(url) ? url.split(/[?#]/, 1)[0]! : url;
+}
+
+// framenavigated notes each page as the owner reaches it; this catches any
+// page whose event comes late, after each input and as the turn ends.
+export function noteOwnerPages(session: Session): void {
+  for (const tab of session.tabs) session.ownerUrls.add(tab.page.url());
 }
 
 export function currentTab(session: Session): Tab {
@@ -172,6 +187,9 @@ export function addTab(session: Session, page: Page): Tab | undefined {
   page.on("requestfinished", (request) => void noteRequest(session, tab, request));
   page.on("requestfailed", (request) => void noteRequest(session, tab, request, request.failure()?.errorText ?? "failed"));
   page.on("download", (download) => addDownload(session, download));
+  page.on("framenavigated", (frame) => {
+    if (session.owner && frame === page.mainFrame()) session.ownerUrls.add(frame.url());
+  });
   page.on("close", () => closeTab(session, tab));
   return tab;
 }

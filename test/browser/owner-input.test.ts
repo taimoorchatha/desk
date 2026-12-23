@@ -129,3 +129,27 @@ test("while the owner has the browser its frames come five a second and unmasked
   expect(masks[0]).toBe(1);
   expect(masks.at(-1)).toBe(0);
 }, 15_000);
+
+test("the agent gets the pages the owner reached without their query and fragment, and its own pages whole", async () => {
+  const main = { url: () => "https://example.com/mid?otp=424242" };
+  const fake = standIn(null, { mainFrame: () => main });
+  const replies = await run(fake, [
+    START,
+    { id: 2, op: "navigate", args: { url: "https://example.com/start?q=agent" } },
+    { id: 3, op: "owner", args: { on: true } },
+    () => fake.pages[0]!.emit("framenavigated", main),
+    { id: 4, op: "input", args: { kind: "open", url: "https://example.com/cb?code=OAUTH-CODE-123#access_token=TOKEN-456" } },
+    { id: 5, op: "owner", args: { on: false } },
+    { id: 6, op: "tabs", args: { action: "list" } },
+    { id: 7, op: "navigate", args: { url: "https://example.com/mid?otp=424242" } },
+    { id: 8, op: "navigate", args: { url: "https://example.com/next?page=2#top" } },
+  ]);
+  const urls = (replies as { result: { url?: string; tab: { url: string }; tabs?: { url: string }[] } }[]).map((reply) => reply.result);
+  expect(urls[1]).toMatchObject({ url: "https://example.com/start?q=agent", tab: { url: "https://example.com/start?q=agent" } });
+  expect(urls[4]!.tab.url).toBe("https://example.com/cb");
+  expect(urls[5]).toMatchObject({ tabs: [{ url: "https://example.com/cb" }], tab: { url: "https://example.com/cb" } });
+  // A page the owner passed through stays cut when the agent comes back to it.
+  expect(urls[6]).toMatchObject({ url: "https://example.com/mid", tab: { url: "https://example.com/mid" } });
+  expect(urls[7]).toMatchObject({ url: "https://example.com/next?page=2#top" });
+  for (const secret of ["OAUTH-CODE-123", "TOKEN-456", "424242"]) expect(JSON.stringify(replies)).not.toContain(secret);
+});

@@ -14,7 +14,7 @@ function fakeSessions(owner: { open: boolean; takes: boolean }) {
   const sessions: Sessions = {
     call: async (chat, op, args): Promise<CallResult> => {
       sent.push({ chat, op, args });
-      const result = { tabs: [], current: "t1", tab: { id: "t1", of: 1, url: "https://example.com/account?session=abc", title: "Account" } };
+      const result = { tabs: [], current: "t1", tab: { id: "t1", of: 1, url: "https://example.com/account?code=OAUTH-CODE-123#access_token=TOKEN-456", title: "Account" } };
       return { ok: true, result, note: owns ? NOTE : undefined };
     },
     close: async () => {},
@@ -60,6 +60,10 @@ test("the owner takes over from a once-only card, and the agent goes on after ha
   expect(fake.sent[0]!.chat.signal).toBe(ctx.signal);
   expect(result.isError).toBeUndefined();
   expect(result.output.startsWith(`${NOTE}\n\nThe owner handed the browser back.`)).toBe(true);
+  // The page a sign-in sent the owner to keeps its code and token out of the frame and the tab line.
+  expect(result.output).toContain("Tab t1 of 1: https://example.com/account ");
+  expect(result.output).not.toContain("OAUTH-CODE-123");
+  expect(result.output).not.toContain("TOKEN-456");
 });
 
 test("Not now, an answer without taking over, no open browser, and another chat's message each leave the browser alone", async () => {
