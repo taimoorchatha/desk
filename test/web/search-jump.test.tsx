@@ -289,7 +289,7 @@ const recordMessage = (i: number): StoredEvent => ({ ...event("r", "import.messa
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => recordMessage(from + n));
 
 // What the composer that continues a record asks for, so it draws.
-const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
+const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", effort: "high", efforts: ["low", "high"], tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
 
 function fakeRecordDesk(pages: Record<string, object>) {
   const urls: string[] = [];
