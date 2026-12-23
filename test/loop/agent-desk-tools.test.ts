@@ -141,6 +141,24 @@ describe.skipIf(noSandbox)("desk's chat tools in a chat on an agent", () => {
     expect(fake.dataOf(fake.thread, "msg.assistant")).toMatchObject([{ content: [{ type: "text", text: "It has 3 lines." }] }]);
   });
 
+  test("start_chat tells the agent its chats start on the owner's default for new chats, since this chat has no model of desk's", async () => {
+    const fake = agentDesk({ prompts: [{ steps: [{ mcp: { method: "tools/list" } }] }] });
+    fake.send("What can you start?");
+    await fake.idle();
+    const startChat = fake.answers()[0].result.tools.find((tool: { name: string }) => tool.name === "start_chat");
+    expect(startChat.description).toContain("on the owner's default model for new chats unless you name one");
+    expect(startChat.description).not.toContain("this chat's folder, model and provider");
+    expect(startChat.inputSchema).toMatchObject({
+      required: ["task"],
+      properties: {
+        model: { type: "string", description: "The owner's default model for new chats if absent" },
+        provider: { type: "string", description: "The provider that lists the model if absent" },
+        effort: { enum: ["low", "medium", "high", "xhigh", "max"], description: "The owner's default effort for new chats if absent" },
+        folder: { description: "Where it works; this chat's folder if absent, relative to it" },
+      },
+    });
+  });
+
   test("the agent hears when a chat it started finishes, and reads its report", async () => {
     const fake = agentDesk({ prompts: [
       { steps: [call("start_chat", { task: "Count the lines in README.md.", title: "Lines" }), chunk("Started it.")] },

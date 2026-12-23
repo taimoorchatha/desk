@@ -42,8 +42,28 @@ export function deskToolsOf(created: EventData["thread.created"]): ToolDef[] {
   return builtinTools.filter((def) => CHAT_TOOLS.has(def.name) && pinned.has(def.name));
 }
 
+// start_chat's own words (src/children/tools.ts) say its chats take this
+// chat's model and provider, which an agent chat doesn't have: its chats
+// start where a new chat from the owner would (src/children/create.ts).
+const AGENT_START_CHAT =
+  "Start a new chat under this one for a separate task, run by one of desk's models. It sees only the task you " +
+  "write, so put the whole brief in it, or set carry to also give it this conversation as text. It runs on its " +
+  "own, with desk's tools and never looser permissions, in this chat's folder unless you name another, and on " +
+  "the owner's default model for new chats unless you name one; a folder outside this chat's asks the owner. " +
+  "Returns the new chat's id at once; read its reply later with read_chat, or set wait to get the reply as this " +
+  "call's result. With chat, gives an idle chat this one started its next task instead. The owner can open the " +
+  "chat and join in.";
+
 export function mcpToolOf(def: ToolDef): McpTool {
-  return { name: def.name, description: def.description, inputSchema: def.inputSchema };
+  if (def.name !== "start_chat") return { name: def.name, description: def.description, inputSchema: def.inputSchema };
+  const { properties } = def.inputSchema as { properties: Record<string, object> };
+  const fields = {
+    ...properties,
+    model: { ...properties.model, description: "The owner's default model for new chats if absent" },
+    provider: { ...properties.provider, description: "The provider that lists the model if absent" },
+    effort: { ...properties.effort, description: "The owner's default effort for new chats if absent" },
+  };
+  return { name: def.name, description: AGENT_START_CHAT, inputSchema: { ...def.inputSchema, properties: fields } };
 }
 
 // The agent's calls of one turn. close() ends the turn for them: a call still
