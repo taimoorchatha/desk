@@ -8,7 +8,7 @@ import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import type { Bus } from "../bus.ts";
 import { config } from "../config.ts";
-import { listModelsQuickly } from "../http/thread-provider.ts";
+import { chooseStart, listModelsQuickly } from "../http/thread-provider.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { isPinnedIndexCurrent } from "../memory/section.ts";
 import { cleanTitle } from "../peers/seam.ts";
@@ -70,11 +70,18 @@ function composedSystem(db: Database, provider: string, model: string, folder: s
   return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home, db });
 }
 
-// A chat on an agent runs on no model of desk's, so a chat it starts takes
-// the owner's default model for new chats (Settings), unless the call names one.
-function ownersDefault() {
+// A chat on an agent runs on no model of desk's, so a chat it starts goes
+// where a new chat from the owner would (chooseStart): the provider and model
+// the call names, else the owner's defaults for new chats in settings.json,
+// and a listed model when those aren't listed. Agents are left out of the
+// list it picks from, since no budget can hold one.
+function agentChildStart(listed: ModelInfo[] | undefined, input: StartChatInput) {
+  if (!listed) return { refused: "The model list didn't answer; try again." };
+  const models = listed.filter((info) => agentName(providerOf(info)) === undefined);
   const defaults = effectiveDefaults(readSettings(join(config.home, "settings.json")).settings, config.defaults);
-  return { provider: defaults.provider ?? ANTHROPIC, model: defaults.model, effort: defaults };
+  const start = chooseStart(models, { provider: input.provider, model: input.model }, defaults);
+  if ("problem" in start) return { refused: start.problem };
+  return { provider: start.provider ?? ANTHROPIC, model: start.model, effort: defaults };
 }
 
 type Family = { depth: number; root: string };
@@ -161,16 +168,20 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   }
   const folder = checked.folder;
 
+  // An agent turn records no tokens, so no budget can hold an agent child, and
+  // an agent chat takes only the owner's messages (docs/spec/acp.md, decisions 4 and 8).
+  const agent = agentName(input.provider);
+  if (agent) return { refused: `A model can't start a chat on ${agent}: it reports no tokens, so no budget can hold it, and it takes only the owner's messages.` };
+  // Read at most once: an agent chat's child needs it to be placed, and the checks below read it too.
+  let listing: Promise<ModelInfo[] | undefined> | undefined;
+  const listOnce = () => (listing ??= listModelsQuickly(() => deps.llm.listModels()));
   const view = deps.viewOf(ctx.thread);
   const current = currentOf(view);
   const isOnAgent = agentName(providerOf(current.created)) !== undefined;
-  const start = isOnAgent ? ownersDefault() : { provider: providerOf(current.created), model: current.model, effort: { effort: current.effort, efforts: {} } };
-  const provider = input.provider ?? start.provider;
-  // An agent turn records no tokens, so no budget can hold an agent child, and
-  // an agent chat takes only the owner's messages (docs/spec/acp.md, decisions 4 and 8).
-  const agent = agentName(provider);
-  if (agent) return { refused: `A model can't start a chat on ${agent}: it reports no tokens, so no budget can hold it, and it takes only the owner's messages.` };
-  const model = input.model ?? start.model;
+  const parentsStart = { provider: input.provider ?? providerOf(current.created), model: input.model ?? current.model, effort: { effort: current.effort, efforts: {} } };
+  const start = isOnAgent ? agentChildStart(await listOnce(), input) : parentsStart;
+  if ("refused" in start) return start;
+  const { provider, model } = start;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so
   // its first request reads the parent's cache, unless a memory that prompt
@@ -179,7 +190,7 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const keepsSystem = isParentsModel && isParentsPlace && isPinnedIndexCurrent(deps.db, current.created);
   // A carried transcript is capped by the child's model's window, so carry needs the list on the parent's model too.
   const needsList = !keepsSystem || input.carry === true;
-  const listed = needsList ? await listModelsQuickly(() => deps.llm.listModels()) : undefined;
+  const listed = needsList ? await listOnce() : undefined;
   if (ctx.signal.aborted) return { refused: STOPPED };
   const info = listed?.find((each) => each.id === model && providerOf(each) === provider);
   if (!isParentsModel && !listed) return { refused: "The model list didn't answer; try again." };

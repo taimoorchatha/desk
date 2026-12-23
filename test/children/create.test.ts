@@ -115,9 +115,33 @@ test("a chat on an agent starts its child on the owner's default model for new c
     desk.deps.llm.listModels = async () => [...listed, { id: "other", name: "Other", contextWindow: 1000, efforts: [] }];
     const named = (await createChild(desk.deps, { task: TASK, model: "other" }, desk.ctx("a", ws, { call: "call-2" }))) as { chat: string };
     expect(desk.events(named.chat, "thread.created")[0]).toMatchObject({ model: "other" });
-    // A default the provider doesn't list is refused in the usual words, so the agent can name another.
+    // A default no provider lists falls back to a listed model, as a new chat's does.
     writeFileSync(settingsFile, JSON.stringify({ defaults: { model: "gone" } }));
-    expect(await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-3" }))).toEqual({ refused: "anthropic doesn't list gone." });
+    const fellBack = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-3" }));
+    expect(fellBack).toMatchObject({ line: expect.stringContaining("on fake (anthropic)") });
+  } finally {
+    rmSync(settingsFile, { force: true });
+  }
+});
+
+test("an agent chat's child starts where a new chat would, for an owner with no Anthropic and no saved defaults", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws, { provider: "kiro", model: "kiro", effort: "medium" });
+  // As desk's connection lists them: the owner's endpoint, then the agents that are on.
+  const gpt = (id: string) => ({ id, name: id, provider: "openai", contextWindow: 200_000, efforts: [] });
+  desk.deps.llm.listModels = async () => [gpt("gpt-x"), gpt("gpt-y"), { id: "kiro", name: "Kiro", provider: "kiro", contextWindow: 0, efforts: [] }];
+  const started = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws));
+  expect(started).toMatchObject({ line: expect.stringContaining("on gpt-x (openai)") });
+  expect(desk.events((started as { chat: string }).chat, "thread.created")[0]).toMatchObject({ model: "gpt-x", provider: "openai" });
+  // A model named without its provider finds the provider that lists it.
+  const named = await createChild(desk.deps, { task: TASK, model: "gpt-y" }, desk.ctx("a", ws, { call: "call-2" }));
+  expect(named).toMatchObject({ line: expect.stringContaining("on gpt-y (openai)") });
+  // Defaults that name an agent still start the child on one of desk's models.
+  const settingsFile = join(config.home, "settings.json");
+  writeFileSync(settingsFile, JSON.stringify({ defaults: { provider: "kiro", model: "kiro" } }));
+  try {
+    const onDesk = await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-3" }));
+    expect(onDesk).toMatchObject({ line: expect.stringContaining("on gpt-x (openai)") });
   } finally {
     rmSync(settingsFile, { force: true });
   }
