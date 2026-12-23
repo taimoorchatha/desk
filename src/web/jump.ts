@@ -14,6 +14,9 @@ const waiting = new Map<string, Jump>();
 const listeners = new Set<() => void>();
 const TEXT_NODE = 3;
 const HIGHLIGHT = "search-hit";
+// A pasted blob can hold a word a million times. Chrome throws on about 100k
+// ranges in one Highlight, and the first screenful is all a reader sees.
+const MAX_MARKS = 1000;
 let markedRow: Element | null = null;
 
 function notify() {
@@ -66,28 +69,33 @@ export function showJump(box: HTMLElement, jump: Jump): boolean {
 function markWords(row: Element, words: string[]): void {
   const canHighlight = typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
   if (!canHighlight) return;
-  const ranges: Range[] = [];
+  const highlight = new Highlight();
   for (const [node, start, end] of wordsIn(row, words)) {
     const range = document.createRange();
     range.setStart(node, start);
     range.setEnd(node, end);
-    ranges.push(range);
+    highlight.add(range);
   }
-  CSS.highlights.set(HIGHLIGHT, new Highlight(...ranges));
+  CSS.highlights.set(HIGHLIGHT, highlight);
 }
 
-// Where each word appears in the text under `root`, any case.
+// Where each word appears in the text under `root`, any case, the first
+// MAX_MARKS of them.
 export function wordsIn(root: Node, words: string[]): [Node, number, number][] {
   const lowered = words.map((word) => word.toLowerCase()).filter((word) => word !== "");
   const found: [Node, number, number][] = [];
   const visit = (node: Node) => {
+    if (found.length >= MAX_MARKS) return;
     if (node.nodeType !== TEXT_NODE) return node.childNodes.forEach(visit);
     const text = node.textContent ?? "";
     const lower = text.toLowerCase();
     // A few letters change length in lower case, and then the places would be wrong.
     if (lower.length !== text.length) return;
     for (const word of lowered) {
-      for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length)) found.push([node, at, at + word.length]);
+      for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + word.length)) {
+        if (found.length >= MAX_MARKS) return;
+        found.push([node, at, at + word.length]);
+      }
     }
   };
   visit(root);

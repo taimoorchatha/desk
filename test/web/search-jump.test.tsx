@@ -128,7 +128,6 @@ test("a jump in a chat already open moves its window, and is taken only once", a
   expect(labels()[0]).toBe("[m0000]");
   expect(labels().at(-1)).toBe("[m0150]");
   expect(marked().map((row) => row.attributes["data-event"])).toEqual(["msg50"]);
-  const Probe = () => <>{useJump("t1") ? "waiting" : "taken"}</>;
   expect(renderToString(<Probe />)).toBe("taken");
 
   // A newer message the owner sends brings the newest rows back.
@@ -148,13 +147,21 @@ test("a hit among the newest rows keeps the window and scrolls to it", async () 
   await unmount();
 });
 
-test("the words are marked with a highlight where the browser has one", async () => {
-  const ranges: { node: any; start: number; end: number }[] = [];
+type FakeRange = { node: any; start: number; end: number };
+
+// The Highlight API's few calls jump.ts makes. Like Chrome, a Highlight made
+// with too many ranges at once throws (60k works there, 100k throws).
+function fakeHighlights(): FakeRange[] {
+  const ranges: FakeRange[] = [];
   (globalThis as any).CSS = { highlights: new Map() };
   (globalThis as any).Highlight = class {
     ranges: unknown[];
     constructor(...given: unknown[]) {
+      if (given.length > 60_000) throw new RangeError("Maximum call stack size exceeded");
       this.ranges = given;
+    }
+    add(range: unknown) {
+      this.ranges.push(range);
     }
   };
   (document as any).createRange = () => {
@@ -162,12 +169,51 @@ test("the words are marked with a highlight where the browser has one", async ()
     ranges.push(range);
     return range;
   };
+  return ranges;
+}
+
+const Probe = () => <>{useJump("t1") ? "waiting" : "taken"}</>;
+
+test("the words are marked with a highlight where the browser has one", async () => {
+  const ranges = fakeHighlights();
   const store = longChat(10);
   jumpTo({ ...jumpOf(4), words: ["PANGOLIN", "m0004"] });
   const unmount = await mount(store);
   expect((globalThis as any).CSS.highlights.get("search-hit").ranges).toHaveLength(2);
   expect(ranges.map((range) => range.node.data.slice(range.start, range.end)).sort()).toEqual(["m0004", "pangolin"]);
   await unmount();
+});
+
+// A pasted base64 blob searched for "a": every letter is a match.
+test("a message with 100k matches is marked up to a cap, and the jump is taken", async () => {
+  fakeHighlights();
+  const store = longChat(10);
+  store.apply({ type: "event", event: { ...event("t1", "msg.user", { text: "A".repeat(100_000), clientId: "blob" }), id: "blob" } });
+  jumpTo({ thread: "t1", eventId: "blob", cursor: 0, words: ["a"] });
+  const unmount = await mount(store);
+  expect((globalThis as any).CSS.highlights.get("search-hit").ranges).toHaveLength(1000);
+  expect(renderToString(<Probe />)).toBe("taken");
+  await unmount();
+});
+
+test("a jump whose marking throws is still taken, so the chat opens again", async () => {
+  fakeHighlights();
+  (globalThis as any).Highlight = class {
+    constructor() {
+      throw new RangeError("Maximum call stack size exceeded");
+    }
+  };
+  const store = longChat(10);
+  jumpTo(jumpOf(4));
+  // React reports the throw; what matters is that the jump isn't left waiting.
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    await mount(store).catch(() => undefined);
+  } finally {
+    console.error = quiet;
+  }
+  expect(renderToString(<Probe />)).toBe("taken");
 });
 
 test("wordsIn finds every word in every text node, any case", () => {

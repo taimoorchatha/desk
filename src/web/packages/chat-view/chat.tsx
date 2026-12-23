@@ -142,12 +142,14 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
       setUntil(lastAt < shown.length - 1 ? shown[lastAt]!.id : null);
       return;
     }
+    // Taken first, so a row that makes marking throw can't leave the jump
+    // waiting to throw again each time this chat opens.
+    jumpDone(jump!);
     const box = list.current;
     if (box) showJump(box, jump!);
     // So the history that just loaded isn't taken for news below.
     seenHeight.current = box?.scrollHeight ?? 0;
     setHasNew(false);
-    jumpDone(jump!);
   });
   const thinkingSince = running ? openThinking(shown, index) : null;
   // `some` stops at the first message, which in a used thread is near the start.

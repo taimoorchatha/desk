@@ -119,8 +119,10 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
   }, [jump]);
   useLayoutEffect(() => {
     if (!isJumpLoaded || !box.current) return;
-    showJump(box.current, jump);
+    // Taken first, so a row that makes marking throw can't leave the jump
+    // waiting to throw again each time this record opens.
     jumpDone(jump);
+    showJump(box.current, jump);
   });
   // A record imported again after it grew says so with a newer import.complete.
   // Checked again when a load lands too, since the newer count may arrive
