@@ -39,6 +39,8 @@ function pairsOf(events: StoredEvent[]): Pairs {
 // one that keeps the record through it.
 function ContinueFromHere({ event }: { event: StoredEvent }) {
   const setFrom = useContext(ContinueFrom);
+  // A record drawn above the chat that continues it in place has no box to edit in.
+  if (!setFrom) return null;
   const data = event.data as Message;
   const isOwners = data.role === "user";
   const tip = isOwners ? "Start a new chat that carries this chat up to this message and lets you rewrite it." : "Start a new chat that carries this chat through this message.";

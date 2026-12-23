@@ -19,6 +19,7 @@ import type { Effort } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
+import { openThreadFrom } from "../../store.ts";
 import { leaveSummaryDraft } from "./continues.tsx";
 import { getJson, numberText } from "./requests.ts";
 
@@ -29,7 +30,8 @@ type Pick = { model: string; provider: string } | null;
 export type ContinuePoint = { id: string; text: string };
 
 // A record's messages set the point through this, from the record's panel.
-export const ContinueFrom = createContext<(point: ContinuePoint) => void>(() => {});
+// Null where the record's messages are drawn without this box (in-place.tsx).
+export const ContinueFrom = createContext<((point: ContinuePoint) => void) | null>(null);
 
 const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
 
@@ -83,7 +85,9 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     setEffort(null);
   }
 
-  // The new chat opens; the record stays as it was.
+    // A reply continues the record in place (#127): its chat takes the record's
+  // row and this tab. A summary, Find memories and Continue from here each
+  // open a chat of their own; the record stays as it was.
   async function send(how: "whole" | "recent" | "summarize" | "memories") {
     const message = text.trim();
     const takesText = how !== "summarize" && how !== "memories";
@@ -91,14 +95,18 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     setBusy(true);
     setError(null);
     try {
-      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id, effort: effort ?? undefined };
-      const { id } = await postJson(base, body);
+      const inPlace = takesText && !from ? true : undefined;
+      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id, effort: effort ?? undefined, inPlace };
+      const { id, existing } = await postJson(base, body);
+      // Another tab continued it first: the message goes to that chat.
+      if (existing) await postJson(`/api/threads/${encodeURIComponent(id)}/messages`, { text: message, clientId });
       if (how === "summarize" && from && message !== "") leaveSummaryDraft(id, message);
       // Find memories leaves the owner's draft for a continuation of their own.
       if (how !== "memories") setText("");
       setClientId(crypto.randomUUID());
       onLeaveFrom?.();
-      location.hash = `#t-${id}`;
+      if (inPlace) openThreadFrom({ from: thread, thread: id, beside: false });
+      else location.hash = `#t-${id}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -174,7 +182,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
       {fromLine}
       {how === "recent" && (
         <p className="notice">
-          The new chat carries the newest messages that fit; the earlier ones stay here. <button type="button" className="link" onClick={() => setRecent(false)}>Back</button>
+          This chat goes on with the newest messages that fit; the earlier ones stay readable here. <button type="button" className="link" onClick={() => setRecent(false)}>Back</button>
         </p>
       )}
       <textarea ref={box} aria-label="Continue this chat" placeholder="Continue this chat" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} autoFocus={autoFocus} disabled={busy} />
@@ -185,7 +193,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
       )}
       {checked && "problem" in checked && <p className="record-folder">The new chat works in your default folder: {checked.problem}</p>}
       <div className="composer-bar">
-        <span className="hint">Enter opens a new chat that carries this one · {tokensText(estimate.tokens)}</span>
+        <span className="hint">{from ? "Enter opens a new chat that carries this one" : "Enter continues this chat here"} · {tokensText(estimate.tokens)}</span>
         {findMemories}
         {picker}
         <button className="send record-send" disabled={busy || text.trim() === ""} onClick={() => void send(how)}>Send</button>

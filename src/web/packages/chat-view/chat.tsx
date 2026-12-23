@@ -180,6 +180,7 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
         <span key={announcedId}>{announced}</span>
       </div>
       <div className="messages" ref={list} onScroll={onScroll}>
+        {start === 0 && <Slot name="chat.before" props={{ store, thread }} />}
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start, end).map((event) => (

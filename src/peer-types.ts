@@ -98,4 +98,6 @@ export type ThreadSummary = {
   // whether an import finished it, whether its batch is undone, and the
   // source's id of the chat it sits under.
   imported?: { source: string; id: string; done: boolean; hidden: boolean; parent?: string };
+  // On a chat that continues an imported record in place (#127): the record it stands in for.
+  inPlaceOf?: string;
 };

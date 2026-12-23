@@ -1,0 +1,126 @@
+// An imported record continued in place (#127): its chat takes the record's
+// row, place and children, keeps the Imported mark, draws the record's
+// messages above its own, and opening the record opens the chat.
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import "../../src/web/packages/index.ts";
+import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
+import { listedThreads } from "../../src/web/packages/children/tree.ts";
+import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
+import { createStore, OPEN_THREAD, StoreContext, type OpenThread, type Store } from "../../src/web/store.ts";
+import { childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
+import { installDom } from "./dom.ts";
+
+const realFetch = globalThis.fetch;
+const opened: OpenThread[] = [];
+const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenThread>).detail);
+beforeEach(() => {
+  (globalThis as any).location = { hash: "" };
+  opened.length = 0;
+  globalThis.addEventListener(OPEN_THREAD, onOpen);
+});
+afterEach(() => {
+  globalThis.removeEventListener(OPEN_THREAD, onOpen);
+  delete (globalThis as any).location;
+  globalThis.fetch = realFetch;
+});
+
+const imported = (id: string, updatedAt = "2026-08-01T00:00:00Z") => ({ source: "codex", id, batch: "b1", createdAt: updatedAt, updatedAt, format: 1 });
+const record = (thread: string, title: string) => created(thread, title, { kind: "imported", provider: "imported", model: "unknown", imported: imported(thread) });
+const complete = (thread: string, messages = 2) => event(thread, "import.complete", { messages, hash: "h" });
+const parent = (thread: string, of: string) => event(thread, "import.parent", { parent: of });
+const inPlace = (thread: string, of: string, extra: object = {}) => created(thread, "Fix the flaky test", { continues: { record: of, through: "m1", how: "whole", inPlace: true }, ...extra });
+
+function storeWith(events: ReturnType<typeof event>[]): Store {
+  const store = createStore();
+  for (const each of events) store.apply({ type: "event", event: each });
+  store.apply({ type: "synced", cursor: store.get().cursor });
+  return store;
+}
+
+async function render(store: Store, node: React.ReactNode) {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
+  await act(async () => root.render(<StoreContext.Provider value={store}>{node}</StoreContext.Provider>));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  const done = async () => {
+    await act(async () => root.unmount());
+    dom.uninstall();
+  };
+  return { dom, text: () => dom.container.textContent as string, done };
+}
+
+test("the in-place chat takes its record's row: the record's parent, the record's children and its own", () => {
+  const store = storeWith([
+    record("r0", "Parent"), complete("r0"),
+    record("r1", "Fix the flaky test"), complete("r1"), parent("r1", "r0"),
+    record("r2", "Imported child"), complete("r2"), parent("r2", "r1"),
+    inPlace("k", "r1"),
+    created("kid", "Started by the chat", childOf("k", "model")),
+  ]);
+  const listed = listedThreads([...store.get().threads.values()]);
+  const ids = listed.map((thread) => thread.id).toSorted();
+  expect(ids).toEqual(["k", "kid", "r0", "r2"]);
+  const parents = Object.fromEntries(listed.map((thread) => [thread.id, thread.parent]));
+  expect(parents).toEqual({ r0: undefined, k: "r0", r2: "k", kid: "k" });
+  expect(store.get().threads.get("k")!.inPlaceOf).toBe("r1");
+});
+
+test("a record an undo hid leaves its in-place chat a row of its own", () => {
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1"), inPlace("k", "r1"), event("r1", "import.hidden", { batch: "b1", hidden: true })]);
+  const listed = listedThreads([...store.get().threads.values()]);
+  expect(listed.map((thread) => [thread.id, thread.parent])).toEqual([["k", undefined]]);
+});
+
+test("in the list the record's row is the chat's: one link, marked Imported, showing the chat's reply running", async () => {
+  globalThis.fetch = (async () => Response.json({})) as unknown as typeof fetch;
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1"), inPlace("k", "r1"), created("a", "Another chat")]);
+  const view = await render(store, <Sidebar store={store} active={null} defaultWorkspace="/w" version="" />);
+  const links = () => findAll(view.dom.container, (node) => node.tagName === "a").map((node) => node.attributes.href).filter((href: string) => href.startsWith("#t-"));
+  expect(links().toSorted()).toEqual(["#t-a", "#t-k"]);
+  expect(findAll(view.dom.container, (node) => String(node.attributes?.class).includes("imported-mark"))).toHaveLength(1);
+  await act(async () => store.apply({ type: "event", event: event("k", "execution.started", { executionId: "x" }) }));
+  expect(find(view.dom.container, (node) => node.attributes?.class === "running")).toBeDefined();
+  await view.done();
+});
+
+test("opening a record continued in place opens its chat in the same tab", async () => {
+  globalThis.fetch = (async () => Response.json({ messages: [], next: null })) as unknown as typeof fetch;
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1"), inPlace("k", "r1")]);
+  const view = await render(store, <Chat store={store} thread="r1" />);
+  expect(opened).toEqual([{ from: "r1", thread: "k", beside: false }]);
+  expect(view.text()).not.toContain("Continue this chat");
+  await view.done();
+});
+
+test("the chat draws its record's newest messages above its own, then a divider, with earlier ones a button away", async () => {
+  const urls: string[] = [];
+  const message = (i: number, role: string, text: string) => ({ ...event("r1", "import.message", { i, role, text }), id: `m${i}`, cursor: 100 + i });
+  const pages: Record<string, object> = {
+    [`before=${Number.MAX_SAFE_INTEGER}`]: { messages: [message(5, "user", "Why is it flaky?"), message(6, "assistant", "The retry is missing.")], previous: 105 },
+    "before=105": { messages: [message(1, "user", "First question")], previous: null },
+  };
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    const query = url.split("?")[1] ?? "";
+    return Response.json(pages[query] ?? []);
+  }) as unknown as typeof fetch;
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1", 3), inPlace("k", "r1"), event("k", "msg.system", { text: "transcript" }), event("k", "msg.user", { text: "What did we decide?", clientId: "c" })]);
+  const view = await render(store, <Chat store={store} thread="k" />);
+  const text = view.text();
+  expect(text).toContain("Imported from Codex");
+  expect(text).toContain("continued here");
+  expect(text).not.toContain('Continues "');
+  expect(text.indexOf("Why is it flaky?")).toBeLessThan(text.indexOf("The retry is missing."));
+  expect(text.indexOf("The retry is missing.")).toBeLessThan(text.indexOf("Continued here in desk"));
+  expect(text.indexOf("Continued here in desk")).toBeLessThan(text.indexOf("What did we decide?"));
+  expect(text).not.toContain("Continue from here");
+  expect(text).not.toContain("transcript");
+  const earlier = find(view.dom.container, (node) => node.tagName === "button" && node.textContent === "Show earlier imported messages");
+  await act(async () => reactProps(earlier).onClick());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(view.text().indexOf("First question")).toBeLessThan(view.text().indexOf("Why is it flaky?"));
+  expect(urls.filter((url) => url.startsWith("/api/imports/records/r1/messages"))).toHaveLength(2);
+  await view.done();
+});

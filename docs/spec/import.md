@@ -11,7 +11,7 @@ The research used official sources only (vendor docs and the tools' own repos), 
 - **Settings, Import.** One row per source desk finds on this machine, with a count ("Claude Code · 241 chats"). Rows for exports you download (ChatGPT, Claude.ai) and for a desk file take a path. **Check** shows what would come in; **Import** brings it in, with progress; **Undo** takes the whole batch back out of sight.
 - **`desk import <source> [path]`** on the command line does the same, fastest while desk is stopped.
 - **Imported chats are records,** in the main thread list with an **Imported** mark, sorted by their own last activity, searchable like any chat. Each shows its messages, tool calls and results the way desk shows its own.
-- **Continue any of them.** Type in an imported chat and desk opens a new desk chat that carries the old conversation, on any model or provider you pick. A chat too long to carry whole is read-only until you choose: carry the recent part, or have desk summarize it first.
+- **Continue any of them, in place.** Type in an imported chat and the reply comes right there, below the old conversation, on any model or provider you pick; the chat keeps its place in the list, its parent and the chats under it (#127). A chat too long to carry whole is read-only until you choose: carry the recent part, or have desk summarize it first.
 - **A format anyone can write to** (`desk-import`, JSON Lines, below), so a harness desk has no reader for, a tool desk doesn't know yet, or another desk can hand its chats over. `desk export` writes it.
 - **Nothing leaves the machine.** Import makes no network request and sends nothing to a model. Secrets in old transcripts (API keys, tokens, private keys) are replaced before they are written.
 
@@ -138,16 +138,24 @@ Each imported chat becomes one desk thread, written only by appending:
 
 **What desk does with a record:** it shows, searches, renames, archives and redacts it as any chat. Posting a message to it, forking it, a side question, rewind, YOLO and messages from other chats are refused (409, "This chat was imported. Continue it to reply."); `listChats` leaves records out. reply.ts needs no change: no `msg.user` ever lands in a record, so it never needs a reply.
 
-### 4. Continuing an imported chat: a new chat that carries it as text
+### 4. Continuing an imported chat: a chat that carries it as text, in its place
 
 Continuing makes a **new, ordinary desk chat** on the model and provider the owner picks (the default, as for any new chat). It links back to the record:
 
 ```ts
 // on thread.created
-continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string; from?: string };
+continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string; from?: string; at?: string; inPlace?: true };
 ```
 
 `through` is the last `import.message` id the chat carries. `from`, present only when the transcript left older messages out, is the first it carries: redacting a message before it leaves the note alone (`src/store/redact.ts`). The record's header says "Continued in <chat>"; the new chat's header says "Continues <title>, imported from Codex (open)".
+
+**In place** (#127, the owner's choice on 2026-12-23). The record's composer, "Continue with the recent part" and "Continue from this summary" (of the whole record) send `inPlace: true`, and the chat they make stands in for the record. The record stays a read-only record underneath (its `thread.created` is never touched, so nothing that reads a chat's pinned facts changes); what changes is where the owner meets it:
+- **The list:** the chat takes the record's row: its place under the record's parent, the record's imported children and the chats it starts itself under it, the Imported mark, sorted by the newer of the two. The record's own row goes. A record an undo hid leaves its chat a row of its own.
+- **The pane:** opening the record opens the chat, in the same tab. The chat draws the record's messages above its own (a `chat.before` slot), newest page first with earlier ones a button away, then "Continued here in desk"; its header reads "Imported from Codex · <date> · <n> messages, continued here". The transcript note isn't drawn, as for any continuation. A search hit in the record's messages opens the chat at the hit.
+- **One per record.** A second in-place send, from another tab, answers `{id, existing: true}` and writes nothing, and the page posts its message to that chat through the messages route. A retry with the same `clientId` is still answered with the chat it made.
+- **Never in place:** summarize, Find memories and "Continue from here" each make a chat of their own (400 with `inPlace`), since each is a different conversation from the record's.
+
+Agents continue in place the same way: the chat is an agent chat that takes the transcript in its first prompt.
 
 **Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, so it never sits folded away under its record (child-chats.md, question 7: recommendation no, kept).
 
@@ -279,7 +287,7 @@ desk export [--chat ID]... [--all] [--out FILE]   # desk-import JSONL; read-only
 ```
 `<source>` is a reader id. A dry run prints the same line and preview as the screen; `--json` prints it as JSON for scripts.
 
-**Routes** (new `src/http/imports.ts`, every one behind the guard): `GET /api/imports/sources`; `POST /api/imports/check` and `/api/imports/start` `{source, path?, since?, flagSecrets?}`; `GET /api/imports/jobs/:id`; `POST /api/imports/jobs/:id/cancel`; `GET /api/imports/records`; `GET /api/imports/records/:thread/messages?after=&limit=`; `POST /api/imports/batches/:batch/hide` `{hidden}`; `GET /api/imports/records/:thread/continue?model=&provider=`, the estimate (IMJ added it): for the model and provider asked about (the default when omitted), it answers `{model, provider, tokens, budget, fits, summarizeTokens, summarizeFits}`, so the record view knows whether to show the composer or the two buttons, and what "Summarize, then continue" would send; `POST /api/imports/records/:thread/continue` `{how, model, provider, text, clientId, workspace?}`; `GET /api/imports/files/:sha256?event=`, where `event` is the id of the `import.message` that holds the file, so its type is read from that one row however large the record is. A `path` the owner gives is read only by the reader named, and a path inside `DESK_HOME` is refused.
+**Routes** (new `src/http/imports.ts`, every one behind the guard): `GET /api/imports/sources`; `POST /api/imports/check` and `/api/imports/start` `{source, path?, since?, flagSecrets?}`; `GET /api/imports/jobs/:id`; `POST /api/imports/jobs/:id/cancel`; `GET /api/imports/records`; `GET /api/imports/records/:thread/messages?after=&limit=`; `POST /api/imports/batches/:batch/hide` `{hidden}`; `GET /api/imports/records/:thread/continue?model=&provider=`, the estimate (IMJ added it): for the model and provider asked about (the default when omitted), it answers `{model, provider, tokens, budget, fits, summarizeTokens, summarizeFits}`, so the record view knows whether to show the composer or the two buttons, and what "Summarize, then continue" would send; `POST /api/imports/records/:thread/continue` `{how, model, provider, text, clientId, workspace?, inPlace?}`, which answers `{id}`, or `{id, existing: true}` when the record is already continued in place; `GET /api/imports/files/:sha256?event=`, where `event` is the id of the `import.message` that holds the file, so its type is read from that one row however large the record is. A `path` the owner gives is read only by the reader named, and a path inside `DESK_HOME` is refused.
 
 ### 10. The `desk-import` format, version 1
 
@@ -340,6 +348,7 @@ G364 to G373 are chatgpt.md's, G374 to G387 acp.md's and G390 to G409 ultracode.
 | G434 | 1,500 chats while a reply streams | `bun test/import/make-big.ts` writes a synthetic 1,500-chat, 494,000-message desk-import file. Start a long fake reply in one chat, then import the file from Settings. | The reply streams throughout; the longest event-loop stall stays under 100 ms (isolation.md's meter). The import finishes; the time is recorded in the UAT run. A new tab loads in about the time it did before; a search finds a word from chat 1,400. |
 | G435 | The CLI | With desk running, `desk import claude-code`. Stop desk; run it again; `desk import undo <batch>`. | First: "desk is running: import from Settings, Import, or stop desk first", and nothing written. Then the import and the undo, as on the screen. |
 | G436 | Cancel and resume | Cancel the G434 import halfway. Import again. | Finished chats listed; the half-written one not. The second run says "1 unfinished, finishing it" and the counts add up to the whole file. |
+| G437a | Continue in place, nested | Open a short record nested under another. Type "What did we decide?" and Send. Then open the record again from search, and type a second message. | The reply comes in the same tab, below the record's messages and "Continued here in desk". The list has one row for it, still under its parent, still marked Imported, showing the reply running. Opening the record again opens the chat; the second message goes to it. A chat the reply starts with start_chat nests under the row. |
 | G437 | Redact a record | In a record, Redact a message. | It shows `[redacted]`, search no longer finds it, and a continuation made afterwards doesn't carry it. |
 
 ## Packages (IMA to IMN)
