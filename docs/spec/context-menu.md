@@ -116,6 +116,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 |---|---|---|---|
 | Open in a new pane | open | panes | `openBeside`, the same as Cmd-click on the row |
 | New chat ▸ | new | panes | submenu |
+| Download as Markdown | copy | downloads | the whole chat as one Markdown file, saved as "<title>.md": `GET /api/threads/:id/download`, each message's source in the order the model saw it, a "> Tool:" line per step; the palette's "Download this chat as Markdown" does the same for the open chat (#116) |
 | ▸ Right, Left, Above, Below | | panes | `POST /api/threads {workspace: the row's folder}`, then `openAt(layout, thread, reference, edge)` |
 | ▸ As a tab | | panes | the same, into the reference pane's tabs |
 | ▸ Under this chat | | threads | opens the existing "New chat under" panel for this row (`new-thread.tsx`); `POST /api/threads {parent}` on send |
@@ -160,7 +161,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 | Retry in new branch, Edit in new branch (your message) | branch | branches | the same buttons' flows |
 | Ask on the side about this | ask | tangents | opens the side panel with the message quoted (`showPanel` with a `BtwQuote` of the first 2,000 characters); sends through `/api/threads/:id/btw` |
 | Copy | copy | chat | the message as shown, as plain text (the rendered element's `innerText`) |
-| Copy as Markdown | copy | chat | a reply's text as the API returned it, the same text its Copy button copies; hidden on your own messages, which are plain text already |
+| Copy as Markdown | copy | chat | a reply's text as the API returned it, the same text its hover "Copy as Markdown" button copies (its hover Copy copies the reply as shown, as the Copy above does); hidden on your own messages, which are plain text already |
 | Redact message… | danger | redact | opens the existing reason and confirm form under the message |
 
 - **Branch and Redact reuse their buttons' flows,** not copies of them. Each package adds a small signal in its own file (`requestBranch(event, how)` in `branches/actions.tsx`, `requestRedact(event, part)` in `safety/redact.tsx`) that the mounted component for that event answers, exactly as if its button were clicked. The confirm and files forms stay where they are today.
@@ -172,6 +173,7 @@ Groups, in this order, with a separator between: `open`, `new`, `branch`, `ask`,
 |---|---|---|---|
 | Copy command (a shell step) or Copy input (any other tool, as JSON) | copy | tool-timeline | from `tool.started` |
 | Copy output | copy | tool-timeline | the text its Copy button copies; disabled while running: "The step hasn't finished." |
+| Download file (a write_file or edit_file step) | copy | downloads | the file as it is now in the chat's folder: `GET /api/threads/:tab/download/file?path=…`, the path its diff names, or the step's input path when no diff was kept (a change over 200 KB); checked as the file tools check a path. Hidden on any other step, on a step still running or failed that kept no diff, and on a redacted input (#116) |
 | Redact command…, Redact output… | danger | redact | the existing forms |
 
 **A selection, and a link** (each followed by its message's items)
@@ -266,7 +268,7 @@ G560 to G577 are observational-memory.md's, so this spec takes G580 to G594. **T
 
 | Id | Flow | Steps | Expected |
 |---|---|---|---|
-| G580 | A chat's menu | Rename chat A once. Right-click A in the sidebar. | The menu opens at the pointer: Open in a new pane; New chat ›; Rename…; Archive; Redact title…, in groups with separators. Esc closes it and focus returns to A's row. No console errors. |
+| G580 | A chat's menu | Rename chat A once. Right-click A in the sidebar. | The menu opens at the pointer: Open in a new pane; New chat ›; Download as Markdown; Rename…; Archive; Redact title…, in groups with separators. Esc closes it and focus returns to A's row. No console errors. |
 | G581 | New chat to the right | With A open, right-click A, New chat › Right. | A new chat in A's folder opens in a new pane right of A's, composer focused, and appears in the sidebar. Its model is Settings' default. |
 | G582 | Every place | From A's tab: New chat › Left, then Above, Below and As a tab. | Each opens beside A's pane on that side, or as a tab in A's pane. Each is in A's folder. |
 | G583 | Under this chat | Right-click A, New chat › Under this chat. Send "hello". | The panel says New chat under "A", with A's folder, model and effort. The chat folds under A. |
@@ -274,7 +276,7 @@ G560 to G577 are observational-memory.md's, so this spec takes G580 to G594. **T
 | G585 | Branch from here | Right-click a reply, Branch from here. Then on a reply followed by a file change, the same. | The first opens the branch in this tab. The second shows the files form under the message, as the button does. |
 | G586 | Ask on the side | Right-click a reply, Ask on the side about this. Then select words in it, right-click the selection. | The side panel opens with the reply quoted. The selection's menu starts with Copy and Ask on the side about the selection (Alt+Shift+/ beside it), then a separator and the message's items. |
 | G587 | Redact keeps its confirm | Right-click a message, Redact message…. Cancel. Do it again and confirm. | The reason and confirm form opens under the message. Cancel changes nothing. Confirm blanks it everywhere, as the button does. |
-| G588 | A tool step | Right-click a finished shell step; then a running one. | Copy command, Copy output, Redact command…, Redact output…. On the running step Copy output is disabled with "The step hasn't finished." |
+| G588 | A tool step | Right-click a finished shell step; then a running one. | Copy command, Copy output, Redact command…, Redact output…; a step that wrote a file adds Download file after Copy output. On the running step Copy output is disabled with "The step hasn't finished." |
 | G589 | Tabs and panes | Right-click a tab in a pane of two tabs: Split › Down. Right-click it again: Close tab. Minimize a pane; right-click the empty main area. | Right-clicking selected the tab. Split moved it to a new pane below. Close tab shows its key and closes it; the chat stays in the sidebar. The empty area offers New chat › and Restore minimized panes. |
 | G590 | The browser's menu stays | Right-click: a misspelt word in the composer; the sidebar search; a terminal's screen; Settings; a message with Shift held. | Each shows the browser's menu (spellcheck suggestions in the composer), never desk's. |
 | G591 | Keyboard | Tab to a sidebar row, press Shift+F10. Press Down, End, Home; type "a"; press Right on New chat, then Left; press Tab twice; press Esc. Start a reply, open the menu on a message, press Esc. | The menu opens under the row, first item focused. Keys move as listed; "a" reaches Archive; Right opens the submenu and Left closes it; Tab stays inside the menu. Esc closes it and the row has focus. The reply keeps running. On a PC keyboard, the menu key does what Shift+F10 does. |
