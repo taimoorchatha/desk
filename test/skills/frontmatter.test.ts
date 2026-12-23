@@ -56,3 +56,30 @@ test("CRLF line ends, a byte-order mark and a __proto__ key", () => {
   expect(Object.getPrototypeOf(fields)).toBe(Object.prototype);
   expect(body).toBe("body\n");
 });
+
+// A repository's SKILL.md is parsed before trust is checked, on desk's one
+// event loop, so a hostile header at the 256 KB cap must still parse at once.
+// Each shape once took seconds to minutes with a backtracking pattern.
+test("a hostile 256 KB header parses in well under a second", () => {
+  const size = 256 * 1024;
+  const shapes = [
+    // A long run of spaces in a value.
+    `---\ndescription: a${" ".repeat(size)}b\n---\nbody\n`,
+    // The same, with a lone carriage return the key line can't match.
+    `---\ndescription:${" ".repeat(size)}a\rb\n---\nbody\n`,
+    // Spaces in a list item, which strips comments too.
+    `---\npaths: [a${" ".repeat(size)}b]\n---\nbody\n`,
+    // Blank lines inside block text.
+    `---\ndescription: |\n  a${"\n".repeat(size)}  b\n---\nbody\n`,
+  ];
+  for (const text of shapes) {
+    const started = performance.now();
+    parseFrontmatter(text);
+    expect(performance.now() - started).toBeLessThan(1000);
+  }
+});
+
+test("comments still come off after the linear rewrite, and trailing blank block lines go", () => {
+  const text = ["---", "argument-hint: Fix issue   # the number", "keep: a#b", "notes: |", "  first", "", "  second", "", "", "---", "b"].join("\n");
+  expect(parseFrontmatter(text).fields).toEqual({ "argument-hint": "Fix issue", keep: "a#b", notes: "first\n\nsecond" });
+});

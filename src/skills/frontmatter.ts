@@ -8,20 +8,29 @@
 export type FieldValue = string | boolean | string[];
 export type Frontmatter = { fields: Record<string, FieldValue>; body: string };
 
-const KEY_LINE = /^([A-Za-z_][\w-]*):(?:\s+(.*))?$/;
+// Every pattern here is linear: a repository's SKILL.md is parsed before
+// trust is checked, on desk's one event loop, and a backtracking pattern on a
+// long run of spaces once stalled it for over a minute.
+const KEY_LINE = /^([A-Za-z_][\w-]*):(\s.*)?$/;
 const BLOCK = /^([|>])[-+]?$/;
+
+// A `#` after whitespace starts a comment, as in YAML.
+function withoutComment(value: string): string {
+  const at = value.search(/\s#/);
+  return at === -1 ? value : value.slice(0, at).trimEnd();
+}
 
 function unquote(value: string): string {
   const isDouble = value.length >= 2 && value.startsWith('"') && value.endsWith('"');
   if (isDouble) return value.slice(1, -1).replace(/\\(["\\n])/g, (_, char: string) => (char === "n" ? "\n" : char));
   const isSingle = value.length >= 2 && value.startsWith("'") && value.endsWith("'");
   if (isSingle) return value.slice(1, -1).replaceAll("''", "'");
-  return value.replace(/\s+#.*$/, "");
+  return withoutComment(value);
 }
 
 function scalar(given: string): FieldValue {
   const isQuoted = given.startsWith('"') || given.startsWith("'");
-  const value = isQuoted ? given : given.replace(/\s+#.*$/, "");
+  const value = isQuoted ? given : withoutComment(given);
   const lower = value.toLowerCase();
   if (lower === "true") return true;
   if (lower === "false") return false;
@@ -37,7 +46,10 @@ function scalar(given: string): FieldValue {
 function blockText(lines: string[], style: string): string {
   const indents = lines.filter((line) => line.trim() !== "").map((line) => line.length - line.trimStart().length);
   const cut = Math.min(...indents);
-  const kept = lines.map((line) => line.slice(cut)).join("\n").replace(/\n+$/, "");
+  const joined = lines.map((line) => line.slice(cut)).join("\n");
+  let end = joined.length;
+  while (end > 0 && joined[end - 1] === "\n") end--;
+  const kept = joined.slice(0, end);
   if (style === "|") return kept;
   return kept.split(/\n{2,}/).map((paragraph) => paragraph.replace(/\n/g, " ")).join("\n");
 }
