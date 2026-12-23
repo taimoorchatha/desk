@@ -70,3 +70,15 @@ test("a chat on an agent program loads no skills: the agent brings its own", asy
   expect(created.skills).toBeUndefined();
   expect(created.system).not.toContain("Skills: ");
 });
+
+// docs/spec/m5a.md: "Turned off: the skill tool and the catalogue go away".
+test("with the skills package off, a new chat has neither the catalogue nor the skill tool", async () => {
+  writeFileSync(desk.deps.settingsFile!, JSON.stringify({ disabledPackages: ["skills"] }));
+  const created = await newThread();
+  expect(created.system).not.toContain("Skills: ");
+  expect(created.skills).toBeUndefined();
+  expect(created.tools!.map((tool) => tool.name)).not.toContain("skill");
+  writeFileSync(desk.deps.settingsFile!, "{}");
+  const on = await newThread();
+  expect(on.tools!.map((tool) => tool.name)).toContain("skill");
+});

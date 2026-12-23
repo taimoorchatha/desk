@@ -10,6 +10,8 @@ import { type Defaults, effectiveDefaults, enabledTools, listVersions, readSetti
 import { lastModelFile, readLastModel, withLastModel } from "../settings/last-model.ts";
 import { isMemoryOff } from "../memory/section.ts";
 import { memoryTools } from "../memory/tools.ts";
+import { isSkillsOff } from "../skills/section.ts";
+import { skillTool } from "../skills/tool.ts";
 import { builtinTools, toolSources } from "../tools/registry.ts";
 import type { ToolDef } from "../types.ts";
 import { type HttpDeps, readBody, withSecurityHeaders } from "./routes.ts";
@@ -36,6 +38,7 @@ export function newThreadDefaults(deps: HttpDeps): Defaults {
 // started without saved memories, or made while memory is off, gets none of
 // memory's tools (docs/spec/memory.md, decision 1). Off is decided as the
 // memory section decides it, so a chat that pins memory.off never has them.
+// Skills turned off take the skill tool with the catalogue (docs/spec/m5a.md).
 export function newThreadTools(deps: HttpDeps, chosen?: string[], options: { memory?: false } = {}): { tools: ToolDef[]; pinned: Record<string, unknown> } {
   const settings = readSettings(settingsFile(deps)).settings;
   let tools = enabledTools(settings, builtinTools);
@@ -45,6 +48,7 @@ export function newThreadTools(deps: HttpDeps, chosen?: string[], options: { mem
   }
   const isOff = isMemoryOff(settings) || options.memory === false;
   if (isOff) tools = tools.filter((tool) => !memoryTools.includes(tool));
+  if (isSkillsOff(settings)) tools = tools.filter((tool) => tool !== skillTool);
   let pinned: Record<string, unknown> = {};
   for (const source of toolSources) {
     const forChat = source.forNewChat(chosen);
