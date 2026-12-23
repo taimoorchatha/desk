@@ -21,6 +21,7 @@ import { createBranchRoutes, followUpRefusal, importedRefusal, sharedBy } from "
 import { type BrowserRouteOptions, createBrowserRoutes } from "./browser.ts";
 import { createChildrenRoutes } from "./children.ts";
 import { createCompactionRoutes } from "./compaction.ts";
+import { createDownloadRoutes } from "./downloads.ts";
 import { createConnectorRoutes } from "./connectors.ts";
 import { createEnvFileRoutes } from "./env-files.ts";
 import type { Guard } from "./guard.ts";
@@ -378,5 +379,6 @@ export function createRoutes(deps: HttpDeps) {
     ...createMemoryRoutes(deps),
     ...createConnectorRoutes(deps),
     ...createBrowserRoutes(deps),
+    ...createDownloadRoutes({ db, guard, permissionsFile: join(config.home, "permissions.json") }),
   };
 }
