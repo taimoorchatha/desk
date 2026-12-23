@@ -73,8 +73,9 @@ export type EventData = ContextEventData & {
     imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; format: 1 };
     // A new chat that carries an imported record as text (import.md, decision
     // 4). through: the last import.message it carries; summary: a summary chat;
-    // from: the first it carries, when older ones were left out.
-    continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string; from?: string };
+    // from: the first it carries, when older ones were left out. at: the
+    // message "Continue from here" was pressed on, when only that cut is carried.
+    continues?: { record: string; through: string; how: "whole" | "recent" | "summary" | "summarize"; summary?: string; from?: string; at?: string };
     continuesChat?: ContinuesChat; // continued from another chat with a summary (compaction.md, decision 11)
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.

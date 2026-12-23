@@ -108,3 +108,28 @@ test("the estimate gives the model's effort and levels, and the new chat starts 
   const refused = await desk.api("/api/imports/records/rec/continue", { how: "whole", text: "go on", clientId: "c-2", model: "fake", effort: "turbo" });
   expect(refused.status).toBe(400);
 });
+
+test("summarizing a cut, then continuing from that summary, carries nothing after the cut", async () => {
+  record("rec");
+  const messages = messagesOf("rec");
+  // Continue from here on the owner's 5th question: the cut is messages 1 to 9.
+  const at = messages[9]!.id;
+  const made = await desk.api("/api/imports/records/rec/continue", { how: "summarize", clientId: "s1", at });
+  const { id: summaryChat } = (await made.json()) as { id: string };
+  expect(createdOf(summaryChat).continues).toMatchObject({ through: messages[8]!.id, at });
+  // The summary chat's reply, as the reply loop writes it.
+  const add = (type: string, data: unknown) => appendEvent(desk.db, desk.deps.node, desk.deps.clock, { thread: summaryChat, type, data });
+  add("execution.started", { executionId: "x" });
+  add("msg.assistant", { executionId: "x", model: "fake", content: [{ type: "text", text: "SUMMARY of questions 1-4" }], stopReason: "end_turn", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+  add("execution.ended", { executionId: "x", outcome: "done" });
+
+  // "Continue from this summary" posts no `at`: the summary chat holds the cut.
+  const res = await desk.api("/api/imports/records/rec/continue", { how: "summary", summary: summaryChat, text: "question 5, asked better", clientId: "c1" });
+  const { id } = (await res.json()) as { id: string };
+  expect(createdOf(id).continues!.through).toBe(messages[8]!.id);
+  const note = (threadEvents(desk.db, id).find((event) => event.type === "msg.system")!.data as EventData["msg.system"]).text;
+  expect(note).toContain("SUMMARY of questions 1-4");
+  expect(note).toContain("answer 4");
+  expect(note).not.toContain("question 5");
+  expect(note).not.toContain("answer 5");
+});

@@ -73,13 +73,27 @@ function isSummaryDone(events: StoredEvent[]): boolean {
   return ended?.outcome === "done";
 }
 
+// "Continue from here" on the owner's message, then Summarize: the words to
+// rewrite wait in the summary chat's box, which opens with them.
+const draftKey = (chat: string) => `desk.summary-draft.${chat}`;
+
+export function leaveSummaryDraft(chat: string, text: string) {
+  if (typeof sessionStorage === "undefined") return;
+  sessionStorage.setItem(draftKey(chat), text);
+}
+
+function summaryDraft(chat: string): string {
+  if (typeof sessionStorage === "undefined") return "";
+  return sessionStorage.getItem(draftKey(chat)) ?? "";
+}
+
 // Continuing from a summary carries the summary and the newest messages, on
 // the summary chat's own model.
 function FromSummary({ store, thread, record }: { store: Store; thread: string; record: string }) {
   const events = useThread(store, thread);
   const running = useRunning(store, thread);
-  const [isOpen, setOpen] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => summaryDraft(thread));
+  const [isOpen, setOpen] = useState(text !== "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // One per draft, so a retried send finds the chat the first one made.
@@ -99,6 +113,7 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
       // The new chat opens in the main pane, so this view may stay on screen
       // in another: the next Continue is a new draft.
       setText("");
+      if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(draftKey(thread));
       setClientId(crypto.randomUUID());
       setOpen(false);
       location.hash = `#t-${id}`;

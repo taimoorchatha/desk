@@ -117,3 +117,20 @@ test("a second continue from a summary still on screen is a new draft, so desk m
   expect(sent[0].clientId).not.toBe(sent[1].clientId);
   await view.done();
 });
+
+// "Continue from here" on the owner's message, then Summarize, left the words to rewrite for this box.
+test("a summary of a cut opens its box with the owner's words, and a sent one forgets them", async () => {
+  const stored = new Map([["desk.summary-draft.s", "Why is this flaky?"]]);
+  (globalThis as any).sessionStorage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) };
+  try {
+    const store = storeWith([record, summary, event("s", "execution.started", { executionId: "x1" }), event("s", "execution.ended", { executionId: "x1", outcome: "done" })]);
+    const view = await mount(store, <ContinuesHeader thread="s" />);
+    expect(reactProps(find(view.dom.container, (node) => node.tagName === "textarea")).value).toBe("Why is this flaky?");
+    await act(async () => reactProps(find(view.dom.container, (node) => node.tagName === "button" && node.textContent === "Continue")).onClick({}));
+    expect(calls.find((call) => call.method === "POST")!.body.text).toBe("Why is this flaky?");
+    expect(stored.has("desk.summary-draft.s")).toBe(false);
+    await view.done();
+  } finally {
+    delete (globalThis as any).sessionStorage;
+  }
+});

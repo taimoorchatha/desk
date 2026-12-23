@@ -193,7 +193,7 @@ function summaryCreated(deps: HttpDeps, pick: ModelPick, workspace: string, titl
 
 // The summary chat `chat` made for `record`, once its reply ended done: its
 // newest reply's text, or why it can't be continued from yet.
-function finishedSummary(deps: HttpDeps, record: string, chat: string | undefined): { chat: string; text: string } | Response {
+function finishedSummary(deps: HttpDeps, record: string, chat: string | undefined): { chat: string; text: string; at?: string } | Response {
   if (chat === undefined) return badRequest("Name the summary chat to continue from.");
   const createdSql = "SELECT json_extract(raw, '$.data.continues') AS continues FROM events WHERE type = 'thread.created' AND thread = ?";
   const row = deps.db.query<{ continues: string | null }, [string]>(createdSql).get(chat);
@@ -209,7 +209,7 @@ function finishedSummary(deps: HttpDeps, record: string, chat: string | undefine
   const [reply] = eventsOfTypes(deps.db, ["msg.assistant"], chat).slice(-1);
   const text = reply ? replyText((reply.data as EventData["msg.assistant"]).content, "\n\n").trim() : "";
   if (!text) return notYet;
-  return { chat, text };
+  return { chat, text, at: continues!.at };
 }
 
 // Writes the new chat, its transcript note and the owner's message in one
@@ -247,7 +247,7 @@ function startChat(deps: HttpDeps, record: string, created: EventData["thread.cr
 export async function postContinue(deps: HttpDeps, record: string, req: Request): Promise<Response> {
   const body = await readBody(req, continueBody);
   if (typeof body === "string") return badRequest(body);
-  const found = upTo(readRecord(deps, record), body.at);
+  let found = upTo(readRecord(deps, record), body.at);
   if (found instanceof Response) return found;
   // The page only ever offers the record's folder; the default is the owner's own setting.
   const checked = body.workspace === undefined ? checkFolder(newThreadDefaults(deps).workspace) : recordFolder(body.workspace);
@@ -273,6 +273,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     }
     const continues: Continues = { record, through: carried.through, how };
     if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
+    if (body.at) continues.at = body.at;
     const created = effortPicked(summaryCreated(deps, pick, checked.folder, found.facts.title, continues));
     return startChat(deps, record, created, carried.text, { text: SUMMARY_ASK, clientId });
   }
@@ -298,6 +299,13 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (how === "summary") {
     const summary = finishedSummary(deps, record, body.summary);
     if (summary instanceof Response) return summary;
+    // A summary of a cut goes on from that cut: what came after it is what
+    // the owner went back to change.
+    if (summary.at !== undefined) {
+      const cut = upTo(readRecord(deps, record), summary.at);
+      if (cut instanceof Response) return cut;
+      found = cut;
+    }
     // The summary and the messages after it share the model's budget; the
     // header is left out of the sum, since 40% of the window leaves room for it.
     const room = budget - estimateTokens(summary.text);

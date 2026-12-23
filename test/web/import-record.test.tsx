@@ -213,6 +213,22 @@ test("a long record shows two buttons: the recent part takes a message, summariz
   await view.done();
 });
 
+test("Continue from here on the owner's message, then Summarize, leaves its words for the summary chat's box", async () => {
+  const calls = fakeDesk({ estimate: { ...estimate, tokens: 200000, fits: false } });
+  const stored = new Map<string, string>();
+  (globalThis as any).sessionStorage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => stored.set(k, v), removeItem: (k: string) => stored.delete(k) };
+  try {
+    const view = await open(storeWith([record(), complete(5)]));
+    await view.click("Continue from here");
+    await view.click("Summarize, then continue");
+    expect(calls.find((call) => call.method === "POST")!.body).toMatchObject({ how: "summarize", at: "m0" });
+    expect(stored.get("desk.summary-draft.new-chat")).toBe("Why is <b>this</b> flaky? [see](https://evil.example)");
+    await view.done();
+  } finally {
+    delete (globalThis as any).sessionStorage;
+  }
+});
+
 test("Find memories shows what it carries, sends no text, and keeps the owner's draft", async () => {
   const calls = fakeDesk({ estimate: { ...estimate, tokens: 200000, fits: false, budget: 80000 } });
   const view = await open(storeWith([record(), complete(5)]));

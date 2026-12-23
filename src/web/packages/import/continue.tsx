@@ -19,6 +19,7 @@ import type { Effort } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import { ModelPicker } from "../../model-picker.tsx";
 import { modelValue, useModels } from "../../models.ts";
+import { leaveSummaryDraft } from "./continues.tsx";
 import { getJson, numberText } from "./requests.ts";
 
 type FolderCheck = { folder: string } | { problem: string };
@@ -92,6 +93,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     try {
       const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id, effort: effort ?? undefined };
       const { id } = await postJson(base, body);
+      if (how === "summarize" && from && message !== "") leaveSummaryDraft(id, message);
       // Find memories leaves the owner's draft for a continuation of their own.
       if (how !== "memories") setText("");
       setClientId(crypto.randomUUID());
