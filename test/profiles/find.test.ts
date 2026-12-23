@@ -205,3 +205,19 @@ test("the walk stops after 1,000 entries, with one line saying so", () => {
   expect(found.skipped).toEqual([{ path: dir, reason: "holds over 1000 entries; desk read no further" }]);
   expect(named("late")).toBeUndefined();
 });
+
+// Read wrong, a limit would leave the chat less limited than the file says.
+test("a file whose tools, disallowedTools or permissionMode desk can't read is skipped, never used without the limit", () => {
+  agentFile(home, "a.md", profileText("a", "x", "disallowedTools: [Bash,\n"));
+  agentFile(home, "b.md", profileText("b", "x", 'permissionMode: "plan\n'));
+  agentFile(home, "c.md", profileText("c", "x", "permissionMode: [plan]\n"));
+  agentFile(home, "d.md", profileText("d", "x", "tools:\n  Read: yes\n"));
+  const found = findProfiles(ws);
+  expect(found.profiles.map((profile) => profile.name)).toEqual(["general", "explore"]);
+  expect(found.skipped.map((skip) => [skip.path.split("/").at(-1), skip.reason])).toEqual([
+    ["a.md", "desk can't read its disallowedTools"],
+    ["b.md", "desk can't read its permissionMode"],
+    ["c.md", "desk can't read its permissionMode"],
+    ["d.md", "desk can't read its tools"],
+  ]);
+});

@@ -55,6 +55,8 @@ const MAX_ENTRIES = 1000;
 const MAX_DESCRIPTION = 1536;
 // Letters, digits, `.`, `_` and `-`, with single spaces inside, not starting with `-`.
 const NAME = /^(?!-)[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*$/;
+// The fields that limit a chat.
+const LIMITS = ["tools", "disallowedTools", "permissionMode"];
 // Claude Code's fields that desk reads but doesn't act on (yet), so the child says so.
 const IGNORED = ["maxTurns", "skills", "mcpServers", "hooks", "memory", "isolation", "background", "initialPrompt", "autoCompactWindow", "experimental", "omitClaudeMd"];
 
@@ -192,8 +194,12 @@ function readProfile(root: string, path: string, source: ProfileSource, hidden: 
     return { reason: "can't be read" };
   }
   if (typeof text !== "string") return text;
-  const { fields, body, parsed } = parseFrontmatter(text);
+  const { fields, body, parsed, unreadable } = parseFrontmatter(text);
   if (!parsed) return { reason: "its frontmatter doesn't parse" };
+  // A limit read wrong would leave the chat less limited than the file says, so the file fails closed.
+  const isModeList = Array.isArray(fields.get("permissionMode"));
+  const unreadLimit = LIMITS.find((key) => unreadable.includes(key)) ?? (isModeList ? "permissionMode" : undefined);
+  if (unreadLimit) return { reason: `desk can't read its ${unreadLimit}` };
   const name = one(fields, "name");
   const description = one(fields, "description");
   if (!name || !description) return { reason: "a profile needs a name and a description" };

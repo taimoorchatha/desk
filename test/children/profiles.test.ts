@@ -68,6 +68,19 @@ test("general is a chat like its parent: same tools and system byte for byte", a
   expect(created.profile).toMatchObject({ name: "general", source: "desk" });
 });
 
+test("a profile's limits written with YAML comments still limit the chat", async () => {
+  homeProfile("careful.md", '---\nname: careful\ndescription: Reads only\ndisallowedTools: "Write, Edit" # never change files\npermissionMode: "plan" # read-only\n---\nLook only.\n');
+  const desk = childDesk();
+  desk.chat("a", ws);
+  await createChild(desk.deps, { task: TASK, profile: "careful" }, desk.ctx("a", ws));
+  const [careful] = desk.events(childId("a", "e-a", "call-1"), "thread.created");
+  const tools = careful.tools.map((tool: { name: string }) => tool.name);
+  expect(tools).not.toContain("write_file");
+  expect(tools).not.toContain("run_command");
+  expect(tools).toContain("read_file");
+  expect(careful.profile.notes).toBeUndefined();
+});
+
 test("a profile's model alias picks from the list; the call's model and effort win over the profile's", async () => {
   homeProfile("quick.md", "---\nname: quick\ndescription: Fast answers\nmodel: fake\neffort: high\n---\nBe quick.\n");
   const desk = childDesk();
