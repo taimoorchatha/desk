@@ -178,8 +178,19 @@ function splitTo(ctx: MenuContext, edge: Edge): void {
 // says closing loses something (panes.tab-close), as the tab's × does.
 const closeTab = (ctx: MenuContext) => attachedShell()!.close(tabOf(ctx).key);
 
+// The sidebar row is the whole chat, so a chat already open, on any of its
+// branches, moves the tab it has, as Cmd-click on the row does; only a chat
+// with no tab opens its first thread.
+function openChatBeside(ctx: MenuContext): void {
+  const layout = layoutNow();
+  const chatOf = (thread: string) => ctx.store.get().threads.get(thread)?.chat ?? thread;
+  const tabs = leaves(layout.root).flatMap((leaf) => leaf.tabs);
+  const chatTab = tabs.find((tab) => tab.kind === "chat" && chatOf(tab.thread) === ctx.thread);
+  change(openBeside(layout, chatTab ? itemKey(chatTab) : ctx.thread));
+}
+
 export const paneMenuItems: MenuItem[] = [
-  { on: "chat", id: "panes.open-beside", title: "Open in a new pane", group: "open", hidden: noShell, run: (ctx) => change(openBeside(layoutNow(), ctx.thread)) },
+  { on: "chat", id: "panes.open-beside", title: "Open in a new pane", group: "open", hidden: noShell, run: openChatBeside },
   ...newChatItems("chat", "panes.new-chat", byChat),
 
   ...newChatItems("tab", "panes.new-chat-tab", byTab),

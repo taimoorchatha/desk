@@ -178,6 +178,16 @@ test("Open in a new pane opens the chat as a Cmd-click on its row does", async (
   expect(shape(current.root)).toBe(expected);
 });
 
+// The row is the chat, so a chat open on a branch moves that branch's tab, as
+// Cmd-click on the row does, rather than opening the chat a second time.
+test("Open in a new pane on a chat open on a branch moves the branch's tab", async () => {
+  const branch = { chat: "a", from: "a", after: "e1", through: "e1", how: "after" };
+  store.apply({ type: "event", event: created("a2", "Ferry", { branch }) });
+  current = openThread(openThread(EMPTY_LAYOUT, "b"), "a2");
+  await choose(rowOf(rowsFor(chat("a")), "Open in a new pane"));
+  expect(shape(current.root)).toBe("row(*b | *a2)");
+});
+
 test("too narrow for side-by-side panes, the four sides are disabled with the reason, and As a tab is not", () => {
   narrow = true;
   const places = rowOf(rowsFor(chat("a")), "New chat").children;
