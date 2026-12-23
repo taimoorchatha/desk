@@ -1,6 +1,7 @@
 // What the page shows from /api/status, which only a client render fetches.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { act } from "react";
+import { GUARD_RAILS_CHANGED } from "../../src/web/api.ts";
 import { App } from "../../src/web/app.tsx";
 import { connect } from "../../src/web/packages/connect.tsx";
 import { definePackage, register, unregister, type StatusItemProps } from "../../src/web/slots.tsx";
@@ -52,6 +53,34 @@ test("a signed-out browser is told to run desk link", async () => {
 test("a desk started unsandboxed shows a red banner that says so", async () => {
   const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { unsandboxed: true } };
   expect(await renderWithStatus(Response.json(status))).toContain("Unsandboxed: desk was started with DESK_UNSANDBOXED=1");
+});
+
+test("a sandbox turned off in Settings shows the same red banner, naming where to turn it back on", async () => {
+  const status = { llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox: { unsandboxed: true, by: "settings" } };
+  const text = await renderWithStatus(Response.json(status));
+  expect(text).toContain("Unsandboxed: you turned the sandbox off in Settings → Guard rails, so commands run with your whole account, your files and the network.");
+  expect(text).not.toContain("DESK_UNSANDBOXED");
+});
+
+test("turning the sandbox off in Settings shows the banner at once, with no reload", async () => {
+  let sandbox: object = { kind: "seatbelt" };
+  spyOn(globalThis, "fetch").mockImplementation((async () => Response.json({ llm: "anthropic", version: "1", defaultWorkspace: "/w", sandbox })) as any);
+  (globalThis as any).location = { hash: "", pathname: "/", search: "" };
+  (globalThis as any).history = { replaceState() {} };
+  (globalThis as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const dom = installDom();
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={createStore()} />));
+    expect(dom.container.textContent).not.toContain("Unsandboxed");
+    sandbox = { unsandboxed: true, by: "settings" };
+    await act(async () => window.dispatchEvent(new Event(GUARD_RAILS_CHANGED)));
+    expect(dom.container.textContent).toContain("Unsandboxed: you turned the sandbox off");
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
 });
 
 test("a sandboxed desk shows no such banner", async () => {

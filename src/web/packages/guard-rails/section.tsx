@@ -1,11 +1,13 @@
 // "Guard rails" in Settings: every guard rail desk has, whether it stands as
 // shipped, where its setting comes from and how the owner changes it
-// (docs/principles.md 6). The switches are the owner's shell and files; the
-// one thing this section does is bring back an earlier permissions.json.
+// (docs/principles.md 6). The switches are the owner's shell and files; this
+// section brings back an earlier permissions.json and edits the sandbox's and
+// YOLO's switches in it.
 // Every string is shown as text: a rule's own words can hold anything.
 import { useEffect, useState } from "react";
 import type { GuardRail, GuardRailState } from "../../../permissions/guard-rails.ts";
 import { registeredIds } from "../../slots.tsx";
+import { SandboxSwitch } from "./sandbox-switch.tsx";
 import { YoloForm } from "./yolo-form.tsx";
 import { forgetRestoredStamp, reloadGuardRails, restoredStamp, restoreVersion, useGuardRails } from "./state.ts";
 import "./guard-rails.css";
@@ -137,6 +139,7 @@ export function GuardRailsSection() {
       {/* A switch flipped in another section of this page shows here once that section announces it, or after this, a change of page, or a return to the tab. */}
       <button className="link" onClick={() => void reloadGuardRails()}>Check again</button>
       {error && <p className="error">{error}</p>}
+      {answer?.sandbox && <SandboxSwitch sandbox={answer.sandbox} />}
       <ul>{switched.map((rail) => <Rail key={rail.id} rail={rail} />)}</ul>
       {/* Keyed by the values, so a read of a changed file starts the form again from them. */}
       {answer?.yolo && <YoloForm key={JSON.stringify(answer.yolo)} yolo={answer.yolo} />}

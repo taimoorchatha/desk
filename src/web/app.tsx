@@ -5,7 +5,7 @@
 // mode an edit hot-swaps in place and keeps drafts.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./packages/index.ts";
-import { deskFetch } from "./api.ts";
+import { deskFetch, GUARD_RAILS_CHANGED } from "./api.ts";
 import { useKeys } from "./keys.ts";
 import { AtLocalhost, SignedOut } from "./signed-out.tsx";
 import { Slot } from "./slots.tsx";
@@ -14,7 +14,7 @@ import { StoreContext, useRestart, type Store } from "./store.ts";
 import { useThemeApplier } from "./theme.ts";
 
 export type Status =
-  | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true } }
+  | { llm: "anthropic" | "fake"; version: string; defaultWorkspace: string; sandbox?: { kind: string | null } | { unsandboxed: true; by?: "shell" | "settings" } }
   | "signed-out"
   | null;
 
@@ -47,11 +47,18 @@ function Desk({ store }: { store: Store }) {
   if (status === "signed-out") return <SignedOut reason={expired ? "expired" : null} />;
   const sandbox = status?.sandbox;
   const isUnsandboxed = sandbox !== undefined && "unsandboxed" in sandbox;
+  const offInSettings = isUnsandboxed && sandbox.by === "settings";
   const banner = (
     <>
       {isUnsandboxed && (
         <div className="banner danger">
-          Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network.
+          {offInSettings ? (
+            <>
+              Unsandboxed: you turned the sandbox off in <a href="#settings/guard-rails">Settings → Guard rails</a>, so commands run with your whole account, your files and the network.
+            </>
+          ) : (
+            "Unsandboxed: desk was started with DESK_UNSANDBOXED=1, so commands run with your whole account, your files and the network."
+          )}
         </div>
       )}
       {restart === "restarting" && <div className="banner">desk is restarting after a code change</div>}
@@ -99,9 +106,17 @@ function SingleChat({ store, status, banner }: ShellProps) {
   );
 }
 
+// Read again on a change of page, and when Settings announces a guard rail's
+// switch changed, so turning the sandbox off shows its banner at once.
 function useStatus(page: string | null): { status: Status; expired: boolean } {
   const [status, setStatus] = useState<Status>(null);
   const [expired, setExpired] = useState(false);
+  const [changes, setChanges] = useState(0);
+  useEffect(() => {
+    const reread = () => setChanges((n) => n + 1);
+    window.addEventListener(GUARD_RAILS_CHANGED, reread);
+    return () => window.removeEventListener(GUARD_RAILS_CHANGED, reread);
+  }, []);
   useEffect(() => {
     void deskFetch("/api/status").then(async (res) => {
       if (res.ok) return setStatus(await res.json());
@@ -109,7 +124,7 @@ function useStatus(page: string | null): { status: Status; expired: boolean } {
       setExpired((await res.text()) === "Session expired");
       setStatus("signed-out");
     });
-  }, [page]);
+  }, [page, changes]);
   return { status, expired };
 }
 

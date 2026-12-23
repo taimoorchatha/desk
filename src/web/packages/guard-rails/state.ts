@@ -4,7 +4,7 @@
 // permissions.json back. Nothing here can loosen a guard rail.
 import { useSyncExternalStore } from "react";
 import type { GuardRail } from "../../../permissions/guard-rails.ts";
-import { deskFetch, postJson } from "../../api.ts";
+import { announceGuardRailsChanged, deskFetch, postJson } from "../../api.ts";
 
 // YOLO's values as the file has them, defaults filled in; null when desk can't read the file.
 export type YoloFields = {
@@ -18,7 +18,9 @@ export type YoloFields = {
   offAfterClosedMinutes: number;
   minFreeGB: number;
 };
-export type GuardRails = { rails: GuardRail[]; versions: string[]; yolo?: YoloFields | null };
+// The sandbox's switch as saved, and whether DESK_UNSANDBOXED=1 overrides it this run; null when desk can't read it.
+export type SandboxFields = { on: boolean; shellOff: boolean };
+export type GuardRails = { rails: GuardRail[]; versions: string[]; sandbox?: SandboxFields | null; yolo?: YoloFields | null };
 // `error` is why the last read failed. The rows from before it stay shown.
 type Shown = { answer: GuardRails | null; error: string | null };
 
@@ -43,12 +45,22 @@ async function read(): Promise<void> {
 
 // Throws with the server's words when the write is refused. The answer is the
 // new state of the page, the same as a read's.
-export async function saveYolo(changes: Partial<YoloFields>): Promise<void> {
+async function save(path: string, changes: object): Promise<void> {
   const init = { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) };
-  const res = await deskFetch("/api/guard-rails/yolo", init).catch(() => null);
+  const res = await deskFetch(path, init).catch(() => null);
   if (res === null) throw new Error("Can't reach desk. Is it running?");
   if (!res.ok) throw new Error(await res.text());
   show({ answer: await res.json(), error: null });
+}
+
+export function saveYolo(changes: Partial<YoloFields>): Promise<void> {
+  return save("/api/guard-rails/yolo", changes);
+}
+
+// The unsandboxed banner reads desk's status, not this, so it is told too.
+export async function saveSandbox(on: boolean): Promise<void> {
+  await save("/api/guard-rails/sandbox", { on });
+  announceGuardRailsChanged();
 }
 
 // Parts of the page that ask at the same moment share one request.
