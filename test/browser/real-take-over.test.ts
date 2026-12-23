@@ -152,3 +152,24 @@ test.skipIf(!chromium)("what the owner typed into a code field stays out of the 
     site.stop(true);
   }
 }, 60_000);
+
+test.skipIf(!chromium)("a paste of 10,000 characters, the most the panel sends, lands at once as one insert", async () => {
+  const page = `<!doctype html><textarea aria-label="Box" style="position:absolute;left:10px;top:10px;width:600px;height:300px"></textarea>`;
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page, { headers: { "content-type": "text/html" } }) });
+  const host = startHost();
+  try {
+    await host.call("start", { chromium, workspace: join(base, "ws"), readEnvFiles: false, localPorts: [site.port] });
+    await host.call("navigate", { url: `http://127.0.0.1:${site.port}/` });
+    await host.call("owner", { on: true });
+    await host.call("input", { kind: "click", x: 100, y: 50 });
+    const started = performance.now();
+    expect(await host.call("input", { kind: "paste", text: "x".repeat(10_000) })).toMatchObject({ ok: true });
+    // Key by key this took over 10 s, desk's limit for a call, which closed the browser.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    await host.call("owner", { on: false });
+    expect(String((await host.call("read", { as: "snapshot" })).result?.content)).toContain("x".repeat(10_000));
+  } finally {
+    host.proc.kill();
+    site.stop(true);
+  }
+}, 60_000);

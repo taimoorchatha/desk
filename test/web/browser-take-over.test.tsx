@@ -99,6 +99,8 @@ test("a frame that says the owner has the browser opens the panel with the contr
     const field = findAll(container, (node) => node.tagName === "input")[0];
     await act(async () => props(field).onChange({ target: { value: "example.com/login" } }));
     await act(async () => props(byClass(container, "browser-address")).onSubmit({ preventDefault() {} }));
+    // A paste goes as one insert, cut at 10,000 characters.
+    await act(async () => props(frame).onPaste({ clipboardData: { getData: () => "p".repeat(12_000) }, preventDefault() {} }));
     await Bun.sleep(10);
     expect(posted.slice(1)).toEqual([
       ["/api/threads/b/browser/input", { kind: "click", x: 640, y: 400 }],
@@ -107,6 +109,7 @@ test("a frame that says the owner has the browser opens the panel with the contr
       ["/api/threads/b/browser/input", { kind: "key", key: "Shift+Tab" }],
       ["/api/threads/b/browser/input", { kind: "go", go: "reload" }],
       ["/api/threads/b/browser/input", { kind: "open", url: "https://example.com/login" }],
+      ["/api/threads/b/browser/input", { kind: "paste", text: "p".repeat(10_000) }],
     ]);
 
     await act(async () => props(button(container, "Hand back")).onClick());
@@ -197,4 +200,27 @@ test("Not now denies the ask and takes nothing; an answered ask says what happen
     expect(container.textContent).toContain("You took over the browser.");
     expect(props(button(container, "Take over")).disabled).toBe(true);
   });
+});
+
+test("letters typed meanwhile join only up to the 1,000 characters one typed input takes, and never join a paste", async () => {
+  const bodies: { kind: string; text?: string }[] = [];
+  let release = () => {};
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    await new Promise<void>((resolve) => (release = resolve));
+    return Response.json({ done: true });
+  }) as typeof fetch;
+  const send = inputSender("d", () => {});
+  send({ kind: "key", key: "Tab" });
+  send({ kind: "text", text: "a".repeat(999) });
+  send({ kind: "text", text: "b" });
+  send({ kind: "text", text: "c" });
+  send({ kind: "paste", text: "pasted" });
+  send({ kind: "text", text: "d" });
+  for (let turn = 0; turn < 6; turn++) {
+    await Bun.sleep(5);
+    release();
+  }
+  await Bun.sleep(5);
+  expect(bodies.map((body) => [body.kind, body.text?.length])).toEqual([["key", undefined], ["text", 1_000], ["text", 1], ["paste", 6], ["text", 1]]);
 });

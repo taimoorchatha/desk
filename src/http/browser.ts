@@ -199,7 +199,7 @@ export function createBrowserRoutes(deps: HttpDeps) {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
     const body = ownerInput.safeParse(await req.json().catch(() => undefined));
-    if (!body.success) return new Response("desk takes one input: a click, text, a key, a wheel scroll, back, forward, reload or an address.", { status: 400 });
+    if (!body.success) return new Response("desk takes one input: a click, text, a paste, a key, a wheel scroll, back, forward, reload or an address.", { status: 400 });
     const sent = await sessions().input(thread, body.data);
     if (!sent.ok) return new Response(sent.error, { status: 409 });
     return Response.json({ done: true });

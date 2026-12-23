@@ -106,7 +106,7 @@ test("a bad input is refused without repeating it, and take over needs an open b
   stub.log.open.add(thread);
   await post(`/api/threads/${thread}/browser/take`);
   const bad = await answer(await post(`/api/threads/${thread}/browser/input`, { kind: "text", text: SECRET, extra: SECRET }));
-  expect(bad).toEqual([400, "desk takes one input: a click, text, a key, a wheel scroll, back, forward, reload or an address."]);
+  expect(bad).toEqual([400, "desk takes one input: a click, text, a paste, a key, a wheel scroll, back, forward, reload or an address."]);
   expect(stub.log.inputs).toEqual([]);
   expect((await post("/api/threads/nope/browser/take")).status).toBe(404);
 

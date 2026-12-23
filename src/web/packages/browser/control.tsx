@@ -13,10 +13,11 @@ const VIEWPORT = { width: 1280, height: 800 };
 // The keys the host takes by name (src/browser/owner-input.ts); any other key
 // that types a character is sent as text.
 const NAMED_KEYS = new Set(["Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
-// Letters typed while an input is on its way go with the next one, so typing keeps up.
+// Letters typed while an input is on its way go with the next one, so typing
+// keeps up, up to the most text one typed input takes (src/browser/owner-input.ts).
 const MAX_JOINED = 1_000;
-// The most text one input takes (src/browser/owner-input.ts).
-const MAX_TEXT = 10_000;
+// The most a paste takes.
+const MAX_PASTE = 10_000;
 const MAX_WHEEL = 10_000;
 
 const clampWheel = (delta: number) => Math.max(-MAX_WHEEL, Math.min(MAX_WHEEL, Math.round(delta)));
@@ -40,7 +41,8 @@ export function inputSender(thread: string, onError: (text: string | null) => vo
   }
   return (input: OwnerInput) => {
     const last = waiting.at(-1);
-    if (input.kind === "text" && last?.kind === "text" && last.text.length < MAX_JOINED) last.text += input.text;
+    const joinsText = input.kind === "text" && last?.kind === "text" && last.text.length + input.text.length <= MAX_JOINED;
+    if (joinsText) last.text += input.text;
     else if (input.kind === "wheel" && last?.kind === "wheel") Object.assign(last, { dx: clampWheel(last.dx + input.dx), dy: clampWheel(last.dy + input.dy) });
     else waiting.push(input);
     if (!sending) void drain();
@@ -98,7 +100,7 @@ export function OwnerControls({ thread, view, onHandBack }: { thread: string; vi
   function onPaste(event: ClipboardEvent<HTMLDivElement>) {
     const text = event.clipboardData.getData("text/plain");
     event.preventDefault();
-    if (text) send({ kind: "text", text: text.slice(0, MAX_TEXT) });
+    if (text) send({ kind: "paste", text: text.slice(0, MAX_PASTE) });
   }
 
   function go(event: FormEvent) {

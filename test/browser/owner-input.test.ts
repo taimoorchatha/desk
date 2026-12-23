@@ -25,6 +25,7 @@ function inputPage() {
     },
     keyboard: {
       type: async (text: string) => void done.push(["type", text]),
+      insertText: async (text: string) => void done.push(["insert", text]),
       press: async (key: string) => void done.push(["press", key]),
     },
   };
@@ -42,6 +43,8 @@ test("input reaches the page only while the owner has taken over, and no answer 
     input(5, { kind: "text", text: SECRET }),
     input(6, { kind: "key", key: "Enter" }),
     input(7, { kind: "wheel", dx: 0, dy: 300 }),
+    input(10, { kind: "paste", text: SECRET }),
+    input(11, { kind: "text", text: "x".repeat(1_001) }),
     { id: 8, op: "owner", args: { on: false } },
     input(9, { kind: "key", key: "Backspace" }),
   ]);
@@ -53,6 +56,8 @@ test("input reaches the page only while the owner has taken over, and no answer 
     { done: true },
     { done: true },
     { done: true },
+    { done: true },
+    { id: 11, ok: false, error: expect.stringMatching(/^bad args for input: text:/) },
     { owner: false },
     { id: 9, ...refused },
   ]);
@@ -61,10 +66,11 @@ test("input reaches the page only while the owner has taken over, and no answer 
     ["type", SECRET],
     ["press", "Enter"],
     ["wheel", 0, 300],
+    ["insert", SECRET],
   ]);
   expect(JSON.stringify(replies)).not.toContain(SECRET);
   // Handing back names the tab the owner leaves the agent on.
-  expect(replies[7]).toMatchObject({ id: 8, ok: true, result: { owner: false, tab: { id: "t1", url: "about:blank", of: 1 } } });
+  expect(replies[9]).toMatchObject({ id: 8, ok: true, result: { owner: false, tab: { id: "t1", url: "about:blank", of: 1 } } });
 });
 
 test("the owner's addresses go by the agent's URL rules, and a bad input is refused", async () => {
