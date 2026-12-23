@@ -2,14 +2,32 @@
 // from marked's lexer are mapped to React elements, and React escapes all
 // text. Raw HTML in the source shows up as plain text.
 import { marked, type Token, type Tokens } from "marked";
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { codeTokens } from "../downloads/code-blocks.ts";
+import { DownloadButton, downloadPath } from "./download.tsx";
 import "./markdown.css";
 
+// Where a reply's code blocks download from: its thread and event, and each
+// block's number, counted as desk's download route counts them.
+type CodeSource = { thread: string; event: string; numbers: Map<Token, number> };
+const CodeSourceContext = createContext<CodeSource | null>(null);
+
 // A finished reply's text never changes, so it is lexed once, not on every
-// render of the chat around it.
-export const Markdown = memo(function Markdown(props: { text: string; copy?: boolean }) {
+// render of the chat around it. With a thread and an event, its code blocks
+// can be downloaded; markdown from anywhere else has nothing to download from.
+export const Markdown = memo(function Markdown(props: { text: string; copy?: boolean; thread?: string; event?: string }) {
+  const { thread, event } = props;
   const tokens = useMemo(() => marked.lexer(props.text), [props.text]);
-  return <div className="markdown" data-copy={props.copy ? "" : undefined}>{renderBlocks(tokens)}</div>;
+  const source = useMemo(() => {
+    if (thread === undefined || event === undefined) return null;
+    const numbers = new Map<Token, number>(codeTokens(tokens).map((token, i) => [token, i]));
+    return { thread, event, numbers };
+  }, [tokens, thread, event]);
+  return (
+    <CodeSourceContext.Provider value={source}>
+      <div className="markdown" data-copy={props.copy ? "" : undefined}>{renderBlocks(tokens)}</div>
+    </CodeSourceContext.Provider>
+  );
 });
 
 // The reply being written grows a few characters at a time, and lexing it
@@ -102,12 +120,15 @@ export function CopyButton({ text, label = "Copy" }: { text: string | ((button: 
 }
 
 // No syntax highlighting: that would need a dependency.
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+function CodeBlock({ lang, code, token }: { lang: string; code: string; token: Token }) {
+  const source = useContext(CodeSourceContext);
+  const block = source?.numbers.get(token);
   return (
     <div className="code-block">
       <div className="code-bar">
         <span>{lang}</span>
         <CopyButton text={code} />
+        {source && block !== undefined && <DownloadButton path={downloadPath(source.thread, "code", { event: source.event, block: String(block) })} />}
       </div>
       <pre>
         <code className={lang ? `language-${lang}` : undefined}>{code}</code>
@@ -151,7 +172,7 @@ function renderBlock(token: Tokens.Generic, key: number): ReactNode {
       return <p key={key}>{renderInline(token.tokens)}</p>;
     case "code":
       // An unclosed fence while streaming still lexes as code to the end.
-      return <CodeBlock key={key} lang={languageOf(token.lang)} code={token.text} />;
+      return <CodeBlock key={key} lang={languageOf(token.lang)} code={token.text} token={token} />;
     case "blockquote":
       return <blockquote key={key}>{renderBlocks(token.tokens ?? [])}</blockquote>;
     case "list": {

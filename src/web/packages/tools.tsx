@@ -7,6 +7,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { replyText } from "../../llm/content.ts";
 import type { EventData, StoredEvent } from "../../types.ts";
+import { DownloadButton, downloadPath } from "../download.tsx";
 import { HiddenNote, Shown } from "../hidden.tsx";
 import { WithActions } from "../hover-actions.tsx";
 import { CopyButton } from "../markdown.tsx";
@@ -167,7 +168,10 @@ function StepDetail({ ended }: { ended: EventData["tool.ended"] }) {
 
 // Shows the lines between the first and the last line the edit changed.
 // `line` is where before and after start; older events hold the whole file.
+// Download saves the file as it is now in the chat's folder, which may be
+// newer than this edit.
 function DiffView({ path, before, after, line = 1 }: { path: string; before: string; after: string; line?: number }) {
+  const thread = useContext(TabThreadContext);
   const old = before.split("\n");
   const now = after.split("\n");
   const shorter = Math.min(old.length, now.length);
@@ -178,11 +182,14 @@ function DiffView({ path, before, after, line = 1 }: { path: string; before: str
   const removed = old.slice(same, old.length - sameAtEnd);
   const added = now.slice(same, now.length - sameAtEnd);
   return (
-    <pre className="diff">
-      <div className="step-status"><Shown text={path} />{`, line ${line + same}`}</div>
-      {removed.map((line, i) => <div key={`-${i}`} className="del">-{line}</div>)}
-      {added.map((line, i) => <div key={`+${i}`} className="add">+{line}</div>)}
-    </pre>
+    <>
+      <pre className="diff">
+        <div className="step-status"><Shown text={path} />{`, line ${line + same}`}</div>
+        {removed.map((line, i) => <div key={`-${i}`} className="del">-{line}</div>)}
+        {added.map((line, i) => <div key={`+${i}`} className="add">+{line}</div>)}
+      </pre>
+      {thread && <DownloadButton path={downloadPath(thread, "file", { path })} />}
+    </>
   );
 }
 

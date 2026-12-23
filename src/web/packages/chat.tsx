@@ -67,6 +67,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   const [showThinking, setShowThinking] = useState(false);
   const [raw, setRaw] = useState(false);
+  const tab = useContext(TabThreadContext) ?? event.thread;
   const text = replyText(data.content, "\n\n");
   // Thinking stays hidden unless the owner opens it, and then shows as plain
   // text: it is the model's working, not a formatted answer.
@@ -96,7 +97,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
             </button>
           )}
           {showThinking && <div className="thinking">{thinking}</div>}
-          {text && (raw ? <RawText text={text} /> : <Markdown text={text} copy />)}
+          {text && (raw ? <RawText text={text} /> : <Markdown text={text} copy thread={tab} event={event.id} />)}
           {isRefusal && <div className="notice">The model declined to answer this.</div>}
           {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
         </div>
