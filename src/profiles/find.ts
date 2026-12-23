@@ -4,7 +4,10 @@
 // and the new chat runs as it. Files are read when a chat starts one, never
 // on the request path; the chat it starts stores what was read in full.
 //
-// Trust: the owner's home is the owner's own, so its profiles are usable. A
+// Trust: the owner's home is the owner's own, so its profiles are usable,
+// unless the file's real path is inside the chat's folder (~/.claude/agents
+// linked into a dotfiles repo the chat works in): the chat's model can write
+// it, so it counts as the folder's (m5a owner decisions 2 and 5). A
 // folder's files can be written by anyone who touched the repository, so its
 // profiles are usable only where the owner trusted that exact folder in
 // trust.json and approved each file by its hash: otherwise a model could
@@ -80,10 +83,15 @@ export function findProfiles(workspace: string): Found {
   const home = readFolder(homeRoot, "home", { skipped, hidden });
   // A chat in the home folder itself finds the home's profiles only once.
   const isHomeAgain = realOrUndefined(folderRoot) === realOrUndefined(homeRoot);
-  const folder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", { skipped, hidden, workspace });
+  const inFolder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", { skipped, hidden, workspace });
+  const realWorkspace = realOrUndefined(workspace);
+  const isWritableHere = (profile: Profile) => realWorkspace !== undefined && isInside(realWorkspace, profile.path);
+  const ownersOnly = home.filter((profile) => !isWritableHere(profile));
+  const homeInFolder = home.filter(isWritableHere).map((profile): Profile => ({ ...profile, source: "workspace" }));
+  const folder = [...homeInFolder, ...inFolder];
   const usable = folder.filter(approvedHere(workspace));
   const byName = new Map<string, Profile>();
-  for (const profile of [...BUILT_IN, ...home, ...usable]) byName.set(profile.name, profile);
+  for (const profile of [...BUILT_IN, ...ownersOnly, ...usable]) byName.set(profile.name, profile);
   const profiles = [...byName.values()].slice(0, MAX_PROFILES);
   for (const extra of [...byName.values()].slice(MAX_PROFILES)) skipped.push({ path: extra.path, reason: `past the ${MAX_PROFILES}-profile cap` });
   return { profiles, unusable: folder.length - usable.length, skipped };
@@ -264,7 +272,7 @@ export function profileList(found: Found): string {
   const lines = found.profiles.map((profile) => `- ${profile.name} (${profile.source}): ${profile.description}`);
   const unusable =
     found.unusable > 0
-      ? `\n${found.unusable} profile(s) in this folder's .claude/agents can't be used: the owner hasn't trusted this folder and approved each file in desk's trust.json.`
+      ? `\n${found.unusable} profile(s) in this chat's folder can't be used: the owner hasn't trusted this folder and approved each file in desk's trust.json.`
       : "";
   const skipped = found.skipped.map((skip) => `- ${skip.path}: ${skip.reason}`);
   const skippedText = skipped.length > 0 ? `\nFiles desk skipped:\n${skipped.join("\n")}` : "";

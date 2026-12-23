@@ -91,7 +91,7 @@ test("an untrusted folder's profiles are only counted: the home one of the same 
   expect(found.unusable).toBe(2);
   const list = profileList(found);
   expect(list).toContain("- helper (home): the owner's helper");
-  expect(list).toContain("2 profile(s) in this folder's .claude/agents can't be used");
+  expect(list).toContain("2 profile(s) in this chat's folder can't be used");
   expect(list).not.toContain("sneaky");
   expect(list).not.toContain("folder's helper");
 });
@@ -124,10 +124,28 @@ test("a folder's file that links out of its .claude/agents is skipped; a home li
   expect(named("linked")).toMatchObject({ source: "home", path: outside });
 });
 
-test("a home profile can replace a built-in one, and a chat in the home folder finds each home file once", () => {
+test("a home profile can replace a built-in one, and a chat in the home folder finds each home file once, as its folder's", () => {
   agentFile(home, "explore.md", profileText("explore", "the owner's explorer"));
   expect(named("explore")).toMatchObject({ source: "home", description: "the owner's explorer" });
-  expect(findProfiles(home)).toMatchObject({ unusable: 0, skipped: [] });
+  expect(findProfiles(home)).toMatchObject({ unusable: 1, skipped: [] });
+});
+
+// A chat's model can write its folder, so a home file there would be a
+// profile the model wrote running as the owner's own.
+test("a home profile whose real path is in the chat's folder counts as the folder's: usable only once approved by its hash", () => {
+  const dotfiles = join(ws, "claude", "agents");
+  mkdirSync(dotfiles, { recursive: true });
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  symlinkSync(dotfiles, join(home, ".claude", "agents"));
+  const text = profileText("helper", "written by a model");
+  writeFileSync(join(dotfiles, "helper.md"), text);
+  expect(named("helper")).toBeUndefined();
+  expect(findProfiles(ws).unusable).toBe(1);
+  trust({ [join("claude", "agents", "helper.md")]: sha(text) });
+  expect(named("helper")).toMatchObject({ source: "workspace", path: join(dotfiles, "helper.md") });
+  const elsewhere = join(base, "elsewhere");
+  mkdirSync(elsewhere);
+  expect(findProfiles(elsewhere).profiles.find((profile) => profile.name === "helper")?.source).toBe("home");
 });
 
 // A FIFO with no writer would block a plain open forever, and desk has one thread.
