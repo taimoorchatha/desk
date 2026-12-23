@@ -13,8 +13,9 @@ import { conversationOrder } from "../loop/request.ts";
 import { DrainedError, flush, type LiveReply, liveText } from "../loop/stream.ts";
 import { threadWorkspace } from "../store/events.ts";
 import { swappedFolder } from "../tools/paths.ts";
-import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDisplay, ToolKind } from "../types.ts";
+import type { AppendInput, EventData, PeerStart, StoredEvent, ToolDef, ToolDisplay, ToolKind } from "../types.ts";
 import { AcpError } from "./acp/client.ts";
+import { type ChatToolDeps, deskToolsOf, mcpToolOf, startDeskCalls } from "./desk-tools.ts";
 import { agentLimits, builtinAgents } from "./index.ts";
 import { type AgentEvent, foldKind, outputOf, readUpdate } from "./acp/updates.ts";
 import { type AgentCall, answerPermission, readPermissionRequest } from "./permission.ts";
@@ -30,7 +31,8 @@ const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 // switched on and where its program is, read as each turn starts.
 // missing: when the agent is on but not found, the name of the program desk can't find.
 // trustTools: the owner lets it run its tools without asking.
-export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found; missing?: string; trustTools?: boolean } };
+// deskTools: the owner gives it desk's chat tools (src/agents/desk-tools.ts).
+export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found; missing?: string; trustTools?: boolean; deskTools?: boolean } };
 export type AgentBackends = AgentBackend[];
 
 type Ended = EventData["execution.ended"];
@@ -51,6 +53,8 @@ export type AgentTurnDeps = {
   limits?: { maxLive?: number; idleMinutes?: number };
   // Keeps what an agent offered, for the next new chat's panel (src/agents/remembered.ts).
   remember?: (agent: string, options: AgentOption[]) => void;
+  // What a desk chat's tool calls get from reply.ts; without it no agent gets desk's chat tools.
+  chatTools?: ChatToolDeps;
 };
 
 // What desk knows of one of the agent's calls. Updates merge into it, and
@@ -74,7 +78,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     // A fork would share the agent's one session with its parent.
     const isFork = data.branch !== undefined || data.kind === "btw";
     if (isFork) return failed(`This chat runs on ${profile.name}, which keeps its own history, so it can't be forked.`);
-    const { on, found, trustTools } = state();
+    const { on, found, trustTools, deskTools } = state();
     if (!on || !found) return failed(`This chat's agent, ${profile.name}, isn't available. Turn it on in Settings, Agents.`);
     const workspace = threadWorkspace(deps.db, thread) ?? "";
     const swapped = swappedFolder(workspace);
@@ -86,13 +90,15 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const saved = view.findLast((event) => event.type === "agent.session" && (event.data as EventData["agent.session"]).agent === profile.id);
     const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns: order.some((item) => item.type === "msg.assistant"), picks: agentPicks(view) };
     if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
+    const deskDefs = deskTools === true && deps.chatTools ? deskToolsOf(data) : [];
+    chat.deskTools = deskDefs.map(mcpToolOf);
     await checkpoint(thread, executionId, workspace);
     // A drain promises no new model request starts, and reply.ts checks only
     // before the turn. One that began meanwhile leaves the reply open, so the
     // next desk sends the message once, rather than a restart cutting it mid-turn.
     if (deps.isDraining()) throw new DrainedError();
 
-    const turn = startTurn(thread, reply, profile, workspace, trustTools === true, order.at(-1)?.id);
+    const turn = startTurn(thread, reply, profile, workspace, trustTools === true, order.at(-1)?.id, deskDefs);
     let stopReason: string | null = null;
     const onWaiting = (text: string) => deps.bus.publish({ type: "live.status", thread, executionId, text });
     try {
@@ -118,6 +124,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       return failed(`${profile.name}: ${err.message}`.slice(0, MAX_ERROR));
     } finally {
       turn.writeText(stopReason);
+      turn.closeDeskCalls();
     }
     // Stop means stop, whatever the agent answered: its end_turn may have
     // been on the way when session/cancel arrived. Any other end would let a
@@ -170,7 +177,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
   }
 
   // The state of one turn: the text in flight and the agent's calls.
-  function startTurn(thread: string, reply: TurnReply, profile: AgentProfile, workspace: string, trustTools: boolean, firstParent?: string) {
+  function startTurn(thread: string, reply: TurnReply, profile: AgentProfile, workspace: string, trustTools: boolean, firstParent: string | undefined, deskDefs: ToolDef[]) {
     const { executionId } = reply;
     const calls = new Map<string, CallState>();
     let text = "";
@@ -278,7 +285,9 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     function endUnreported() {
       const open = [...calls.values()].filter((call) => call.started && !reply.endedCalls.has(call.callId));
       const output = `${profile.name} didn't say how this ended.`;
-      const results = open.map((call) => ({ executionId, callId: call.callId, status: "error" as const, output, ms: 0 }));
+      const results: EventData["tool.ended"][] = open.map((call) => ({ executionId, callId: call.callId, status: "error", output, ms: 0 }));
+      const abandoned = `${profile.name} ended its turn before this returned.`;
+      for (const callId of deskCalls?.unfinished() ?? []) results.push({ executionId, callId, status: "aborted", output: abandoned, ms: 0 });
       const view = deps.eventsOf(thread);
       const answered = new Set(view.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
       const cancelled: AppendInput[] = [];
@@ -290,8 +299,11 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       deps.endCalls(thread, reply, results, cancelled);
     }
 
-    const handlers = { onUpdate: (update: unknown) => readUpdate(update).forEach(onEvent), onPermission };
-    return { handlers, writeText, endUnreported, answerIfSilent };
+    // The agent's calls of desk's chat tools, written in the timeline as the turn's own.
+    const chatTools = deps.chatTools;
+    const deskCalls = chatTools && deskDefs.length > 0 ? startDeskCalls({ ...deps, chatTools }, { thread, reply, workspace, defs: deskDefs, writeText: () => writeText(null) }) : undefined;
+    const handlers = { onUpdate: (update: unknown) => readUpdate(update).forEach(onEvent), onPermission, onDeskTool: deskCalls?.call };
+    return { handlers, writeText, endUnreported, answerIfSilent, closeDeskCalls: () => deskCalls?.close() };
   }
 
   return { handles, run, configure, stopAll: () => sessions?.stopAll() };

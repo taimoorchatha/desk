@@ -125,7 +125,11 @@ export function createReplies(deps: ReplyDeps) {
   // A chat on an agent program runs its reply there, through this file's writer and asks.
   const optionsFile = deps.agentOptionsFile;
   const remember = optionsFile ? (agent: string, options: AgentOption[]) => rememberOptions(optionsFile, agent, options) : undefined;
-  const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint, remember });
+  // The log a tool appends to itself, as memory's tools do.
+  const toolLog = { db: deps.db, node: deps.node, clock: deps.clock, publish: (event: StoredEvent) => deps.bus.publish({ type: "event", event }) };
+  // An agent chat's calls of desk's chat tools run as a desk chat's do: this file's call path, chats seam and log.
+  const chatTools = { runCall, threadsFor: peers.forExecution, log: toolLog };
+  const agentTurns = createAgentTurns({ agents: deps.agents, db: deps.db, bus: deps.bus, eventsOf: cache.viewOf, append, endCalls, asks, isDraining: () => draining, checkpoint: deps.checkpoint, remember, chatTools });
   // Long chats: compacts before a step when the context nears the window (docs/spec/compaction.md, decision 6).
   const compactions = createCompactions({ llm: deps.llm, bus: deps.bus, append, eventsOf: cache.viewOf, retryDelaysMs: deps.retryDelaysMs });
   const stepDeps: StepDeps = { llm: deps.llm, maxTokens: deps.maxTokens, stream, eventsOf: cache.viewOf, append, calls: { endCalls, runCall, checkpointStep }, asks, contexts, claims, isDraining: () => draining };
@@ -161,7 +165,7 @@ export function createReplies(deps: ReplyDeps) {
     // An execution the owner started is its own origin.
     const chain = peer ?? { origin: executionId, originThread: thread, hops: 0 };
     const threads = peers.forExecution({ thread, origin: chain.origin, originThread: chain.originThread, hops: chain.hops, originWorkspace: peer?.originWorkspace });
-    const base = { thread, signal: reply.controller.signal, threads, peer, log: { db: deps.db, node: deps.node, clock: deps.clock, publish: (event: StoredEvent) => deps.bus.publish({ type: "event", event }) } };
+    const base = { thread, signal: reply.controller.signal, threads, peer, log: toolLog };
     const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
     // A side question runs no tools, and the owner caps its steps on their own.
     const sideQuestion = data.kind === "btw";
