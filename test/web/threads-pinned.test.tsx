@@ -242,3 +242,10 @@ test("a pinned row works out its Move targets only while its menu is open", asyn
     Map.prototype.values = realValues;
   }
 });
+
+test("a pinned chat that sat under another keeps its ! in Pinned", async () => {
+  await apply(created("k", "Kid", childOf("a")), event("k", "perm.asked", { askId: "q1" }), pinned("k", 1));
+  await mount();
+  const rowOfK = find(section(), (node) => node.tagName === "li" && node.attributes["data-thread"] === "k");
+  expect(rowOfK.textContent).toContain("!");
+});
