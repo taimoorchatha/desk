@@ -86,7 +86,7 @@ function substitute(body: string, skill: SkillRef, ctx: ToolCtx, args: string): 
 
 // Up to 100 paths, folders first walked in name order; symlinked folders and
 // .git aren't entered, so a loop or a repository can't make the list huge.
-function folderFiles(folder: string): string[] {
+export function folderFiles(folder: string): string[] {
   const found: string[] = [];
   const queue = [folder];
   while (queue.length > 0 && found.length < MAX_FILES_LISTED) {

@@ -89,6 +89,18 @@ export function approveFile(file: string, folder: string, path: string, hash: st
   });
 }
 
+// m5a's "Trust this workspace" (#120). Off removes the switch, so an entry
+// left with no approved files goes; approved files stay, since each is a
+// separate decision, and count again only once the folder is trusted again.
+export function setFolderTrusted(file: string, folder: string, trusted: boolean): void {
+  change(file, (trust) => {
+    const entry = entryFor(trust, folder);
+    if (entry && trusted) entry.trusted = true;
+    else if (entry) delete entry.trusted;
+    else if (trusted) trust.folders.push({ folder: realish(folder), trusted: true, files: {} });
+  });
+}
+
 // Without a path, every approved file of the folder is forgotten; m5a's
 // `trusted` switch stays, since it is a separate decision.
 export function forgetFiles(file: string, folder: string, path?: string): void {

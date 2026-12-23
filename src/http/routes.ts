@@ -35,6 +35,7 @@ import { createObserveRoutes } from "./observe.ts";
 import { createRewindRoutes } from "./rewind.ts";
 import { createSearchRoutes } from "./search.ts";
 import { createSettingsRoutes, settingsFile } from "./settings.ts";
+import { createSkillsRoutes } from "./skills.ts";
 import { createSetupRoutes, type SetupDeps } from "./setup.ts";
 import { listModelsQuickly, modelRefusal } from "./thread-provider.ts";
 import { autoTitle, createThreadRoutes } from "./threads.ts";
@@ -376,6 +377,7 @@ export function createRoutes(deps: HttpDeps) {
     ...createActivityRoutes(deps),
     ...createUpdateRoutes(deps),
     ...createInstructionsRoutes(deps),
+    ...createSkillsRoutes(deps),
     ...createMemoryRoutes(deps),
     ...createConnectorRoutes(deps),
     ...createBrowserRoutes(deps),
