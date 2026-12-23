@@ -217,6 +217,28 @@ test("a snippet stays short when a message is one long token", () => {
   expect(hit!.snippet.length).toBeLessThanOrEqual(300);
 });
 
+// FTS5's snippet() costs the square of a row's matches, and search runs on
+// desk's one thread: a 1 MiB minified bundle searched for "e" took 58 s.
+test("a 1 MiB message full of the word is answered well under 100 ms, its snippet around the word", () => {
+  created("t1");
+  say("t1", `${"x".repeat(1000)} Needle ${"e f(e) ".repeat(150_000)}`);
+  const index = indexed();
+  const started = performance.now();
+  const [needle] = index.search("needle", 50);
+  const [common] = index.search("e", 50);
+  expect(performance.now() - started).toBeLessThan(100);
+  expect(needle!.snippet).toStartWith("…");
+  expect(needle!.snippet).toContain("Needle e f(e)");
+  expect(needle!.snippet.length).toBeLessThanOrEqual(300);
+  expect(common!.snippet.length).toBeLessThanOrEqual(300);
+});
+
+test("a snippet starts at the message when the word is near its start, and ends with it when short", () => {
+  created("t1");
+  say("t1", "Ferry to LISBON at dawn");
+  expect(indexed().search("lisbon", 50)[0]!.snippet).toBe("Ferry to LISBON at dawn");
+});
+
 test("at most the limit comes back", () => {
   created("t1");
   for (let i = 0; i < 5; i++) say("t1", `needle ${i}`);

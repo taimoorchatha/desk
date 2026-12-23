@@ -27,8 +27,9 @@ export type SearchIndex = {
 
 const BATCH = 500;
 const MAX_WORDS = 10;
-// snippet() counts tokens, so one pasted key or dump would come back whole.
 const SNIPPET_CHARS = 300;
+// How much of the message a snippet shows before the word.
+const SNIPPET_BEFORE = 60;
 
 // What a search finds in an event: the owner's words and the model's text
 // blocks (never its thinking or tool calls). An imported record's user and
@@ -59,6 +60,23 @@ function wordsOf(query: string): string[] {
 
 function asPhrases(query: string): string {
   return wordsOf(query).map((word) => `"${word.replaceAll('"', '""')}"`).join(" ");
+}
+
+// FTS5's snippet() costs the square of a row's matches, and search runs on
+// desk's one thread, so a common word in a big pasted message froze desk for
+// a minute. This is linear: the text around the first place any word appears,
+// any case. A word FTS5 matched without its accents may not appear as typed;
+// then the snippet is the message's start.
+function snippetOf(text: string, words: string[]): string {
+  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"));
+  const found = text.search(new RegExp(escaped.join("|"), "iu"));
+  const start = Math.max(0, found - SNIPPET_BEFORE);
+  // Room for the two ellipses.
+  const end = Math.min(text.length, start + SNIPPET_CHARS - 2);
+  const before = start > 0 ? "…" : "";
+  const after = end < text.length ? "…" : "";
+  // A cut can split a surrogate pair, which would show as a broken character.
+  return (before + text.slice(start, end) + after).toWellFormed();
 }
 
 // An event's time is a clock string that starts with its milliseconds.
@@ -112,9 +130,10 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   // row), and the rows of a hidden thread's later events would come back.
   const markHidden = db.query("INSERT OR IGNORE INTO search.search_hidden (thread) VALUES (?)");
   const unmarkHidden = db.query("DELETE FROM search.search_hidden WHERE thread = ?");
-  const find = db.query<Omit<SearchHit, "at">, [string, number]>(
+  type Found = Omit<SearchHit, "at" | "snippet"> & { text: string };
+  const find = db.query<Found, [string, number]>(
     // Newest first: bm25 ranking reads every match, which freezes desk on a common word.
-    `SELECT thread, event AS eventId, rowid AS cursor, substr(snippet(search_index, 0, '', '', '…', 16), 1, ${SNIPPET_CHARS}) AS snippet
+    `SELECT thread, event AS eventId, rowid AS cursor, text
      FROM search.search_index
      WHERE search_index MATCH ? AND thread NOT IN (SELECT thread FROM search.search_hidden)
      ORDER BY rowid DESC LIMIT ?`,
@@ -247,7 +266,8 @@ export function createSearchIndex(db: Database): SearchIndex | null {
     search(query, limit) {
       const phrases = asPhrases(query);
       if (phrases === "") return [];
-      return find.all(phrases, limit).flatMap((hit) => withDate(hit) ?? []);
+      const words = wordsOf(query);
+      return find.all(phrases, limit).flatMap(({ text, ...hit }) => withDate({ ...hit, snippet: snippetOf(text, words) }) ?? []);
     },
     titles,
   };
