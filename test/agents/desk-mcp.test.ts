@@ -245,8 +245,12 @@ setInterval(() => {}, 1000);
     let printed = "";
     while (!printed.includes("\n")) printed += new TextDecoder().decode((await lines.read()).value);
     const server = JSON.parse(printed.split("\n")[0]!);
-    // A reader of desk's answers ends only once no process holds that FIFO for writing.
-    const reader = Bun.spawn(["/bin/cat", server.args[3]], { stdout: "ignore" });
+    // A reader of desk's answers ends only once no process holds that FIFO for
+    // writing. It says when its open is done: one still opening once the relay
+    // has ended would wait forever for a writer, as if the relay had leaked.
+    const readerSide = 'exec 3<"$1" || exit 1\necho open\nexec cat <&3 >/dev/null';
+    const reader = Bun.spawn(["/bin/sh", "-c", readerSide, "reader", server.args[3]], { stdout: "pipe" });
+    expect(new TextDecoder().decode((await reader.stdout.getReader().read()).value)).toBe("open\n");
     dying.kill("SIGKILL");
     await dying.exited;
     expect(await reader.exited).toBe(0);
