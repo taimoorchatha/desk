@@ -8,6 +8,7 @@ import { childTools } from "../children/tools.ts";
 import { connectorTools } from "../connectors/index.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { peerTools } from "../peers/tools.ts";
+import { skillTool } from "../skills/tool.ts";
 import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
 import { changeWorkspaceTool } from "../workspace/tool.ts";
 import { editFileTool } from "./edit-file.ts";
@@ -32,6 +33,7 @@ export const builtinTools: ToolDef[] = [
   ...peerTools,
   changeWorkspaceTool,
   deskHelpTool,
+  skillTool,
   ...memoryTools,
   ...childTools,
   ...browserTools,
