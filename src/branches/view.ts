@@ -39,6 +39,32 @@ function toolCalls(reply: StoredEvent): string[] {
   return replyCalls(content).map((call) => call.id);
 }
 
+// An agent's tool calls are in no reply's content: each is a tool.started of
+// the reply's execution, between its text runs (src/agents/turn.ts). A branch
+// keeps a call that a kept text run of its execution follows, and every call
+// of a finished turn whose last text run it keeps.
+function keptAgentCalls(read: StoredEvent[], items: Set<string>, ended: Set<string | undefined>): Set<string> {
+  const modelCalls = new Set(read.filter((event) => event.type === "msg.assistant").flatMap(toolCalls));
+  const lastReply = new Map<string, string>();
+  const lastKeptReplyAt = new Map<string, number>();
+  read.forEach((event, index) => {
+    if (event.type !== "msg.assistant") return;
+    const { executionId } = event.data as Fields;
+    lastReply.set(executionId!, event.id);
+    if (items.has(event.id)) lastKeptReplyAt.set(executionId!, index);
+  });
+  const kept = new Set<string>();
+  read.forEach((event, index) => {
+    if (event.type !== "tool.started") return;
+    const { callId, executionId } = event.data as Fields;
+    if (modelCalls.has(callId!)) return;
+    const isBeforeKeptReply = index < (lastKeptReplyAt.get(executionId!) ?? -1);
+    const isWholeTurn = ended.has(executionId) && items.has(lastReply.get(executionId!) ?? "");
+    if (isBeforeKeptReply || isWholeTurn) kept.add(callId!);
+  });
+  return kept;
+}
+
 // The conversation items up to `after`, with its own results, which follow
 // it in the order. None when `after` is null.
 function itemsThrough(order: StoredEvent[], after: string | null): Set<string> {
@@ -64,14 +90,17 @@ export function forkPrefix(fromView: StoredEvent[], after: string | null, throug
   const read = fromView.slice(0, end + 1).filter((event) => inherits.has(event.type));
   const items = itemsThrough(conversationOrder(read), after);
   const keptReplies = read.filter((event) => event.type === "msg.assistant" && items.has(event.id));
-  const calls = new Set(keptReplies.flatMap(toolCalls));
   const answered = new Set(read.filter((event) => event.type === "perm.answered").map((event) => (event.data as Fields).askId));
   const ended = new Set(read.filter((event) => event.type === "execution.ended").map((event) => (event.data as Fields).executionId));
+  const calls = new Set([...keptReplies.flatMap(toolCalls), ...keptAgentCalls(read, items, ended)]);
+  const keptExecutions = new Set(keptReplies.map((reply) => (reply.data as Fields).executionId));
 
   const kept: StoredEvent[] = [];
   const keptIds = new Set<string>();
   const keptAsks = new Set<string>();
-  // Each execution's latest reply: a step's checkpoint is taken right after it.
+  // Each execution's latest reply: a step's checkpoint is taken right after
+  // it. An agent takes its turn's one checkpoint before any reply, so that
+  // one goes with its execution's replies.
   const stepReply = new Map<string, string>();
   for (const event of read) {
     const data = event.data as Fields;
@@ -80,7 +109,10 @@ export function forkPrefix(fromView: StoredEvent[], after: string | null, throug
     if (event.type === "tool.started" || event.type === "tool.ended") keep = calls.has(data.callId!);
     if (event.type === "perm.asked") keep = calls.has(data.callId!) && answered.has(data.askId);
     if (event.type === "perm.answered") keep = keptAsks.has(data.askId!);
-    if (event.type === "checkpoint.created") keep = items.has(stepReply.get(data.executionId!) ?? "");
+    if (event.type === "checkpoint.created") {
+      const replyBefore = stepReply.get(data.executionId!);
+      keep = replyBefore === undefined ? keptExecutions.has(data.executionId) : items.has(replyBefore);
+    }
     if (event.type === "execution.started") keep = ended.has(data.executionId);
     if (event.type === "event.redacted") keep = keptIds.has(data.target!);
     if (event.type === "msg.assistant") stepReply.set(data.executionId!, event.id);

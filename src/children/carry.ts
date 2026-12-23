@@ -72,6 +72,47 @@ function resultEntry(data: EventData["tool.ended"]): string {
   return `[tool result ${data.callId} · ${data.status}${size}]\n${indented(data.output.slice(0, RESULT_CHARS))}`;
 }
 
+// An agent's tool calls are in no reply's content: each is a tool.started of
+// the reply's execution, between its text runs (src/agents/turn.ts), which
+// conversationOrder never places. Each reply's entries are the calls since
+// its execution's text run before, the reply, and for its execution's last
+// reply the calls after it, each with its result.
+type AgentSteps = { before: Map<string, StoredEvent[]>; after: Map<string, StoredEvent[]> };
+
+function agentSteps(view: StoredEvent[]): AgentSteps {
+  const modelCalls = new Set(view.filter((event) => event.type === "msg.assistant").flatMap((event) => replyCalls((event.data as EventData["msg.assistant"]).content).map((each) => each.id)));
+  const results = new Map<string, StoredEvent>();
+  for (const event of view) {
+    const callId = event.type === "tool.ended" ? (event.data as EventData["tool.ended"]).callId : undefined;
+    if (callId !== undefined && !results.has(callId)) results.set(callId, event);
+  }
+  const steps: AgentSteps = { before: new Map(), after: new Map() };
+  // By execution: the calls since its last reply, and that reply.
+  const pending = new Map<string, StoredEvent[]>();
+  const lastReply = new Map<string, string>();
+  for (const event of view) {
+    const { executionId } = event.data as { executionId?: string };
+    if (executionId === undefined) continue;
+    if (event.type === "msg.assistant") {
+      steps.before.set(event.id, pending.get(executionId) ?? []);
+      pending.set(executionId, []);
+      lastReply.set(executionId, event.id);
+    }
+    const isAgentCall = event.type === "tool.started" && !modelCalls.has((event.data as EventData["tool.started"]).callId);
+    if (!isAgentCall) continue;
+    const result = results.get((event.data as EventData["tool.started"]).callId);
+    pending.set(executionId, [...(pending.get(executionId) ?? []), event, ...(result ? [result] : [])]);
+  }
+  for (const [executionId, reply] of lastReply) steps.after.set(reply, pending.get(executionId) ?? []);
+  return steps;
+}
+
+function stepEntry(event: StoredEvent): string {
+  if (event.type === "tool.ended") return resultEntry(event.data as EventData["tool.ended"]);
+  const { name, callId, title } = event.data as EventData["tool.started"];
+  return `[tool call ${name} · ${callId}] ${oneLine(title)}`.trimEnd();
+}
+
 // The conversation through the step that made `call`, with the results
 // already in for that step; all of it without a call.
 function carriedItems(view: StoredEvent[], call: string | undefined): StoredEvent[] {
@@ -95,10 +136,13 @@ export function carryNote(view: StoredEvent[], from: CarryFrom): EventData["msg.
     const { callId, title } = event.data as EventData["tool.started"];
     titles.set(callId, title);
   }
-  const entries = items.map((item) => {
-    if (item.type === "msg.user") return userEntry(item.data as EventData["msg.user"]);
-    if (item.type === "msg.assistant") return replyEntry(item.data as EventData["msg.assistant"], titles, from.call);
-    return resultEntry(item.data as EventData["tool.ended"]);
+  const steps = agentSteps(view);
+  const entries = items.flatMap((item) => {
+    if (item.type === "msg.user") return [userEntry(item.data as EventData["msg.user"])];
+    if (item.type === "tool.ended") return [resultEntry(item.data as EventData["tool.ended"])];
+    const before = (steps.before.get(item.id) ?? []).map(stepEntry);
+    const after = (steps.after.get(item.id) ?? []).map(stepEntry);
+    return [...before, replyEntry(item.data as EventData["msg.assistant"], titles, from.call), ...after];
   });
 
   // The newest part that fits, as whole entries.

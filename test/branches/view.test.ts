@@ -81,6 +81,36 @@ test("a branch of an agent chat keeps the agent's choices and the owner's picks,
   expect(typesOf(forkPrefix(log, "a5", "a5"))).toEqual(["msg.user", "agent.options", "agent.option_set", "msg.assistant"]);
 });
 
+test("a branch of an agent chat keeps the agent's tool calls of the text runs it keeps, and its turn's checkpoint", () => {
+  const event = (cursor: number, type: string, data: unknown, parent?: string): StoredEvent => ({ id: `a${cursor}`, origin: "n", originSeq: cursor, thread: "a", type, v: 1, at: `${String(cursor).padStart(13, "0")}-000000`, epoch: 0, data, cursor, ...(parent ? { parent } : {}) });
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const text = (text: string) => ({ executionId: "x", provider: "kiro", model: "kiro", content: [{ type: "text", text }], stopReason: null, usage });
+  const call = (n: number) => ({ executionId: "x", callId: `x:${n}`, name: "kiro:edit", title: `edit ${n}`, kind: "edit", input: {} });
+  const ended = (n: number) => ({ executionId: "x", callId: `x:${n}`, status: "completed", output: "ok", ms: 0 });
+  const log = [
+    event(1, "msg.user", { text: "go", clientId: "c" }),
+    event(2, "execution.started", { executionId: "x" }),
+    event(3, "checkpoint.created", { executionId: "x", step: 1, commit: "c", workspace: "/w" }),
+    event(4, "tool.started", call(1)),
+    event(5, "tool.ended", ended(1)),
+    event(6, "msg.assistant", text("first"), "a1"),
+    event(7, "tool.started", call(2)),
+    event(8, "tool.ended", ended(2)),
+    event(9, "msg.assistant", text("second"), "a6"),
+    event(10, "tool.started", call(3)),
+    event(11, "tool.ended", ended(3)),
+    event(12, "execution.ended", { executionId: "x", outcome: "done" }),
+    event(13, "msg.user", { text: "next", clientId: "d" }),
+  ];
+  const ids = (view: StoredEvent[]) => view.map((each) => each.id);
+  // Cut after the first text run: the call before it stays, the later ones go.
+  expect(ids(forkPrefix(log, "a6", "a6"))).toEqual(["a1", "a3", "a4", "a5", "a6"]);
+  // The whole turn: every call, the last one after its last text run too.
+  expect(ids(forkPrefix(log, "a9", "a13"))).toEqual(["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12"]);
+  // Before the turn: none of its steps, as a model chat's execution bounds stay.
+  expect(ids(forkPrefix(log, "a1", "a13"))).toEqual(["a1", "a2", "a12"]);
+});
+
 test("a later redaction reaches a branch that kept its target, at its own place", async () => {
   const c = await buildCorpus();
   const next = c.log.find((event) => event.type === "msg.user" && (event.data as { text: string }).text === "next")!;

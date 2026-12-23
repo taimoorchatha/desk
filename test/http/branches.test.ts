@@ -119,6 +119,43 @@ test("retrying a Kiro chat's second message carries the first turn and starts th
   expect(notesOf(first.json.thread)).toEqual([]);
 });
 
+// A Kiro turn as src/agents/turn.ts writes it: the turn's checkpoint, a text
+// run, the agent's edit of a.txt (a tool call in no reply's content), the
+// text run after it. Then the owner's next message.
+async function kiroEditTurn() {
+  const ws = createdOf(root).workspace!;
+  add("on-kiro", "thread.created", { ...createdOf(root), title: "Kiro chat", model: "kiro", provider: "kiro", system: "", tools: [] });
+  writeFileSync(join(ws, "a.txt"), "before\n");
+  const asked = add("on-kiro", "msg.user", { text: "write a.txt", clientId: "k1" });
+  add("on-kiro", "execution.started", { executionId: "x1" });
+  const checkpoint = add("on-kiro", "checkpoint.created", { executionId: "x1", step: 1, commit: await snapshot(ws, { storeRoot: desk.storeRoot }), workspace: ws });
+  const kiroReply = (text: string, parent: string) => add("on-kiro", "msg.assistant", { executionId: "x1", provider: "kiro", model: "kiro", content: [{ type: "text", text }], stopReason: null, usage }, parent);
+  const before = kiroReply("Writing it.", asked.id);
+  add("on-kiro", "tool.started", { executionId: "x1", callId: "x1:t1", name: "kiro:edit", title: "Write a.txt", kind: "edit", input: { path: "a.txt" } });
+  writeFileSync(join(ws, "a.txt"), "after\n");
+  add("on-kiro", "tool.ended", { executionId: "x1", callId: "x1:t1", status: "completed", output: "wrote 1 line", ms: 0 });
+  const done = kiroReply("Done.", before.id);
+  add("on-kiro", "execution.ended", { executionId: "x1", outcome: "done" });
+  const next = add("on-kiro", "msg.user", { text: "now run it", clientId: "k2" });
+  return { ws, checkpoint, before, done, next };
+}
+
+test("a branch of a Kiro chat keeps the agent's tool steps and its turn's checkpoint, and can rewind to it", async () => {
+  const { ws, checkpoint, next } = await kiroEditTurn();
+  const edit = await fork("on-kiro", { at: next.id, how: "edit" });
+  const branch = edit.json.thread;
+  const types = view.branchView((thread) => threadEvents(desk.db, thread), branch).map((event) => event.type);
+  expect(types).toEqual(expect.arrayContaining(["tool.started", "tool.ended", "checkpoint.created"]));
+  const [note] = notesOf(branch);
+  expect(note!.text).toContain("[assistant · kiro]\n  Writing it.\n\n[tool call kiro:edit · x1:t1] Write a.txt\n\n[tool result x1:t1 · completed]\n  wrote 1 line\n\n[assistant · kiro]\n  Done.");
+
+  const changes = await desk.api(`/api/threads/${branch}/checkpoints/${checkpoint.id}/changes`);
+  expect(changes.status).toBe(200);
+  expect((await changes.json()).files).toEqual(["a.txt"]);
+  expect((await desk.api(`/api/threads/${branch}/rewind`, { checkpointEventId: checkpoint.id, files: ["a.txt"] })).status).toBe(200);
+  expect(readFileSync(join(ws, "a.txt"), "utf8")).toBe("before\n");
+});
+
 test("a Kiro branch from a later checkpoint is told files may have changed, after its transcript", async () => {
   const turns = kiroChat();
   add("on-kiro", "checkpoint.created", { executionId: "k2", step: 1, commit: "c", workspace: createdOf(root).workspace });
