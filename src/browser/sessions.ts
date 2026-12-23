@@ -157,7 +157,7 @@ export function createSessions(options: SessionOptions = {}): Sessions {
   const pids = new Map<number, string>();
   const watchers = new Map<string, Watcher>();
   const owners = new Map<string, OwnerTurn>();
-  const holds = new Map<string, number>(); // asks waiting, by thread
+  const holds = new Set<string>(); // chats whose take-over ask waits for the owner
   if (pidFile) endLeftoverHosts(pidFile);
 
   const savePids = () => pidFile && writeHostEntries(pidFile, [...pids].map(([pid, identity]) => ({ pid, identity })));
@@ -483,16 +483,13 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return send(host, "input", owned, navigates ? navigateMs : callMs);
   }
 
-  // The idle time counts again from the release, as from the end of a watch.
+  // A chat runs one step at a time, and browser_type never runs beside
+  // another call, so it has at most one ask waiting. The idle time counts
+  // again from the release, as from the end of a watch.
   function hold(thread: string): () => void {
-    holds.set(thread, (holds.get(thread) ?? 0) + 1);
-    let released = false;
+    holds.add(thread);
     return () => {
-      if (released) return;
-      released = true;
-      const left = holds.get(thread)! - 1;
-      if (left > 0) holds.set(thread, left);
-      else holds.delete(thread);
+      holds.delete(thread);
       const host = hosts.get(thread);
       if (host) armIdle(host);
     };
