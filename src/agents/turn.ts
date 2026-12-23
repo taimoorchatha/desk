@@ -326,7 +326,10 @@ export function createAgentTurns(deps: AgentTurnDeps) {
 // A branch (#117) is a new session too, and its first turn sends the notes
 // the owner isn't shown in the same way: the transcript up to the fork point
 // the fork route stored, and any note it inherited, such as a record's. A
-// Retry's message is inherited, so the branch's own notes come after it.
+// Retry's message is inherited, so the branch's own notes come after it. An
+// ancestor branch's transcript isn't sent: it copies a chat whose events are
+// in this view, so the branch's own transcript already holds it. A child
+// chat's carry copies another chat, so it goes.
 function promptOf(thread: string, view: StoredEvent[], order: StoredEvent[]): { type: "text"; text: string }[] {
   const lastReply = order.findLast((item) => item.type === "msg.assistant");
   const since = lastReply ? order.slice(order.indexOf(lastReply) + 1) : order;
@@ -335,14 +338,16 @@ function promptOf(thread: string, view: StoredEvent[], order: StoredEvent[]): { 
   const isFirstTurn = !order.some((item) => item.type === "msg.assistant" && item.thread === thread);
   const startsCarried = created?.continues !== undefined || created?.branch !== undefined;
   const carriesNotes = isFirstTurn && startsCarried;
+  const threadsInView = new Set(view.map((event) => event.thread));
   const texts: string[] = [];
   const transcripts: string[] = [];
   for (const event of view) {
     const note = event.type === "msg.system" ? (event.data as EventData["msg.system"]) : undefined;
     const isNewNote = note?.shown === true && (!lastReply || isBefore(lastReply, event));
+    const isAncestorTranscript = event.thread !== thread && note?.carried !== undefined && threadsInView.has(note.carried.thread);
     if (unanswered.has(event.id)) texts.push((event.data as EventData["msg.user"]).text, ...transcripts.splice(0));
     else if (isNewNote) texts.push(note!.text);
-    else if (carriesNotes && note) transcripts.push(note.text);
+    else if (carriesNotes && note && !isAncestorTranscript) transcripts.push(note.text);
   }
   texts.push(...transcripts);
   return texts.map((text) => ({ type: "text", text }));

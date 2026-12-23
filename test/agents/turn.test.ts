@@ -196,6 +196,28 @@ describe.skipIf(noSandbox)("an agent turn on the fake agent", () => {
       expect(await fake.run()).toMatchObject({ outcome: "done" });
       expect(promptsOf(fake)).toEqual([[{ type: "text", text: "two" }, { type: "text", text: "CARRIED" }]]);
     });
+
+    test("a branch of a branch sends only its own transcript, which already holds the first branch's, but a child's carry still goes", async () => {
+      const parent = root();
+      // B1 edited the root's second message; it is a child of another chat, so it starts with a carry too.
+      const b1 = `t-b1-${process.pid}-${++runs}`;
+      const add = (type: string, data: unknown) => appendEvent(db, "n", clock, { thread: b1, type, data });
+      const point = { chat: parent.id, from: parent.id, after: parent.first.answer.id, through: parent.first.answer.id, how: "edit" as const };
+      add("thread.created", { title: "B1", model: "fake", effort: "high", system: "", workspace, tools: [], provider: "fake", branch: point });
+      add("msg.system", { text: "CARRY OF ANOTHER CHAT", carried: { thread: "another-chat", through: "x" } });
+      add("msg.system", { text: "B1 TRANSCRIPT", carried: { thread: parent.id, through: parent.first.answer.id } });
+      add("msg.user", { text: "two, edited", clientId: "b1-1" });
+      const answer = add("msg.assistant", { executionId: "b1-e1", provider: "fake", model: "fake", content: [{ type: "text", text: "EDITED" }], stopReason: "end_turn", usage });
+      const third = add("msg.user", { text: "three", clientId: "b1-2" });
+
+      // B2 edits B1's "three"; the fork route's note holds B1's whole view up to there.
+      const branch = { chat: parent.id, from: b1, after: answer.id, through: third.id, how: "edit" as const };
+      const fake = chat({ prompts: [{ steps: [chunk("ok")] }] }, { branch });
+      fake.append({ thread: fake.thread, type: "msg.system", data: carried(b1, answer.id) });
+      fake.send("three, edited");
+      expect(await fake.run()).toMatchObject({ outcome: "done" });
+      expect(promptsOf(fake)).toEqual([[{ type: "text", text: "three, edited" }, { type: "text", text: "CARRY OF ANOTHER CHAT" }, { type: "text", text: "CARRIED" }]]);
+    });
   });
 
   test("a permission request starts its call, and a denied one ends once with the agent told reject_once", async () => {
