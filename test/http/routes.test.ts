@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import { installed } from "../../src/browser/install.ts";
@@ -50,7 +50,20 @@ test("/setup redeems the code once, sets the cookie and redirects home with the 
 test("creating a thread appends thread.created with defaults and publishes it", async () => {
   const published: string[] = [];
   desk.bus.subscribe((frame) => frame.type === "event" && published.push(frame.event.type));
-  const id = await newThread({ title: "Plans" });
+  // An empty home, so the owner's own ~/.claude/skills add nothing to the prompt.
+  // Only here: the ~ test below needs the real home, which homedir() reads.
+  const savedHome = process.env.HOME;
+  const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-routes-home-")));
+  process.env.HOME = fakeHome;
+  let id: string;
+  let tools: unknown;
+  try {
+    id = await newThread({ title: "Plans" });
+    tools = toApiTools(installed() ? builtinTools : builtinTools.filter((tool) => !tool.name.startsWith("browser_")));
+  } finally {
+    process.env.HOME = savedHome;
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
   const [created] = threadEvents(desk.db, id);
   expect(created!.data).toEqual({
     title: "Plans",
@@ -58,7 +71,7 @@ test("creating a thread appends thread.created with defaults and publishes it", 
     effort: "medium",
     system: expect.stringMatching(/^You are a chat in desk[^]*\n\nBe brief\.$/),
     workspace: desk.deps.defaults.workspace,
-    tools: toApiTools(installed() ? builtinTools : builtinTools.filter((tool) => !tool.name.startsWith("browser_"))),
+    tools,
   });
   expect(published).toEqual(["thread.created"]);
 });

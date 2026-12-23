@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,17 @@ import { CHROMIUM_REVISION, browsersFolder, installed } from "../../src/browser/
 import { builtinTools, toApiTools } from "../../src/tools/registry.ts";
 import type { Effort, EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
+
+// An empty home, so the owner's own ~/.claude/skills never reach the prompts of these chats.
+const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-settings-home-")));
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 
 const KEY = "sk-ant-api03-settings-test-key";
 let desk: ReturnType<typeof startDesk>;

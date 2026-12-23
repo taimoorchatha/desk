@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { config } from "../../src/config.ts";
 import type { HttpDeps } from "../../src/http/routes.ts";
 import { buildRequest } from "../../src/loop/request.ts";
@@ -7,6 +9,17 @@ import { YOLO_DEFAULTS } from "../../src/permissions/rules.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
+
+// An empty home, so the owner's own ~/.claude/skills never reach the prompts of these chats.
+const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-awareness-home-")));
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 
 let desk: ReturnType<typeof startDesk>;
 

@@ -1,11 +1,23 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HEADER_LINE } from "../../src/instructions/section.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { EventData } from "../../src/types.ts";
 import { startDesk } from "./server.ts";
+
+// An empty home, so the owner's own ~/.claude/skills never reach the prompts of these chats.
+const fakeHome = realpathSync(mkdtempSync(join(tmpdir(), "desk-instructions-home-")));
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = fakeHome;
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
 
 let desk: ReturnType<typeof startDesk>;
 beforeAll(() => {
