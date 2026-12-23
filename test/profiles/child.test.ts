@@ -46,6 +46,18 @@ test("disallowedTools come off after mapping; plan keeps only tools that change 
   expect(bypass.notes).toEqual(["ignored permissionMode bypassPermissions: only plan applies in desk; the owner's rules decide what asks"]);
 });
 
+// A deny that desk can't read exactly must still deny, never pass silently.
+test("a disallowed pattern takes away the whole tool, and a disallowed name desk doesn't know is noted", () => {
+  const shaped = shapeTools(profile({ disallowedTools: ["Bash(rm *)", "WebFetch", "Edit"] }), parentTools);
+  expect(names(shaped)).not.toContain("run_command");
+  expect(names(shaped)).not.toContain("edit_file");
+  expect(names(shaped)).toContain("write_file");
+  expect(shaped.notes).toEqual([
+    "took away all of Bash for Bash(rm *): desk can't take away only some of a tool's calls",
+    "couldn't take away WebFetch: desk has no such tool",
+  ]);
+});
+
 test("a model alias is the family's first listed model on the provider; anything else keeps the parent's, with a note", () => {
   const listed: ModelInfo[] = [
     { id: "gpt-haiku", name: "x", provider: "openai", contextWindow: 1, efforts: [] },

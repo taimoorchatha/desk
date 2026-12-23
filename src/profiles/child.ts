@@ -41,6 +41,24 @@ function deskNames(listed: string[], known: Set<string>, notes: string[]): Set<s
   return names;
 }
 
+// Desk's names for what the file denies. Denying is the safe direction, so a
+// pattern such as `Bash(rm *)` takes away the whole tool, and an entry that
+// maps to nothing says so instead of passing silently.
+function deniedNames(listed: string[], known: Set<string>, notes: string[]): Set<string> {
+  const names = new Set<string>();
+  for (const entry of listed) {
+    const tool = entry.split("(")[0]!.trim();
+    const mapped = CLAUDE_CODE_TOOLS.get(tool) ?? (known.has(tool) ? [tool] : undefined);
+    if (!mapped) {
+      notes.push(`couldn't take away ${entry}: desk has no such tool`);
+      continue;
+    }
+    if (tool !== entry) notes.push(`took away all of ${tool} for ${entry}: desk can't take away only some of a tool's calls`);
+    for (const name of mapped) names.add(name);
+  }
+  return names;
+}
+
 // From the profile's tools (or all the parent's), only those the parent has
 // pinned, less the disallowed ones; `plan` keeps only those that change nothing.
 export function shapeTools(profile: Profile, parentTools: Anthropic.Tool[]): Shaped {
@@ -50,7 +68,7 @@ export function shapeTools(profile: Profile, parentTools: Anthropic.Tool[]): Sha
   const wanted = profile.tools ? deskNames(profile.tools, known, notes) : parentNames;
   const notInParent = [...wanted].filter((name) => !parentNames.has(name));
   if (notInParent.length > 0) notes.push(`left out ${notInParent.join(", ")}: the chat that started this one doesn't have it`);
-  const disallowed = deskNames(profile.disallowedTools ?? [], known, []);
+  const disallowed = deniedNames(profile.disallowedTools ?? [], known, notes);
   const changesNothing = new Set(builtinTools.filter((tool) => tool.parallel === true).map((tool) => tool.name));
   const isPlan = profile.permissionMode === "plan";
   const kept = parentTools.filter((tool) => {
