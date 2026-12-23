@@ -156,6 +156,36 @@ test("a record that fits continues whole: Send opens the new chat", async () => 
   await view.done();
 });
 
+test("Continue from here on the owner's message carries the record up to it, with its words to rewrite", async () => {
+  const calls = fakeDesk();
+  const view = await open(storeWith([record(), complete(5)]));
+  await view.click("Continue from here");
+  const box = () => find(view.dom.container, (node) => node.tagName === "textarea");
+  expect(reactProps(box()).value).toBe("Why is <b>this</b> flaky? [see](https://evil.example)");
+  expect(calls.some((call) => call.method === "GET" && call.url === "/api/imports/records/r/continue?at=m0")).toBe(true);
+  expect(view.text()).toContain("The new chat carries this chat up to the message you picked.");
+  await view.type("Why is this test flaky on CI?");
+  await view.click("Send");
+  const sent = calls.find((call) => call.method === "POST")!;
+  expect(sent.body).toMatchObject({ how: "whole", text: "Why is this test flaky on CI?", at: "m0" });
+  // Sent, the box carries the whole record again.
+  expect(view.text()).not.toContain("up to the message you picked");
+  await view.done();
+});
+
+test("Continue from here on a reply starts empty, and Carry all of it goes back to the whole record", async () => {
+  const calls = fakeDesk({ pages: [{ messages: page.slice(1, 2), next: null }] });
+  const view = await open(storeWith([record(), complete(5)]));
+  await view.click("Continue from here");
+  expect(reactProps(find(view.dom.container, (node) => node.tagName === "textarea")).value).toBe("");
+  expect(calls.some((call) => call.url === "/api/imports/records/r/continue?at=m1")).toBe(true);
+  await view.click("Carry all of it");
+  await view.type("go on");
+  await view.click("Send");
+  expect(calls.find((call) => call.method === "POST")!.body.at).toBeUndefined();
+  await view.done();
+});
+
 test("a long record shows two buttons: the recent part takes a message, summarize takes none", async () => {
   const calls = fakeDesk({ estimate: { ...estimate, tokens: 200000, fits: false, summarizeTokens: 184000 } });
   const view = await open(storeWith([record(), complete(5)]));

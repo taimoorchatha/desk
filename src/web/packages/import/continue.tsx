@@ -8,7 +8,11 @@
 // "Work in <folder>" shows the record's folder as desk resolved and checked
 // it, whole: the record's own text could read like a project folder in its
 // first characters and lead somewhere else.
-import { useEffect, useState, type KeyboardEvent } from "react";
+//
+// "Continue from here" on one of the record's messages (#117) makes this box
+// the edit box: it carries the record only up to that message, and starts
+// with the owner's words there for them to change.
+import { createContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
 import { providerOf } from "../../../llm/providers.ts";
 import { postJson } from "../../api.ts";
@@ -19,17 +23,27 @@ import { getJson, numberText } from "./requests.ts";
 type FolderCheck = { folder: string } | { problem: string };
 export type Estimate = { model: string; provider: string; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck };
 type Pick = { model: string; provider: string } | null;
+// The message "Continue from here" was pressed on, and the words the box starts with.
+export type ContinuePoint = { id: string; text: string };
+
+// A record's messages set the point through this, from the record's panel.
+export const ContinueFrom = createContext<(point: ContinuePoint) => void>(() => {});
 
 const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
 
-function pickQuery(pick: Pick): string {
-  if (!pick) return "";
-  return `?${new URLSearchParams({ model: pick.model, provider: pick.provider })}`;
+function estimateQuery(pick: Pick, from: ContinuePoint | null): string {
+  const query = new URLSearchParams();
+  if (pick) {
+    query.set("model", pick.model);
+    query.set("provider", pick.provider);
+  }
+  if (from) query.set("at", from.id);
+  return query.size === 0 ? "" : `?${query}`;
 }
 
-type Props = { thread: string; autoFocus?: boolean };
+type Props = { thread: string; autoFocus?: boolean; from?: ContinuePoint | null; onLeaveFrom?: () => void };
 
-export function ContinueComposer({ thread, autoFocus }: Props) {
+export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }: Props) {
   const models = useModels();
   const [pick, setPick] = useState<Pick>(null);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -40,14 +54,23 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
   const [error, setError] = useState<string | null>(null);
   // One per draft, so a retried send finds the chat the first one made.
   const [clientId, setClientId] = useState(() => crypto.randomUUID());
+  const box = useRef<HTMLTextAreaElement>(null);
   const base = `/api/imports/records/${encodeURIComponent(thread)}/continue`;
   const checked = estimate?.recordFolder;
   const folder = checked && "folder" in checked ? checked.folder : undefined;
 
   useEffect(() => {
     setError(null);
-    getJson(`${base}${pickQuery(pick)}`).then(setEstimate, (err) => setError(err instanceof Error ? err.message : String(err)));
-  }, [base, pick?.model, pick?.provider]);
+    getJson(`${base}${estimateQuery(pick, from)}`).then(setEstimate, (err) => setError(err instanceof Error ? err.message : String(err)));
+  }, [base, pick?.model, pick?.provider, from?.id]);
+
+  // Another point is another draft.
+  useEffect(() => {
+    if (!from) return;
+    setText(from.text);
+    setClientId(crypto.randomUUID());
+    box.current?.focus();
+  }, [from?.id]);
 
   function choose(value: string) {
     const model = models.find((each) => modelValue(each) === value);
@@ -62,11 +85,12 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined };
+      const body = { how, text: takesText ? message : undefined, clientId, model: estimate?.model, provider: estimate?.provider, workspace: inFolder ? folder : undefined, at: from?.id };
       const { id } = await postJson(base, body);
       // Find memories leaves the owner's draft for a continuation of their own.
       if (how !== "memories") setText("");
       setClientId(crypto.randomUUID());
+      onLeaveFrom?.();
       location.hash = `#t-${id}`;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -105,10 +129,16 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
     void send(how);
   }
 
+  const fromLine = from && (
+    <p className="notice">
+      The new chat carries this chat up to the message you picked. <button type="button" className="link" onClick={onLeaveFrom}>Carry all of it</button>
+    </p>
+  );
   if (how === null) {
     return (
       <div className="composer record-choices">
         {error && <p className="error">{error}</p>}
+        {fromLine}
         <p className="notice">This chat is {tokensText(estimate.tokens)}, more than the {numberText(estimate.budget)} this model takes whole. It stays read-only until you choose:</p>
         <div className="composer-bar">
           <button type="button" disabled={busy} onClick={() => setRecent(true)}>Continue with the recent part</button>
@@ -123,12 +153,13 @@ export function ContinueComposer({ thread, autoFocus }: Props) {
   return (
     <div className="composer">
       {error && <p className="error">{error}</p>}
+      {fromLine}
       {how === "recent" && (
         <p className="notice">
           The new chat carries the newest messages that fit; the earlier ones stay here. <button type="button" className="link" onClick={() => setRecent(false)}>Back</button>
         </p>
       )}
-      <textarea aria-label="Continue this chat" placeholder="Continue this chat" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} autoFocus={autoFocus} disabled={busy} />
+      <textarea ref={box} aria-label="Continue this chat" placeholder="Continue this chat" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} autoFocus={autoFocus} disabled={busy} />
       {folder && (
         <label className="record-folder">
           <input type="checkbox" checked={inFolder} onChange={(e) => setInFolder(e.target.checked)} /> Work in {folder}

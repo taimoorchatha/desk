@@ -43,6 +43,7 @@ type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 // estimate resolved it, when the owner ticks "Work in <folder>"; absent, the
 // default folder. text: the owner's message, which "summarize" doesn't take;
 // summary: the summary chat "summary" continues from. "memories" is Find memories, which takes no text.
+// at: "Continue from here" on one of the record's messages (#117).
 const continueBody = z.strictObject({
   how: z.enum(["whole", "recent", "summarize", "summary", "memories"]),
   model: z.string().min(1).max(200).optional(),
@@ -51,6 +52,7 @@ const continueBody = z.strictObject({
   clientId: z.string().min(1).max(200),
   workspace: z.string().min(1).optional(),
   summary: z.string().min(1).max(200).optional(),
+  at: z.string().min(1).max(200).optional(),
 });
 
 // The summary chat's whole prompt: it has no tools, and needs none of desk's sections.
@@ -75,6 +77,7 @@ function summarizeBudget(contextWindow: number | undefined): number {
 const estimateQuery = z.object({
   model: z.string().min(1).max(200).optional(),
   provider: z.string().min(1).max(50).optional(),
+  at: z.string().min(1).max(200).optional(),
 });
 
 type FoundRecord = { facts: RecordFacts; messages: StoredEvent[] };
@@ -104,6 +107,20 @@ function readRecord(deps: HttpDeps, thread: string): FoundRecord | Response {
   if (messages.length === 0) return new Response("This imported chat has no messages to continue.", { status: 409 });
   const { source, cwd } = JSON.parse(row.imported) as NonNullable<EventData["thread.created"]["imported"]>;
   return { facts: { title: row.title, source, cwd }, messages };
+}
+
+// "Continue from here" (#117): on one of the owner's messages, the record up
+// to the message before it, whose words the owner edits and sends again; on
+// any other message, the record through it. Absent, the whole record.
+function upTo(found: FoundRecord | Response, at: string | undefined): FoundRecord | Response {
+  const isWhole = found instanceof Response || at === undefined;
+  if (isWhole) return found;
+  const index = found.messages.findIndex((event) => event.id === at);
+  if (index === -1) return new Response("No such message in this imported chat", { status: 404 });
+  const isOwners = (found.messages[index]!.data as EventData["import.message"]).role === "user";
+  const messages = found.messages.slice(0, isOwners ? index : index + 1);
+  if (messages.length === 0) return new Response("Nothing comes before this chat's first message. Start a new chat instead.", { status: 409 });
+  return { facts: found.facts, messages };
 }
 
 type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults };
@@ -228,7 +245,7 @@ function startChat(deps: HttpDeps, record: string, created: EventData["thread.cr
 export async function postContinue(deps: HttpDeps, record: string, req: Request): Promise<Response> {
   const body = await readBody(req, continueBody);
   if (typeof body === "string") return badRequest(body);
-  const found = readRecord(deps, record);
+  const found = upTo(readRecord(deps, record), body.at);
   if (found instanceof Response) return found;
   // The page only ever offers the record's folder; the default is the owner's own setting.
   const checked = body.workspace === undefined ? checkFolder(newThreadDefaults(deps).workspace) : recordFolder(body.workspace);
@@ -307,7 +324,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
 export async function getContinueEstimate(deps: HttpDeps, record: string, req: Request): Promise<Response> {
   const query = estimateQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
   if (!query.success) return badRequest(z.prettifyError(query.error));
-  const found = readRecord(deps, record);
+  const found = upTo(readRecord(deps, record), query.data.at);
   if (found instanceof Response) return found;
   const pick = await pickModel(deps, query.data);
   if (pick instanceof Response) return pick;

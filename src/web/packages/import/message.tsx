@@ -3,11 +3,12 @@
 // thinking folded, a system note folded, and a tool call as a folded card
 // holding its result. Everything is the record's text, drawn as text: never
 // Markdown, HTML or a link the record supplies.
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { WithActions } from "../../hover-actions.tsx";
 import { CopyButton } from "../../markdown.tsx";
 import { Slot, type MessageRendererProps } from "../../slots.tsx";
+import { ContinueFrom } from "./continue.tsx";
 import { FileList } from "./files.tsx";
 import { numberText } from "./requests.ts";
 
@@ -32,6 +33,17 @@ function pairsOf(events: StoredEvent[]): Pairs {
   return pairs;
 }
 
+// "Continue from here" (#117): on the owner's message, a new chat that keeps
+// what came before it and starts with these words to change; on any other,
+// one that keeps the record through it.
+function ContinueFromHere({ event }: { event: StoredEvent }) {
+  const setFrom = useContext(ContinueFrom);
+  const data = event.data as Message;
+  const isOwners = data.role === "user";
+  const tip = isOwners ? "Start a new chat that carries this chat up to this message and lets you rewrite it." : "Start a new chat that carries this chat through this message.";
+  return <button title={`${tip} This chat stays as it is.`} onClick={() => setFrom({ id: event.id, text: isOwners ? data.text : "" })}>Continue from here</button>;
+}
+
 function Cut({ data }: { data: Message }) {
   if (!data.cut) return null;
   return <div className="notice">{numberText(data.cut)} more characters were left out at import.</div>;
@@ -46,6 +58,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
   const actions = (
     <>
       <CopyButton text={data.text} />
+      <ContinueFromHere event={event} />
       <Slot name="event.action" props={{ event, events }} />
     </>
   );
@@ -135,6 +148,7 @@ function PartActions({ event, events }: { event: StoredEvent; events: StoredEven
   return (
     <>
       <CopyButton text={(event.data as Message).text} />
+      <ContinueFromHere event={event} />
       <Slot name="event.action" props={{ event, events }} />
     </>
   );

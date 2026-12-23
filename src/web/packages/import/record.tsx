@@ -8,7 +8,7 @@ import { rewritesFor } from "../../../store/redact.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { Slot, type ChatPanelProps } from "../../slots.tsx";
 import { useThread } from "../../store.ts";
-import { ContinueComposer } from "./continue.tsx";
+import { ContinueComposer, ContinueFrom, type ContinuePoint } from "./continue.tsx";
 import "./import.css";
 import { ContinuedIn } from "./continues.tsx";
 import { countText, dateText, getJson, recordFacts } from "./requests.ts";
@@ -41,6 +41,8 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
   // after a load but before React draws it still holds the old `next`, and
   // would load that page twice.
   const cursor = useRef<number | null>(0);
+  // Where "Continue from here" was pressed; null carries the whole record.
+  const [from, setFrom] = useState<ContinuePoint | null>(null);
 
   async function loadAfter(after: number) {
     const isStale = after !== cursor.current;
@@ -94,11 +96,13 @@ export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps)
         {facts.messages === undefined && <p className="notice">This chat is still being imported.</p>}
       </div>
       <div className="messages record-messages" onScroll={onScroll}>
-        {shown.map((event) => event.type === "import.message" && <Slot key={event.id} name="message.renderer" keyedBy="import.message" props={{ event, events: shown, store }} />)}
+        <ContinueFrom.Provider value={setFrom}>
+          {shown.map((event) => event.type === "import.message" && <Slot key={event.id} name="message.renderer" keyedBy="import.message" props={{ event, events: shown, store }} />)}
+        </ContinueFrom.Provider>
         {error && <p className="error">{error}</p>}
         {hasMore && <button className="earlier" onClick={() => void loadAfter(next)}>Show more messages</button>}
       </div>
-      {!facts.isHidden && facts.messages !== undefined && <ContinueComposer thread={thread} autoFocus={autoFocus} />}
+      {!facts.isHidden && facts.messages !== undefined && <ContinueComposer thread={thread} autoFocus={autoFocus} from={from} onLeaveFrom={() => setFrom(null)} />}
     </>
   );
 }
