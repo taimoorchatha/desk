@@ -8,7 +8,7 @@ const STATUS_LABEL = { completed: "done", error: "failed", aborted: "aborted" };
 
 // desk sets the image's type itself, and only base64 can go into the URL, so
 // nothing the host sent can turn the URL into anything but a JPEG.
-function jpegUrl(data: string): string | null {
+export function jpegUrl(data: string): string | null {
   if (!BASE64.test(data)) return null;
   return `data:image/jpeg;base64,${data}`;
 }

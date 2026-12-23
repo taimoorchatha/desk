@@ -10,3 +10,10 @@
 .browser-shot img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
 .browser-large { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / 0.8); cursor: zoom-out; }
 .browser-large img { max-width: 95vw; max-height: 88vh; }
+/* The owner's turn (#109): the frame takes clicks and keys, so it shows focus. */
+.browser-owner { display: flex; flex-direction: column; gap: 4px; max-width: 640px; padding: 4px 0 8px; }
+.browser-address { flex: 1; display: flex; }
+.browser-address input { flex: 1; min-width: 0; }
+.browser-frame { border: 1px solid var(--border); border-radius: 6px; cursor: default; }
+.browser-frame:focus-visible { outline: 2px solid var(--text); }
+.browser-frame img { display: block; max-width: 100%; height: auto; border-radius: 6px; user-select: none; }
