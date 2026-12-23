@@ -11,6 +11,7 @@ import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
 import { loadMemorySwitch } from "./memory.ts";
 import { loadSandboxSwitch } from "./sandbox-switch.ts";
+import { loadSkillsSwitch } from "./skills-switch.ts";
 import { BUILTIN_RULES, type ConnectorSwitches, decide, loadBrowserPorts, loadConnectorSwitches, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
 import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
@@ -165,6 +166,15 @@ function askFirstRail(file: string, rules: PermissionRule[]): GuardRail {
   return { ...rail, state: "loosened", detail: `Your rules let these run without asking: ${list}.`, source: file };
 }
 
+// On as shipped, matching desk's row for the skill tool; off is a tightening.
+function skillsRail(file: string): GuardRail {
+  const rail = { id: "skills-unasked", title: "Skills run without asking", howToChange: `Settings → Guard rails, "Skills run without asking" (skills.runWithoutAsking in ${file}). A rule on the skill tool in permissions.json decides it either way.` };
+  const { runWithoutAsking, problem } = loadSkillsSwitch(file);
+  if (problem) return { ...rail, state: "tightened", detail: `The skill tool asks first, because desk can't read its switch: ${problem}`, source: file };
+  if (!runWithoutAsking) return { ...rail, state: "tightened", detail: "Off: the skill tool asks before it loads a skill, as a tool without a row of its own does.", source: `${file}, skills` };
+  return { ...rail, state: "default", detail: "On: the skill tool loads a skill's text from the chat's own skill folders with no card. It reads nothing else and runs nothing.", source: BUILT_IN };
+}
+
 function approvalsRail(file: string, rules: PermissionRule[]): GuardRail {
   const rail = {
     id: "approvals",
@@ -204,7 +214,7 @@ function memoryRails(file: string): GuardRail[] {
 function ownerFileRails(file: string): GuardRail[] {
   try {
     const rules = loadRules(file);
-    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), ...memoryRails(file), browserPortsRail(file, loadBrowserPorts(file)), ...connectorRails(file, loadConnectorSwitches(file))];
+    return [envFilesRail(file, loadEnvFileSwitches(file)), networkRail(file, rules), askFirstRail(file, rules), skillsRail(file), approvalsRail(file, rules), peersRail(file, loadPeerSetting(file)), ...memoryRails(file), browserPortsRail(file, loadBrowserPorts(file)), ...connectorRails(file, loadConnectorSwitches(file))];
   } catch (err) {
     const problem = err instanceof Error ? err.message : String(err);
     const detail = `Tool calls fail until this is fixed: ${problem}`;

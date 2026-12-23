@@ -33,7 +33,7 @@ const write = (content: unknown) => writeFileSync(file, JSON.stringify(content))
 const networkAllow = { tool: "run_command", match: "network", effect: "allow" };
 
 test("with no file and a plain start, every guard rail stands as shipped", () => {
-  const ids = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work"];
+  const ids = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "skills-unasked", "approvals", "peer-work"];
   expect(rails().map((row) => row.id).slice(0, ids.length)).toEqual(ids);
   for (const id of ids) {
     const row = rail(id);
@@ -117,7 +117,7 @@ test("a file desk can't read gets one row that says tool calls fail, and the she
 });
 
 test("every guard rail in the plan has a row, and with nothing changed none reads as loosened", () => {
-  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "approvals", "peer-work", "memory-saves", "browser-ports", "peer-limits", "reply-steps", "branch-limits", "child-limits"];
+  const switched = ["sandbox", "readable-folders", "env-files", "network", "ask-first", "skills-unasked", "approvals", "peer-work", "memory-saves", "browser-ports", "peer-limits", "reply-steps", "branch-limits", "child-limits"];
   const yoloRows = ["yolo", "yolo-risk-check", "yolo-caps", "yolo-always-ask", "yolo-dev-checkout"];
   const fixed = ["identity", "protected-files", "workspace-folders", "credential-fields", "ssh", "headers", "linked-folder", "yolo-sandbox", "dev-environment"];
   const all = rails();

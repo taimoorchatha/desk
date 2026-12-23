@@ -30,7 +30,8 @@ import { createMachines, thisRelease } from "./machines/index.ts";
 import { startPool } from "./pool/index.ts";
 import { startMetrics } from "./pool/loop-monitor.ts";
 import { createTyping } from "./peers/typing.ts";
-import { loadPeerMode, loadRules, loadYoloSetting } from "./permissions/rules.ts";
+import { loadPeerMode, loadYoloSetting } from "./permissions/rules.ts";
+import { ownerRulesWithSwitches } from "./permissions/skills-switch.ts";
 import { checkBwrapAtStart } from "./sandbox/bwrap-version.ts";
 import { sandboxStatus, workspaceProblem } from "./sandbox/index.ts";
 import { createClock } from "./node/clock.ts";
@@ -138,7 +139,9 @@ process.on("exit", () => {
 const connection = createConnection({ home: config.home, env: process.env, forceFake: config.forceFakeLlm });
 const llm = connection.llm;
 const permissionsFile = join(config.home, "permissions.json");
-const ownerRules = () => loadRules(permissionsFile);
+// The owner's file, behind the "Skills run without asking" switch's ask row
+// while it is off (#120), so the owner's own rules still decide the skill tool.
+const ownerRules = () => ownerRulesWithSwitches(permissionsFile);
 const peerMode = (workspace: string) => loadPeerMode(permissionsFile, workspace);
 // The owner's live yolo section, for asks, YOLO's route and its open-chats
 // tracker, read where it is used as ownerRules is (yolo.md, GR-Y3).

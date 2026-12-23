@@ -35,6 +35,11 @@ export const BUILTIN_RULES: PermissionRule[] = [
   { tool: "ask_chat", effect: "allow" },
   // Returns only text desk's packages registered: no files, commands or network (owner, 2026-12-18).
   { tool: "desk_help", effect: "allow" },
+  // Reads only the chat's pinned skill folders, held there by real path, and
+  // refuses hidden files: no writes, commands or network (owner, 2026-12-23,
+  // #120). "Skills run without asking" off in Settings puts an ask row after
+  // this one (skills-switch.ts); the owner's own rules come after both.
+  { tool: "skill", effect: "allow" },
   // The tool asks the owner itself, every time, never "Always". Without this
   // row the `*` row would put a generic card, with "Always", in front of it.
   { tool: "change_workspace", effect: "allow" },
