@@ -4,8 +4,20 @@
    clip, not hidden: hidden makes a scroll container that focus() can scroll but the user can't, hiding the tabs. */
 .pane { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; border: 1px solid transparent; }
 .pane .messages { min-height: 0; }
-.panes.split > .pane { border-color: var(--border); }
-.panes.split > .pane.focused { border-top-color: var(--accent); }
+/* With several panes, the focused one, which takes the keys, is framed and its tab strip tinted, and the
+   others' tabs are muted, so it shows at a glance in either theme. --focus keeps 3:1 on every surface, and
+   --user-bg is a surface every text colour is checked on (test/web/contrast.test.ts). */
+.panes.split > .pane { border-width: 2px; border-color: var(--border); }
+.panes.split > .pane.focused { border-color: var(--focus); }
+.panes.split > .pane.focused > .tabs { background: var(--user-bg); }
+.panes.split > .pane:not(.focused) .tab.active > button { color: var(--muted); }
+/* Forced colours (high contrast) drop the tint and replace every colour, so the frame takes the system's own. */
+@media (forced-colors: active) {
+  .panes.split > .pane { border-color: GrayText; }
+  .panes.split > .pane.focused { border-color: Highlight; }
+}
+/* Heard, not seen (announce.tsx). */
+.pane-announcer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tabs { display: flex; gap: 2px; padding: 4px 6px 0; background: var(--sunken); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
 .tab { display: flex; align-items: center; gap: 4px; max-width: 220px; padding: 2px 4px 2px 8px; border-radius: 6px 6px 0 0; }
 .tab.active { background: var(--bg); }

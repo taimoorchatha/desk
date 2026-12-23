@@ -134,10 +134,13 @@ test("a link to an open chat focuses its tab, even when the URL already names it
   });
 });
 
-test("a link to another branch of an open chat shows it in that chat's tab", async () => {
-  await mounted(async ({ clickLink }) => {
+test("a link to another branch of an open chat shows it in that chat's tab, and a screen reader hears the move", async () => {
+  await mounted(async ({ container, clickLink }) => {
+    const announcer = () => find((node) => node.attributes?.class === "pane-announcer", container).textContent;
+    expect(announcer()).toBe("Pane 2 of 2 focused: Third");
     await act(async () => void clickLink("#t-t1"));
     expectChatTabFocused("t1");
+    expect(announcer()).toBe("Pane 1 of 2 focused: Trip");
   });
 });
 

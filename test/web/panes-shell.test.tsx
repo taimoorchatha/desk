@@ -342,3 +342,23 @@ function findTag(root: any, tag: string): any {
   }
   return null;
 }
+
+// #107: a screen reader hears which pane is focused.
+test("with several panes each is a region named by its place, the focused one says so, and a live region names it", () => {
+  const store = createStore();
+  for (const thread of ["t1", "t2", "t3"]) store.apply({ type: "event", event: created(thread) });
+  save(openBeside(sideBySide(), "t3"));
+  const html = renderToStaticMarkup(<App store={store} />);
+  const names = [...html.matchAll(/<section[^>]*role="region" aria-label="([^"]+)"/g)].map((match) => match[1]);
+  expect(names).toEqual(["Pane 1 of 3", "Pane 2 of 3", "Pane 3 of 3, focused"]);
+  expect(html).toContain('<div class="pane-announcer" role="status">Pane 3 of 3 focused: Title t3</div>');
+});
+
+test("one pane is no region and the live region says nothing", () => {
+  const store = createStore();
+  store.apply({ type: "event", event: created("t1") });
+  save(openThread(EMPTY_LAYOUT, "t1"));
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).not.toContain('role="region"');
+  expect(html).toContain('<div class="pane-announcer" role="status"></div>');
+});

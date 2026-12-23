@@ -47,6 +47,7 @@ import {
   type Length,
   type Split,
 } from "./layout.ts";
+import { FocusAnnouncer, focusWords } from "./announce.tsx";
 import { followChatLinks } from "./links.ts";
 import { ListArea } from "./list-area.tsx";
 import { newChatCommands, paneMenuItems } from "./menu.ts";
@@ -292,13 +293,16 @@ function PaneArea({ ctx, narrow }: { ctx: Ctx; narrow: boolean }) {
   const canMinimize = !narrow && openCount > 1;
   return (
     <div className={showsSplits ? "panes split" : "panes"}>
+      <FocusAnnouncer words={showsSplits ? focusWords(ctx.store, ctx.layout) : ""} />
       {inOrder.map(([leaf, box]) => {
         const isFocused = leaf.id === ctx.layout.focused;
+        // Numbered in reading order, as the pane-focus keys count them.
+        const name = showsSplits ? `Pane ${ids.indexOf(leaf.id) + 1} of ${ids.length}${isFocused ? ", focused" : ""}` : undefined;
         const shown = narrow && isFocused ? collapsed(ctx.layout)! : leaf;
         // A bar squeezed to no width in its split stands upright; one squeezed to no height runs across.
         const bar = !narrow && leaf.minimized ? (box.width.pct === 0 ? "vertical" : "horizontal") : null;
         const style = paneStyle(box, narrow, isFocused);
-        return <LeafView key={leaf.id} leaf={shown} ctx={ctx} style={style} bar={bar} canMinimize={canMinimize && !bar} />;
+        return <LeafView key={leaf.id} leaf={shown} ctx={ctx} style={style} bar={bar} canMinimize={canMinimize && !bar} name={name} />;
       })}
       {showsSplits &&
         splits.map(([split, box]) => (
@@ -361,9 +365,10 @@ const DRAG_TYPE = "application/x-desk-tab";
 // A pane tab or a sidebar chat row is being dragged.
 const isOurDrag = (e: DragEvent) => e.dataTransfer.types.includes(DRAG_TYPE) || e.dataTransfer.types.includes(THREAD_DRAG_TYPE);
 
-type LeafProps = { leaf: Leaf; ctx: Ctx; style: CSSProperties; bar: "vertical" | "horizontal" | null; canMinimize: boolean };
+// name: what a screen reader calls the pane while several show.
+type LeafProps = { leaf: Leaf; ctx: Ctx; style: CSSProperties; bar: "vertical" | "horizontal" | null; canMinimize: boolean; name?: string };
 
-function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
+function LeafView({ leaf, ctx, style, bar, canMinimize, name }: LeafProps) {
   const { store, layout, setLayout } = ctx;
   const [dropEdge, setDropEdge] = useState<Edge | null>(null);
   const shown = leaf.tabs[leaf.active]!;
@@ -419,6 +424,8 @@ function LeafView({ leaf, ctx, style, bar, canMinimize }: LeafProps) {
     <section
       data-pane={leaf.id}
       className={`pane${isFocused ? " focused" : ""}${bar ? " minimized" : ""}`}
+      role={name ? "region" : undefined}
+      aria-label={name}
       data-menu="pane"
       data-leaf={leaf.id}
       style={style}

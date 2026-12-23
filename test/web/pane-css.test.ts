@@ -2,6 +2,7 @@
 // the rules the Chrome check in the commit relies on.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { contrast, hexTokens, resolve } from "./contrast.ts";
 
 const css = await Bun.file(join(import.meta.dir, "../../src/web/packages/panes/panes.css")).text();
 const coreCss = await Bun.file(join(import.meta.dir, "../../src/web/styles.css")).text();
@@ -34,4 +35,27 @@ test("a disabled link button is muted and has no pointer", () => {
   const disabled = ruleFor("button.link:disabled", coreCss);
   expect(disabled).toContain("color: var(--muted);");
   expect(disabled).toContain("cursor: default;");
+});
+
+// #107: with three panes the focused one shows at a glance, in both themes
+// and in forced colours, not by a 1 px line on top.
+test("the focused pane is framed in the focus colour all round, with a tinted tab strip, and the others are muted", () => {
+  expect(ruleFor(".panes.split > .pane")).toContain("border-width: 2px;");
+  expect(ruleFor(".panes.split > .pane.focused")).toContain("border-color: var(--focus);");
+  expect(ruleFor(".panes.split > .pane.focused > .tabs")).toContain("background: var(--user-bg);");
+  expect(ruleFor(".panes.split > .pane:not(.focused) .tab.active > button")).toContain("color: var(--muted);");
+  expect(css).not.toContain("border-top-color");
+});
+
+test("the frame stands out from the other panes' borders in light and dark", () => {
+  const light = hexTokens(coreCss.slice(coreCss.indexOf(":root {"), coreCss.indexOf("/* The page follows")));
+  const darkBlock = coreCss.slice(coreCss.indexOf(':root[data-theme="dark"] {'), coreCss.indexOf(":root { color-scheme"));
+  const dark = { ...light, ...hexTokens(darkBlock) };
+  for (const tokens of [light, dark]) expect(contrast(resolve(tokens, "focus"), resolve(tokens, "border"))).toBeGreaterThanOrEqual(3);
+});
+
+test("in forced colours the frame takes the system's highlight", () => {
+  const forced = css.slice(css.indexOf("@media (forced-colors: active) {"));
+  expect(forced).toContain(".panes.split > .pane.focused { border-color: Highlight; }");
+  expect(forced).toContain(".panes.split > .pane { border-color: GrayText; }");
 });
