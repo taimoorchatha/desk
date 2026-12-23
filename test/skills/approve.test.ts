@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   desk.stop();
   rmSync(join(workspace, ".claude"), { recursive: true, force: true });
+  rmSync(join(workspace, "tools"), { recursive: true, force: true });
 });
 
 function write(folder: string, text: string) {
@@ -101,6 +102,25 @@ test("a SKILL.md changed since its approval, or a folder no longer trusted, list
   expect(created.system).not.toContain("- deploy:");
   // The approval stays, a separate decision, for when the folder is trusted again.
   expect(JSON.parse(readFileSync(trustFile(), "utf8")).folders[0].files).toEqual({ ".claude/skills/deploy/SKILL.md": hash });
+});
+
+test("a skill linked from elsewhere in the folder is never approved, since the files beside it aren't protected", async () => {
+  rmSync(join(workspace, ".claude", "skills", "deploy"), { recursive: true });
+  write(join(workspace, "tools", "deploy"), "---\ndescription: Ship the app\n---\nRun ./ship.sh\n");
+  symlinkSync("../../tools/deploy", join(workspace, ".claude", "skills", "deploy"));
+  await trust(true);
+  const hash = (await folder()).skills[0]!.hash;
+  const refused = await approve(hash);
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain("outside .claude/skills and .agents/skills");
+
+  // Nor does an approval written by hand count.
+  const pinned = { folders: [{ folder: workspace, trusted: true, files: { "tools/deploy/SKILL.md": hash } }] };
+  writeFileSync(trustFile(), JSON.stringify(pinned));
+  const created = await newThread();
+  expect(created.skills).toEqual([expect.objectContaining({ name: "deploy" })]);
+  expect(created.skills![0]!.approved).toBeUndefined();
+  expect(created.system).not.toContain("- deploy:");
 });
 
 test("only a skill the scan finds can be read, and a folder that is a link isn't untrusted through it", async () => {

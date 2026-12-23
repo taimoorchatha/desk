@@ -15,7 +15,7 @@ import type { Section } from "../prompt/sections.ts";
 import type { Settings } from "../settings/file.ts";
 import { approvedFiles, isFolderTrusted } from "../trust/file.ts";
 import type { SkillRef } from "../types.ts";
-import { scanSkills } from "./scan.ts";
+import { isInsideSkillsFolder, scanSkills } from "./scan.ts";
 
 export const HEADER_LINE =
   "Skills: instructions for particular kinds of task, kept in folders. When a task matches one, load it with the skill tool before you start, then follow it.";
@@ -74,7 +74,9 @@ export const skillsSection: Section = {
     const approved = approvedFiles(trustFilePath(dataDir), workspace);
     const withApproval = skills.map((skill): SkillRef => {
       const key = relative(workspace, join(skill.path, "SKILL.md"));
-      const isApproved = skill.source === "workspace" && approved.get(key) === skill.hash;
+      const isPinned = approved.get(key) === skill.hash;
+      const isProtectedHere = skill.source === "workspace" && isInsideSkillsFolder(workspace, skill.path);
+      const isApproved = isPinned && isProtectedHere;
       return isApproved ? { ...skill, approved: true } : skill;
     });
     return { text: catalogue(withApproval), pinned: { skills: withApproval, trusted: true } };

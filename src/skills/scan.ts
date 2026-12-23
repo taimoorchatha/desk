@@ -101,6 +101,26 @@ function readSkill(root: Root, entry: string, workspace: string): SkillRef | Ski
   };
 }
 
+// Whether a workspace skill's real folder lies inside the real path of the
+// chat folder's .claude/skills or .agents/skills, which desk protects once the
+// folder is trusted. A skill linked from elsewhere in the repository
+// (`.claude/skills/deploy -> ../../tools/deploy`) isn't, so a chat could
+// rewrite the scripts beside its SKILL.md: it is never approved. A skills
+// folder that is the chat folder itself protects nothing either.
+// workspace: the chat folder's real path.
+export function isInsideSkillsFolder(workspace: string, skillPath: string): boolean {
+  for (const root of [join(workspace, ".claude", "skills"), join(workspace, ".agents", "skills")]) {
+    let realRoot: string;
+    try {
+      realRoot = realpathSync(root);
+    } catch {
+      continue;
+    }
+    if (realRoot !== workspace && isInside(realRoot, skillPath)) return true;
+  }
+  return false;
+}
+
 // workspace: the chat folder's real path. Folders are read in name order, so
 // the same folders always pin the same list.
 export function scanSkills(home: string, workspace: string): { skills: SkillRef[]; skipped: SkippedSkill[] } {

@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { userHome } from "../config.ts";
 import { trustFilePath } from "../instructions/section.ts";
-import { MAX_SKILL_BYTES, scanSkills, type SkippedSkill } from "../skills/scan.ts";
+import { isInsideSkillsFolder, MAX_SKILL_BYTES, scanSkills, type SkippedSkill } from "../skills/scan.ts";
 import { folderFiles } from "../skills/tool.ts";
 import { isInside, readCheckedFile, realish } from "../tools/paths.ts";
 import { approvedFiles, approveFile, isFolderTrusted, readTrust, setFolderTrusted } from "../trust/file.ts";
@@ -118,6 +118,10 @@ export function createSkillsRoutes(deps: HttpDeps) {
     const skill = folderSkills(folder).skills.find((each) => each.name === body.name);
     if (!skill) return new Response("No such skill in this folder", { status: 404 });
     if (skill.hash !== body.hash) return new Response(`${skill.name} changed since you reviewed it; review it again`, { status: 409 });
+    if (!isInsideSkillsFolder(folder, skill.path)) {
+      const reason = `${skill.name} links to ${skill.path}, outside .claude/skills and .agents/skills, where desk can't keep chats from changing the files beside its SKILL.md. Move it into the skills folder to approve it.`;
+      return new Response(reason, { status: 409 });
+    }
     try {
       approveFile(trustFile(), folder, approvalKey(folder, skill), skill.hash);
     } catch (err) {
