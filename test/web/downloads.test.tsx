@@ -129,6 +129,17 @@ test("a refusal shows desk's words and saves nothing", async () => {
   });
 });
 
+test("an error page in place of a download is never shown as the error", async () => {
+  await render(<div />, async () => {
+    answer = () => new Response("<!DOCTYPE html><html><body>Bun error</body></html>", { status: 500, headers: { "content-type": "text/html" } });
+    await expect(download("/api/threads/t1/download")).rejects.toThrow("desk answered with an error page (HTTP 500); its terminal says why");
+    answer = () => new Response("<html>Bad gateway</html>", { status: 502 });
+    await expect(download("/api/threads/t1/download")).rejects.toThrow("desk isn't answering right now. Is it running?");
+    await settle();
+  });
+  expect(saved).toEqual([]);
+});
+
 test("the chat downloads from its row and from the palette", async () => {
   const items = downloads.slots!["context.menu"] as any[];
   const byId = (id: string) => items.find((item) => item.id === id);

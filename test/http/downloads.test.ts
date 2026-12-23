@@ -2,7 +2,7 @@
 // file in the chat's folder, each an inert attachment, with the folder's and
 // the hidden paths' refusals.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../../src/config.ts";
@@ -104,6 +104,41 @@ test("a folder, a missing file and a chat with no such id are refused", async ()
   expect((await file("gone.txt")).status).toBe(404);
   expect((await desk.api("/api/threads/nope/download/file?path=a")).status).toBe(404);
   expect((await desk.api(`/api/threads/${thread}/download/file`)).status).toBe(400);
+});
+
+// A read error that escaped the handler skipped withSecurityHeaders and came
+// back as Bun's own error page.
+function expectRefusal(res: Response, status: number) {
+  expect(res.status).toBe(status);
+  expect(res.headers.get("Content-Type")).toStartWith("text/plain");
+  expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(res.headers.get("Content-Disposition")).toBeNull();
+}
+
+test("a path through a file and a NUL in a path are refused with desk's headers", async () => {
+  writeFileSync(join(workspace, "README.md"), "# hi");
+  const through = await file("README.md/x");
+  expectRefusal(through, 404);
+  expect(await through.text()).toBe("README.md/x doesn't exist in this chat's folder any more.");
+  const nul = await file("a\u0000b");
+  expectRefusal(nul, 400);
+  expect(await nul.text()).toContain("NUL");
+});
+
+// root reads any file, so there the file isn't locked.
+test.skipIf(process.getuid?.() === 0)("a file desk may not read is refused with desk's headers", async () => {
+  const locked = join(workspace, "locked.txt");
+  writeFileSync(locked, "x");
+  chmodSync(locked, 0o000);
+  try {
+    const res = await file("locked.txt");
+    expectRefusal(res, 403);
+    expect(await res.text()).toBe("desk isn't allowed to read locked.txt.");
+  } finally {
+    chmodSync(locked, 0o644);
+  }
 });
 
 test("a reply's code block downloads by its number, nested ones counted, named by its fence", async () => {

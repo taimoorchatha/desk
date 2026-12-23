@@ -28,7 +28,8 @@ export type DownloadRouteDeps = { db: Database; guard: Guard; permissionsFile: s
 export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 
 const codeQuery = z.object({ event: z.string().min(1).max(200), block: z.coerce.number().int().min(0) });
-const fileQuery = z.object({ path: z.string().min(1).max(4096) });
+// No path a system can open holds a NUL, and Bun throws on one.
+const fileQuery = z.object({ path: z.string().min(1).max(4096).refine((path) => !path.includes("\0"), "A path can't hold a NUL character.") });
 
 // RFC 5987 form: the name comes from the model or a tool, so it is
 // percent-encoded and can't break out of the header. Made well formed first,
@@ -37,6 +38,20 @@ function attachment(body: BodyInit, name: string): Response {
   const encoded = encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
   const headers = { "Content-Type": "application/octet-stream", "Content-Disposition": `attachment; filename*=UTF-8''${encoded}` };
   return new Response(body, { headers });
+}
+
+// Every failed read is answered, never thrown: a thrown error skips
+// withSecurityHeaders and reaches the browser as Bun's own error page. A path
+// through a file (an old diff's folder that is now a file) is as gone as a
+// missing one.
+function readRefusal(err: unknown, path: string): Response {
+  if (err instanceof OutsideWorkspaceError) return new Response(err.message, { status: 403 });
+  const code = (err as NodeJS.ErrnoException).code;
+  const isGone = code === "ENOENT" || code === "ENOTDIR";
+  if (isGone) return new Response(`${path} doesn't exist in this chat's folder any more.`, { status: 404 });
+  const isLocked = code === "EACCES" || code === "EPERM";
+  if (isLocked) return new Response(`desk isn't allowed to read ${path}.`, { status: 403 });
+  return new Response(`desk couldn't read ${path}: ${code ?? String(err)}`, { status: 500 });
 }
 
 export function createDownloadRoutes(deps: DownloadRouteDeps) {
@@ -76,10 +91,7 @@ export function createDownloadRoutes(deps: DownloadRouteDeps) {
       const path = insideWorkspace(workspace, query.data.path, "read", envFilesReadable(deps.permissionsFile, workspace));
       bytes = readCheckedFile(path, MAX_DOWNLOAD_BYTES);
     } catch (err) {
-      if (err instanceof OutsideWorkspaceError) return new Response(err.message, { status: 403 });
-      const isMissing = (err as NodeJS.ErrnoException).code === "ENOENT";
-      if (isMissing) return new Response(`${query.data.path} doesn't exist in this chat's folder any more.`, { status: 404 });
-      throw err;
+      return readRefusal(err, query.data.path);
     }
     if (!bytes) return new Response(`${query.data.path} isn't a file of at most 64 MB.`, { status: 409 });
     return attachment(new Uint8Array(bytes), basename(query.data.path));

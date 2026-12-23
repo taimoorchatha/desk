@@ -24,10 +24,21 @@ function nameOf(disposition: string | null): string {
   }
 }
 
+// desk's refusal is a sentence. A page in place of one is never shown, as
+// postJson in api.ts does: only a gateway status says desk itself is down.
+async function refusalOf(res: Response): Promise<string> {
+  const text = await res.text();
+  const isHtml = text.trimStart().startsWith("<");
+  const isDown = res.status === 502 || res.status === 503 || res.status === 504;
+  if (isHtml && isDown) return "desk isn't answering right now. Is it running?";
+  if (isHtml) return `desk answered with an error page (HTTP ${res.status}); its terminal says why`;
+  return text || "desk couldn't make this download.";
+}
+
 export async function download(path: string): Promise<void> {
   const res = await deskFetch(path).catch(() => null);
   if (res === null) throw new Error("Can't reach desk. Is it running?");
-  if (!res.ok) throw new Error((await res.text()) || "desk couldn't make this download.");
+  if (!res.ok) throw new Error(await refusalOf(res));
   const blob = new Blob([await res.arrayBuffer()], { type: "application/octet-stream" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
