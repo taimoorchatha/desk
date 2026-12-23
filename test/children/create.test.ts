@@ -98,6 +98,31 @@ test("a model can't start a chat on an agent, even one the model list shows", as
   expect(desk.started).toEqual([]);
 });
 
+// Issue #115: an agent chat starts children through desk's chat tools, and runs no model of desk's to pass on.
+test("a chat on an agent starts its child on the owner's default model for new chats, unless it names one", async () => {
+  const desk = childDesk();
+  desk.chat("a", ws, { provider: "kiro", model: "kiro", effort: "medium" });
+  const settingsFile = join(config.home, "settings.json");
+  writeFileSync(settingsFile, JSON.stringify({ defaults: { model: "fake", effort: "low" } }));
+  try {
+    const started = (await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws))) as { chat: string; line: string };
+    expect(started.line).toContain("on fake (anthropic)");
+    const [created] = desk.events(started.chat, "thread.created");
+    expect(created).toMatchObject({ model: "fake", effort: "low", parent: { thread: "a", by: "model", depth: 1 } });
+    expect(created.provider).toBeUndefined();
+    expect(created.system).toContain("You run on Fake (fake) from Anthropic.");
+    const listed = await desk.deps.llm.listModels();
+    desk.deps.llm.listModels = async () => [...listed, { id: "other", name: "Other", contextWindow: 1000, efforts: [] }];
+    const named = (await createChild(desk.deps, { task: TASK, model: "other" }, desk.ctx("a", ws, { call: "call-2" }))) as { chat: string };
+    expect(desk.events(named.chat, "thread.created")[0]).toMatchObject({ model: "other" });
+    // A default the provider doesn't list is refused in the usual words, so the agent can name another.
+    writeFileSync(settingsFile, JSON.stringify({ defaults: { model: "gone" } }));
+    expect(await createChild(desk.deps, { task: TASK }, desk.ctx("a", ws, { call: "call-3" }))).toEqual({ refused: "anthropic doesn't list gone." });
+  } finally {
+    rmSync(settingsFile, { force: true });
+  }
+});
+
 test("the limits: depth, chats per chat and chats running at once in a family", async () => {
   const desk = childDesk();
   desk.chat("a", ws);

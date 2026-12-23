@@ -70,6 +70,13 @@ function composedSystem(db: Database, provider: string, model: string, folder: s
   return composeSystem(builtinSections, { facts, settings, workspace: folder, options: {}, ownerSystem, isYoloOn, dataDir: config.home, db });
 }
 
+// A chat on an agent runs on no model of desk's, so a chat it starts takes
+// the owner's default model for new chats (Settings), unless the call names one.
+function ownersDefault() {
+  const defaults = effectiveDefaults(readSettings(join(config.home, "settings.json")).settings, config.defaults);
+  return { provider: defaults.provider ?? ANTHROPIC, model: defaults.model, effort: defaults };
+}
+
 type Family = { depth: number; root: string };
 
 function refusedByLimits(deps: ChildrenDeps, thread: string, row: Family): string | undefined {
@@ -156,12 +163,14 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
 
   const view = deps.viewOf(ctx.thread);
   const current = currentOf(view);
-  const provider = input.provider ?? providerOf(current.created);
+  const isOnAgent = agentName(providerOf(current.created)) !== undefined;
+  const start = isOnAgent ? ownersDefault() : { provider: providerOf(current.created), model: current.model, effort: { effort: current.effort, efforts: {} } };
+  const provider = input.provider ?? start.provider;
   // An agent turn records no tokens, so no budget can hold an agent child, and
   // an agent chat takes only the owner's messages (docs/spec/acp.md, decisions 4 and 8).
   const agent = agentName(provider);
   if (agent) return { refused: `A model can't start a chat on ${agent}: it reports no tokens, so no budget can hold it, and it takes only the owner's messages.` };
-  const model = input.model ?? current.model;
+  const model = input.model ?? start.model;
   const isParentsModel = provider === providerOf(current.created) && model === current.model;
   // Where the parent was made to run, the child pins the parent's prompt, so
   // its first request reads the parent's cache, unless a memory that prompt
@@ -200,7 +209,7 @@ export async function createChild(deps: ChildrenDeps, input: StartChatInput, ctx
   const limitedNow = refusedByLimits(deps, ctx.thread, family);
   if (limitedNow) return { refused: limitedNow };
 
-  const effort = effortFor({ effort: input.effort ?? current.effort, efforts: {} }, model, info?.efforts);
+  const effort = effortFor(input.effort ? { effort: input.effort, efforts: {} } : start.effort, model, info?.efforts);
   const parent = { thread: ctx.thread, by: "model" as const, call: ctx.call, execution: current.execution, depth: family.depth + 1, budget };
   // Keeping the parent's prompt keeps what it pinned from instructions and memory too.
   const kept = { system: current.created.system, pinned: { instructions: current.created.instructions, memory: current.created.memory } };
