@@ -3,13 +3,12 @@
 // readable or writable; protected paths are readable but never writable.
 // See docs/spec/m3.md, "The sandbox model".
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { config, homeNames, userHome } from "../config.ts";
 import { loadSandboxSwitch } from "../permissions/sandbox-switch.ts";
 import { isInside, realish } from "../tools/paths.ts";
-import { readTrust } from "../trust/file.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
 import { NICE, NICE_ARGS } from "./nice.ts";
@@ -129,13 +128,36 @@ export function protectedPaths(): string[] {
 // paths that exist, so there a command can still create a missing folder; the
 // file tools refuse it everywhere, and a new skill still needs approval.
 const TRUSTED_FOLDER_PARTS = [".claude/skills", ".agents/skills", ".claude/agents"];
-export function trustedSkillFolders(): string[] {
-  const { trust } = readTrust(join(config.home, "trust.json"));
-  const trusted = trust.folders.filter((entry) => entry.trusted === true);
+
+// The folders trust.json marks trusted, read leniently because only
+// protection uses this: the strict reader trusts nothing when the file has a
+// key it doesn't know (an owner's note, a newer desk's field), which would
+// switch the protection off while the approvals wait to come back once the
+// file is fixed. undefined when it isn't JSON with a folders list at all.
+function trustedFolders(): string[] | undefined {
+  const file = join(config.home, "trust.json");
+  if (!existsSync(file)) return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+  const folders = (json as { folders?: unknown } | null)?.folders;
+  if (!Array.isArray(folders)) return undefined;
   const found: string[] = [];
-  for (const entry of trusted) {
+  for (const entry of folders) {
+    const hasFolder = typeof entry?.folder === "string" && isAbsolute(entry.folder);
+    if (hasFolder && entry.trusted === true) found.push(entry.folder);
+  }
+  return found;
+}
+
+function partsOf(folders: string[]): string[] {
+  const found: string[] = [];
+  for (const folder of folders) {
     for (const part of TRUSTED_FOLDER_PARTS) {
-      const path = join(entry.folder, part);
+      const path = join(folder, part);
       found.push(path);
       // The repository decides where a link leads: one to ~/.ssh would be
       // bound readable into chats on Linux, one to / would stop every write.
@@ -144,8 +166,8 @@ export function trustedSkillFolders(): string[] {
       // A link loop must not stop every write everywhere either.
       try {
         const real = realish(path);
-        const folder = realish(entry.folder);
-        const staysInside = isInside(folder, real) && real !== folder;
+        const realFolder = realish(folder);
+        const staysInside = isInside(realFolder, real) && real !== realFolder;
         if (staysInside) found.push(real);
       } catch {}
     }
@@ -153,13 +175,28 @@ export function trustedSkillFolders(): string[] {
   return [...new Set(found)];
 }
 
+// Every trusted folder's parts; none while trust.json can't be read at all
+// (isProtected and trustedSkillFoldersIn cover that case).
+export function trustedSkillFolders(): string[] {
+  return partsOf(trustedFolders() ?? []);
+}
+
 // Only the trusted parts inside a policy's own folders. Elsewhere both
 // sandboxes refuse every write already, while on Linux each part would be
 // bound readable over the home cover, opening another project's skills (and
 // .env files there) to every chat, and on macOS each adds rules to every
-// command's start-up.
+// command's start-up. While trust.json can't be read, the policy's own
+// folders are protected as if trusted, the safe side, until it is fixed.
 export function trustedSkillFoldersIn(roots: string[]): string[] {
-  return trustedSkillFolders().filter((path) => roots.some((root) => isInside(root, path)));
+  const folders = trustedFolders();
+  if (folders === undefined) return partsOf(roots);
+  return partsOf(folders).filter((path) => roots.some((root) => isInside(root, path)));
+}
+
+// Whether a path runs through a folder named like a trusted part, in any folder.
+function holdsSkillFolderName(path: string): boolean {
+  const names = foldCase(path).split(sep);
+  return names.some((name, index) => TRUSTED_FOLDER_PARTS.includes(`${name}/${names[index + 1]}`));
 }
 
 // macOS volumes ignore letter case, so `DIST/x` is `dist/x` once `dist` exists,
@@ -212,7 +249,10 @@ export function isProtected(path: string): boolean {
   const isGitControl = candidates.some((candidate) => GIT_CONTROL.some((rule) => rule.test(foldCase(candidate))));
   const isStray = candidates.some(isStrayHead);
   const isImportConfig = candidates.some(isImportConfigInCheckout);
-  const isGuarded = isUnderAny(path, [...protectedPaths(), ...trustedSkillFolders()]);
+  // While trust.json can't be read, no folder's skills can be told apart, so all are refused by name.
+  const folders = trustedFolders();
+  const isSkillPart = folders === undefined ? candidates.some(holdsSkillFolderName) : isUnderAny(path, partsOf(folders));
+  const isGuarded = isUnderAny(path, protectedPaths()) || isSkillPart;
   return isEnvFile || isGitControl || isStray || isImportConfig || isGuarded;
 }
 
