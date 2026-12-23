@@ -78,6 +78,10 @@ export type ThreadMarkProps = { thread: string };
 export type ThreadsFooterProps = { store: Store; onPick: () => void };
 // Above a chat's messages: what belongs to that chat, such as its switches.
 export type ChatHeaderProps = { thread: string };
+// At the top of a chat's messages, above its first, while the start of the
+// chat is shown: history the chat carries from elsewhere, such as an
+// imported record it continues in place.
+export type ChatBeforeProps = { store: Store; thread: string };
 // A panel names its kind: "threads" is the thread list, "chat" one thread's chat.
 export type ThreadsPanelProps = {
   store: Store;
@@ -105,6 +109,7 @@ const slotDefs = new Map<string, SlotDef>([
   ["thread.mark", { kind: "many" }],
   ["threads.footer", { kind: "many" }],
   ["chat.header", { kind: "many" }],
+  ["chat.before", { kind: "many" }],
   ["settings.section", { kind: "many" }],
   ["message.renderer", { kind: "many", keyedBy: "type" }],
   ["event.action", { kind: "many" }],

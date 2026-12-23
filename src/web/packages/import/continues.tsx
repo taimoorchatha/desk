@@ -8,7 +8,7 @@ import type { EventData, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useRunning, useStore, useThread, useThreadLabel, useThreads, type Store } from "../../store.ts";
-import { recordFacts } from "./requests.ts";
+import { countText, dateText, recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
@@ -56,6 +56,15 @@ function ContinuesLine({ store, thread, continues }: { store: Store; thread: str
   const title = useThreadLabel(store, continues.record) ?? "an imported chat";
   const facts = recordFacts(recordEvents);
   const source = facts.imported ? sourceName(facts.imported.source) : "another tool";
+  // In place, the record's messages are right above, so the line says where they came from.
+  if (continues.inPlace) {
+    const header = [`Imported from ${source}`, dateText(facts.imported?.createdAt ?? facts.imported?.updatedAt), facts.messages === undefined ? "" : countText(facts.messages, "message")];
+    return (
+      <div className="record-header">
+        <p className="notice">{header.filter(Boolean).join(" · ")}, continued here{facts.isHidden && " · its import was undone"}</p>
+      </div>
+    );
+  }
   const verb = continues.how === "summarize" ? "Summarizes" : "Continues";
   return (
     <div className="record-header">
@@ -108,8 +117,11 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
     setBusy(true);
     setError(null);
     try {
-      const body = { how: "summary", summary: thread, text: message, clientId, model: created?.model, provider: created?.provider };
-      const { id } = await postJson(`/api/imports/records/${encodeURIComponent(record)}/continue`, body);
+      // A summary of a cut (Continue from here) makes a chat of its own; one of the whole record continues it in place.
+      const inPlace = created?.continues?.at === undefined ? true : undefined;
+      const body = { how: "summary", summary: thread, text: message, clientId, model: created?.model, provider: created?.provider, inPlace };
+      const { id, existing } = await postJson(`/api/imports/records/${encodeURIComponent(record)}/continue`, body);
+      if (existing) await postJson(`/api/threads/${encodeURIComponent(id)}/messages`, { text: message, clientId });
       // The new chat opens in the main pane, so this view may stay on screen
       // in another: the next Continue is a new draft.
       setText("");

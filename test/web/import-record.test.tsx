@@ -7,7 +7,7 @@ import "../../src/web/packages/index.ts";
 import { Chat } from "../../src/web/packages/chat-view/chat.tsx";
 import { packageDefinition, putBack, unregister } from "../../src/web/slots.tsx";
 import { refreshModels } from "../../src/web/models.ts";
-import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
+import { createStore, OPEN_THREAD, StoreContext, type OpenThread, type Store } from "../../src/web/store.ts";
 import { created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
 
@@ -36,7 +36,7 @@ const page = [
 type Call = { method: string; url: string; body?: any };
 const estimate = { model: "claude-sonnet-4-6", provider: "anthropic", effort: "high", efforts: ["low", "high"], tokens: 1200, budget: 80000, fits: true, summarizeTokens: 1300, summarizeFits: true };
 
-function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }[]; estimate?: object; file?: Response } = {}) {
+function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }[]; estimate?: object; file?: Response; continued?: object } = {}) {
   const calls: Call[] = [];
   let read = 0;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -44,7 +44,7 @@ function fakeDesk(answers: { pages?: { messages: object[]; next: number | null }
     calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.startsWith("/api/imports/records/r/messages")) return Response.json((answers.pages ?? [{ messages: page, next: null }])[read++]);
     if (url.startsWith("/api/imports/records/r/continue") && method === "GET") return Response.json(answers.estimate ?? estimate);
-    if (url === "/api/imports/records/r/continue") return Response.json({ id: "new-chat" });
+    if (url === "/api/imports/records/r/continue") return Response.json(answers.continued ?? { id: "new-chat" });
     if (url.startsWith("/api/imports/files/")) return answers.file ?? new Response("no", { status: 404 });
     if (url === "/api/models") return Response.json([{ id: "claude-sonnet-4-6", name: "Sonnet", contextWindow: 200000 }]);
     return Response.json({});
@@ -142,17 +142,34 @@ test("a kept image shows inline from desk's route; another file is a download; o
   await view.done();
 });
 
-test("a record that fits continues whole: Send opens the new chat", async () => {
+test("a record that fits continues whole, in place: Send puts its chat in this tab (#127)", async () => {
   const calls = fakeDesk();
+  const opened: OpenThread[] = [];
+  const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenThread>).detail);
+  globalThis.addEventListener(OPEN_THREAD, onOpen);
   const view = await open(storeWith([record(), complete(5)]));
+  expect(view.text()).toContain("Enter continues this chat here");
   await view.type("What did we decide?");
   await view.click("Send");
+  globalThis.removeEventListener(OPEN_THREAD, onOpen);
   const sent = calls.find((call) => call.method === "POST")!;
   expect(sent.url).toBe("/api/imports/records/r/continue");
-  expect(sent.body).toMatchObject({ how: "whole", text: "What did we decide?", model: "claude-sonnet-4-6", provider: "anthropic" });
+  expect(sent.body).toMatchObject({ how: "whole", text: "What did we decide?", model: "claude-sonnet-4-6", provider: "anthropic", inPlace: true });
   expect(typeof sent.body.clientId).toBe("string");
   expect(sent.body.workspace).toBeUndefined();
-  expect(location.hash).toBe("#t-new-chat");
+  expect(opened).toEqual([{ from: "r", thread: "new-chat", beside: false }]);
+  expect(location.hash).toBe("");
+  await view.done();
+});
+
+test("when another tab continued the record first, Send posts the message to that chat", async () => {
+  const calls = fakeDesk({ continued: { id: "theirs", existing: true } });
+  const view = await open(storeWith([record(), complete(5)]));
+  await view.type("And then?");
+  await view.click("Send");
+  const posts = calls.filter((call) => call.method === "POST");
+  expect(posts.map((call) => call.url)).toEqual(["/api/imports/records/r/continue", "/api/threads/theirs/messages"]);
+  expect(posts[1]!.body).toEqual({ text: "And then?", clientId: posts[0]!.body.clientId });
   await view.done();
 });
 
@@ -168,6 +185,8 @@ test("Continue from here on the owner's message carries the record up to it, wit
   await view.click("Send");
   const sent = calls.find((call) => call.method === "POST")!;
   expect(sent.body).toMatchObject({ how: "whole", text: "Why is this test flaky on CI?", at: "m0" });
+  // A cut is a chat of its own, never the record's.
+  expect(sent.body.inPlace).toBeUndefined();
   // Sent, the box carries the whole record again.
   expect(view.text()).not.toContain("up to the message you picked");
   await view.done();
@@ -205,6 +224,7 @@ test("a long record shows two buttons: the recent part takes a message, summariz
   expect(view.text()).toContain("Summarize, then continue · about 184,000 tokens");
   await view.click("Summarize, then continue");
   expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({ how: "summarize" });
+  expect(calls.find((call) => call.method === "POST")?.body.inPlace).toBeUndefined();
   expect(calls.find((call) => call.method === "POST")?.body.text).toBeUndefined();
   await view.click("Continue with the recent part");
   await view.type("Carry on");

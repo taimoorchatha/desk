@@ -32,3 +32,4 @@
 .from-summary textarea { display: block; width: 100%; min-height: 48px; margin-bottom: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; }
 /* A call's or a result's own actions row sits under its text, inside the card. */
 .imported-part.with-actions { margin-bottom: 22px; }
+.in-place-divider { max-width: 760px; margin: 12px auto; color: var(--muted); font-size: 13px; text-align: center; border-top: 1px solid var(--border); padding-top: 6px; }

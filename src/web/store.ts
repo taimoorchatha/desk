@@ -186,6 +186,7 @@ export function createStore() {
         summary.imported = { source, id, done: false, hidden: false };
         summary.updatedAt = atOf(updatedAt ?? createdAt) ?? event.at;
       }
+      if (data.continues?.inPlace) summary.inPlaceOf = data.continues.record;
       setThread(summary);
       changed.push("threads", `chat:${branch?.chat ?? thread}`);
       return changed;

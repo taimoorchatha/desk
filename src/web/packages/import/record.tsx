@@ -14,6 +14,7 @@ import { useThread } from "../../store.ts";
 import { ContinueComposer, ContinueFrom, type ContinuePoint } from "./continue.tsx";
 import "./import.css";
 import { ContinuedIn } from "./continues.tsx";
+import { ToInPlaceChat, useInPlaceChat } from "./in-place.tsx";
 import { countText, dateText, getJson, recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
@@ -25,7 +26,7 @@ const AROUND = 100;
 type Page = { messages: StoredEvent[]; next?: number | null; previous?: number | null };
 
 // A message redacted since its page loaded is blanked here as the log blanked it.
-function withRedactions(messages: StoredEvent[], redactions: StoredEvent[]): StoredEvent[] {
+export function withRedactions(messages: StoredEvent[], redactions: StoredEvent[]): StoredEvent[] {
   let shown = messages;
   for (const redaction of redactions) {
     const target = shown.find((event) => event.id === (redaction.data as EventData["event.redacted"]).target);
@@ -36,7 +37,14 @@ function withRedactions(messages: StoredEvent[], redactions: StoredEvent[]): Sto
   return shown;
 }
 
-export function RecordPanel({ store, thread, autoFocus = true }: ChatPanelProps) {
+// A record continued in place opens its chat instead (#127).
+export function RecordPanel(props: ChatPanelProps) {
+  const chat = useInPlaceChat(props.store, props.thread);
+  if (chat) return <ToInPlaceChat record={props.thread} chat={chat} />;
+  return <RecordView {...props} />;
+}
+
+function RecordView({ store, thread, autoFocus = true }: ChatPanelProps) {
   const events = useThread(store, thread);
   const facts = recordFacts(events);
   const [messages, setMessages] = useState<StoredEvent[]>([]);

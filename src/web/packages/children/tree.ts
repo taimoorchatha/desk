@@ -44,7 +44,35 @@ export function listedThreads(threads: ThreadSummary[]): ThreadSummary[] {
     for (let at: string | undefined = parent; at !== undefined && !closesLoop; at = parentOf.get(at)) closesLoop = at === thread.id;
     if (!closesLoop) parentOf.set(thread.id, parent);
   }
-  return shown.map((thread) => (parentOf.has(thread.id) ? { ...thread, parent: parentOf.get(thread.id) } : thread));
+  const listed = shown.map((thread) => (parentOf.has(thread.id) ? { ...thread, parent: parentOf.get(thread.id) } : thread));
+  return inPlace(listed);
+}
+
+// A chat that continues a record in place (#127) takes the record's row: its
+// place, its parent and the chats under it, sorted by the newer of the two.
+// The record's own row goes. A record an undo hid leaves its chat a row of its own.
+function inPlace(listed: ThreadSummary[]): ThreadSummary[] {
+  const records = new Map(listed.filter((thread) => thread.kind === "imported").map((thread) => [thread.id, thread]));
+  const standIn = new Map<string, ThreadSummary>();
+  for (const thread of listed) {
+    const isStandIn = thread.inPlaceOf !== undefined && records.has(thread.inPlaceOf) && !standIn.has(thread.inPlaceOf);
+    if (isStandIn) standIn.set(thread.inPlaceOf!, thread);
+  }
+  if (standIn.size === 0) return listed;
+  const faceOf = (id: string | undefined) => (id === undefined ? undefined : (standIn.get(id)?.id ?? id));
+  const result: ThreadSummary[] = [];
+  for (const thread of listed) {
+    if (thread.inPlaceOf !== undefined && standIn.get(thread.inPlaceOf) === thread) continue;
+    const chat = standIn.get(thread.id);
+    const parent = faceOf(thread.parent);
+    if (!chat) {
+      result.push(parent === thread.parent ? thread : { ...thread, parent });
+      continue;
+    }
+    const updatedAt = chat.updatedAt > thread.updatedAt ? chat.updatedAt : thread.updatedAt;
+    result.push({ ...chat, parent, updatedAt });
+  }
+  return result;
 }
 
 export function buildTree(threads: ThreadSummary[]): Tree {
