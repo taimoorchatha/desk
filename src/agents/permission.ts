@@ -125,7 +125,9 @@ export async function answerPermission(deps: PermissionDeps, chat: AgentChatRef,
   if (mapped) allowed = await deps.asks.mayRun(thread, reply, { id: call.callId, ...mapped }, workspace, { unrewindable: false });
   else {
     const summary = directSummary(call);
-    const underYolo = deps.asks.unmappedUnderYolo(thread, reply, workspace, call.name, summary);
+    // checkedAs maps every command it can read, so this one it couldn't.
+    const isCommand = call.rawKind === "execute";
+    const underYolo = deps.asks.unmappedUnderYolo(thread, reply, workspace, call.name, summary, isCommand);
     if (underYolo === "deny") {
       end(DENIED_BY_RULE);
       return chooseOption(options, false);

@@ -212,10 +212,14 @@ export function createAsks(deps: AskDeps) {
   // decision 4) asks every time, except in YOLO + network, the owner's own
   // work: there it runs unasked unless the owner's rules deny its name or a
   // yolo.alwaysAsk row names it. resource: the call as the card would show it.
-  function unmappedUnderYolo(thread: string, reply: AskingReply, workspace: string, tool: string, resource: string): "allow" | "deny" | "ask" {
+  // isCommand: a command whose text desk couldn't read, which the risk check
+  // asks about, as it does for run_command text it can't read.
+  function unmappedUnderYolo(thread: string, reply: AskingReply, workspace: string, tool: string, resource: string, isCommand: boolean): "allow" | "deny" | "ask" {
     const yolo = yoloFor(thread, reply, workspace, undefined);
     if (yolo?.mode !== "yolo_network") return "ask";
     if (decide(deps.ownerRules?.() ?? [], { tool, resource }) === "deny") return "deny";
+    const isRiskChecked = isCommand && yolo.riskCheck !== false;
+    if (isRiskChecked) return "ask";
     const asking = yolo.alwaysAsk.map((row) => ({ ...row, effect: "deny" as const }));
     return decide(asking, { tool, resource }) === "deny" ? "ask" : "allow";
   }
