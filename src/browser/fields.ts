@@ -1,5 +1,5 @@
 // Decides whether the agent may type into a form field, from what the field says
-// about itself. The host reads these properties from the page; this stays pure.
+// about itself. fieldKind stays pure; the readers at the end run in the page.
 export interface FieldInfo {
   type?: string;
   autocomplete?: string;
@@ -43,3 +43,33 @@ export function fieldKind(field: FieldInfo): FieldKind {
   const description = [field.label, field.name, field.id, field.placeholder].map(spaced).join("\n");
   return ASKED_WORDS.test(description) ? "asked" : "plain";
 }
+
+// ---------- Read in the page by the host ----------
+
+// The roles a typed value shows under, so a password's value can be hidden.
+export const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
+export const fieldAttributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
+
+// What Playwright's fill types into: for an element that isn't a control, the
+// control of the label around it, so a label can't stand in for a password
+// field. It runs in the page, so it uses nothing from outside itself.
+export const typingTarget = (el: Element) => {
+  const controls = "a, input, textarea, button, select, option, optgroup, [role=link], [role=button], [role=checkbox], [role=radio]";
+  const isControl = el.matches(controls) || (el as HTMLElement).isContentEditable;
+  const target = (isControl ? null : el.closest("label")?.control) ?? el;
+  const attribute = (name: string) => target.getAttribute(name) ?? undefined;
+  const byId = (id: string) => target.ownerDocument.getElementById(id)?.textContent ?? "";
+  const labelledBy = (attribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map(byId);
+  const labels = Array.from((target as HTMLInputElement).labels ?? [], (label) => label.textContent ?? "");
+  const label = [attribute("aria-label"), ...labelledBy, ...labels].filter(Boolean).join(" ");
+  // The field's own frame, which may be another site's iframe. An about:blank
+  // or srcdoc frame takes its parent's origin; a file: page has none, so its URL stands in.
+  const doc = target.ownerDocument;
+  const origin = doc.defaultView?.origin ?? "null";
+  const isFile = doc.location.href.startsWith("file:");
+  const site = origin !== "null" ? origin : isFile ? doc.location.href.split(/[?#]/)[0] : "a frame with no site of its own (sandboxed or data:)";
+  return { tag: target.tagName.toLowerCase(), type: attribute("type"), autocomplete: attribute("autocomplete"), label, name: attribute("name"), id: attribute("id"), placeholder: attribute("placeholder"), site };
+};
+
+// How the owner's card names a field: what its label says, or failing that its name.
+export const fieldName = (field: FieldInfo & { tag: string }) => (field.label || field.name || field.id || field.placeholder || field.tag).trim().slice(0, 120);

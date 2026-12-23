@@ -59,6 +59,7 @@ export interface Session {
   tabs: Tab[];
   current: string;
   downloads: DownloadEntry[];
+  owner: boolean; // the owner has taken the browser over (#109)
 }
 
 export function currentTab(session: Session): Tab {

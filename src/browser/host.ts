@@ -10,7 +10,8 @@ import type { Browser, LaunchOptions, Page, Response } from "playwright-core";
 import { z } from "zod";
 import { isSecretEnvName } from "../sandbox/index.ts";
 import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
-import { fieldKind, type FieldInfo } from "./fields.ts";
+import { FIELD_ROLES, fieldAttributes, fieldKind, type FieldInfo, fieldName, typingTarget } from "./fields.ts";
+import { onPage, ownerInput, type OwnerInput } from "./owner-input.ts";
 import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
 import { addTab, closeTab, consoleEntries, currentPage, currentTab, MAX_TABS, networkEntries, observed, type Session, type Tab, tabTitle } from "./tabs.ts";
 import { addressAllowed, CLOSED, checkUrl, isRefused, type UrlRules } from "./urls.ts";
@@ -64,6 +65,7 @@ const networkArgs = z.object({ after: z.number().int().min(0).optional(), failed
 const saveArgs = z.object({ download: z.string().regex(/^d\d+$/), path: z.string().min(1).max(4096) });
 const uploadArgs = z.object({ ref, paths: z.array(z.string().min(1).max(4096)).min(1).max(10) });
 const watchArgs = z.object({ on: z.boolean() });
+const ownerArgs = z.object({ on: z.boolean() });
 
 function argsOf<T>(schema: z.ZodType<T>, op: string, args: unknown): T {
   const result = schema.safeParse(args);
@@ -107,7 +109,7 @@ async function start(io: HostIo, args: z.infer<typeof startArgs>): Promise<Sessi
     else socket.close({ code: 1008, reason: check.reason.slice(0, 120) });
   });
   // Saving never writes a .env file, whatever the owner's switch for reading them.
-  const session: Session = { browser, context, rules, saveRefusal: fileRefusal(args.workspace, false), tabs: [], current: "", downloads: [] };
+  const session: Session = { browser, context, rules, saveRefusal: fileRefusal(args.workspace, false), tabs: [], current: "", downloads: [], owner: false };
   context.on("page", (page) => void addTab(session, page));
   session.current = addTab(session, await context.newPage())!.id;
   return session;
@@ -167,10 +169,6 @@ async function navigate(session: Session, args: z.infer<typeof navigateArgs>) {
   await checkLanding(session, response);
   return withoutRefused(session, async () => ({ url: cleanUrl(page.url()), title: cleanTitle(await page.title()), status: response?.status() ?? null }));
 }
-
-// The roles a typed value shows under, so a password's value can be hidden.
-const FIELD_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
-const fieldAttributes = (el: Element) => ({ type: el.getAttribute("type") ?? undefined, autocomplete: el.getAttribute("autocomplete") ?? undefined });
 
 // Playwright would wait its 30 s for a ref that isn't there, past desk's time
 // limit, which kills the host and the agent's browser with it.
@@ -243,31 +241,8 @@ async function click(session: Session, args: z.infer<typeof clickArgs>) {
   return withoutRefused(session, () => observed(session, act));
 }
 
-// What Playwright's fill types into: for an element that isn't a control, the
-// control of the label around it, so a label can't stand in for a password
-// field. It runs in the page, so it uses nothing from outside itself.
-const typingTarget = (el: Element) => {
-  const controls = "a, input, textarea, button, select, option, optgroup, [role=link], [role=button], [role=checkbox], [role=radio]";
-  const isControl = el.matches(controls) || (el as HTMLElement).isContentEditable;
-  const target = (isControl ? null : el.closest("label")?.control) ?? el;
-  const attribute = (name: string) => target.getAttribute(name) ?? undefined;
-  const byId = (id: string) => target.ownerDocument.getElementById(id)?.textContent ?? "";
-  const labelledBy = (attribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).map(byId);
-  const labels = Array.from((target as HTMLInputElement).labels ?? [], (label) => label.textContent ?? "");
-  const label = [attribute("aria-label"), ...labelledBy, ...labels].filter(Boolean).join(" ");
-  // The field's own frame, which may be another site's iframe. An about:blank
-  // or srcdoc frame takes its parent's origin; a file: page has none, so its URL stands in.
-  const doc = target.ownerDocument;
-  const origin = doc.defaultView?.origin ?? "null";
-  const isFile = doc.location.href.startsWith("file:");
-  const site = origin !== "null" ? origin : isFile ? doc.location.href.split(/[?#]/)[0] : "a frame with no site of its own (sandboxed or data:)";
-  return { tag: target.tagName.toLowerCase(), type: attribute("type"), autocomplete: attribute("autocomplete"), label, name: attribute("name"), id: attribute("id"), placeholder: attribute("placeholder"), site };
-};
-
 export const CREDENTIAL_REFUSAL = "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step.";
 
-// How the owner's card names a field: what its label says, or failing that its name.
-const fieldName = (field: FieldInfo & { tag: string }) => (field.label || field.name || field.id || field.placeholder || field.tag).trim().slice(0, 120);
 
 async function type(session: Session, args: z.infer<typeof typeArgs>) {
   const page = currentPage(session);
@@ -371,20 +346,36 @@ async function upload(session: Session, args: z.infer<typeof uploadArgs>) {
 // Never sent to the model. Nothing is blanked for it, so watching never changes
 // the agent's page; a tab on a refused address just sends no frame.
 const FRAME_MS = 1_000;
+// While the owner has the browser (#109), five a second so typing feels live,
+// and unmasked: the owner sees the fields as the page draws them, dots for a
+// password. These frames are never stored or sent to the model either; the
+// agent's own screenshots keep their masks.
+const OWNER_FRAME_MS = 200;
 const FRAME_QUALITY = 40;
 // desk refuses a line over 1 MB, which would close the browser.
 const FRAME_CAP = 500_000;
 // A frame that takes longer is dropped, so a stuck page can't stop the frames.
 const FRAME_LIMIT_MS = 3_000;
 
-async function liveFrame(session: Session) {
+async function liveFrame(session: Session, masked: boolean) {
   const tab = session.tabs.find((t) => t.id === session.current);
   if (!tab || isRefused(tab.page.url(), session.rules)) return undefined;
-  const mask = tab.page.frames().map((frame) => frame.locator(MASKED));
+  const mask = masked ? tab.page.frames().map((frame) => frame.locator(MASKED)) : [];
   const image = await tab.page.screenshot({ type: "jpeg", quality: FRAME_QUALITY, mask });
   if (image.length > FRAME_CAP) return undefined;
   const tabs = await Promise.all(session.tabs.map((t) => describeTab(session, t)));
   return { event: "frame", jpeg: image.toString("base64"), tabs, current: session.current };
+}
+
+// The owner's input goes through desk's own checks: an address opens by the
+// agent's URL rules, and a refused page is blanked as for the agent.
+async function ownerTurn(session: Session, input: OwnerInput): Promise<void> {
+  if (input.kind === "open") return void (await navigate(session, { url: input.url }));
+  if (input.kind === "go") return void (await navigate(session, { go: input.go }));
+  if (input.kind !== "click") return onPage(currentPage(session), input);
+  // A sign-in often opens its own window; the owner's view follows it, as a browser would.
+  const { opened } = await observed(session, async () => (await onPage(currentPage(session), input), {}));
+  if (opened.length > 0) session.current = opened.at(-1)!;
 }
 
 const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise<object>>([
@@ -405,6 +396,13 @@ const SESSION_OPS = new Map<string, (session: Session, args: unknown) => Promise
     const { after, failedOnly } = argsOf(networkArgs, "network", args);
     return { entries: networkEntries(currentTab(session), after, failedOnly) };
   }],
+  // The owner's turn (#109): an input's answer says nothing of what was sent.
+  ["owner", async (session, args) => ({ owner: (session.owner = argsOf(ownerArgs, "owner", args).on) })],
+  ["input", async (session, args) => {
+    if (!session.owner) throw new Error("The owner hasn't taken over this browser, so desk sent the page nothing.");
+    await ownerTurn(session, argsOf(ownerInput, "input", args));
+    return { done: true };
+  }],
   ["save_download", (session, args) => saveDownload(session, argsOf(saveArgs, "save_download", args))],
   ["upload", (session, args) => upload(session, argsOf(uploadArgs, "upload", args))],
 ]);
@@ -414,19 +412,26 @@ export async function runHost(io: HostIo): Promise<void> {
   let session: Session | undefined;
   let frames: ReturnType<typeof setInterval> | undefined;
   let capturing = false;
+  let watching = false;
   const sendFrame = async () => {
     if (!session || capturing) return;
     capturing = true;
-    // A page that is navigating or closing misses a frame; the next one comes in a second.
-    const frame = await Promise.race([liveFrame(session).catch(() => undefined), sleep(FRAME_LIMIT_MS).then(() => undefined)]);
+    // A page that is navigating or closing misses a frame; the next one comes soon after.
+    const frame = await Promise.race([liveFrame(session, !session.owner).catch(() => undefined), sleep(FRAME_LIMIT_MS).then(() => undefined)]);
     capturing = false;
     if (frame) send(frame);
   };
-  const closeBrowser = async () => {
+  const scheduleFrames = () => {
     clearInterval(frames);
-    frames = undefined;
-    await session?.browser.close();
+    const ms = session?.owner ? OWNER_FRAME_MS : watching ? FRAME_MS : undefined;
+    frames = ms === undefined ? undefined : setInterval(() => void sendFrame(), ms);
+  };
+  const closeBrowser = async () => {
+    const closing = session;
+    watching = false;
     session = undefined;
+    scheduleFrames();
+    await closing?.browser.close();
   };
   const handle = async (op: string, args: unknown): Promise<unknown> => {
     if (op === "start") {
@@ -440,14 +445,15 @@ export async function runHost(io: HostIo): Promise<void> {
     }
     if (op === "watch") {
       const { on } = argsOf(watchArgs, op, args);
-      clearInterval(frames);
-      frames = on ? setInterval(() => void sendFrame(), FRAME_MS) : undefined;
+      watching = on;
+      scheduleFrames();
       return { watching: on };
     }
     const sessionOp = SESSION_OPS.get(op);
     if (!sessionOp) throw new Error(`unknown op "${op}"`);
     if (!session) throw new Error("the browser isn't started");
     const result = await sessionOp(session, args);
+    if (op === "owner") scheduleFrames();
     // Every result names the tab it leaves the agent on.
     const tab = session.tabs.find((t) => t.id === session!.current);
     return { ...result, tab: tab ? { ...(await describeTab(session, tab)), of: session.tabs.length } : null };
