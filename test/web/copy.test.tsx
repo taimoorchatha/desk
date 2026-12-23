@@ -28,15 +28,15 @@ function click(button: any) {
   return button[Object.keys(button).find((key) => key.startsWith("__reactProps"))!].onClick();
 }
 
-// Renders the element, clicks every Copy button in order, and returns the
-// container's text after the clicks.
-async function clickEveryCopy(element: ReactElement): Promise<string> {
+// Renders the element, clicks every button with the label in order, and
+// returns the container's text after the clicks.
+async function clickEveryCopy(element: ReactElement, label = "Copy"): Promise<string> {
   const dom = installDom();
   try {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(dom.container);
     await act(async () => root.render(element));
-    for (const button of findAll(dom.container, "Copy")) await act(async () => click(button));
+    for (const button of findAll(dom.container, label)) await act(async () => click(button));
     const text = dom.container.textContent;
     await act(async () => root.unmount());
     return text;
@@ -56,12 +56,12 @@ test("a code block shows its language and copies its code", async () => {
   expect(text).toContain("Copied");
 });
 
-test("a reply's Copy writes its raw Markdown", async () => {
+test("a reply's Copy as Markdown writes its raw Markdown", async () => {
   const Reply = (chat.slots!["message.renderer"] as any[]).find((entry) => entry.type === "msg.assistant").render;
   const content = [{ type: "text", text: "# Title\n\n**bold**", citations: null }];
   const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
   const reply = event("msg.assistant", { executionId: "x1", model: "m", content, stopReason: "end_turn", usage }, 1);
-  await clickEveryCopy(<Reply event={reply} events={[reply]} />);
+  await clickEveryCopy(<Reply event={reply} events={[reply]} />, "Copy as Markdown");
   expect(copied).toEqual(["# Title\n\n**bold**"]);
 });
 

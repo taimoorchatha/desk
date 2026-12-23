@@ -84,7 +84,9 @@ function decodeEntities(text: string): string {
   });
 }
 
-export function CopyButton({ text }: { text: string }) {
+// text: what to copy, or a way to read it from the page at the click, for a
+// Copy that takes what is shown.
+export function CopyButton({ text, label = "Copy" }: { text: string | ((button: HTMLElement) => string); label?: string }) {
   const [copied, setCopied] = useState(false);
   // The timer is cleared on unmount, so a closed reply never sets state late.
   useEffect(() => {
@@ -92,11 +94,11 @@ export function CopyButton({ text }: { text: string }) {
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
-  async function copy() {
-    await navigator.clipboard.writeText(text);
+  async function copy(e: { currentTarget: HTMLElement }) {
+    await navigator.clipboard.writeText(typeof text === "string" ? text : text(e.currentTarget));
     setCopied(true);
   }
-  return <button className="copy" onClick={copy}>{copied ? "Copied" : "Copy"}</button>;
+  return <button className="copy" onClick={copy}>{copied ? "Copied" : label}</button>;
 }
 
 // No syntax highlighting: that would need a dependency.

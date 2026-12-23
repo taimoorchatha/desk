@@ -19,7 +19,7 @@ function messageOf(ctx: MenuContext): StoredEvent | undefined {
 // They are hidden while the text is read, not cut from it afterwards, because
 // a cut by string would take the first "Copy" in the message, which may be the
 // owner's own word.
-function shownText(element: Element): string {
+export function shownText(element: Element): string {
   const body = element.querySelector<HTMLElement>("[data-copy]");
   if (!body) return "";
   const bars = [...body.querySelectorAll<HTMLElement>(".code-bar")];

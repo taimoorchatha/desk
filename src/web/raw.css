@@ -1,0 +1,3 @@
+.raw-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--mono); }
+.raw-toggle { padding: 1px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font: 12px var(--font); cursor: pointer; }
+.raw-toggle:hover, .raw-toggle[aria-pressed="true"] { color: var(--text); }

@@ -7,6 +7,7 @@ import { useContext, useState } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { WithActions } from "../../hover-actions.tsx";
 import { CopyButton } from "../../markdown.tsx";
+import { RawText, RawToggle } from "../../raw.tsx";
 import { Slot, type MessageRendererProps } from "../../slots.tsx";
 import { ContinueFrom } from "./continue.tsx";
 import { FileList } from "./files.tsx";
@@ -52,6 +53,7 @@ function Cut({ data }: { data: Message }) {
 export function ImportedMessage({ event, events }: MessageRendererProps) {
   const data = event.data as Message;
   const pairs = pairsOf(events);
+  const [raw, setRaw] = useState(false);
   const isAnswered = data.role === "result" && data.call !== undefined && pairs.calls.has(data.call);
   // A result shows inside its call's card.
   if (isAnswered) return null;
@@ -59,6 +61,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
     <>
       <CopyButton text={data.text} />
       <ContinueFromHere event={event} />
+      <RawToggle raw={raw} onToggle={() => setRaw(!raw)} />
       <Slot name="event.action" props={{ event, events }} />
     </>
   );
@@ -66,7 +69,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
     return (
       <WithActions className="msg turn-start" actions={actions}>
         <div className="msg user" title={data.at}>
-          {data.text}
+          {raw ? <RawText text={data.text} /> : data.text}
           <FileList event={event} />
           <Cut data={data} />
         </div>
@@ -76,7 +79,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
   if (data.role === "assistant") {
     return (
       <WithActions actions={actions}>
-        <AssistantText event={event} data={data} />
+        <AssistantText event={event} data={data} raw={raw} />
       </WithActions>
     );
   }
@@ -85,7 +88,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
       <WithActions actions={actions}>
         <details className="msg imported-note">
           <summary>Note from the imported chat</summary>
-          <div className="imported-text">{data.text}</div>
+          {raw ? <RawText text={data.text} /> : <div className="imported-text">{data.text}</div>}
           <Cut data={data} />
         </details>
       </WithActions>
@@ -95,7 +98,7 @@ export function ImportedMessage({ event, events }: MessageRendererProps) {
   return <CallCard event={event} result={result} events={events} />;
 }
 
-function AssistantText({ event, data }: { event: StoredEvent; data: Message }) {
+function AssistantText({ event, data, raw }: { event: StoredEvent; data: Message; raw: boolean }) {
   const [showThinking, setShowThinking] = useState(false);
   return (
     <div className="msg" title={data.at}>
@@ -106,7 +109,7 @@ function AssistantText({ event, data }: { event: StoredEvent; data: Message }) {
       )}
       {showThinking && <div className="thinking">{data.thinking}</div>}
       {data.model && <div className="usage">{data.model}</div>}
-      <div className="imported-text">{data.text}</div>
+      {raw ? <RawText text={data.text} /> : <div className="imported-text">{data.text}</div>}
       <FileList event={event} />
       <Cut data={data} />
     </div>

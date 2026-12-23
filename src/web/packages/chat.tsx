@@ -6,8 +6,9 @@ import { wroteToolCallAsText } from "../../llm/text-calls.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { WithActions } from "../hover-actions.tsx";
 import { CopyButton, Markdown } from "../markdown.tsx";
+import { RawText, RawToggle } from "../raw.tsx";
 import "./chat.css";
-import { chatMenuItems } from "./chat-menu.ts";
+import { chatMenuItems, shownText } from "./chat-menu.ts";
 import { definePackage, Slot, type MessageRendererProps, type TimelineIndex } from "../slots.tsx";
 import { TabThreadContext } from "../store.ts";
 
@@ -20,19 +21,32 @@ function MessageMark({ event, children }: { event: StoredEvent; children: ReactN
 
 function UserMessage({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.user"];
+  const [raw, setRaw] = useState(false);
   // desk's line for a message from elsewhere, such as another chat, isn't
   // the owner's: the package it came from shows it.
   if (data.from) return null;
+  const actions = (
+    <>
+      <RawToggle raw={raw} onToggle={() => setRaw(!raw)} />
+      <Slot name="event.action" props={{ event, events }} />
+    </>
+  );
   return (
     <MessageMark event={event}>
-      <WithActions className="msg turn-start" actions={<Slot name="event.action" props={{ event, events }} />}>
+      <WithActions className="msg turn-start" actions={actions}>
         <div className="msg user" title={timeOf(event.at)}>
-          <span data-copy>{data.text}</span>
+          {raw ? <RawText text={data.text} /> : <span data-copy>{data.text}</span>}
           {data.delivery === "queue" && isWaiting(event, events, index) && <div className="notice">Queued until the running reply ends</div>}
         </div>
       </WithActions>
     </MessageMark>
   );
+}
+
+// The text of the message around a Copy button, as the browser shows it.
+function copyShown(button: HTMLElement): string {
+  const message = button.closest('[data-menu="message"]');
+  return message ? shownText(message) : "";
 }
 
 // A queued message waits while an execution that started before it is still open.
@@ -52,6 +66,7 @@ const TEXT_CALL_HINT = "This model wrote a tool call as text instead of calling 
 function Reply({ event, events, index }: MessageRendererProps) {
   const data = event.data as EventData["msg.assistant"];
   const [showThinking, setShowThinking] = useState(false);
+  const [raw, setRaw] = useState(false);
   const text = replyText(data.content, "\n\n");
   // Thinking stays hidden unless the owner opens it, and then shows as plain
   // text: it is the model's working, not a formatted answer.
@@ -63,7 +78,10 @@ function Reply({ event, events, index }: MessageRendererProps) {
   const cost = costOf(event, events, index);
   const actions = (
     <>
-      {text && <CopyButton text={text} />}
+      {/* Copy takes the reply as shown; Copy as Markdown, its source with its fences, links and tables. */}
+      {text && <CopyButton text={copyShown} />}
+      {text && <CopyButton text={text} label="Copy as Markdown" />}
+      {text && <RawToggle raw={raw} onToggle={() => setRaw(!raw)} />}
       {text && <Slot name="event.action" props={{ event, events }} />}
       {cost && <span className="usage">{cost}</span>}
     </>
@@ -78,7 +96,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
             </button>
           )}
           {showThinking && <div className="thinking">{thinking}</div>}
-          {text && <Markdown text={text} copy />}
+          {text && (raw ? <RawText text={text} /> : <Markdown text={text} copy />)}
           {isRefusal && <div className="notice">The model declined to answer this.</div>}
           {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
         </div>
