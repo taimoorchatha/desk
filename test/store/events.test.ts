@@ -146,6 +146,29 @@ test("thread.archived sets and clears the summary's archived flag", () => {
   expect(listThreads(db)[0]).not.toHaveProperty("archived");
 });
 
+const pin = (thread: string, data: { pinned: boolean; order?: number }) => appendEvent(db, "node-a", clock, { thread, type: "thread.pinned", data });
+const pinOrders = () => Object.fromEntries(listThreads(db).map((thread) => [thread.id, thread.pinOrder]));
+
+test("thread.pinned sets, moves and clears the pin order; a pin with no order goes last", () => {
+  for (const id of ["t1", "t2", "t3"]) createThread(id, id);
+  pin("t1", { pinned: true });
+  pin("t2", { pinned: true });
+  expect(pinOrders()).toEqual({ t1: 1, t2: 2, t3: undefined });
+  pin("t3", { pinned: true, order: 1.5 });
+  expect(pinOrders()).toEqual({ t1: 1, t2: 2, t3: 1.5 });
+  pin("t1", { pinned: false });
+  expect(pinOrders()).toEqual({ t1: undefined, t2: 2, t3: 1.5 });
+  expect(listThreads(db).find((thread) => thread.id === "t1")).not.toHaveProperty("pinOrder");
+});
+
+test("pinning is not activity: the chat keeps its place among the rest", () => {
+  createThread("t1", "One");
+  const before = listThreads(db)[0]!.updatedAt;
+  pin("t1", { pinned: true });
+  pin("t1", { pinned: false });
+  expect(listThreads(db)[0]!.updatedAt).toBe(before);
+});
+
 test("a failed append leaves no event and no projection change", () => {
   createThread("t1", "One");
   expect(() => createThread("t1", "Duplicate")).toThrow();

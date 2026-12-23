@@ -65,6 +65,9 @@ async function mixedWorkload() {
   await desk.api(`/api/threads/${b}/messages`, { text: "thanks", clientId: "c2" });
   await idle();
   await desk.api(`/api/threads/${b}/settings`, { model: "claude-opus-5-5" });
+  // B is pinned, and A pinned then archived, which unpins it.
+  await desk.api(`/api/threads/${b}/pin`, { pinned: true });
+  await desk.api(`/api/threads/${a}/pin`, { pinned: true });
   await desk.api(`/api/threads/${a}/archive`, { archived: true });
 
   // Redacting A's first message blanks the title it gave A; B's released one belongs to A.
@@ -96,7 +99,8 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   const { a, b, released, reply } = await mixedWorkload();
   const live = projections(desk.db);
   expect(live.threads).toContainEqual(expect.objectContaining({ id: a, title: "[redacted]", workspace: desk.deps.defaults.workspace, archived: 1, chat: a }));
-  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, title: "[redacted]", workspace: "/w3", chat: b, branch_from: null }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: b, title: "[redacted]", workspace: "/w3", chat: b, branch_from: null, pin_order: 1 }));
+  expect(live.threads).toContainEqual(expect.objectContaining({ id: a, pin_order: null }));
   expect(live.threads).toContainEqual(expect.objectContaining({ id: "branch", chat: a, branch_from: a, branch_after: reply }));
   expect(live.threads).toContainEqual(expect.objectContaining({ id: "branch-of-branch", chat: a, branch_from: "branch", branch_after: null }));
   expect(live.clientIds.map((row: any) => [row.thread, row.client_id])).toEqual([
@@ -107,7 +111,7 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   expect(live.permModes).toEqual([expect.objectContaining({ thread: a, mode: "yolo", cap: 1000, spent: expect.any(Number) })]);
   expect((live.permModes[0] as { spent: number }).spent).toBeGreaterThan(0);
 
-  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale', archived = 0");
+  desk.db.run("UPDATE threads SET title = 'stale', updated_at = 'never', workspace = '/stale', archived = 0, pin_order = 99");
   desk.db.run("UPDATE threads SET chat = 'stale', branch_from = 'stale', branch_after = 'stale', kind = 'stale'");
   desk.db.run("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES ('ghost', 'x', 'y', 'z', '/ghost')");
   desk.db.run("DELETE FROM client_ids");

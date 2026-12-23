@@ -90,6 +90,23 @@ test("thread.archived marks the summary and notifies the list", () => {
   expect(store.get().threads.get("a")?.archived).toBe(false);
 });
 
+test("thread.pinned sets and clears the pin order without moving the chat in the list", () => {
+  const store = createStore();
+  store.apply(created("a"));
+  store.apply(created("b"));
+  store.apply(synced);
+  const activity = store.get().threads.get("a")!.updatedAt;
+  store.apply(event("a", "thread.pinned", { pinned: true }));
+  store.apply(event("b", "thread.pinned", { pinned: true }));
+  expect(store.get().threads.get("a")?.pinOrder).toBe(1);
+  expect(store.get().threads.get("b")?.pinOrder).toBe(2);
+  store.apply(event("b", "thread.pinned", { pinned: true, order: 0.5 }));
+  expect(store.get().threads.get("b")?.pinOrder).toBe(0.5);
+  store.apply(event("a", "thread.pinned", { pinned: false }));
+  expect(store.get().threads.get("a")?.pinOrder).toBeUndefined();
+  expect(store.get().threads.get("a")?.updatedAt).toBe(activity);
+});
+
 test("msg.assistant clears the live entry", () => {
   const store = createStore();
   store.apply(synced);

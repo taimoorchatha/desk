@@ -139,6 +139,12 @@ export const coreMigrations: Migration[] = [
     id: "core-013-perm-mode-unit",
     sql: "ALTER TABLE perm_modes ADD COLUMN unit TEXT NOT NULL DEFAULT 'tokens';",
   },
+  {
+    // Where each pinned chat sits in the list's Pinned section; NULL is not
+    // pinned. No chat could be pinned before this.
+    id: "core-014-thread-pinned",
+    sql: "ALTER TABLE threads ADD COLUMN pin_order REAL;",
+  },
 ];
 
 // Types the live socket never sends: a browser loads them from a route as
@@ -249,7 +255,22 @@ function project(db: Database, event: DeskEvent): void {
     const data = event.data as EventData["thread.archived"];
     db.query("UPDATE threads SET archived = ? WHERE id = ?").run(data.archived ? 1 : 0, event.thread);
   }
+  if (event.type === "thread.pinned") {
+    projectPin(db, event);
+    // Pinning is not activity: the chat keeps its place among the rest, for when it is unpinned.
+    return;
+  }
   db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(event.at, event.thread);
+}
+
+function projectPin(db: Database, event: DeskEvent): void {
+  const data = event.data as EventData["thread.pinned"];
+  if (!data.pinned) {
+    db.query("UPDATE threads SET pin_order = NULL WHERE id = ?").run(event.thread);
+    return;
+  }
+  const last = "(SELECT COALESCE(MAX(pin_order), 0) + 1 FROM threads)";
+  db.query(`UPDATE threads SET pin_order = COALESCE(?, ${last}) WHERE id = ?`).run(data.order ?? null, event.thread);
 }
 
 export function appendEvent(
@@ -371,18 +392,19 @@ export function newestAt(db: Database): string | null {
 }
 
 export function listThreads(db: Database): Omit<ThreadSummary, "running">[] {
-  type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null; archived: number };
+  type Row = { id: string; title: string; model: string; updatedAt: string; workspace: string | null; archived: number; pinOrder: number | null };
   type Branch = { chat: string; branchFrom: string | null; branchAfter: string | null; kind: "chat" | "btw" | null };
   type Child = { parent: string | null; childBy: ChildOf["by"] | null; depth: number };
-  const columns = "id, title, model, updated_at AS updatedAt, workspace, archived, chat, branch_from AS branchFrom, branch_after AS branchAfter, kind, parent, parent_by AS childBy, depth";
+  const columns = "id, title, model, updated_at AS updatedAt, workspace, archived, pin_order AS pinOrder, chat, branch_from AS branchFrom, branch_after AS branchAfter, kind, parent, parent_by AS childBy, depth";
   const sql = `SELECT ${columns} FROM threads ORDER BY updated_at DESC`;
   // A thread from before M2 has no folder, and its summary no workspace key;
   // only an archived thread's summary has the archived key, and only a
   // branch's the keys of where it forked, and only a child's its parent's.
-  return db.query<Row & Branch & Child, []>(sql).all().map(({ workspace, archived, chat, branchFrom, branchAfter, kind, parent, childBy, depth, ...row }) => {
+  return db.query<Row & Branch & Child, []>(sql).all().map(({ workspace, archived, pinOrder, chat, branchFrom, branchAfter, kind, parent, childBy, depth, ...row }) => {
     const summary: Omit<ThreadSummary, "running"> = row;
     if (workspace !== null) summary.workspace = workspace;
     if (archived === 1) summary.archived = true;
+    if (pinOrder !== null) summary.pinOrder = pinOrder;
     if (branchFrom !== null) Object.assign(summary, { chat, branchFrom, branchAfter });
     if (kind !== null) summary.kind = kind;
     if (parent !== null) Object.assign(summary, { parent, childBy, depth });

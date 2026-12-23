@@ -55,6 +55,8 @@ const newThreadBody = z.object({
 
 const renameBody = z.object({ title: z.string().trim().min(1).max(200) });
 const archiveBody = z.object({ archived: z.boolean() });
+// order: a reorder, which puts the chat between its neighbours; absent, a pin goes last.
+const pinBody = z.object({ pinned: z.boolean(), order: z.number().finite().optional() });
 
 // A thread still under the default title takes one from the owner's first
 // message: the built-in default or the settings' one. Only the one threads
@@ -76,7 +78,9 @@ export function autoTitle(deps: HttpDeps, thread: string, text: string): EventDa
 }
 
 export function createThreadRoutes(deps: HttpDeps) {
-  const findThread = deps.db.query<{ title: string; archived: number }, [string]>("SELECT title, archived FROM threads WHERE id = ?");
+  type ThreadRow = { title: string; archived: number; pinOrder: number | null; chat: string; kind: string | null };
+  const findThread = deps.db.query<ThreadRow, [string]>("SELECT title, archived, pin_order AS pinOrder, chat, kind FROM threads WHERE id = ?");
+  const lastPinOrder = deps.db.query<{ last: number | null }, []>("SELECT MAX(pin_order) AS last FROM threads");
   type ParentRow = { kind: string | null; parentBy: ChildOf["by"] | null; depth: number };
   const findParent = deps.db.query<ParentRow, [string]>("SELECT kind, parent_by AS parentBy, depth FROM threads WHERE id = ?");
 
@@ -197,6 +201,26 @@ export function createThreadRoutes(deps: HttpDeps) {
     return Response.json({ ok: true });
   }
 
+  // Only a chat is pinned: a branch is a view of its chat, and a side question
+  // is not listed. Archiving unpins, so an archived chat is restored first.
+  // The same order again changes nothing.
+  async function postPin(req: Request & { params: { id: string } }): Promise<Response> {
+    const thread = req.params.id;
+    if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
+    const body = await readBody(req, pinBody);
+    if (typeof body === "string") return badRequest(body);
+    // Read after the body arrives, as in postRename.
+    const current = findThread.get(thread)!;
+    const isChat = current.chat === thread && current.kind !== "btw";
+    if (body.pinned && !isChat) return new Response("Only a chat can be pinned", { status: 409 });
+    if (body.pinned && current.archived === 1) return new Response("Restore this chat before pinning it", { status: 409 });
+    const order = body.order ?? (lastPinOrder.get()!.last ?? 0) + 1;
+    const isUnchanged = body.pinned ? current.pinOrder === order : current.pinOrder === null;
+    if (isUnchanged) return Response.json({ ok: true });
+    append(thread, "thread.pinned", body.pinned ? { pinned: true, order } : { pinned: false });
+    return Response.json({ ok: true });
+  }
+
   const chatBranches = deps.db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE chat = ? AND id != chat");
 
   // Whether archiving `chat` archived `below`: the cascade appends the chat's
@@ -233,7 +257,15 @@ export function createThreadRoutes(deps: HttpDeps) {
     if (archivesRunningChild) return new Response("Stop the chats running under this one before archiving it", { status: 409 });
     const cascade = body.archived ? below : below.filter((id) => wasArchivedWith(thread, id));
     const changing = [thread, ...cascade].filter((id) => (findThread.get(id)!.archived === 1) !== body.archived);
-    const store = () => changing.map((id) => appendEvent(deps.db, deps.node, deps.clock, { thread: id, type: "thread.archived", data: { archived: body.archived } }));
+    // A chat that is put away leaves Pinned, and a restore does not bring it back.
+    const store = () =>
+      changing.flatMap((id) => {
+        const archivedEvent = { thread: id, type: "thread.archived" as const, data: { archived: body.archived } };
+        const leavesPinned = body.archived && findThread.get(id)!.pinOrder !== null;
+        if (!leavesPinned) return [appendEvent(deps.db, deps.node, deps.clock, archivedEvent)];
+        const unpinned = { thread: id, type: "thread.pinned" as const, data: { pinned: false } };
+        return [appendEvent(deps.db, deps.node, deps.clock, unpinned), appendEvent(deps.db, deps.node, deps.clock, archivedEvent)];
+      });
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     return Response.json({ ok: true });
   }
@@ -245,5 +277,6 @@ export function createThreadRoutes(deps: HttpDeps) {
     "/api/threads": { GET: guarded(getThreads), POST: guarded(postThread) },
     "/api/threads/:id/rename": { POST: guarded(postRename) },
     "/api/threads/:id/archive": { POST: guarded(postArchive) },
+    "/api/threads/:id/pin": { POST: guarded(postPin) },
   };
 }

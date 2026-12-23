@@ -82,6 +82,7 @@ export type ThreadSummary = {
   running: boolean;
   workspace?: string; // the folder it works in now; absent for a thread from before M2
   archived?: boolean; // absent means not archived
+  pinOrder?: number; // its place in the Pinned section, lowest first; absent means not pinned
   // On a branch only (docs/spec/branches.md): its chat's root thread, the
   // thread it forked and the item it forked after. A root is its own chat.
   chat?: string;

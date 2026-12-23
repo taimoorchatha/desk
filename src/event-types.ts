@@ -95,6 +95,11 @@ export type EventData = ContextEventData & {
   "thread.renamed": { title: string; auto?: true };
   // The owner moved the thread out of the list, or back. Only while it is idle.
   "thread.archived": { archived: boolean };
+  // The owner pinned a chat to the top of the list, or took it off. order is
+  // its place among the pinned, lowest first; a pin without one goes last. A
+  // pinned chat sent again with another order is a reorder. Archiving a chat
+  // unpins it, and restoring it does not pin it again.
+  "thread.pinned": { pinned: boolean; order?: number };
   // An imported record's items, in order (docs/spec/import.md, decision 3).
   // The request builder reads none of them. role "call": text is its input as
   // JSON text; "result": its output. cut: characters left out past the cap;

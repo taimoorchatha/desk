@@ -93,6 +93,65 @@ test("an archive needs a boolean and a thread", async () => {
   expect(ofType(id, "thread.archived")).toEqual([]);
 });
 
+const pin = (id: string, body: unknown) => desk.api(`/api/threads/${id}/pin`, body);
+const pinOrderOf = async (id: string) => ((await (await desk.api("/api/threads")).json()) as { id: string; pinOrder?: number }[]).find((t) => t.id === id)?.pinOrder;
+
+test("pinning appends thread.pinned in the order pinned; a reorder and an unpin follow", async () => {
+  const [a, b] = [await newThread(), await newThread()];
+  expect((await pin(a, { pinned: true })).status).toBe(200);
+  await pin(b, { pinned: true });
+  expect([await pinOrderOf(a), await pinOrderOf(b)]).toEqual([1, 2]);
+  expect(ofType(b, "thread.pinned").map((event) => event.data)).toEqual([{ pinned: true, order: 2 }]);
+
+  await pin(b, { pinned: true, order: 0.5 });
+  expect(await pinOrderOf(b)).toBe(0.5);
+  await pin(b, { pinned: false });
+  expect(await pinOrderOf(b)).toBeUndefined();
+  expect(ofType(b, "thread.pinned").map((event) => event.data)).toEqual([{ pinned: true, order: 2 }, { pinned: true, order: 0.5 }, { pinned: false }]);
+});
+
+test("pinning twice or unpinning an unpinned chat appends nothing", async () => {
+  const id = await newThread();
+  await pin(id, { pinned: false });
+  await pin(id, { pinned: true, order: 3 });
+  await pin(id, { pinned: true, order: 3 });
+  expect(ofType(id, "thread.pinned").length).toBe(1);
+});
+
+test("a pin needs a boolean and a thread, and only a chat that is not archived can be pinned", async () => {
+  const id = await newThread();
+  expect((await pin(id, { pinned: "yes" })).status).toBe(400);
+  expect((await pin(id, { pinned: true, order: "first" })).status).toBe(400);
+  expect((await pin("nope", { pinned: true })).status).toBe(404);
+  await archive(id, true);
+  expect((await pin(id, { pinned: true })).status).toBe(409);
+  const branch = "branch";
+  appendEvent(desk.db, "node-test", desk.deps.clock, { thread: branch, type: "thread.created", data: { ...(threadEvents(desk.db, id)[0]!.data as object), branch: { chat: id, from: id, after: null, through: "x", how: "after" } } });
+  expect((await pin(branch, { pinned: true })).status).toBe(409);
+  expect(ofType(id, "thread.pinned")).toEqual([]);
+  expect(ofType(branch, "thread.pinned")).toEqual([]);
+});
+
+test("archiving a pinned chat unpins it, and restoring does not pin it again", async () => {
+  const id = await newThread();
+  await pin(id, { pinned: true });
+  await archive(id, true);
+  expect(ofType(id, "thread.pinned").map((event) => event.data)).toEqual([{ pinned: true, order: 1 }, { pinned: false }]);
+  expect(await pinOrderOf(id)).toBeUndefined();
+  await archive(id, false);
+  expect(await pinOrderOf(id)).toBeUndefined();
+  expect(ofType(id, "thread.pinned").length).toBe(2);
+});
+
+test("archiving a chat unpins the pinned chat under it too", async () => {
+  const parent = await newThread();
+  const child = ((await (await desk.api("/api/threads", { parent })).json()) as { id: string }).id;
+  await pin(child, { pinned: true });
+  await archive(parent, true);
+  expect(await pinOrderOf(child)).toBeUndefined();
+  expect(isArchived(child)).toBe(true);
+});
+
 // A POST whose body is held until `send` is called, so another request can land in between.
 function slowPost(path: string, body: unknown) {
   let send = () => {};
