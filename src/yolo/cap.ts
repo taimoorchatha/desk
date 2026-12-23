@@ -42,10 +42,11 @@ function short(tokens: number): string {
 // after every step, and before a reply's first, for what an earlier reply
 // that was cut or failed left unchecked.
 export function yoloEndAfterStep(deps: CapDeps, thread: string, workspace: string): YoloEnd | undefined {
-  const { mode, cap, spent } = threadMode(deps.db, thread);
+  const { mode, cap, spent, unit } = threadMode(deps.db, thread);
   if (mode === "default") return undefined;
   if (spent >= cap) {
-    return { by: "cap", error: `YOLO's spending cap was reached (${short(spent)} of ${short(cap)} tokens), so YOLO is off. Send a message to go on.` };
+    const counted = unit === "turns" ? `${spent} of ${cap} turns` : `${short(spent)} of ${short(cap)} tokens`;
+    return { by: "cap", error: `YOLO's spending cap was reached (${counted}), so YOLO is off. Send a message to go on.` };
   }
   // A step can fill the disk, and a full disk fails the event log's writes,
   // which is worse than a stopped run: so both the chat's folder and desk's

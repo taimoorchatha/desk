@@ -20,6 +20,7 @@ import { type AgentStart, agentStart, rememberedFile } from "../agents/remembere
 import { isYoloOffered } from "../awareness/notes.ts";
 import { modelFacts } from "../awareness/prompt.ts";
 import { badRequest, type HttpDeps, readBody } from "../http/routes.ts";
+import { newChatYolo } from "../http/yolo.ts";
 import { newThreadDefaults, newThreadTools, settingsFile } from "../http/settings.ts";
 import { chooseStart, listModelsQuickly, type Start } from "../http/thread-provider.ts";
 import { replyText } from "../llm/content.ts";
@@ -199,12 +200,14 @@ function startChat(deps: HttpDeps, record: string, created: EventData["thread.cr
   const earlierSql = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
     WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
   const thread = crypto.randomUUID();
+  const startsYolo = newChatYolo(deps, created);
   const store = deps.db.transaction((): { id: string; events: StoredEvent[] } => {
     const earlier = deps.db.query<{ thread: string }, [string, string, string]>(earlierSql).get(user.clientId, record, created.continues!.how);
     if (earlier) return { id: earlier.thread, events: [] };
     const events = [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data: created }),
       ...agentPicked.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
+      ...(startsYolo ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "perm.mode_changed", data: startsYolo })] : []),
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: { text: note } }),
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.user", data: user }),
     ];

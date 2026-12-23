@@ -86,17 +86,34 @@ test("a chat a model started, and its branch, can't turn YOLO on; the owner's ch
   expect(await (await setMode({ mode: "yolo", from: "default" }, "by-owner")).text()).not.toBe(words);
 });
 
-test("a chat on an agent can't turn YOLO on, since the agent reports no tokens to cap", async () => {
+test.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("a chat on an agent turns YOLO on with a cap in turns, since the agent reports no tokens", async () => {
   owner({});
   created("on-kiro", { model: "kiro", provider: "kiro", tools: [] });
-  const words = "YOLO needs desk's token count, and Kiro doesn't report one.";
-  expect(await answer(await setMode({ mode: "yolo", from: "default" }, "on-kiro"))).toEqual([409, words]);
-  expect(await (await desk.api("/api/threads/on-kiro/yolo")).json()).toEqual({ reason: words });
-  expect((await setMode({ mode: "default" }, "on-kiro")).status).toBe(200);
-  expect(modeEvents("on-kiro")).toEqual([]);
+  expect(await answer(await setMode({ mode: "yolo", from: "default" }, "on-kiro"))).toEqual([200, { mode: "yolo", pinned: false, changed: true }]);
+  expect(modeEvents("on-kiro")).toEqual([{ mode: "yolo", by: "owner", capTurns: 200 }]);
+  expect(threadMode(desk.db, "on-kiro")).toEqual({ mode: "yolo", pinned: false, cap: 200, spent: 0, unit: "turns" });
 });
 
 describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sandbox", () => {
+  test("with yolo.newChats, a chat the owner starts begins in YOLO + network, pinned; without it, as usual", async () => {
+    owner({ newChats: true, capTokens: 40000 });
+    const started = await newThread(desk.deps.defaults.workspace);
+    expect(modeEvents(started)).toEqual([{ mode: "yolo_network", by: "owner", pinned: true, capTokens: 40000 }]);
+    owner({ newChats: true, network: false });
+    expect(modeEvents(await newThread(desk.deps.defaults.workspace))).toEqual([]);
+    owner({});
+    expect(modeEvents(await newThread(desk.deps.defaults.workspace))).toEqual([]);
+  });
+
+  test("with yolo.newChats, a new chat in desk's own source in dev mode, or unsandboxed, starts as usual", async () => {
+    owner({ newChats: true });
+    config.dev = true;
+    expect(modeEvents(await newThread(join(checkout, "src")))).toEqual([]);
+    config.dev = false;
+    config.unsandboxed = true;
+    expect(modeEvents(await newThread(desk.deps.defaults.workspace))).toEqual([]);
+  });
+
   test("on, then off, each with changed; asking for what is set appends nothing; the cap comes from the setting", async () => {
     owner({ capTokens: 30000 });
     const published: unknown[] = [];
@@ -118,7 +135,7 @@ describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sa
 
   test("GET /api/yolo says what the picker may offer, and why not", async () => {
     owner({ network: false, riskCheck: false });
-    const offered = { available: true, network: false, capTokens: 2_000_000, offAfterClosedMinutes: 10, riskCheck: false };
+    const offered = { available: true, network: false, capTokens: 2_000_000, capTurns: 200, offAfterClosedMinutes: 10, riskCheck: false };
     expect(await (await desk.api("/api/yolo")).json()).toEqual(offered);
     owner({ available: false });
     expect(await (await desk.api("/api/yolo")).json()).toMatchObject({ available: false, reason: "turned off in permissions.json" });

@@ -11,7 +11,7 @@ import type { Guard } from "./guard.ts";
 import { withSecurityHeaders } from "./routes.ts";
 
 type Server = { upgrade?: unknown };
-type AgentSwitch = { on?: boolean; path?: string };
+type AgentSwitch = { on?: boolean; path?: string; trustTools?: boolean };
 
 export type AgentRow = {
   id: string;
@@ -25,6 +25,7 @@ export type AgentRow = {
   version: string | null;
   signedIn: boolean | null;
   on: boolean; // the owner's switch; the fake agent is always on
+  trustTools: boolean; // the owner lets it run its tools without asking
   personalOnly: boolean; // Claude Agent: the page shows why it is off
 };
 
@@ -42,7 +43,7 @@ export function createAgentRoutes(deps: { guard: Guard; connection: Connection }
       // state() looks only for an agent that is on; one that is off is looked for here.
       const missing = found ? undefined : (missingWhenOn ?? missingProgram(profile, setting?.path));
       const isOn = on || setting?.on === true;
-      return { id: profile.id, name: profile.name, found: missing === undefined, missing: missing ?? null, version: null, signedIn: null, on: isOn, personalOnly: profile.personalOnly === true };
+      return { id: profile.id, name: profile.name, found: missing === undefined, missing: missing ?? null, version: null, signedIn: null, on: isOn, trustTools: setting?.trustTools === true, personalOnly: profile.personalOnly === true };
     });
     return Response.json({ agents: rows });
   }

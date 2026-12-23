@@ -12,6 +12,7 @@ import type { AgentProfile } from "./profile.ts";
 
 const INVALID_PARAMS = -32602;
 const DENIED_BY_OWNER = "The owner denied this.";
+const DENIED_BY_RULE = "A permission rule refused this.";
 const MAX_TITLE = 500;
 const MAX_SUMMARY = 2000;
 
@@ -26,12 +27,13 @@ export type AgentCall = { callId: string; name: string; title: string; rawKind: 
 
 type AskingReply = { executionId: string; endedCalls: Set<string>; stopped: boolean; controller: AbortController; peer?: PeerStart };
 export type PermissionDeps = {
-  asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
+  asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool" | "unmappedUnderYolo">;
   endCalls: (thread: string, reply: { executionId: string; endedCalls: Set<string> }, results: EventData["tool.ended"][]) => void;
   // A drain cancels the owner's open cards, as Stop does.
   isDraining: () => boolean;
 };
-export type AgentChatRef = { thread: string; workspace: string; profile: AgentProfile };
+// trustTools: the owner's switch to let the agent run its tools without asking.
+export type AgentChatRef = { thread: string; workspace: string; profile: AgentProfile; trustTools?: boolean };
 
 const CANCELLED: PermissionAnswer = { outcome: { outcome: "cancelled" } };
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -114,13 +116,23 @@ export async function answerPermission(deps: PermissionDeps, chat: AgentChatRef,
     end(`${profile.name} offered only 'always', which desk doesn't give.`);
     return chooseOption(options, false);
   }
+  // The owner's own choice, in Settings: no rule, card or risk check. The
+  // call still shows in the chat, runs in the sandbox, and the turn's
+  // checkpoint undoes its edits.
+  if (chat.trustTools) return chooseOption(options, true);
   const mapped = checkedAs(profile, call, workspace);
   let allowed: boolean;
   if (mapped) allowed = await deps.asks.mayRun(thread, reply, { id: call.callId, ...mapped }, workspace, { unrewindable: false });
   else {
+    const summary = directSummary(call);
+    const underYolo = deps.asks.unmappedUnderYolo(thread, reply, workspace, call.name, summary);
+    if (underYolo === "deny") {
+      end(DENIED_BY_RULE);
+      return chooseOption(options, false);
+    }
     const reason = `${profile.name} asks before this, and desk can't tell what it does, so it asks every time.`;
-    const request = { tool: call.name, reason, summary: directSummary(call), once: true };
-    allowed = await deps.asks.askForTool(thread, reply, { id: call.callId, name: call.name, input: call.input }, request);
+    const request = { tool: call.name, reason, summary, once: true };
+    allowed = underYolo === "allow" || (await deps.asks.askForTool(thread, reply, { id: call.callId, name: call.name, input: call.input }, request));
   }
   if (allowed) return chooseOption(options, true);
   // Stop and a drain cancel the card; the stop path ends the call.

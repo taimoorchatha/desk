@@ -29,7 +29,8 @@ const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 // An agent desk can run a chat on: its profile, and whether the owner has it
 // switched on and where its program is, read as each turn starts.
 // missing: when the agent is on but not found, the name of the program desk can't find.
-export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found; missing?: string } };
+// trustTools: the owner lets it run its tools without asking.
+export type AgentBackend = { profile: AgentProfile; state(): { on: boolean; found?: Found; missing?: string; trustTools?: boolean } };
 export type AgentBackends = AgentBackend[];
 
 type Ended = EventData["execution.ended"];
@@ -44,7 +45,7 @@ export type AgentTurnDeps = {
   eventsOf: (thread: string) => StoredEvent[];
   append: (...inputs: AppendInput[]) => void;
   endCalls: (thread: string, reply: Ledger, results: EventData["tool.ended"][], alongWith?: AppendInput[]) => void;
-  asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool">;
+  asks: Pick<ReturnType<typeof createAsks>, "mayRun" | "askForTool" | "unmappedUnderYolo">;
   isDraining: () => boolean;
   checkpoint?: (workspace: string) => Promise<string>;
   limits?: { maxLive?: number; idleMinutes?: number };
@@ -73,7 +74,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     // A fork would share the agent's one session with its parent.
     const isFork = data.branch !== undefined || data.kind === "btw";
     if (isFork) return failed(`This chat runs on ${profile.name}, which keeps its own history, so it can't be forked.`);
-    const { on, found } = state();
+    const { on, found, trustTools } = state();
     if (!on || !found) return failed(`This chat's agent, ${profile.name}, isn't available. Turn it on in Settings, Agents.`);
     const workspace = threadWorkspace(deps.db, thread) ?? "";
     const swapped = swappedFolder(workspace);
@@ -91,7 +92,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     // next desk sends the message once, rather than a restart cutting it mid-turn.
     if (deps.isDraining()) throw new DrainedError();
 
-    const turn = startTurn(thread, reply, profile, workspace, order.at(-1)?.id);
+    const turn = startTurn(thread, reply, profile, workspace, trustTools === true, order.at(-1)?.id);
     let stopReason: string | null = null;
     const onWaiting = (text: string) => deps.bus.publish({ type: "live.status", thread, executionId, text });
     try {
@@ -169,7 +170,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
   }
 
   // The state of one turn: the text in flight and the agent's calls.
-  function startTurn(thread: string, reply: TurnReply, profile: AgentProfile, workspace: string, firstParent?: string) {
+  function startTurn(thread: string, reply: TurnReply, profile: AgentProfile, workspace: string, trustTools: boolean, firstParent?: string) {
     const { executionId } = reply;
     const calls = new Map<string, CallState>();
     let text = "";
@@ -266,7 +267,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
       if (requested.rawInput !== undefined) call.input = requested.rawInput;
       if (requested.locations) call.locations = requested.locations;
       start(call);
-      return answerPermission(deps, { thread, workspace, profile }, reply, call, options);
+      return answerPermission(deps, { thread, workspace, profile, trustTools }, reply, call, options);
     }
 
     // A clean end leaves no call and no card open. A card stays open when a

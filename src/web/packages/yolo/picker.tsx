@@ -24,10 +24,9 @@ function whyNot(info: YoloInfo, mode: PermMode): string | undefined {
   return undefined;
 }
 
-// An agent runs its own tools and asks for its own permissions, so YOLO means
-// nothing in its chat (docs/spec/acp.md, decision 9).
+// An agent's chat has YOLO too: its asks go through desk's rules, and its cap
+// counts turns, since it reports no tokens (docs/spec/acp.md, decision 4).
 export function YoloPicker(props: ComposerActionProps) {
-  if (agentOfChat(props.events)) return null;
   return <YoloModes {...props} />;
 }
 
@@ -70,7 +69,7 @@ function YoloModes({ thread, events }: ComposerActionProps) {
           </option>
         ))}
       </select>
-      {asking && info.setting && <YoloDialog mode={asking.mode} setting={info.setting} onAccept={() => accept(asking)} onCancel={() => setAsking(null)} />}
+      {asking && info.setting && <YoloDialog mode={asking.mode} setting={info.setting} onAgent={agentOfChat(events) !== undefined} onAccept={() => accept(asking)} onCancel={() => setAsking(null)} />}
       {error && <span className="error">{error}</span>}
     </span>
   );

@@ -23,7 +23,7 @@ test("Kiro, Codex and Claude Agent are listed, each off until the owner switches
 test("a switch turned on finds the program at the owner's path, read again at each turn", () => {
   writeFileSync(file, JSON.stringify({ agents: { kiro: { on: true, path: program } } }));
   const [kiro] = builtinAgents({ file, fakeModel: false });
-  expect(kiro!.state()).toEqual({ on: true, found: { program, folders: [dir] } });
+  expect(kiro!.state()).toEqual({ on: true, found: { program, folders: [dir] }, trustTools: false });
   writeFileSync(file, JSON.stringify({ agents: { kiro: { on: false, path: program } } }));
   expect(kiro!.state()).toEqual({ on: false });
 });
@@ -37,8 +37,8 @@ test("an agent on but not found names the program desk can't find", () => {
   const savedPath = process.env.PATH;
   process.env.PATH = dir;
   try {
-    expect(states({ file })["claude-code"]).toEqual({ on: true, missing: "claude" });
-    expect(states({ file }).kiro).toEqual({ on: true, missing: "kiro-cli" });
+    expect(states({ file })["claude-code"]).toEqual({ on: true, missing: "claude", trustTools: false });
+    expect(states({ file }).kiro).toEqual({ on: true, missing: "kiro-cli", trustTools: false });
   } finally {
     process.env.PATH = savedPath;
   }

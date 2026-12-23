@@ -8,7 +8,7 @@ import { yoloState } from "../../../yolo/state.ts";
 import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { useStore, useThread } from "../../store.ts";
-import { formatTokens, useYoloInfo } from "./info.ts";
+import { capText, useYoloInfo } from "./info.ts";
 import "./yolo.css";
 
 // "Always allow network in this chat" lets network run unasked, as YOLO + network does.
@@ -18,9 +18,9 @@ function allowsNetwork(event: StoredEvent): boolean {
   return rule.tool === "run_command" && rule.match === "network" && rule.effect === "allow";
 }
 
-type ActiveProps = { thread: string; mode: PermMode; pinned: boolean; spent: number; cap: number; events: StoredEvent[] };
+type ActiveProps = { thread: string; mode: PermMode; pinned: boolean; spent: number; cap: number; unit?: "turns"; events: StoredEvent[] };
 
-function ActiveBadge({ thread, mode, pinned, spent, cap, events }: ActiveProps) {
+function ActiveBadge({ thread, mode, pinned, spent, cap, unit, events }: ActiveProps) {
   const info = useYoloInfo(thread);
   const [error, setError] = useState<string | null>(null);
   async function post(body: { mode: PermMode; pinned?: boolean; from?: PermMode }) {
@@ -45,7 +45,7 @@ function ActiveBadge({ thread, mode, pinned, spent, cap, events }: ActiveProps) 
   const pin = <button className="link" onClick={() => void post({ mode, pinned: !pinned, from: mode })}>{pinned ? "Unpin" : "Pin"}</button>;
   return (
     <div className={isRed ? "banner danger yolo-badge" : "banner yolo-badge"}>
-      <strong>{label}</strong> · {formatTokens(spent)} of {formatTokens(cap)} tokens · {pinned ? "pinned" : "until closed"}
+      <strong>{label}</strong> · {capText(spent, cap, unit)} · {pinned ? "pinned" : "until closed"}
       {info.setting?.riskCheck === false && " · no risk check"} {off} {pin}
       {error && <span className="error"> {error}</span>}
     </div>
@@ -57,5 +57,5 @@ export function YoloBadge({ thread }: ChatHeaderProps) {
   const events = useThread(useStore(), thread);
   const now = yoloState(events);
   if (now.mode === "default") return null;
-  return <ActiveBadge thread={thread} mode={now.mode} pinned={now.pinned} spent={now.spent} cap={now.cap} events={events} />;
+  return <ActiveBadge thread={thread} mode={now.mode} pinned={now.pinned} spent={now.spent} cap={now.cap} unit={now.unit} events={events} />;
 }

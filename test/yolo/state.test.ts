@@ -135,3 +135,17 @@ test("observer passes, reflections and billed observer failures count toward the
   append("om.suggestion_dismissed", { observed: "p1", line: 2 });
   expect(both().spent).toBe(330);
 });
+
+test("an agent chat's session counts turns, not tokens, from capTurns", () => {
+  setMode({ mode: "yolo_network", by: "owner", capTurns: 2 });
+  reply({ input: 500, output: 500, cacheRead: 0, cacheWrite: 0 });
+  append("execution.ended", { executionId: "e", status: "completed" });
+  expect(both()).toEqual({ mode: "yolo_network", pinned: false, cap: 2, spent: 1, unit: "turns" });
+  append("execution.ended", { executionId: "e2", status: "completed" });
+  expect(both().spent).toBe(2);
+  // A new session in tokens counts tokens again.
+  setMode({ mode: "default", by: "owner" });
+  setMode({ mode: "yolo", by: "owner", capTokens: 1000 });
+  append("execution.ended", { executionId: "e3", status: "completed" });
+  expect(both()).toEqual({ mode: "yolo", pinned: false, cap: 1000, spent: 0 });
+});

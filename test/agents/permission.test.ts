@@ -50,9 +50,9 @@ function setup() {
   const asks = createAsks({ db, eventsOf, ownerRules: () => ownerRules, append, endCalls });
   const reply = { executionId: "e1", endedCalls: new Set<string>(), stopped: false, controller: new AbortController() };
   const deps = { asks, endCalls, isDraining: () => draining };
-  const answer = (call: Partial<AgentCall>, offered = options) => {
+  const answer = (call: Partial<AgentCall>, offered = options, trustTools = false) => {
     const full: AgentCall = { callId: "c1", name: "fake:other", title: "Do it", rawKind: "other", input: {}, locations: [], ...call };
-    return answerPermission(deps, { thread: "t1", workspace, profile }, reply, full, offered);
+    return answerPermission(deps, { thread: "t1", workspace, profile, trustTools }, reply, full, offered);
   };
   return { asks, answer, reply, endCalls };
 }
@@ -196,5 +196,23 @@ describe("an agent's permission request", () => {
       call: { toolCallId: "c1", title: "t", kind: "read", locations: ["/a"] },
       options,
     });
+  });
+
+  test("an agent the owner trusts with its tools gets allow_once at once, with no card, even for what desk can't map", async () => {
+    const { answer } = setup();
+    expect(await answer({ rawKind: "execute", input: { command: "rm -rf build" } }, options, true)).toEqual(ALLOW);
+    expect(await answer({ callId: "c2", rawKind: "other" }, options, true)).toEqual(ALLOW);
+    expect(dataOf("perm.asked")).toEqual([]);
+  });
+
+  test("in YOLO + network, what desk can't map runs unasked, unless the owner's rules deny it or alwaysAsk names it", async () => {
+    appendEvent(db, "n", clock, { thread: "t1", type: "perm.mode_changed", data: { mode: "yolo_network", by: "owner", capTurns: 200 } });
+    const { answer } = setup();
+    expect(await answer({ rawKind: "other", name: "fake:other" })).toEqual(ALLOW);
+    expect(dataOf("perm.asked")).toEqual([]);
+    ownerRules = [{ tool: "fake:other", effect: "deny" }];
+    expect(await answer({ callId: "c2", rawKind: "other", name: "fake:other" })).toEqual(REJECT);
+    expect(dataOf("tool.ended").at(-1)).toMatchObject({ callId: "c2", status: "error", output: "A permission rule refused this." });
+    expect(dataOf("perm.asked")).toEqual([]);
   });
 });

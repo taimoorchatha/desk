@@ -138,3 +138,23 @@ test("the Settings page lists Agents after the model providers", () => {
   const sections = (settings.slots?.["settings.section"] as { render: unknown }[]).map((each) => each.render);
   expect(sections.indexOf(AgentsSection)).toBeGreaterThan(sections.indexOf(ProvidersSection));
 });
+
+test("an agent that is on gets a switch to run its tools without asking, saved beside its other keys", async () => {
+  const file = { agents: { kiro: { on: true, path: "/opt/kiro-cli" } } };
+  const server = fakeServer([{ ...kiro, on: true, trustTools: false }], file);
+  const ui = await render();
+  expect(ui.text()).toContain("Kiro runs its tools without asking");
+  const trust = ui.switches().find((input) => ui.props(input)["aria-label"] === "Kiro runs its tools without asking")!;
+  server.calls.length = 0;
+  await act(async () => ui.props(trust).onChange({ target: { checked: true } }));
+  const put = server.calls.find((call) => call.method === "PUT");
+  expect(put?.body).toEqual({ settings: { agents: { kiro: { on: true, path: "/opt/kiro-cli", trustTools: true } } } });
+  await ui.done();
+});
+
+test("an agent that is off has no such switch", async () => {
+  fakeServer([kiro]);
+  const ui = await render();
+  expect(ui.text()).not.toContain("runs its tools without asking");
+  await ui.done();
+});

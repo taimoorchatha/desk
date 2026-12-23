@@ -320,3 +320,18 @@ test("a once-only card arriving while the owner types leaves the caret in the me
     expect(document.activeElement).toBe(box);
   });
 });
+
+test("an agent chat's ask says where to let the agent stop asking; a model chat's doesn't", () => {
+  const store = createStore();
+  const events = [
+    event("t1", "thread.created", { title: "On Kiro", model: "kiro", effort: "medium", system: "", provider: "kiro", tools: [] }),
+    event("t1", "execution.started", { executionId: "x1" }),
+    event("t1", "tool.started", { executionId: "x1", callId: "k1", name: "kiro:shell", input: {}, title: "Run it", kind: "other" }),
+    event("t1", "perm.asked", { executionId: "x1", callId: "k1", askId: "ask-k1", tool: "kiro:shell", reason: "Kiro asks before this.", summary: "Run it", asks: [], once: true }),
+  ];
+  for (const each of events) store.apply({ type: "event", event: each });
+  asking(store, "t2");
+  const html = renderToStaticMarkup(<App store={store} />);
+  expect(html).toContain('turn on &quot;Kiro runs its tools without asking&quot; in <a href="#settings/agents">Settings, Agents</a>');
+  expect(html.match(/runs its tools without asking/g)).toHaveLength(1);
+});

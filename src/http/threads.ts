@@ -11,6 +11,7 @@ import { defaultWhenDone } from "../children/triage.ts";
 import { ANTHROPIC, providerOf } from "../llm/providers.ts";
 import { loadLimits } from "../permissions/limits.ts";
 import { YOLO_DEFAULTS } from "../permissions/rules.ts";
+import { newChatYolo } from "./yolo.ts";
 import { builtinSections, composeSystem } from "../prompt/sections.ts";
 import { effortFor, readSettings } from "../settings/file.ts";
 import { lastModelFile, listedPick, readLastModel, withLastModel, writeLastModel } from "../settings/last-model.ts";
@@ -163,11 +164,13 @@ export function createThreadRoutes(deps: HttpDeps) {
     if (typeof agentPicked === "string") return badRequest(agentPicked);
     // Stored before the owner's first message, so it goes out right after it.
     const carried = body.carry ? carriedFrom(parent!.thread, info?.contextWindow) : undefined;
+    const startsYolo = newChatYolo(deps, data);
     const store = () => [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data }),
       ...defaultWhenDone(thread, settings).map((input) => appendEvent(deps.db, deps.node, deps.clock, input)),
       ...(carried ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "msg.system", data: carried })] : []),
       ...agentPicked.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
+      ...(startsYolo ? [appendEvent(deps.db, deps.node, deps.clock, { thread, type: "perm.mode_changed", data: startsYolo })] : []),
     ];
     for (const event of deps.db.transaction(store).immediate()) deps.bus.publish({ type: "event", event });
     // A model named in the body is the owner's pick in the New thread panel;

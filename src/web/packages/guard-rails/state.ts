@@ -12,7 +12,9 @@ export type YoloFields = {
   network: boolean;
   riskCheck: boolean;
   inDevCheckout: boolean;
+  newChats: boolean;
   capTokens: number;
+  capTurns: number;
   offAfterClosedMinutes: number;
   minFreeGB: number;
 };

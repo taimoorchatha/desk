@@ -85,7 +85,8 @@ export type PermissionRule = { tool: string; match?: string; effect: PermissionE
 export type PermMode = "default" | "yolo" | "yolo_network";
 // A chat's mode and its YOLO session: the session's cap and the tokens spent
 // in it. After YOLO turns off, cap and spent stay those of the last session.
-export type PermState = { mode: PermMode; pinned: boolean; cap: number; spent: number };
+// unit: what cap and spent count; "turns" on an agent chat, which reports no tokens.
+export type PermState = { mode: PermMode; pinned: boolean; cap: number; spent: number; unit?: "turns" };
 
 // All paths are real paths (symlinks resolved). Your home folder is unreadable
 // by default: commands see the workspace, the toolchain folders in `readable`,

@@ -121,8 +121,8 @@ test("the button names an agent once: Claude Agent is not Claude AgentAgent", as
   });
 });
 
-test("an agent chat has no Permissions select, and a Claude chat keeps it", () => {
-  expect(render(created("kiro", "kiro"))).not.toContain('aria-label="Permissions"');
+test("an agent chat has the Permissions select too, since YOLO caps its turns", () => {
+  expect(render(created("kiro", "kiro"))).toContain('aria-label="Permissions"');
   expect(render(created("claude-opus-5-5"))).toContain('aria-label="Permissions"');
 });
 

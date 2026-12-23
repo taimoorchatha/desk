@@ -18,7 +18,7 @@ function start(opts: { agents?: object; env?: Record<string, string>; forceFake?
   desk = startDesk({ signedIn: opts.signedIn, extraRoutes: (guard) => createCredentialRoutes({ guard, connection }) });
 }
 const agents = async () => ((await (await desk.api("/api/agents")).json()) as { agents: Record<string, unknown>[] }).agents;
-const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, missing: null, version: null, signedIn: null, on: false, personalOnly: false, ...more });
+const row = (id: string, name: string, more: object = {}) => ({ id, name, found: false, missing: null, version: null, signedIn: null, on: false, trustTools: false, personalOnly: false, ...more });
 
 beforeEach(() => {
   fake = useFakeHome();

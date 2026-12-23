@@ -157,6 +157,8 @@ const mode = isUsable ? threadMode(deps.db, rootOf(thread)).mode : "default";
   "available": true,              // false: no YOLO in the picker, and chats that have it stop using it
   "network": true,                // false: no "YOLO + network"
   "capTokens": 2000000,           // the cap a new session starts with (counted as in M5a)
+  "capTurns": 200,                // an agent chat's cap, in turns, since an agent reports no tokens (acp.md, decision 4)
+  "newChats": false,              // true: a chat the owner starts begins in YOLO + network, pinned (below)
   "offAfterClosedMinutes": 10,
   "minFreeGB": 2,                 // YOLO turns off when the workspace's or desk's disk has less free
   "riskCheck": true,              // false: no risk check; the badge says so
@@ -294,6 +296,7 @@ Claude Code's auto mode and Codex's auto-review send each uncertain action to a 
 - **The overshoot** is at most one step per thread running at the time: the root's step plus one for each child running side by side. desk doesn't shrink `max_tokens` near the cap, because that would put YOLO state into the request.
 - **What the cap doesn't stop.** It ends YOLO, not spending. A chat that other chats keep messaging goes on answering in `default`, where reads and same-workspace messages still run unasked; M5a's budgets and the peer hop and origin limits bound that, not this cap. The badge and the cap notice say "YOLO is off", never "stopped".
 - **The disk.** Nobody is watching the disk either. A step can fill it: a command writing a large file, or a large untracked file copied into `~/.desk-checkpoints` by every snapshot. A full disk then fails the event log's writes, which is worse than a failed snapshot. So after each step, beside the cap, reply.ts checks free space with `statfsSync` on the workspace and on `DESK_HOME`. Under `yolo.minFreeGB` (default 2) it appends `perm.mode_changed {mode: "default", by: "disk"}` and ends the execution: "YOLO is off: less than 2 GB is free on the disk. Send a message to go on." The check is two system calls and grows with nothing.
+- **An agent chat counts turns.** ACP reports the context's size, not tokens spent, so a session in an agent chat (acp.md) starts with `capTurns` (from `yolo.capTurns`, default 200) instead of `capTokens`. `perm_modes.unit` says which (`core-013`), and each `execution.ended` adds one. reply.ts checks the cap before each agent turn: "YOLO's spending cap was reached (200 of 200 turns), so YOLO is off."
 - **No dollars.** desk has no price table, and a client-side estimate is what makes Claude Code's `--max-budget-usd` overshoot. Tokens are what desk can count exactly. The badge shows tokens.
 
 ## Scope and expiry
@@ -329,6 +332,10 @@ New `src/http/yolo.ts`, spread into `createRoutes` with one line, like workspace
 - **`from` stops a stale page.** Desk turns YOLO off on its own (cap, disk, closed, moved), and so can another tab. Without `from`, a page that missed that would send Unpin or a step down from YOLO + network as a fresh turn-on, with a new cap, in a folder the owner may never have chosen. It is never checked for `default`, as the workspace route's `from` guards a move.
 - **Turning on from `default`** stores `capTokens` from the setting. The route appends with `appendEvent` and publishes, as peers' route does.
 - **It passes `guarded()`:** Host, Origin and session, like every route.
+
+## New chats that start in YOLO
+
+The owner chose, on 2026-12-22, a switch for chats to start in YOLO + network: `yolo.newChats`, off by default, in Settings → Guard rails as "New chats start in YOLO + network, pinned". When it is on, `newChatYolo` (`src/http/yolo.ts`) appends `perm.mode_changed {mode: "yolo_network", by: "owner", pinned: true, capTokens | capTurns}` right after `thread.created` in the owner's own routes that start a chat (`POST /api/threads`, Continue). It does nothing when YOLO or its network is unavailable (off in the file, unsandboxed, dev mode in desk's own source), or for a chat with no tools. A model-started child never gets it: it isn't started by those routes. Pinned, so closing the tab doesn't turn it off.
 
 ## How nothing but the owner can turn it on
 

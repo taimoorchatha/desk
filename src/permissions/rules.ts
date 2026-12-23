@@ -288,15 +288,17 @@ export type YoloSetting = {
   available: boolean; // false: no YOLO anywhere, and chats that have it stop using it
   network: boolean; // false: no "YOLO + network"
   capTokens: number; // the cap a new YOLO session starts with
+  capTurns: number; // the same for an agent chat, in turns
   offAfterClosedMinutes: number;
   minFreeGB: number; // YOLO turns off when a disk it writes to has less free
   riskCheck: boolean;
   alwaysAsk: AlwaysAskRow[];
   inDevCheckout: boolean; // true: YOLO may run in desk's own source in dev mode
+  newChats: boolean; // true: a chat the owner starts begins in YOLO + network, pinned
 };
 
 // Frozen, so no code that imports them can loosen one for every chat.
-export const YOLO_DEFAULTS: YoloSetting = Object.freeze({ available: true, network: true, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2, riskCheck: true, alwaysAsk: [], inDevCheckout: false });
+export const YOLO_DEFAULTS: YoloSetting = Object.freeze({ available: true, network: true, capTokens: 2_000_000, capTurns: 200, offAfterClosedMinutes: 10, minFreeGB: 2, riskCheck: true, alwaysAsk: [], inDevCheckout: false, newChats: false });
 
 // Strict, so a misspelt key is reported instead of silently dropping, say,
 // an alwaysAsk row the owner believes is asking.
@@ -304,11 +306,13 @@ export const yoloSection = z.strictObject({
   available: z.boolean().optional(),
   network: z.boolean().optional(),
   capTokens: z.number().int().min(1).optional(),
+  capTurns: z.number().int().min(1).optional(),
   offAfterClosedMinutes: z.number().min(0).optional(),
   minFreeGB: z.number().min(0).optional(),
   riskCheck: z.boolean().optional(),
   alwaysAsk: z.array(z.strictObject({ tool: z.string().min(1), match: z.string().optional() })).optional(),
   inDevCheckout: z.boolean().optional(),
+  newChats: z.boolean().optional(),
 });
 
 // The local ports the agent's browser may reach (docs/spec/browser.md, "The

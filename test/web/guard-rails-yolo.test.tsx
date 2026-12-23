@@ -9,7 +9,7 @@ import { installDom } from "./dom.ts";
 import { desk, fakeDesk, mount, on, restoreFetch, thread } from "./yolo-mount.tsx";
 
 const realFetch = globalThis.fetch;
-const shipped: YoloFields = { available: true, network: true, riskCheck: true, inDevCheckout: false, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2 };
+const shipped: YoloFields = { available: true, network: true, riskCheck: true, inDevCheckout: false, newChats: false, capTurns: 200, capTokens: 2_000_000, offAfterClosedMinutes: 10, minFreeGB: 2 };
 const props = (node: any) => node[Object.keys(node).find((key) => key.startsWith("__reactProps"))!];
 
 // The package keeps one copy of the rows for the whole page; none is left for other files.
@@ -63,10 +63,10 @@ test("the section edits YOLO's switches: Save sends only what changed, and the p
   const ui = await renderSection(<GuardRailsSection />);
   const checkboxes = () => ui.all("input").filter((input) => props(input).type === "checkbox");
   expect(props(saveButton(ui)).disabled).toBe(true);
-  expect(checkboxes().map((box) => props(box).checked)).toEqual([true, true, true, false]);
+  expect(checkboxes().map((box) => props(box).checked)).toEqual([true, true, true, false, false]);
 
   const requests = serve(() => state({ ...shipped, inDevCheckout: true, riskCheck: false, capTokens: 500_000 }));
-  const [, , riskCheck, inDevCheckout] = checkboxes();
+  const [, , riskCheck, , inDevCheckout] = checkboxes();
   await act(async () => props(inDevCheckout).onChange({ target: { checked: true } }));
   await act(async () => props(riskCheck).onChange({ target: { checked: false } }));
   const cap = ui.all("input").find((input) => props(input).type === "number")!;
@@ -76,7 +76,7 @@ test("the section edits YOLO's switches: Save sends only what changed, and the p
 
   // Only the changed fields go, so the file keeps every other field as it was.
   expect(requests).toEqual([{ method: "PUT", url: "/api/guard-rails/yolo", body: { riskCheck: false, inDevCheckout: true, capTokens: 500_000 } }]);
-  expect(checkboxes().map((box) => props(box).checked)).toEqual([true, true, false, true]);
+  expect(checkboxes().map((box) => props(box).checked)).toEqual([true, true, false, false, true]);
   expect(props(saveButton(ui)).disabled).toBe(true);
   await ui.done();
 });
@@ -88,7 +88,7 @@ test("a refused write shows the server's words and leaves the form as the owner 
   const box = ui.all("input").find((input) => props(input).type === "checkbox" && props(input).checked === false)!;
   await act(async () => props(box).onChange({ target: { checked: true } }));
   await act(async () => void props(saveButton(ui)).onClick());
-  expect(requests).toEqual([{ method: "PUT", url: "/api/guard-rails/yolo", body: { inDevCheckout: true } }]);
+  expect(requests).toEqual([{ method: "PUT", url: "/api/guard-rails/yolo", body: { newChats: true } }]);
   expect(ui.text()).toContain("Nothing was written, because the result would not load");
   expect(props(saveButton(ui)).disabled).toBe(false);
   await ui.done();

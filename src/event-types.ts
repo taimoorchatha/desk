@@ -186,6 +186,7 @@ export type EventData = ContextEventData & {
     by: "owner" | "closed" | "cap" | "disk" | "moved";
     pinned?: true; // stays on when the chat is closed; off only when turned off
     capTokens?: number; // set when YOLO turns on from default: the cap for this session
+    capTurns?: number; // in its place on an agent chat, which reports no tokens (acp.md, decision 4)
     minutes?: number; // by "closed": how long the chat was closed before YOLO went off
   };
   // M3: "allow always" adds a rule to the thread; rules apply in order, last match wins.

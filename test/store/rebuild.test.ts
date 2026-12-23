@@ -111,8 +111,8 @@ test("the projection tables rebuilt from the log equal the live ones", async () 
   desk.db.run("UPDATE threads SET chat = 'stale', branch_from = 'stale', branch_after = 'stale', kind = 'stale'");
   desk.db.run("INSERT INTO threads (id, title, model, updated_at, workspace) VALUES ('ghost', 'x', 'y', 'z', '/ghost')");
   desk.db.run("DELETE FROM client_ids");
-  desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default'");
-  desk.db.run("INSERT INTO perm_modes VALUES ('ghost', 'yolo', 0, 1, 1)");
+  desk.db.run("UPDATE perm_modes SET spent = 0, mode = 'default', unit = 'stale'");
+  desk.db.run("INSERT INTO perm_modes VALUES ('ghost', 'yolo', 0, 1, 1, 'turns')");
   rebuildProjections(desk.db);
 
   expect(projections(desk.db)).toEqual(live);

@@ -10,11 +10,13 @@ const SWITCHES = [
   { name: "available", label: "A chat can turn YOLO on" },
   { name: "network", label: "A chat can turn YOLO + network on" },
   { name: "riskCheck", label: "A risky command still asks under YOLO" },
+  { name: "newChats", label: "New chats start in YOLO + network, pinned", warning: "Every chat you start or continue begins without asking before work in its folder, network on, until you set it back to Ask as usual. Shown in red on each chat's YOLO badge." },
   { name: "inDevCheckout", label: "YOLO can run in desk's own source, in dev mode", warning: "Off keeps a model from editing the code desk is running, with nobody watching. On is shown in red on that chat's YOLO badge." },
 ] as const;
 
 const NUMBERS = [
   { name: "capTokens", label: "Tokens one YOLO session may spend", min: 1 },
+  { name: "capTurns", label: "Turns one YOLO session may take on an agent", min: 1 },
   { name: "offAfterClosedMinutes", label: "Minutes YOLO outlasts its closed chat", min: 0 },
   { name: "minFreeGB", label: "GB of free disk YOLO needs", min: 0 },
 ] as const;

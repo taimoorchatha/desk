@@ -17,13 +17,15 @@ export const agentProfiles: AgentProfile[] = [kiro, codex, claudeAgent];
 
 // settings.json's `agents`: a switch per agent, by its id, with the owner's
 // own path to its program; and the limits on live processes.
-const agentSwitch = z.looseObject({ on: z.boolean().optional(), path: z.string().min(1).max(4096).optional() });
+// trustTools: the owner lets the agent run its tools without asking: desk
+// answers each of its asks "allow once" unchecked (docs/spec/acp.md, decision 4).
+const agentSwitch = z.looseObject({ on: z.boolean().optional(), path: z.string().min(1).max(4096).optional(), trustTools: z.boolean().optional() });
 export const agentsSettingSchema = z.looseObject({
   ...Object.fromEntries(agentProfiles.map((profile) => [profile.id, agentSwitch.optional()])),
   maxLive: z.number().int().min(1).max(20).optional(),
   idleMinutes: z.number().positive().max(24 * 60).optional(),
 });
-type AgentSwitch = { on?: boolean; path?: string };
+type AgentSwitch = { on?: boolean; path?: string; trustTools?: boolean };
 type AgentsSetting = { maxLive?: number; idleMinutes?: number } & Record<string, unknown>;
 
 // file: the settings file, by default desk's own. fakeModel: tests and a
@@ -51,10 +53,11 @@ export function builtinAgents(source: AgentSettingsSource = {}): AgentBackend[] 
       const isOn = setting?.on === true && !fakeModel;
       if (!isOn) return { on: false };
       const found = findProgram(profile, setting?.path);
-      if (found) return { on: true, found };
+      const trustTools = setting?.trustTools === true;
+      if (found) return { on: true, found, trustTools };
       // Claude Agent's adapter can be found without the claude it runs, so
       // doctor and Settings name the one missing.
-      return { on: true, missing: missingProgram(profile, setting?.path) };
+      return { on: true, missing: missingProgram(profile, setting?.path), trustTools };
     },
   }));
   return fake ? [...real, fake] : real;

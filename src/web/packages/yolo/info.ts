@@ -10,6 +10,7 @@ export type YoloSetting = {
   reason?: string;
   network?: boolean;
   capTokens?: number;
+  capTurns?: number;
   offAfterClosedMinutes?: number;
   riskCheck?: boolean;
 };
@@ -35,6 +36,12 @@ export function useYoloInfo(thread: string): YoloInfo {
     };
   }, [thread, workspace]);
   return info;
+}
+
+// "340k of 2.0M tokens", or an agent chat's "12 of 200 turns".
+export function capText(spent: number, cap: number, unit?: "turns"): string {
+  if (unit === "turns") return `${spent} of ${cap} turns`;
+  return `${formatTokens(spent)} of ${formatTokens(cap)} tokens`;
 }
 
 // 340k, 2.0M, 2.03M: the badge and the notices show tokens, not dollars.

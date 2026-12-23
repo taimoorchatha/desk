@@ -18,7 +18,7 @@ import { config } from "../config.ts";
 import { type Limits, loadLimits } from "../permissions/limits.ts";
 import { envFilesReadable, type PeerMode, type YoloSetting } from "../permissions/rules.ts";
 import { snapshot, unrecordedPaths } from "../checkpoints/git.ts";
-import { appendEvent, chatImages, threadMode } from "../store/events.ts";
+import { appendEvent, chatImages, threadMode, threadWorkspace } from "../store/events.ts";
 import { builtinTools, runnableTools } from "../tools/registry.ts";
 import type { AppendInput, EventData, Llm, PeerStart, PermissionRule, ServerFrame, StoredEvent, ToolDef } from "../types.ts";
 import { createWorkspaceContexts } from "../workspace/context.ts";
@@ -153,7 +153,7 @@ export function createReplies(deps: ReplyDeps) {
     const created = events.find((event) => event.type === "thread.created");
     if (!created) throw new Error("thread has no thread.created event");
     const data = created.data as EventData["thread.created"];
-    if (agentTurns.handles(data)) return draining ? DRAINED : agentTurns.run(thread, reply, data);
+    if (agentTurns.handles(data)) return draining ? DRAINED : agentTurn(thread, reply, data);
 
     // Only the thread's pinned tools run; a call to any other is an unknown tool.
     const pinned = new Set((data.tools ?? []).map((tool) => tool.name));
@@ -205,6 +205,15 @@ export function createReplies(deps: ReplyDeps) {
       if (reply.yoloEnd) return { executionId, outcome: "done", error: reply.yoloEnd.error };
       if (steps >= maxSteps) return { executionId, outcome: "done", error: stepLimit };
     }
+  }
+
+  // An agent turn is one step to YOLO: its cap counts turns, checked before
+  // each, so a cap of N lets N run. Only this file ends the execution.
+  async function agentTurn(thread: string, reply: RunningReply, data: EventData["thread.created"]): Promise<Ended> {
+    const yoloLimits = { db: deps.db, setting: deps.yoloSetting, freeBytes: deps.freeBytes };
+    reply.yoloEnd = yoloEndAfterStep(yoloLimits, thread, threadWorkspace(deps.db, thread) ?? "");
+    if (reply.yoloEnd) return { executionId: reply.executionId, outcome: "done", error: reply.yoloEnd.error };
+    return agentTurns.run(thread, reply, data);
   }
 
   // A provider may refuse a step the owner's own message didn't start, such

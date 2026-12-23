@@ -133,6 +133,12 @@ export const coreMigrations: Migration[] = [
     id: "core-012-warm-events",
     sql: "CREATE INDEX events_warm ON events (cursor) WHERE type NOT IN ('import.message');",
   },
+  {
+    // What a YOLO session's cap counts: tokens, or an agent chat's turns,
+    // since an agent reports no tokens (docs/spec/acp.md, decision 4).
+    id: "core-013-perm-mode-unit",
+    sql: "ALTER TABLE perm_modes ADD COLUMN unit TEXT NOT NULL DEFAULT 'tokens';",
+  },
 ];
 
 // Types the live socket never sends: a browser loads them from a route as
@@ -153,12 +159,13 @@ export function countedTokens(usage: Usage): number {
 
 export function threadMode(db: Database, thread: string): PermState {
   const row = db
-    .query<{ mode: PermMode; pinned: number; cap: number; spent: number }, [string]>(
-      "SELECT mode, pinned, cap, spent FROM perm_modes WHERE thread = ?",
+    .query<{ mode: PermMode; pinned: number; cap: number; spent: number; unit: string }, [string]>(
+      "SELECT mode, pinned, cap, spent, unit FROM perm_modes WHERE thread = ?",
     )
     .get(thread);
   if (!row) return { mode: "default", pinned: false, cap: 0, spent: 0 };
-  return { ...row, pinned: row.pinned === 1 };
+  const { unit, ...rest } = row;
+  return { ...rest, pinned: row.pinned === 1, ...(unit === "turns" ? { unit: "turns" as const } : {}) };
 }
 
 // A YOLO session starts when YOLO turns on from default; switching between
@@ -172,14 +179,22 @@ function projectMode(db: Database, event: DeskEvent): void {
       `INSERT INTO perm_modes (thread, mode, pinned, cap, spent) VALUES (?, ?, ?, 0, 0)
        ON CONFLICT (thread) DO UPDATE SET mode = excluded.mode, pinned = excluded.pinned`,
     ).run(event.thread, data.mode, data.pinned ? 1 : 0);
-    if (startsSession) db.query("UPDATE perm_modes SET cap = ?, spent = 0 WHERE thread = ?").run(data.capTokens ?? 0, event.thread);
+    if (startsSession) {
+      const unit = data.capTurns !== undefined ? "turns" : "tokens";
+      db.query("UPDATE perm_modes SET cap = ?, spent = 0, unit = ? WHERE thread = ?").run(data.capTurns ?? data.capTokens ?? 0, unit, event.thread);
+    }
+    return;
+  }
+  // An agent chat's session counts its turns, each one execution.
+  if (event.type === "execution.ended") {
+    db.query("UPDATE perm_modes SET spent = spent + 1 WHERE thread = ? AND mode != 'default' AND unit = 'turns'").run(event.thread);
     return;
   }
   // A summary desk writes beside the chat spends from the cap as a reply does.
   const call = billedCall(event);
   if (call) {
     const tokens = countedTokens(call.usage);
-    db.query("UPDATE perm_modes SET spent = spent + ? WHERE thread = ? AND mode != 'default'").run(tokens, event.thread);
+    db.query("UPDATE perm_modes SET spent = spent + ? WHERE thread = ? AND mode != 'default' AND unit = 'tokens'").run(tokens, event.thread);
   }
 }
 

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EventData, PermissionDecision, StoredEvent } from "../../../types.ts";
 import { deskFetch } from "../../api.ts";
 import { HiddenNote, Shown } from "../../hidden.tsx";
+import { agentOfChat } from "../../models.ts";
 import { type ChatHeaderProps, definePackage, type MessageRendererProps } from "../../slots.tsx";
 import { useStore, useThread } from "../../store.ts";
 import { sinceWorkspaceChange } from "../../../workspace/current.ts";
@@ -110,6 +111,8 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
   const always = asksNetwork ? "Always allow network in this chat" : "Always for this thread";
   const browserNetwork = opensWebPage && asksNetwork;
   const allowLabel = browserNetwork ? "Allow for this browser" : allowOnce;
+  // An agent asks about its own tools; the owner can let it stop asking.
+  const agent = agentOfChat(events);
   let outcome: string | null = null;
   if (decision) outcome = OUTCOMES[decision];
   else if (callEnded) outcome = "Its call ended before an answer";
@@ -124,6 +127,7 @@ function ApprovalCard({ event, events }: MessageRendererProps) {
         <button ref={deny} disabled={disabled} onClick={() => void answer("deny")}>Deny</button>
       </div>
       {asksNetwork && isOpen && <NetworkNote browser={browserNetwork} hasAlways={!asked.once} />}
+      {agent && isOpen && <p className="notice">To stop {agent}'s asks, turn on "{agent} runs its tools without asking" in <a href="#settings/agents">Settings, Agents</a>.</p>}
       {outcome && <div className="notice">{outcome}</div>}
       {error && <p className="error">{error}</p>}
     </div>

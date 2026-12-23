@@ -18,10 +18,11 @@ export function markExplained(mode: PermMode): void {
   localStorage.setItem(EXPLAINED_KEY, [...seen, mode].join(","));
 }
 
-type DialogProps = { mode: PermMode; setting: YoloSetting; onAccept: () => void; onCancel: () => void };
+// onAgent: the chat runs on an agent, whose cap counts turns.
+type DialogProps = { mode: PermMode; setting: YoloSetting; onAgent?: boolean; onAccept: () => void; onCancel: () => void };
 
-export function YoloDialog({ mode, setting, onAccept, onCancel }: DialogProps) {
-  const cap = formatTokens(setting.capTokens ?? 2_000_000);
+export function YoloDialog({ mode, setting, onAgent, onAccept, onCancel }: DialogProps) {
+  const cap = onAgent ? `${setting.capTurns ?? 200} turns` : `${formatTokens(setting.capTokens ?? 2_000_000)} tokens`;
   const minutes = setting.offAfterClosedMinutes ?? 10;
   return (
     <div className="confirm yolo-dialog" role="dialog" aria-label="YOLO in this chat">
@@ -33,7 +34,7 @@ export function YoloDialog({ mode, setting, onAccept, onCancel }: DialogProps) {
         deletes, changes to files checkpoints don't keep (nested repos, .git, .env files, folders like node_modules or build) and git history, pushes, deploys, uploads, new packages).
       </p>
       <p>
-        <strong>It ends</strong> at {cap} tokens, when the disk runs low, or {minutes} minutes after you close this chat, unless you pin it.
+        <strong>It ends</strong> at {cap}, when the disk runs low, or {minutes} minutes after you close this chat, unless you pin it.
       </p>
       <p>
         <strong>Rewind undoes file changes step by step,</strong> but not <code>.env</code> files or folders a build or install makes again (like <code>node_modules</code> or <code>target</code>), not

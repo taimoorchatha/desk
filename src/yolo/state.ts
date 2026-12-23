@@ -16,15 +16,22 @@ export function yoloState(events: StoredEvent[]): YoloState {
       const data = event.data as EventData["perm.mode_changed"];
       const startsSession = state.mode === "default" && data.mode !== "default";
       if (startsSession) {
-        state.cap = data.capTokens ?? 0;
+        state.cap = data.capTurns ?? data.capTokens ?? 0;
         state.spent = 0;
         state.since = event.id;
+        if (data.capTurns !== undefined) state.unit = "turns";
+        else delete state.unit;
       }
       state.mode = data.mode;
       state.pinned = data.pinned === true;
     }
+    if (state.mode === "default") continue;
+    if (state.unit === "turns") {
+      if (event.type === "execution.ended") state.spent++;
+      continue;
+    }
     const call = billedCall(event);
-    if (call && state.mode !== "default") state.spent += countedTokens(call.usage);
+    if (call) state.spent += countedTokens(call.usage);
   }
   return state;
 }

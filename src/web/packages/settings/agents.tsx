@@ -26,14 +26,17 @@ async function readRows(): Promise<AgentRow[]> {
 
 // The server replaces `agents` whole, so the owner's other keys in it (a path,
 // the limits) are read and sent back with the one switch.
-async function saveSwitch(id: string, on: boolean): Promise<void> {
+async function saveSwitch(id: string, change: { on: boolean } | { trustTools: boolean }): Promise<void> {
   const read = await deskFetch("/api/settings");
   if (!read.ok) throw new Error(await read.text());
   const agents = (await read.json()).file?.agents ?? {};
-  const settings = { agents: { ...agents, [id]: { ...agents[id], on } } };
+  const settings = { agents: { ...agents, [id]: { ...agents[id], ...change } } };
   const write = await deskFetch("/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ settings }) });
   if (!write.ok) throw new Error(await write.text());
 }
+
+const TRUST_TEXT =
+  "No approval cards for this agent: desk answers each of its asks \"allow once\", without your rules, YOLO's risk check or its cap. Its calls still show in the chat, its commands run as desk's do, in the sandbox unless desk runs without one, and Rewind still undoes its file edits. For a chat by chat choice with desk's checks, use YOLO + network instead.";
 
 // The dev fake agent (DESK_AGENT_FAKE) is on for as long as that is set, so a
 // switch for it would save a setting that changes nothing.
@@ -71,10 +74,10 @@ export function AgentsSection() {
     void load();
   }, []);
 
-  async function turn(row: AgentRow, on: boolean) {
+  async function turn(row: AgentRow, change: { on: boolean } | { trustTools: boolean }) {
     setError(null);
     try {
-      await saveSwitch(row.id, on);
+      await saveSwitch(row.id, change);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -91,7 +94,12 @@ export function AgentsSection() {
       {rows.map((row) => (
         <SettingRow key={row.id} label={row.name} help={<>{factsOf(row)}<Status row={row} />{row.personalOnly && ` ${PERSONAL_ONLY_TEXT}`}</>}>
           {/* A missing program can't be switched on, but one already on can be switched off. */}
-          {row.id !== FAKE_AGENT_ID && <input type="checkbox" checked={row.on} disabled={!row.found && !row.on} onChange={(e) => void turn(row, e.target.checked)} />}
+          {row.id !== FAKE_AGENT_ID && <input type="checkbox" checked={row.on} disabled={!row.found && !row.on} onChange={(e) => void turn(row, { on: e.target.checked })} />}
+        </SettingRow>
+      ))}
+      {rows.filter((row) => row.on && row.id !== FAKE_AGENT_ID).map((row) => (
+        <SettingRow key={`${row.id}:trust`} label={`${row.name} runs its tools without asking`} help={TRUST_TEXT}>
+          <input type="checkbox" checked={row.trustTools} aria-label={`${row.name} runs its tools without asking`} onChange={(e) => void turn(row, { trustTools: e.target.checked })} />
         </SettingRow>
       ))}
     </section>

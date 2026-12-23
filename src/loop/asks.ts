@@ -208,6 +208,18 @@ export function createAsks(deps: AskDeps) {
     return owner;
   }
 
+  // An agent's call desk can't map to one of its tools (docs/spec/acp.md,
+  // decision 4) asks every time, except in YOLO + network, the owner's own
+  // work: there it runs unasked unless the owner's rules deny its name or a
+  // yolo.alwaysAsk row names it. resource: the call as the card would show it.
+  function unmappedUnderYolo(thread: string, reply: AskingReply, workspace: string, tool: string, resource: string): "allow" | "deny" | "ask" {
+    const yolo = yoloFor(thread, reply, workspace, undefined);
+    if (yolo?.mode !== "yolo_network") return "ask";
+    if (decide(deps.ownerRules?.() ?? [], { tool, resource }) === "deny") return "deny";
+    const asking = yolo.alwaysAsk.map((row) => ({ ...row, effect: "deny" as const }));
+    return decide(asking, { tool, resource }) === "deny" ? "ask" : "allow";
+  }
+
   // A tool's own ask; a refusal is the tool's to report.
   async function askForTool(thread: string, reply: AskingReply, call: ToolCall, request: OwnerAsk): Promise<boolean> {
     if (reply.stopped) return false;
@@ -256,5 +268,5 @@ export function createAsks(deps: AskDeps) {
     for (const resolve of [...waiting.values()]) resolve("cancelled");
   }
 
-  return { mayRun, askForTool, answer, cancelWaiting };
+  return { mayRun, askForTool, unmappedUnderYolo, answer, cancelWaiting };
 }

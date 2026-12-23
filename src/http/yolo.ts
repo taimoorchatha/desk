@@ -1,6 +1,7 @@
 // The owner's YOLO switch: what the picker may offer, and turning a chat's
-// YOLO on or off (docs/spec/yolo.md, "The route"). These guarded routes are
-// the only writer of `by: "owner"`, so only a signed-in browser on desk's own
+// YOLO on or off (docs/spec/yolo.md, "The route"). These guarded routes, and
+// the owner's yolo.newChats when the owner's own routes start a chat, are the
+// only writers of `by: "owner"`, so only a signed-in browser on desk's own
 // origin turns YOLO on: no tool, command, peer or model has a way to call them.
 import { join } from "node:path";
 import { z } from "zod";
@@ -46,6 +47,26 @@ function folderProblem(workspace: string | undefined, isDevCheckoutAllowed: bool
   return devCheckoutProblem(workspace, isDevCheckoutAllowed);
 }
 
+// The event a chat the owner just started begins with, when the owner's
+// yolo.newChats says so and YOLO + network may run in its folder; otherwise
+// none. A chat with no tools, such as a summary chat, has nothing to allow.
+export function newChatYolo(deps: Pick<HttpDeps, "yoloSetting">, created: EventData["thread.created"]): EventData["perm.mode_changed"] | undefined {
+  let setting: YoloSetting;
+  try {
+    setting = deps.yoloSetting?.() ?? loadYoloSetting(join(config.home, "permissions.json"));
+  } catch {
+    return undefined; // a broken file allows nothing
+  }
+  const onAgent = agentName(created.provider) !== undefined;
+  const hasTools = onAgent || (created.tools ?? []).length > 0;
+  if (!setting.newChats || !setting.network || !hasTools) return undefined;
+  if (unavailable(setting) || folderProblem(created.workspace, setting.inDevCheckout)) return undefined;
+  const data: EventData["perm.mode_changed"] = { mode: "yolo_network", by: "owner", pinned: true };
+  if (onAgent) data.capTurns = setting.capTurns;
+  else data.capTokens = setting.capTokens;
+  return data;
+}
+
 export function createYoloRoutes(deps: HttpDeps) {
   const { db } = deps;
   const findThread = db.query<{ id: string }, [string]>("SELECT id FROM threads WHERE id = ?");
@@ -67,8 +88,8 @@ export function createYoloRoutes(deps: HttpDeps) {
     const setting = readSetting();
     if (typeof setting === "string") return Response.json({ available: false, reason: setting });
     const reason = unavailable(setting);
-    const { network, capTokens, offAfterClosedMinutes, riskCheck } = setting;
-    return Response.json({ available: reason === undefined, reason, network, capTokens, offAfterClosedMinutes, riskCheck });
+    const { network, capTokens, capTurns, offAfterClosedMinutes, riskCheck } = setting;
+    return Response.json({ available: reason === undefined, reason, network, capTokens, capTurns, offAfterClosedMinutes, riskCheck });
   }
 
   // A chat a model (or a workflow) started runs in default mode only, its
@@ -80,18 +101,15 @@ export function createYoloRoutes(deps: HttpDeps) {
     return by === "model" || by === "workflow";
   }
 
-  // YOLO's cap counts tokens, and an agent reports none (docs/spec/acp.md, decision 4).
-  function agentProblem(thread: string): string | undefined {
+  // An agent reports no tokens, so its chat's cap counts turns (docs/spec/acp.md, decision 4).
+  function isAgentChat(thread: string): boolean {
     const created = eventsOfTypes(db, ["thread.created"], thread)[0]?.data as EventData["thread.created"] | undefined;
-    const agent = agentName(created?.provider);
-    return agent ? `YOLO needs desk's token count, and ${agent} doesn't report one.` : undefined;
+    return agentName(created?.provider) !== undefined;
   }
 
   function getThreadYolo(req: ThreadRequest): Response {
     const thread = req.params.id;
     if (!findThread.get(thread)) return new Response("No such thread", { status: 404 });
-    const onAgent = agentProblem(thread);
-    if (onAgent) return Response.json({ reason: onAgent });
     if (isModelStarted(thread)) return Response.json({ reason: MODEL_STARTED });
     const workspace = threadWorkspace(db, thread);
     // A file desk can't read allows nothing, as for every other switch.
@@ -104,8 +122,6 @@ export function createYoloRoutes(deps: HttpDeps) {
 
   // Why the owner can't turn this chat to `mode`, if they can't.
   function turnOnProblem(setting: YoloSetting, thread: string, mode: PermMode): string | undefined {
-    const onAgent = agentProblem(thread);
-    if (onAgent) return onAgent;
     if (isModelStarted(thread)) return MODEL_STARTED;
     const reason = unavailable(setting);
     if (reason) return reason;
@@ -144,7 +160,8 @@ export function createYoloRoutes(deps: HttpDeps) {
     // Switching between the YOLO modes keeps the pin unless the body says.
     if (body.pinned ?? now.pinned) data.pinned = true;
     // A new session's cap is the setting's now; a later edit changes the next session.
-    if (now.mode === "default") data.capTokens = setting.capTokens;
+    if (now.mode === "default" && isAgentChat(thread)) data.capTurns = setting.capTurns;
+    else if (now.mode === "default") data.capTokens = setting.capTokens;
     return change(thread, now, data);
   }
 
