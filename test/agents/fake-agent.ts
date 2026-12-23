@@ -41,6 +41,28 @@ function logged(method: string, params: unknown): void {
   if (logPath) appendFileSync(logPath, `${JSON.stringify({ method, params })}\n`);
 }
 
+// Every message from desk is logged as its line arrives, so the log keeps the
+// order desk wrote in. Logged from the client's callbacks, a request's answer
+// would land a microtask late, after a notification read from the same chunk.
+// An answer is to the fake's only request, session/request_permission.
+function loggedOnArrival(input: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  let partial = "";
+  const logLine = (line: string) => {
+    const message = JSON.parse(line);
+    if (typeof message.method === "string") logged(message.method, message.params);
+    else if ("result" in message) logged("permission.answer", message.result);
+  };
+  return input.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
+      partial = lines.pop()!;
+      for (const line of lines) logLine(line);
+      controller.enqueue(chunk);
+    },
+  }));
+}
+
 const requests: Record<string, (params: any) => unknown> = {
   initialize: () => ({
     protocolVersion: script.protocolVersion ?? 1,
@@ -83,16 +105,12 @@ const requests: Record<string, (params: any) => unknown> = {
 };
 
 const client = createAcpClient({
-  input: Bun.stdin.stream(),
+  input: loggedOnArrival(Bun.stdin.stream()),
   output: { write: (text) => process.stdout.write(text) },
   requests: Object.fromEntries(
-    Object.entries(requests).map(([method, handler]) => [method, (params: unknown) => {
-      logged(method, params);
-      return method === script.hangOn ? new Promise(() => {}) : handler(params);
-    }]),
+    Object.entries(requests).map(([method, handler]) => [method, (params: unknown) => (method === script.hangOn ? new Promise(() => {}) : handler(params))]),
   ),
-  onNotification: (method, params) => {
-    logged(method, params);
+  onNotification: (method) => {
     if (method !== "session/cancel") return;
     cancelAsked = true;
     for (const wake of cancelWaiters.splice(0)) wake();
@@ -157,7 +175,7 @@ async function runStep(sessionId: string, step: Step): Promise<void> {
   if (step.wait === "cancel") await untilCancel();
   if (step.permission) {
     // A client that answers "cancelled" is stopping the turn; the loop above ends it.
-    const asking = client.request("session/request_permission", { sessionId, ...step.permission }).then((answer) => logged("permission.answer", answer));
+    const asking = client.request("session/request_permission", { sessionId, ...step.permission });
     // noWait: an agent that gives up on its question and goes on without the answer.
     if (step.noWait) asking.catch(() => {});
     else await asking;
