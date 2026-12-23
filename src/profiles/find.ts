@@ -82,11 +82,11 @@ export function findProfiles(workspace: string): Found {
   const homeRoot = join(userHome(), AGENTS);
   const folderRoot = join(workspace, AGENTS);
   const hidden = hiddenPaths();
-  const home = readFolder(homeRoot, "home", { skipped, hidden });
+  const realWorkspace = realOrUndefined(workspace);
+  const home = readFolder(homeRoot, "home", { skipped, hidden, realWorkspace });
   // A chat in the home folder itself finds the home's profiles only once.
   const isHomeAgain = realOrUndefined(folderRoot) === realOrUndefined(homeRoot);
-  const inFolder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", { skipped, hidden, workspace });
-  const realWorkspace = realOrUndefined(workspace);
+  const inFolder = isHomeAgain ? [] : readFolder(folderRoot, "workspace", { skipped, hidden, realWorkspace });
   const isWritableHere = (profile: Profile) => realWorkspace !== undefined && isInside(realWorkspace, profile.path);
   const ownersOnly = home.filter((profile) => !isWritableHere(profile));
   const homeInFolder = home.filter(isWritableHere).map((profile): Profile => ({ ...profile, source: "workspace" }));
@@ -111,18 +111,18 @@ function approvedHere(workspace: string): (profile: Profile) => boolean {
   };
 }
 
-type Reading = { skipped: Skipped[]; hidden: string[]; workspace?: string };
+type Reading = { skipped: Skipped[]; hidden: string[]; realWorkspace: string | undefined };
 
 // Sorted, so which of two same-named files wins never depends on the disk.
 // A folder's .claude/agents (or .claude) that links out of the folder is
 // skipped whole, as m5a's skills rule says: desk walks it in its own
 // unsandboxed process, so a link could list any folder the sandbox hides.
 function readFolder(root: string, source: ProfileSource, reading: Reading): Profile[] {
-  const { skipped, hidden, workspace } = reading;
+  const { skipped, hidden, realWorkspace } = reading;
   const realRoot = realOrUndefined(root);
   if (!realRoot) return [];
-  const realWorkspace = workspace === undefined ? undefined : realOrUndefined(workspace);
-  const linksOut = workspace !== undefined && (!realWorkspace || !isInside(realWorkspace, realRoot));
+  const isInWorkspace = realWorkspace !== undefined && isInside(realWorkspace, realRoot);
+  const linksOut = source === "workspace" && !isInWorkspace;
   if (linksOut) {
     skipped.push({ path: root, reason: "links outside the folder, so desk read nothing under it" });
     return [];
