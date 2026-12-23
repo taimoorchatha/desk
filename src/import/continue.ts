@@ -45,6 +45,9 @@ type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 // summary: the summary chat "summary" continues from. "memories" is Find memories, which takes no text.
 // at: "Continue from here" on one of the record's messages (#117); effort:
 // the new chat's, as the edit box picked it, else the model's default.
+// inPlace: the chat stands in for the record, in its place (#127); a record
+// has at most one, so a second answers with the first's id and `existing`,
+// and the page sends its message there.
 const continueBody = z.strictObject({
   how: z.enum(["whole", "recent", "summarize", "summary", "memories"]),
   model: z.string().min(1).max(200).optional(),
@@ -55,7 +58,10 @@ const continueBody = z.strictObject({
   summary: z.string().min(1).max(200).optional(),
   at: z.string().min(1).max(200).optional(),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  inPlace: z.literal(true).optional(),
 });
+
+const NOT_IN_PLACE = "Only a reply continues a chat in place: a summary, Find memories and Continue from here each make a chat of their own.";
 
 // The summary chat's whole prompt: it has no tools, and needs none of desk's sections.
 const SUMMARY_SYSTEM = [
@@ -233,11 +239,16 @@ function finishedSummary(deps: HttpDeps, record: string, chat: string | undefine
 function startChat(deps: HttpDeps, record: string, created: EventData["thread.created"], note: string, user: EventData["msg.user"], agentPicked: AgentStart[] = []): Response {
   const earlierSql = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
     WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
+  const inPlaceSql = `SELECT thread FROM events WHERE type = 'thread.created'
+    AND json_extract(raw, '$.data.continues.record') = ? AND json_extract(raw, '$.data.continues.inPlace') = 1 LIMIT 1`;
   const thread = crypto.randomUUID();
   const startsYolo = newChatYolo(deps, created);
-  const store = deps.db.transaction((): { id: string; events: StoredEvent[] } => {
+  const store = deps.db.transaction((): { id: string; events: StoredEvent[]; existing?: true } => {
     const earlier = deps.db.query<{ thread: string }, [string, string, string]>(earlierSql).get(user.clientId, record, created.continues!.how);
     if (earlier) return { id: earlier.thread, events: [] };
+    // Checked after the retry, so a retried first send isn't sent twice.
+    const inPlace = created.continues!.inPlace ? deps.db.query<{ thread: string }, [string]>(inPlaceSql).get(record) : null;
+    if (inPlace) return { id: inPlace.thread, events: [], existing: true };
     const events = [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data: created }),
       ...agentPicked.map((input) => appendEvent(deps.db, deps.node, deps.clock, { thread, ...input })),
@@ -248,7 +259,8 @@ function startChat(deps: HttpDeps, record: string, created: EventData["thread.cr
     deps.db.query("INSERT INTO client_ids (thread, client_id, event_id) VALUES (?, ?, ?)").run(thread, user.clientId, events.at(-1)!.id);
     return { id: thread, events };
   });
-  const { id, events } = store.immediate();
+  const { id, events, existing } = store.immediate();
+  if (existing) return Response.json({ id, existing });
   if (events.length === 0) return Response.json({ id });
   for (const event of events) deps.bus.publish({ type: "event", event });
   deps.replies.start(thread);
@@ -275,6 +287,8 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   const effortPicked = (created: EventData["thread.created"]) => (body.effort ? { ...created, effort: body.effort } : created);
 
   const { how, clientId } = body;
+  const isNotReply = how === "summarize" || how === "memories" || body.at !== undefined;
+  if (body.inPlace && isNotReply) return badRequest(NOT_IN_PLACE);
   const isAgent = agentName(pick.start.provider) !== undefined;
   if (isAgent && (how === "summarize" || how === "memories")) return new Response(AGENT_REFUSES, { status: 409 });
   const window = windowOf(pick);
@@ -317,6 +331,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
     // A summary of a cut goes on from that cut: what came after it is what
     // the owner went back to change.
     if (summary.at !== undefined) {
+      if (body.inPlace) return badRequest(NOT_IN_PLACE);
       const cut = upTo(readRecord(deps, record), summary.at);
       if (cut instanceof Response) return cut;
       found = cut;
@@ -341,6 +356,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   // Redaction reads it: a message before it isn't in the note (src/store/redact.ts).
   if (carried.leftOut > 0) continues.from = found.messages[carried.leftOut]!.id;
   if (how === "summary") continues.summary = body.summary;
+  if (body.inPlace) continues.inPlace = true;
   const created = effortPicked(chatCreated(deps, pick, checked.folder, found.facts.title, continues));
   const agentPicked = isAgent ? agentStart(rememberedFile(settingsFile(deps)), pick.start.provider, undefined) : [];
   if (typeof agentPicked === "string") return badRequest(agentPicked);
