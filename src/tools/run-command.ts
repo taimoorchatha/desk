@@ -4,10 +4,9 @@
 import { readdirSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { z } from "zod";
-import { config } from "../config.ts";
 import { commandWatch } from "../pool/watch.ts";
 import { bwrapTooOldAtStart } from "../sandbox/bwrap-version.ts";
-import { defaultPolicy, isSecretEnvName, killTree, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { defaultPolicy, isSecretEnvName, killTree, sandboxedSpawn, threadTempDir, unsandboxedBy } from "../sandbox/index.ts";
 import type { ToolDef } from "../types.ts";
 import { linkedPolicy, swappedFolder } from "./paths.ts";
 
@@ -137,7 +136,9 @@ export const runCommandTool: ToolDef<RunInput> = {
     if (moved) return { output: moved, isError: true };
     const env = allowedEnv();
     env.TMPDIR = threadTmp;
-    const envHidden = !ctx.readEnvFiles && !config.unsandboxed;
+    // DESK_UNSANDBOXED=1 or the owner's switch in Settings, as sandboxedSpawn reads it.
+    const isUnsandboxed = unsandboxedBy() !== undefined;
+    const envHidden = !ctx.readEnvFiles && !isUnsandboxed;
     if (envHidden) env.BUN_OPTIONS = NO_ENV_FILE;
     const child = sandboxedSpawn(["/bin/sh", "-c", input.command], policy, { cwd: ctx.workspace, env });
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
@@ -192,12 +193,12 @@ export const runCommandTool: ToolDef<RunInput> = {
     const failedByItself = stoppedBy === undefined && code !== 0;
     if (failedByItself && envHidden && hasHiddenEnv(ctx.workspace)) sections.push(ENV_HINT);
     // Unsandboxed, the command ran with the network whatever it asked for.
-    const network = config.unsandboxed || policy.network;
+    const network = isUnsandboxed || policy.network;
     // stdout and stderr are in the output already; the UI shows them from there.
     return {
       output: sections.join("\n\n"),
       isError: stoppedBy !== undefined,
-      display: { type: "command", command: input.command, exitCode: code, sandboxed: !config.unsandboxed, network },
+      display: { type: "command", command: input.command, exitCode: code, sandboxed: !isUnsandboxed, network },
     };
   },
 };

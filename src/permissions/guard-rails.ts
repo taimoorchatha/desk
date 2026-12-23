@@ -2,13 +2,15 @@
 // stands as shipped, and how the owner changes it (docs/principles.md 6).
 // This file only reads. The switches themselves are the owner's shell,
 // permissions.json and settings.json, none of which a tool or command can
-// write, so nothing here can loosen anything.
+// write, so nothing here can loosen anything. The sandbox's switch is the
+// `sandbox` section of permissions.json (sandbox-switch.ts).
 import { config } from "../config.ts";
 import { sandboxStatus } from "../sandbox/index.ts";
 import { readSettings } from "../settings/file.ts";
 import type { PermissionRule } from "../types.ts";
 import { DEFAULT_LIMITS, loadLimits } from "./limits.ts";
 import { loadMemorySwitch } from "./memory.ts";
+import { loadSandboxSwitch } from "./sandbox-switch.ts";
 import { BUILTIN_RULES, type ConnectorSwitches, decide, loadBrowserPorts, loadConnectorSwitches, loadEnvFileSwitches, loadPeerSetting, loadRules, type PeerMode, type PermissionCall } from "./rules.ts";
 import { loadTerminalSetting, TERMINAL_DEFAULTS } from "./terminal.ts";
 
@@ -51,16 +53,22 @@ function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-function sandboxRail(): GuardRail {
+function sandboxRail(file: string): GuardRail {
   const rail = {
     id: "sandbox",
     title: "The sandbox commands run in",
-    howToChange: "Start desk with DESK_UNSANDBOXED=1 to run commands with no sandbox; start it without to bring the sandbox back.",
+    howToChange: `Settings → Guard rails, "Run commands in the sandbox" (sandbox.on in ${file}), for commands started after the change. DESK_UNSANDBOXED=1 in the shell that starts desk turns it off for that run, whatever the switch says.`,
   };
   const status = sandboxStatus();
-  if ("unsandboxed" in status) return { ...rail, state: "loosened", detail: "Off: commands run with no sandbox, as you.", source: `DESK_UNSANDBOXED=1 ${SHELL}` };
-  if (status.kind === null) return { ...rail, state: "default", detail: "desk found no sandbox on this machine, so it runs no commands.", source: BUILT_IN };
-  return { ...rail, state: "default", detail: `On (${status.kind}).`, source: BUILT_IN };
+  if ("unsandboxed" in status) {
+    const source = status.by === "shell" ? `DESK_UNSANDBOXED=1 ${SHELL}` : `${file}, sandbox`;
+    return { ...rail, state: "loosened", detail: "Off: commands run with no sandbox, as you.", source };
+  }
+  // A switch desk can't read leaves the sandbox on; the row says why.
+  const { problem } = loadSandboxSwitch(file);
+  const unread = problem ? ` desk can't read its switch, so it stays on: ${problem}` : "";
+  if (status.kind === null) return { ...rail, state: "default", detail: `desk found no sandbox on this machine, so it runs no commands.${unread}`, source: BUILT_IN };
+  return { ...rail, state: "default", detail: `On (${status.kind}).${unread}`, source: BUILT_IN };
 }
 
 function foldersRail(): GuardRail {
@@ -356,7 +364,7 @@ const PEER_CHECK_OFF: GuardRail = {
 // something else loosen everything above.
 const FIXED = [
   { id: "fixed-identity", title: "Who counts as you", detail: "The Host, Origin and session checks on every request, the check of which program opened a sign-in link (unless desk's start-up test of it failed, which the \"Sign-in program check\" row then says), localhost refused, sessions that end after 30 days, and the sign-in rate limits. They decide who the owner is, so loosening them would let someone else loosen everything here." },
-  { id: "fixed-protected-files", title: "Protected files", detail: "Tools and commands can't write git's control files, desk's guard-rail files, permissions.json or ~/.desk. Only DESK_UNSANDBOXED=1 lifts this." },
+  { id: "fixed-protected-files", title: "Protected files", detail: "Tools and commands can't write git's control files, desk's guard-rail files, permissions.json or ~/.desk. Only turning the sandbox off lifts this, and only for commands: DESK_UNSANDBOXED=1, or its switch above." },
   { id: "fixed-workspace-folders", title: "Folders a chat can't work in", detail: `/, your home folder and ~/.desk are refused. A chat that asks to change its folder asks every time, with no "Always"; you can deny the tool, or move the chat yourself.` },
   { id: "fixed-credential-fields", title: "Typing into credential fields", detail: "The agent's browser never types into a password, one-time-code or payment field, and asks before it types into any other field that looks like a credential, even under YOLO." },
   { id: "fixed-ssh", title: "SSH to your other machines", detail: "Host keys are always checked, and desk's ssh never forwards your agent or X11 and refuses forwards set in your ssh config. Your own ssh does anything else." },
@@ -370,7 +378,7 @@ export function guardRailState(deps: GuardRailDeps): GuardRail[] {
   const file = deps.permissionsFile;
   const fixed = FIXED.map((rail): GuardRail => ({ ...rail, state: "fixed", source: BUILT_IN, howToChange: "No switch in v0.1." }));
   return [
-    sandboxRail(),
+    sandboxRail(file),
     foldersRail(),
     ...ownerFileRails(file),
     ...limitRails(file),

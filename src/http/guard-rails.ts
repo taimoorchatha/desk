@@ -1,6 +1,6 @@
 // Settings → Guard rails, for the browser: every guard rail's state, the saved
 // versions of permissions.json with a way back to each, and the switches of
-// YOLO and the terminal.
+// the sandbox, YOLO and the terminal.
 // Owner routes behind the guard, like every other: no tool, command, peer or
 // model can call them. Each write keeps the file as it was as a version.
 import { join } from "node:path";
@@ -9,6 +9,7 @@ import { config } from "../config.ts";
 import { listPermissionVersions, restorePermissions, writePermissions } from "../permissions/file.ts";
 import { guardRailState, type YoloSwitches } from "../permissions/guard-rails.ts";
 import { loadYoloSetting, yoloSection } from "../permissions/rules.ts";
+import { loadSandboxSwitch, sandboxSection } from "../permissions/sandbox-switch.ts";
 import { loadTerminalSetting, terminalSection } from "../permissions/terminal.ts";
 import type { Guard } from "./guard.ts";
 import { readBody, withSecurityHeaders } from "./routes.ts";
@@ -46,18 +47,25 @@ export function createGuardRailRoutes(deps: GuardRailRouteDeps) {
     return problem ? null : setting;
   }
 
-  // The rows, the version stamps, YOLO's seven fields and the terminal's:
+  // The sandbox's switch as saved, and whether the shell's DESK_UNSANDBOXED=1
+  // overrides it for this run. null when desk can't read it: its row says why.
+  function sandboxFields() {
+    const { on, problem } = loadSandboxSwitch(permissionsFile);
+    return problem ? null : { on, shellOff: config.unsandboxed };
+  }
+
+  // The rows, the version stamps, the sandbox's switch, YOLO's fields and the terminal's:
   // never alwaysAsk or other free text from the file, which the owner may
   // fill with anything.
   function getState(): Response {
     const settingsFile = deps.settingsFile ?? join(config.home, "settings.json");
     const rails = guardRailState({ permissionsFile, settingsFile, yolo, peerCheckOff: deps.peerCheckOff });
-    return Response.json({ rails, versions: listPermissionVersions(permissionsFile), yolo: yoloFields(), terminal: terminalFields() });
+    return Response.json({ rails, versions: listPermissionVersions(permissionsFile), sandbox: sandboxFields(), yolo: yoloFields(), terminal: terminalFields() });
   }
 
   // Fields of one section; null puts a field back to desk's default. The
   // values are checked against the section's own schema, not a copy of it.
-  function putSection(name: "yolo" | "terminal", schema: typeof yoloSection | typeof terminalSection) {
+  function putSection(name: "sandbox" | "yolo" | "terminal", schema: typeof sandboxSection | typeof yoloSection | typeof terminalSection) {
     return async (req: Request): Promise<Response> => {
       const body = await readBody(req, sectionBody);
       if (typeof body === "string") return new Response(body, { status: 400 });
@@ -100,6 +108,8 @@ export function createGuardRailRoutes(deps: GuardRailRouteDeps) {
   return {
     "/api/guard-rails": { GET: guarded(getState) },
     "/api/guard-rails/restore": { POST: guarded(postRestore) },
+    // Only this route turns the sandbox off: no tool, command, peer or model can call it.
+    "/api/guard-rails/sandbox": { PUT: guarded(putSection("sandbox", sandboxSection)) },
     "/api/guard-rails/yolo": { PUT: guarded(putSection("yolo", yoloSection)) },
     "/api/guard-rails/terminal": { PUT: guarded(putSection("terminal", terminalSection)) },
   };

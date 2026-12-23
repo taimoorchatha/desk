@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, unlinkSync
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { config, homeNames, userHome } from "../config.ts";
+import { loadSandboxSwitch } from "../permissions/sandbox-switch.ts";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
@@ -305,14 +306,26 @@ export function sandboxAvailable(): "seatbelt" | "bwrap" | undefined {
   return undefined;
 }
 
+// Who turned the sandbox off, if anyone: the shell that started desk with
+// DESK_UNSANDBOXED=1, which wins for that run, or the owner's switch in
+// Settings → Guard rails. The switch is read per call, so a change applies
+// to the next command started; a program already running keeps the sandbox
+// it started in.
+export function unsandboxedBy(): "shell" | "settings" | undefined {
+  if (config.unsandboxed) return "shell";
+  const isSwitchedOff = !loadSandboxSwitch(join(config.home, "permissions.json")).on;
+  return isSwitchedOff ? "settings" : undefined;
+}
+
 // What /api/status reports. kind null means commands are refused.
-export function sandboxStatus(): { kind: "seatbelt" | "bwrap" | null } | { unsandboxed: true } {
-  if (config.unsandboxed) return { unsandboxed: true };
+export function sandboxStatus(): { kind: "seatbelt" | "bwrap" | null } | { unsandboxed: true; by: "shell" | "settings" } {
+  const by = unsandboxedBy();
+  if (by) return { unsandboxed: true, by };
   return { kind: sandboxAvailable() ?? null };
 }
 
 // The command line to spawn: argv wrapped in the sandbox, or argv itself when
-// the owner started desk with DESK_UNSANDBOXED=1, behind nice. inPidNamespace
+// the owner turned the sandbox off (unsandboxedBy), behind nice. inPidNamespace
 // is true when bwrap runs the command, which ends everything it started with
 // the pid namespace. It is decided here, from the sandbox in use, because the
 // first word is nice and says nothing about the sandbox.
@@ -320,11 +333,11 @@ export function launchArgv(
   argv: string[],
   policy: SandboxPolicy,
   cwd: string,
-  kind = config.unsandboxed ? undefined : sandboxAvailable(),
+  kind = sandboxAvailable(),
 ): { command: string[]; inPidNamespace: boolean } {
   const homes = bothEnds(homeNames());
   const lowPriority = [NICE, ...NICE_ARGS];
-  if (config.unsandboxed) return { command: [...lowPriority, ...argv], inPidNamespace: false };
+  if (unsandboxedBy()) return { command: [...lowPriority, ...argv], inPidNamespace: false };
   if (kind === "seatbelt") return { command: [...lowPriority, ...seatbeltArgs(argv, policy, homes)], inPidNamespace: false };
   if (kind === "bwrap") return { command: [...lowPriority, ...bwrapArgs(argv, policy, homes, cwd)], inPidNamespace: true };
   if (process.platform === "linux") throw new Error(BWRAP_MISSING);

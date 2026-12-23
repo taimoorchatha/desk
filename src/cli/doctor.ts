@@ -19,7 +19,7 @@ import { PROFILES } from "../llm/openai/profiles.ts";
 import { cleanOutput } from "../machines/ssh.ts";
 import { BWRAP } from "../sandbox/bwrap.ts";
 import { bwrapTooOld } from "../sandbox/bwrap-version.ts";
-import { defaultPolicy, sandboxAvailable, sandboxedSpawn, workspaceProblem } from "../sandbox/index.ts";
+import { defaultPolicy, sandboxAvailable, sandboxedSpawn, unsandboxedBy, workspaceProblem } from "../sandbox/index.ts";
 import { smallEnv } from "../sandbox/small-env.ts";
 import { serviceStatus, thisHost } from "../service/index.ts";
 import { manager, systemUnitName, unitPath } from "../service/systemd.ts";
@@ -52,7 +52,9 @@ export function formatCheck(check: Check): string {
 // Tests pass a fake bwrap.
 export async function checkSandbox(bwrap = sandboxAvailable() === "bwrap" ? BWRAP : undefined): Promise<Check> {
   const name = "sandbox";
-  if (config.unsandboxed) return { name, ok: false, detail: "off, because DESK_UNSANDBOXED=1 is set", fix: "start desk without DESK_UNSANDBOXED." };
+  const offBy = unsandboxedBy();
+  if (offBy === "shell") return { name, ok: false, detail: "off, because DESK_UNSANDBOXED=1 is set", fix: "start desk without DESK_UNSANDBOXED." };
+  if (offBy === "settings") return { name, ok: false, detail: `off, because "Run commands in the sandbox" is off in Settings → Guard rails`, fix: "turn it back on there (sandbox.on in permissions.json)." };
   const tooOld = bwrap === undefined ? undefined : bwrapTooOld(bwrap);
   if (tooOld) return { name, ok: false, ...tooOld };
   const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-doctor-")));

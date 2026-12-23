@@ -66,6 +66,23 @@ test("the sandbox check fails when desk runs commands unsandboxed", async () => 
   }
 });
 
+test("the sandbox check reports the Settings switch: off fails and says where to turn it back on", async () => {
+  const savedDeskHome = config.home;
+  config.home = join(base, "switch-home");
+  mkdirSync(config.home, { recursive: true });
+  try {
+    writeFileSync(join(config.home, "permissions.json"), JSON.stringify({ rules: [], sandbox: { on: false } }));
+    const check = await checkSandbox();
+    expect(formatCheck(check)).toBe(`FAIL  sandbox: off, because "Run commands in the sandbox" is off in Settings → Guard rails. To fix: turn it back on there (sandbox.on in permissions.json).`);
+    // DESK_UNSANDBOXED=1 wins for its run, so the check names it instead.
+    config.unsandboxed = true;
+    expect((await checkSandbox()).detail).toBe("off, because DESK_UNSANDBOXED=1 is set");
+  } finally {
+    config.unsandboxed = false;
+    config.home = savedDeskHome;
+  }
+});
+
 test("the model check lists models, and says why and how to fix it when that fails", async () => {
   const ok = await checkModel(createFakeLlm([]));
   expect(ok.ok).toBe(true);

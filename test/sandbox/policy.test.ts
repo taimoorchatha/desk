@@ -182,7 +182,7 @@ test("the status names the sandbox, or says commands run unsandboxed", () => {
   const saved = config.unsandboxed;
   config.unsandboxed = true;
   try {
-    expect(sandboxStatus()).toEqual({ unsandboxed: true });
+    expect(sandboxStatus()).toEqual({ unsandboxed: true, by: "shell" });
   } finally {
     config.unsandboxed = saved;
   }
