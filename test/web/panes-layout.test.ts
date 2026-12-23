@@ -14,6 +14,7 @@ import {
   openThread,
   resize,
   selectThread,
+  minimizePane,
   switchThread,
   type Layout,
   type Pane,
@@ -46,7 +47,7 @@ function expectValid(layout: Layout) {
 }
 
 function open(...threads: string[]): Layout {
-  return threads.reduce(openThread, EMPTY_LAYOUT);
+  return threads.reduce((layout, thread) => openThread(layout, thread), EMPTY_LAYOUT);
 }
 
 function leafOf(layout: Layout, thread: string): string {
@@ -59,6 +60,48 @@ test("opening chats adds tabs to the main pane, and opening an open one focuses 
   layout = openThread(layout, "a");
   expect(shape(layout.root)).toBe("*a,b,c");
   expectValid(layout);
+});
+
+// b1 and b2 are branches of chat c, so a tab that shows one of them is c's tab.
+const chatOf = (thread: string) => (["b1", "b2"].includes(thread) ? "c" : thread);
+
+test("opening a chat open on another branch shows it in that tab, and opens nothing new", () => {
+  const layout = openBeside(open("b1", "x"), "y");
+  const next = openThread(layout, "c", chatOf);
+  expect(shape(next.root)).toBe("row(*c,x | *y)");
+  expect(activeThread(next)).toBe("c");
+  expectValid(next);
+  // Without chatOf every thread is its own chat, as before.
+  expect(shape(openThread(layout, "c").root)).toBe("row(b1,x,*c | *y)");
+});
+
+test("a chat's tab in a minimized pane is restored and focused, on the tab the chat is in", () => {
+  const layout = openThread(openBeside(open("a", "b1"), "y"), "a");
+  const minimized = minimizePane(layout, leafOf(layout, "a"));
+  for (const thread of ["b1", "b2"]) {
+    const next = openThread(minimized, thread, chatOf);
+    const holder = leaves(next.root).find((leaf) => leaf.id === leafOf(layout, "a"))!;
+    expect(holder.minimized).toBe(false);
+    expect(next.focused).toBe(holder.id);
+    expect(shape(next.root)).toBe(`row(a,*${thread} | *y)`);
+  }
+});
+
+test("of two tabs holding one chat's branches, the focused pane's shows the branch asked for", () => {
+  const layout = openBeside(open("b1"), "b2");
+  const next = openThread(layout, "c", chatOf);
+  expect(shape(next.root)).toBe("row(*b1 | *c)");
+  expect(next.focused).toBe(layout.focused);
+});
+
+test("opening beside a chat open in a pane of many tabs moves its tab, never copies it", () => {
+  const layout = openBeside(open("a", "b"), "y");
+  const moved = openBeside(selectThread(layout, "y"), "a");
+  const tabs = leaves(moved.root).flatMap((leaf) => leaf.tabs.map(itemKey));
+  expect(tabs.filter((key) => key === "a")).toEqual(["a"]);
+  expect(shape(moved.root)).toBe("row(row(*b | *a) | *y)");
+  expect(activeThread(moved)).toBe("a");
+  expectValid(moved);
 });
 
 test("opening beside splits the focused pane to the right, and focuses the new pane", () => {
@@ -166,6 +209,12 @@ test("switching replaces the tab's thread in place and keeps its place and the o
   const next = switchThread(selectThread(layout, "b"), leaf.id, "b", "b2");
   expect(shape(next.root)).toBe("a,*b2,c");
   expectValid(next);
+});
+
+test("switching a tab that isn't the selected one selects it", () => {
+  const layout = open("a", "b", "c");
+  const next = switchThread(layout, layout.main, "a", "a2");
+  expect(shape(next.root)).toBe("*a2,b,c");
 });
 
 test("switching to a thread that is open elsewhere focuses it, and from a tab that isn't there opens a tab", () => {

@@ -47,6 +47,7 @@ import {
   type Length,
   type Split,
 } from "./layout.ts";
+import { followChatLinks } from "./links.ts";
 import { ListArea } from "./list-area.tsx";
 import { newChatCommands, paneMenuItems } from "./menu.ts";
 import { MinimizedBar } from "./minimized.tsx";
@@ -88,13 +89,15 @@ function useNarrow(): boolean {
 }
 
 // The URL's thread opens on load, so a link to a chat still works.
-function initialLayout(): Layout {
+function initialLayout(chatOf: (thread: string) => string): Layout {
   const thread = threadFromHash();
-  return thread ? openThread(loadLayout(), thread) : loadLayout();
+  return thread ? openThread(loadLayout(), thread, chatOf) : loadLayout();
 }
 
 function PaneShell({ store, status, banner }: ShellProps) {
-  const [layout, setLayout] = useState(initialLayout);
+  // A branch knows its chat; a first thread is its own. openThread uses it so a chat has one tab.
+  const chatOf = (thread: string) => store.get().threads.get(thread)?.chat ?? thread;
+  const [layout, setLayout] = useState(() => initialLayout(chatOf));
   const synced = useSynced(store);
   const current = activeThread(layout);
   const narrow = useNarrow();
@@ -185,7 +188,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
   useEffect(() => {
     const onHashChange = () => {
       const thread = threadFromHash();
-      if (thread) return setLayout((now) => openThread(now, thread));
+      if (thread) return openChat(thread, false);
       // Back can land on a bare URL while a chat is in focus; the keys read the chat from the URL.
       const focusedChat = activeThread(latest.current);
       if (location.hash === "" && focusedChat) history.replaceState(null, "", `${location.pathname}${location.search}#t-${focusedChat}`);
@@ -198,10 +201,10 @@ function PaneShell({ store, status, banner }: ShellProps) {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const { from, thread, beside } = (e as CustomEvent<OpenThread>).detail;
-      if (beside) return setLayout((now) => openBeside(now, thread));
+      if (beside) return openChat(thread, true);
       setLayout((now) => {
         const holder = leavesOf(now.root).find((leaf) => leaf.tabs.some((tab) => itemKey(tab) === from));
-        return holder ? switchThread(now, holder.id, from, thread) : openThread(now, thread);
+        return holder ? switchThread(now, holder.id, from, thread) : openThread(now, thread, chatOf);
       });
     };
     window.addEventListener(OPEN_THREAD, onOpen);
@@ -220,13 +223,22 @@ function PaneShell({ store, status, banner }: ShellProps) {
     return () => attachShell(null);
   }, []);
 
-  // Cmd or Ctrl-click opens a thread in a new pane to the right. A plain click
-  // opens it here too, because the URL may already name it.
-  function onThreadClick(thread: string, e: MouseEvent) {
-    const beside = e.metaKey || e.ctrlKey;
-    if (beside) e.preventDefault();
-    setLayout((now) => (beside ? openBeside(now, thread) : openThread(now, thread)));
+  // Every way of opening a chat ends here: the sidebar, search, links in
+  // chats, cards and notices, Back, and packages asking. A chat already open,
+  // in a minimized pane too, gets its tab focused; beside moves its tab to a
+  // new pane rather than copying it.
+  function openChat(thread: string, beside: boolean) {
+    setLayout((now) => (beside ? openBeside(now, thread) : openThread(now, thread, chatOf)));
   }
+
+  // Cmd or Ctrl-click opens a thread in a new pane to the right. The URL then
+  // follows the focused chat, so the link itself goes nowhere.
+  function onThreadClick(thread: string, e: MouseEvent) {
+    e.preventDefault();
+    openChat(thread, e.metaKey || e.ctrlKey);
+  }
+
+  useEffect(() => followChatLinks(openChat), []);
 
   // With no pane yet, a chat dropped anywhere on the page opens in the first one.
   function acceptChatDrag(e: DragEvent) {
@@ -236,7 +248,7 @@ function PaneShell({ store, status, banner }: ShellProps) {
     const thread = e.dataTransfer.getData(THREAD_DRAG_TYPE);
     if (!store.get().threads.has(thread)) return;
     e.preventDefault();
-    setLayout((now) => openThread(now, thread));
+    openChat(thread, false);
   }
 
   const ctx: Ctx = { store, layout, setLayout, asking, close: closeTab, cancelClose: () => setAsking(null), selectTab, focusComposer };
