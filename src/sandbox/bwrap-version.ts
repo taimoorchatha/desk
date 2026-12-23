@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { config } from "../config.ts";
 import { BWRAP } from "./bwrap.ts";
-import { sandboxAvailable } from "./index.ts";
+import { sandboxAvailable, unsandboxedBy } from "./index.ts";
 import { smallEnv } from "./small-env.ts";
 
 // --ro-bind-try is the newest option bwrapArgs uses. The release notes of
@@ -56,12 +56,16 @@ export function bwrapTooOld(path = BWRAP): BwrapTooOld | undefined {
 let tooOldAtStart: BwrapTooOld | undefined;
 
 // serve.ts calls this once at start. Tests pass a fake bwrap and inUse.
+// It checks even while the switch in Settings has the sandbox off, so turning
+// the switch back on still refuses commands an old bwrap can't start.
 export function checkBwrapAtStart(path = BWRAP, inUse = !config.unsandboxed && sandboxAvailable() === "bwrap"): BwrapTooOld | undefined {
   tooOldAtStart = inUse ? bwrapTooOld(path) : undefined;
-  return tooOldAtStart;
+  return bwrapTooOldAtStart();
 }
 
-// What the start-up check found; reading it starts no process.
+// What the start-up check found; reading it starts no process. Nothing while
+// the sandbox is off: commands then start without bwrap, so its age stops none.
 export function bwrapTooOldAtStart(): BwrapTooOld | undefined {
+  if (unsandboxedBy()) return undefined;
   return tooOldAtStart;
 }
