@@ -11,7 +11,7 @@
 // write a profile that becomes a trusted system prompt. An unusable one is
 // only counted, never named, since its name and description are its text.
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { config, userHome } from "../config.ts";
 import { trustFilePath } from "../instructions/section.ts";
@@ -131,8 +131,10 @@ function markdownFiles(dir: string): string[] {
   const files: string[] = [];
   for (const entry of sorted) {
     const path = join(dir, entry.name);
+    // Only files and links to them: a FIFO or socket named x.md isn't a profile.
+    const isFileOrLink = entry.isFile() || entry.isSymbolicLink();
     if (entry.isDirectory()) files.push(...markdownFiles(path));
-    else if (entry.name.endsWith(".md")) files.push(path);
+    else if (isFileOrLink && entry.name.endsWith(".md")) files.push(path);
   }
   return files;
 }
@@ -172,15 +174,25 @@ function readProfile(root: string, path: string, source: ProfileSource): Profile
   return profile;
 }
 
+// As readBounded in src/instructions/find.ts: one open and every check on it.
+// Non-blocking, so a FIFO swapped in for a file can't hang desk's only thread;
+// no-follow, so the path can't become a link after realpath checked it.
 function readSmall(path: string): string | { reason: string } {
-  const fd = openSync(path, "r");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { reason: "is not a file" };
     if (stat.size > MAX_FILE) return { reason: `is over ${MAX_FILE / 1024} KB` };
-    const bytes = Buffer.alloc(stat.size);
-    readSync(fd, bytes, 0, stat.size, 0);
-    return bytes.toString("utf8");
+    // One byte more than the cap, so a file that grew since fstat still shows as too big.
+    const bytes = Buffer.alloc(MAX_FILE + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const got = readSync(fd, bytes, length, bytes.length - length, null);
+      if (got === 0) break;
+      length += got;
+    }
+    if (length > MAX_FILE) return { reason: `is over ${MAX_FILE / 1024} KB` };
+    return bytes.subarray(0, length).toString("utf8");
   } finally {
     closeSync(fd);
   }

@@ -129,3 +129,15 @@ test("a home profile can replace a built-in one, and a chat in the home folder f
   expect(named("explore")).toMatchObject({ source: "home", description: "the owner's explorer" });
   expect(findProfiles(home)).toMatchObject({ unusable: 0, skipped: [] });
 });
+
+// A FIFO with no writer would block a plain open forever, and desk has one thread.
+test("a FIFO named like a profile, or a link to one, never blocks the read", () => {
+  const fifo = join(home, ".claude", "agents", "x.md");
+  mkdirSync(dirname(fifo), { recursive: true });
+  expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+  symlinkSync(fifo, join(home, ".claude", "agents", "y.md"));
+  const started = performance.now();
+  const found = findProfiles(ws);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(found.skipped).toEqual([{ path: join(home, ".claude", "agents", "y.md"), reason: "is not a file" }]);
+});
