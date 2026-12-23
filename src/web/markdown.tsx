@@ -4,25 +4,26 @@
 import { marked, type Token, type Tokens } from "marked";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { codeTokens } from "../downloads/code-blocks.ts";
-import { DownloadButton, downloadPath } from "./download.tsx";
 import "./markdown.css";
 
-// Where a reply's code blocks download from: its thread and event, and each
-// block's number, counted as desk's download route counts them.
-type CodeSource = { thread: string; event: string; numbers: Map<Token, number> };
+// What a code block's bar shows beside Copy, given the block's number,
+// counted as desk's download route counts them. The caller fills it (a reply
+// through its chat.code-block slot), so this renderer knows no feature.
+export type CodeActions = (block: number) => ReactNode;
+type CodeSource = { actions: CodeActions; numbers: Map<Token, number> };
 const CodeSourceContext = createContext<CodeSource | null>(null);
 
 // A finished reply's text never changes, so it is lexed once, not on every
-// render of the chat around it. With a thread and an event, its code blocks
-// can be downloaded; markdown from anywhere else has nothing to download from.
-export const Markdown = memo(function Markdown(props: { text: string; copy?: boolean; thread?: string; event?: string }) {
-  const { thread, event } = props;
+// render of the chat around it. codeActions must keep its identity across
+// renders (useCallback), or this memo is lost.
+export const Markdown = memo(function Markdown(props: { text: string; copy?: boolean; codeActions?: CodeActions }) {
+  const { codeActions } = props;
   const tokens = useMemo(() => marked.lexer(props.text), [props.text]);
   const source = useMemo(() => {
-    if (thread === undefined || event === undefined) return null;
+    if (codeActions === undefined) return null;
     const numbers = new Map<Token, number>(codeTokens(tokens).map((token, i) => [token, i]));
-    return { thread, event, numbers };
-  }, [tokens, thread, event]);
+    return { actions: codeActions, numbers };
+  }, [tokens, codeActions]);
   return (
     <CodeSourceContext.Provider value={source}>
       <div className="markdown" data-copy={props.copy ? "" : undefined}>{renderBlocks(tokens)}</div>
@@ -128,7 +129,7 @@ function CodeBlock({ lang, code, token }: { lang: string; code: string; token: T
       <div className="code-bar">
         <span>{lang}</span>
         <CopyButton text={code} />
-        {source && block !== undefined && <DownloadButton path={downloadPath(source.thread, "code", { event: source.event, block: String(block) })} />}
+        {source && block !== undefined && source.actions(block)}
       </div>
       <pre>
         <code className={lang ? `language-${lang}` : undefined}>{code}</code>

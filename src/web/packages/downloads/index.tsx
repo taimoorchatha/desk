@@ -1,12 +1,15 @@
 // Downloads (#116): the whole chat as Markdown, from a chat's row or the
-// palette, and the file a step wrote or edited, from the step. Each goes
-// through desk's guarded download route, so what the browser gets is always
-// an attachment, never a page. A code block's Download sits on its own bar
-// (markdown.tsx), and a diff's on the diff (tools.tsx).
+// palette; the file a step wrote or edited, from the step; a reply's code
+// block, from its bar (chat.code-block); and the file a diff names, from the
+// diff (tool-timeline.diff). Each goes through desk's guarded download route,
+// so what the browser gets is always an attachment, never a page. Turned off,
+// every Download goes with it.
 import type { EventData, StoredEvent } from "../../../types.ts";
-import { download, downloadPath } from "../../download.tsx";
+import { download, DownloadButton, downloadPath } from "../../download.tsx";
 import { definePackage, type Command } from "../../slots.tsx";
+import type { CodeBlockActionProps } from "../chat.tsx";
 import type { MenuContext, MenuItem } from "../context/item.ts";
+import type { DiffActionProps } from "../tools.tsx";
 
 const downloadChat = (thread: string) => download(downloadPath(thread));
 
@@ -54,4 +57,21 @@ const chatCommand: Command = {
   },
 };
 
-export const downloads = definePackage({ id: "downloads", slots: { "context.menu": menuItems, command: chatCommand } });
+function CodeBlockDownload({ thread, event, block }: CodeBlockActionProps) {
+  return <DownloadButton path={downloadPath(thread, "code", { event, block: String(block) })} />;
+}
+
+// The file as it is now in the chat's folder, which may be newer than this edit.
+function DiffDownload({ thread, path }: DiffActionProps) {
+  return <DownloadButton path={downloadPath(thread, "file", { path })} />;
+}
+
+export const downloads = definePackage({
+  id: "downloads",
+  slots: {
+    "context.menu": menuItems,
+    command: chatCommand,
+    "chat.code-block": { render: CodeBlockDownload },
+    "tool-timeline.diff": { render: DiffDownload },
+  },
+});

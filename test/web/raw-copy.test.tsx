@@ -1,12 +1,23 @@
 // Copy as Markdown and Show raw (#116), on the fake DOM: a reply copies its
 // source with its table, list and code block, and the raw view shows a
 // message's source as text in a <pre>, never as HTML.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { act, type ReactElement } from "react";
 import type { StoredEvent } from "../../src/types.ts";
 import { chat } from "../../src/web/packages/chat.tsx";
 import { ImportedMessage } from "../../src/web/packages/import/message.tsx";
+import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { installDom } from "./dom.ts";
+
+// A reply's code-block bar is the chat package's slot, so the package is on.
+let isOurs = false;
+beforeAll(() => {
+  isOurs = !registeredIds().includes(chat.id);
+  if (isOurs) register(chat);
+});
+afterAll(() => {
+  if (isOurs) unregister(chat.id);
+});
 
 let copied: string[] = [];
 beforeEach(() => {

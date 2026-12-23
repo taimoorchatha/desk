@@ -11,7 +11,7 @@ import { children } from "./children/index.ts";
 import { compaction } from "./compaction/index.ts";
 import { connect } from "./connect.tsx";
 import { context } from "./context/index.ts";
-import { downloads } from "./downloads/index.ts";
+import { downloads } from "./downloads/index.tsx";
 import { envFiles } from "./env-files/index.tsx";
 import { guardRails } from "./guard-rails/index.ts";
 import { importChats } from "./import/index.ts";

@@ -1,16 +1,29 @@
 // The page's side of downloads (#116), on the fake DOM: a code block, a diff
 // and the chat each fetch from desk's guarded route, and the browser gets the
 // bytes as an inert blob saved under the name desk gave.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { act, type ReactElement } from "react";
 import type { StoredEvent } from "../../src/types.ts";
 import { download } from "../../src/web/download.tsx";
 import { Markdown } from "../../src/web/markdown.tsx";
 import { chat } from "../../src/web/packages/chat.tsx";
-import { downloads } from "../../src/web/packages/downloads/index.ts";
+import { downloads } from "../../src/web/packages/downloads/index.tsx";
 import { toolTimeline } from "../../src/web/packages/tools.tsx";
+import { putBack, register, registeredIds, unregister, type DeskPackage } from "../../src/web/slots.tsx";
 import { TabThreadContext } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
+
+// Only the packages whose slots the buttons sit in, and the one that fills
+// them: the others' event actions need the App's store. Another test file in
+// the same run may have registered them already, and keeps them.
+let ours: DeskPackage[] = [];
+beforeAll(() => {
+  ours = [chat, toolTimeline, downloads].filter((pkg) => !registeredIds().includes(pkg.id));
+  for (const pkg of ours) register(pkg);
+});
+afterAll(() => {
+  for (const pkg of ours) unregister(pkg.id);
+});
 
 type Saved = { name: string; type: string; text: string };
 let requested: string[] = [];
@@ -114,6 +127,34 @@ test("a diff's Download fetches the file the step wrote, by its path in the chat
     await act(async () => click(buttons(container, "Download")[0]));
     await settle();
     expect(requested).toEqual(["/api/threads/t1/download/file?path=src%2Fa+b.ts"]);
+  });
+});
+
+test("turned off, the downloads package takes every Download with it", async () => {
+  const Reply = (chat.slots!["message.renderer"] as any[]).find((entry) => entry.type === "msg.assistant").render;
+  const Timeline = (toolTimeline.slots!["message.renderer"] as any).render;
+  const reply = event("msg.assistant", { executionId: "x1", model: "m", content: [{ type: "text", text: "```ts\na\n```", citations: null }], stopReason: "end_turn", usage }, 2);
+  const started = event("tool.started", { executionId: "x1", callId: "a", name: "write_file", input: {}, title: "write a.ts", kind: "edit" }, 3);
+  const display = { type: "diff", path: "a.ts", before: "", after: "x", line: 1 };
+  const ended = event("tool.ended", { executionId: "x1", callId: "a", status: "completed", output: "ok", ms: 1, display }, 4);
+  const tree = (
+    <TabThreadContext.Provider value="t1">
+      <Reply event={reply} events={[reply]} />
+      <Timeline event={started} events={[started, ended]} />
+    </TabThreadContext.Provider>
+  );
+  await render(tree, async (container) => {
+    await act(async () => click(buttons(container, "▸ Ran 1 step")[0]));
+    expect(buttons(container, "Download").length).toBe(2);
+    await act(async () => unregister("downloads"));
+    try {
+      expect(registeredIds()).not.toContain("downloads");
+      expect(buttons(container, "Download").length).toBe(0);
+      expect(buttons(container, "Copy").length).toBeGreaterThan(0);
+    } finally {
+      await act(async () => putBack(downloads));
+    }
+    expect(buttons(container, "Download").length).toBe(2);
   });
 });
 

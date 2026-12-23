@@ -1,11 +1,11 @@
 // How the conversation's own events show in a chat: user messages, replies,
 // and how each reply ended and what it cost.
-import { useContext, useState, type ReactNode } from "react";
+import { useCallback, useContext, useState, type ReactNode } from "react";
 import { replyText, replyThinking } from "../../llm/content.ts";
 import { wroteToolCallAsText } from "../../llm/text-calls.ts";
 import type { EventData, StoredEvent, Usage } from "../../types.ts";
 import { WithActions } from "../hover-actions.tsx";
-import { CopyButton, Markdown } from "../markdown.tsx";
+import { CopyButton, Markdown, type CodeActions } from "../markdown.tsx";
 import { RawText, RawToggle } from "../raw.tsx";
 import "./chat.css";
 import { chatMenuItems, shownText } from "./chat-menu.ts";
@@ -60,6 +60,11 @@ function isWaiting(message: StoredEvent, events: StoredEvent[], index: TimelineI
   });
 }
 
+// chat.code-block: more on a reply's code-block bar beside Copy, such as the
+// downloads package's Download. thread is the tab's, which for a branch
+// holds the reply it inherited; block counts the reply's code blocks from 0.
+export type CodeBlockActionProps = { thread: string; event: string; block: number };
+
 // UI only: the model is never sent this, so its next request is unchanged.
 const TEXT_CALL_HINT = "This model wrote a tool call as text instead of calling the tool. It may be weak at tools.";
 
@@ -68,6 +73,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
   const [showThinking, setShowThinking] = useState(false);
   const [raw, setRaw] = useState(false);
   const tab = useContext(TabThreadContext) ?? event.thread;
+  const codeActions = useCallback<CodeActions>((block) => <Slot name="chat.code-block" props={{ thread: tab, event: event.id, block }} />, [tab, event.id]);
   const text = replyText(data.content, "\n\n");
   // Thinking stays hidden unless the owner opens it, and then shows as plain
   // text: it is the model's working, not a formatted answer.
@@ -97,7 +103,7 @@ function Reply({ event, events, index }: MessageRendererProps) {
             </button>
           )}
           {showThinking && <div className="thinking">{thinking}</div>}
-          {text && (raw ? <RawText text={text} /> : <Markdown text={text} copy thread={tab} event={event.id} />)}
+          {text && (raw ? <RawText text={text} /> : <Markdown text={text} copy codeActions={codeActions} />)}
           {isRefusal && <div className="notice">The model declined to answer this.</div>}
           {wroteToolCallAsText(data.content) && <div className="notice">{TEXT_CALL_HINT}</div>}
         </div>
@@ -177,6 +183,7 @@ export function formatUsage(usage: Usage): string {
 
 export const chat = definePackage({
   id: "chat",
+  defines: { "chat.code-block": { kind: "many" } },
   slots: {
     "context.menu": chatMenuItems,
     "message.renderer": [
