@@ -49,7 +49,8 @@ export function createDownloadRoutes(deps: DownloadRouteDeps) {
   function getChat(req: Request & { params: { id: string } }): Response {
     const row = findThread.get(req.params.id);
     if (!row) return noThread();
-    return attachment(chatMarkdown(row.title, viewOf(req.params.id)), chatFileName(row.title));
+    const titleOf = (thread: string) => findThread.get(thread)?.title;
+    return attachment(chatMarkdown(row.title, viewOf(req.params.id), titleOf), chatFileName(row.title));
   }
 
   function getCode(req: Request & { params: { id: string } }): Response {

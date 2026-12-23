@@ -13,11 +13,14 @@ function part(heading: string, text: string): string {
   return `## ${heading}\n\n${text}`;
 }
 
-function userPart(event: StoredEvent): string | null {
-  const data = event.data as EventData["msg.user"];
-  // desk's own line for a message from elsewhere is not the owner's.
-  if (data.from) return null;
-  return part("You", data.text);
+// A message from elsewhere is not the owner's, but the model saw it: the task
+// from the chat this one was started under, or desk's note that a chat under
+// this one finished or that another chat's message came in.
+function userPart(event: StoredEvent, titleOf: (thread: string) => string | undefined): string {
+  const { from, text } = event.data as EventData["msg.user"];
+  if (!from) return part("You", text);
+  if ("parent" in from) return part(`Task from ${titleOf(from.parent.thread) ?? from.parent.thread}`, text);
+  return part("Note", text);
 }
 
 function replyParts(event: StoredEvent, titleOfCall: Map<string, string>): string[] {
@@ -39,7 +42,8 @@ function importedPart(data: EventData["import.message"]): string | null {
   return part(SPEAKERS[data.role], data.text);
 }
 
-export function chatMarkdown(title: string, events: StoredEvent[]): string {
+// titleOf: another chat's title, for the chat a task came from.
+export function chatMarkdown(title: string, events: StoredEvent[], titleOf: (thread: string) => string | undefined): string {
   const parts: (string | null)[] = [`# ${title}`];
   const logOrder = threadOrder(events);
   const titleOfCall = new Map<string, string>();
@@ -53,14 +57,14 @@ export function chatMarkdown(title: string, events: StoredEvent[]): string {
   // tool.ended is left out: its step's line already follows the reply.
   const said = conversationOrder(events);
   for (const event of said) {
-    if (event.type === "msg.user") parts.push(userPart(event));
+    if (event.type === "msg.user") parts.push(userPart(event, titleOf));
     if (event.type === "msg.assistant") parts.push(...replyParts(event, titleOfCall));
   }
   // A message still queued behind the running reply hasn't been said yet.
   const placed = new Set(said.map((event) => event.id));
   for (const event of logOrder) {
     const isStillQueued = event.type === "msg.user" && !placed.has(event.id);
-    if (isStillQueued) parts.push(userPart(event));
+    if (isStillQueued) parts.push(userPart(event, titleOf));
   }
   return `${parts.filter((text) => text !== null).join("\n\n")}\n`;
 }

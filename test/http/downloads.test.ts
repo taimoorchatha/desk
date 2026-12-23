@@ -157,6 +157,21 @@ test("a queued message and a steer sit where the model saw them, and one still q
   expect(said).toEqual(["A", "R1", "Q", "B", "R2", "S", "C", "T", "W\n"]);
 });
 
+test("a chat started under another starts with its task, and desk's notes from other chats stay as notes", async () => {
+  const parentRes = await desk.api("/api/threads", { title: "Audit plan" });
+  const parent = ((await parentRes.json()) as { id: string }).id;
+  const task = append("msg.user", { text: "Audit src/http", clientId: "c1", from: { parent: { thread: parent, call: "c1" } } });
+  append("execution.started", { executionId: "x1", trigger: task.id });
+  reply("Done: every route is guarded.", task.id);
+  append("execution.ended", { executionId: "x1", outcome: "done" });
+  append("msg.user", { text: "A chat under this one finished.", clientId: "c2", from: { child: "t-child" } });
+  append("msg.user", { text: "A message from chat Other waits.", clientId: "c3", from: { peer: "m1" } });
+  append("msg.user", { text: "Thanks", clientId: "c4" });
+  const markdown = await (await desk.api(`/api/threads/${thread}/download`)).text();
+  const title = desk.db.query<{ title: string }, [string]>("SELECT title FROM threads WHERE id = ?").get(parent)!.title;
+  expect(markdown).toBe(`# New thread\n\n## Task from ${title}\n\nAudit src/http\n\n## Assistant\n\nDone: every route is guarded.\n\n## Note\n\nA chat under this one finished.\n\n## Note\n\nA message from chat Other waits.\n\n## You\n\nThanks\n`);
+});
+
 test("an imported chat's messages keep the order they were read in", async () => {
   append("import.message", { i: 0, role: "user", text: "Hi" });
   append("import.message", { i: 1, role: "call", text: "{}", name: "grep", call: "g" });
