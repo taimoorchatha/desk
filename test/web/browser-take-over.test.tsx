@@ -238,3 +238,21 @@ test("letters typed meanwhile join only up to the 1,000 characters one typed inp
   await Bun.sleep(5);
   expect(bodies.map((body) => [body.kind, body.text?.length])).toEqual([["key", undefined], ["text", 1_000], ["text", 1], ["paste", 6], ["text", 1]]);
 });
+
+test("Hand back sends one request however often it is clicked while that request is on its way", async () => {
+  const store = storeWith("h");
+  let answer = () => {};
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    posted.push([url, JSON.parse(String(init.body))]);
+    if (url.endsWith("/hand-back")) await new Promise<void>((resolve) => (answer = resolve));
+    return Response.json(url.endsWith("/watch") ? { open: true, network: false, owner: true } : { done: true });
+  }) as typeof fetch;
+  await mounted(store, "h", async (container) => {
+    await act(async () => store.apply({ type: "live.browser", thread: "h", view: view({ owner: true }) }));
+    await act(async () => props(button(container, "Hand back")).onClick());
+    expect(props(button(container, "Hand back")).disabled).toBe(true);
+    await act(async () => props(button(container, "Hand back")).onClick());
+    await act(async () => answer());
+    expect(posted.filter(([url]) => url.endsWith("/hand-back"))).toHaveLength(1);
+  });
+});

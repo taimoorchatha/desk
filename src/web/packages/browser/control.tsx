@@ -81,6 +81,7 @@ const addressOf = (typed: string) => (/^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed
 export function OwnerControls({ thread, view, onHandBack }: { thread: string; view: BrowserView; onHandBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
+  const [handingBack, setHandingBack] = useState(false);
   const send = useMemo(() => inputSender(thread, setError), [thread]);
   const frame = useRef<HTMLDivElement>(null);
 
@@ -121,12 +122,16 @@ export function OwnerControls({ thread, view, onHandBack }: { thread: string; vi
     frame.current?.focus();
   }
 
+  // Disabled while its request is on its way, so a double click sends one.
   async function handBack() {
+    if (handingBack) return;
+    setHandingBack(true);
     try {
       await postJson(`/api/threads/${thread}/browser/hand-back`, {});
       onHandBack();
     } catch (err) {
       setError(String(err));
+      setHandingBack(false);
     }
   }
 
@@ -142,7 +147,7 @@ export function OwnerControls({ thread, view, onHandBack }: { thread: string; vi
         <form className="browser-address" onSubmit={go}>
           <input aria-label="Go to an address" placeholder={current?.url ?? "An address"} value={address} onChange={(event) => setAddress(event.target.value)} />
         </form>
-        <button onClick={() => void handBack()}>Hand back</button>
+        <button disabled={handingBack} onClick={() => void handBack()}>Hand back</button>
       </div>
       <div ref={frame} className="browser-frame" tabIndex={0} role="application" aria-label="The chat's browser: click and type here" onClick={(event) => send({ kind: "click", ...pagePoint(event) })} onKeyDown={onKeyDown} onPaste={onPaste}>
         {url ? <img src={url} alt="The chat's browser, as it is now" draggable={false} /> : <p className="notice">desk couldn't show this frame: it isn't a JPEG.</p>}

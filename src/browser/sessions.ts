@@ -435,10 +435,19 @@ export function createSessions(options: SessionOptions = {}): Sessions {
     return taken.error;
   }
 
+  // A second hand-back while the first waits on the host (a double click, two
+  // of the owner's tabs, a watch lapsing as they click) shares the first, so
+  // the agent gets one note.
+  function handBack(thread: string): Promise<string | undefined> {
+    const turn = owners.get(thread);
+    if (!turn) return Promise.resolve(NOT_TAKEN);
+    turn.handingBack ??= endOwnerTurn(thread);
+    return turn.handingBack;
+  }
+
   // The agent's next call carries the note, and goes on from the page as the
   // owner left it. It never learns what the owner typed.
-  async function handBack(thread: string): Promise<string | undefined> {
-    if (!owners.has(thread)) return NOT_TAKEN;
+  async function endOwnerTurn(thread: string): Promise<string | undefined> {
     const host = hosts.get(thread);
     const answer = host ? await send(host, "owner", { on: false }, callMs) : undefined;
     const where = answer?.ok ? tabUrl.safeParse(answer.result) : undefined;

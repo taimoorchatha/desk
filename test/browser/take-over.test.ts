@@ -209,3 +209,22 @@ test.skipIf(noSandbox)("with room to make elsewhere, the limit closes another ch
   await Bun.sleep(100);
   expect(browsers.hostPid(c.thread)).toBeUndefined();
 }, 30_000);
+
+test.skipIf(noSandbox)("two hand-backs at once share one, so the agent gets one note", async () => {
+  const browsers = sessions();
+  const a = chat("double");
+  const NOTE = "The owner used the browser: now on https://example.com/signed-in";
+  await browsers.call(a, "echo", {});
+  await browsers.takeOver(a.thread, () => {});
+  expect(await Promise.all([browsers.handBack(a.thread), browsers.handBack(a.thread)])).toEqual([undefined, undefined]);
+  expect((await browsers.call(a, "echo", {})).note).toBe(NOTE);
+
+  // With an agent's call waiting: one note on it, none on the call after.
+  await browsers.takeOver(a.thread, () => {});
+  const waiting = browsers.call(a, "echo", { n: 1 });
+  expect(await settled(waiting)).toBe(false);
+  await Promise.all([browsers.handBack(a.thread), browsers.handBack(a.thread)]);
+  expect((await waiting).note).toBe(NOTE);
+  expect((await browsers.call(a, "echo", { n: 2 })).note).toBeUndefined();
+  expect(await browsers.handBack(a.thread)).toBe("The owner hasn't taken over this chat's browser.");
+}, 30_000);

@@ -8,6 +8,7 @@ export interface OwnerTurn {
   ended: Promise<void>;
   end: () => void;
   onHeld: () => void;
+  handingBack?: Promise<string | undefined>;
 }
 
 // True when Stop came first.
