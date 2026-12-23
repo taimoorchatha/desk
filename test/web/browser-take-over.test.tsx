@@ -158,6 +158,20 @@ test("a click maps to the page's own pixels, and shortcuts stay the owner's", ()
   expect(key({ key: "F5" })).toBeUndefined();
 });
 
+test("characters a layout types with Option on a Mac, or AltGr elsewhere, reach the page; Cmd and Ctrl chords don't", () => {
+  const press = (over: object, isMac: boolean) => keyInput({ key: "", shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...over }, isMac);
+  // A German Mac: Option+L is @, Option+5 is [, Option+7 is |.
+  for (const key of ["@", "[", "|", "{", "€", "~"]) expect(press({ key, altKey: true }, true)).toEqual({ kind: "text", text: key });
+  expect(press({ key: "@", altKey: true, metaKey: true }, true)).toBeUndefined();
+  expect(press({ key: "@", altKey: true, ctrlKey: true }, true)).toBeUndefined();
+  expect(press({ key: "Backspace", altKey: true }, true)).toBeUndefined();
+  // Windows reports AltGr as Ctrl and Alt; Linux as the AltGraph modifier.
+  expect(press({ key: "@", altKey: true, ctrlKey: true }, false)).toEqual({ kind: "text", text: "@" });
+  expect(press({ key: "€", getModifierState: (name: "AltGraph") => name === "AltGraph" }, false)).toEqual({ kind: "text", text: "€" });
+  expect(press({ key: "f", altKey: true }, false)).toBeUndefined();
+  expect(press({ key: "c", ctrlKey: true }, false)).toBeUndefined();
+});
+
 // ---------- The agent's ask ----------
 
 const ASKED = { executionId: "x", callId: "c9", askId: "k1", tool: "browser_take_over", reason: "The agent asks you to take over its browser.", summary: "Sign in <b>here</b>, then hand back", asks: [], once: true };

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEve
 import type { OwnerInput } from "../../../browser/owner-input.ts";
 import type { BrowserView } from "../../../types.ts";
 import { postJson } from "../../api.ts";
+import { IS_MAC } from "../../keys.ts";
 import { jpegUrl } from "./screenshot.tsx";
 
 const VIEWPORT = { width: 1280, height: 800 };
@@ -56,13 +57,21 @@ export function pagePoint(event: Pick<MouseEvent<HTMLElement>, "clientX" | "clie
   return { x: scale(event.clientX - box.left, box.width, VIEWPORT.width), y: scale(event.clientY - box.top, box.height, VIEWPORT.height) };
 }
 
-// Shortcuts with Cmd, Ctrl or Alt stay desk's and the owner's browser's own.
-export function keyInput(event: Pick<KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey">): OwnerInput | undefined {
+type KeyPress = Pick<KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey"> & { getModifierState?: (key: "AltGraph") => boolean };
+
+// Shortcuts with Cmd or Ctrl stay desk's and the owner's browser's own. A
+// layout types some characters with a modifier, as src/web/keys.ts knows: on a
+// Mac, Option without Cmd or Ctrl (@, [ and | on a German Mac); elsewhere
+// AltGr, which Windows reports as Ctrl and Alt together. Those go as text.
+export function keyInput(event: KeyPress, isMac = IS_MAC): OwnerInput | undefined {
+  const typesCharacter = [...event.key].length === 1;
+  const isOption = isMac && event.altKey && !event.metaKey && !event.ctrlKey;
+  const isAltGr = !isMac && !event.metaKey && (event.getModifierState?.("AltGraph") === true || (event.ctrlKey && event.altKey));
+  if (typesCharacter && (isOption || isAltGr)) return { kind: "text", text: event.key };
   const isShortcut = event.metaKey || event.ctrlKey || event.altKey;
   if (isShortcut) return undefined;
   const key = event.key === "Tab" && event.shiftKey ? "Shift+Tab" : event.key;
   if (NAMED_KEYS.has(key)) return { kind: "key", key } as OwnerInput;
-  const typesCharacter = [...event.key].length === 1;
   return typesCharacter ? { kind: "text", text: event.key } : undefined;
 }
 
