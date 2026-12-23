@@ -113,14 +113,29 @@ function readRecord(deps: HttpDeps, thread: string): FoundRecord | Response {
 
 // "Continue from here" (#117): on one of the owner's messages, the record up
 // to the message before it, whose words the owner edits and sends again; on
-// any other message, the record through it. Absent, the whole record.
+// any other message, the record through it. Absent, the whole record. A call
+// goes with its result, as the record draws them as one card: the cut runs
+// on through the results of every call it carries, never past the owner's
+// message.
 function upTo(found: FoundRecord | Response, at: string | undefined): FoundRecord | Response {
   const isWhole = found instanceof Response || at === undefined;
   if (isWhole) return found;
   const index = found.messages.findIndex((event) => event.id === at);
   if (index === -1) return new Response("No such message in this imported chat", { status: 404 });
   const isOwners = (found.messages[index]!.data as EventData["import.message"]).role === "user";
-  const messages = found.messages.slice(0, isOwners ? index : index + 1);
+  const limit = isOwners ? index : found.messages.length;
+  const dataOf = (event: StoredEvent) => event.data as EventData["import.message"];
+  let end = isOwners ? index : index + 1;
+  // Each pass may take in more calls, whose results come later still.
+  for (;;) {
+    const carried = found.messages.slice(0, end).filter((event) => dataOf(event).role === "call" && dataOf(event).call !== undefined);
+    const calls = new Set(carried.map((event) => dataOf(event).call));
+    const isCarriedResult = (event: StoredEvent) => dataOf(event).role === "result" && calls.has(dataOf(event).call);
+    const lastResult = found.messages.slice(0, limit).findLastIndex(isCarriedResult);
+    if (lastResult < end) break;
+    end = lastResult + 1;
+  }
+  const messages = found.messages.slice(0, end);
   if (messages.length === 0) return new Response("Nothing comes before this chat's first message. Start a new chat instead.", { status: 409 });
   return { facts: found.facts, messages };
 }

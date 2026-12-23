@@ -133,3 +133,26 @@ test("summarizing a cut, then continuing from that summary, carries nothing afte
   expect(note).not.toContain("question 5");
   expect(note).not.toContain("answer 5");
 });
+
+test("Continue from here on a call, or on one of two parallel results, carries every carried call's result", async () => {
+  const items: ChatItem[] = [
+    { kind: "message", role: "user", text: "run the tests" },
+    { kind: "call", id: "call-1", name: "shell", input: "bun test" },
+    { kind: "call", id: "call-2", name: "shell", input: "bun run typecheck" },
+    { kind: "result", call: "call-1", status: "error", output: "3 failed: upload.test.ts" },
+    { kind: "result", call: "call-2", status: "completed", output: "no type errors" },
+    { kind: "message", role: "assistant", text: "Three fail." },
+  ];
+  record("rec", items);
+  const messages = messagesOf("rec");
+  const noteOf = async (at: string) => {
+    const { id } = (await (await continueFrom(at, "what failed?")).json()) as { id: string };
+    return (threadEvents(desk.db, id).find((event) => event.type === "msg.system")!.data as EventData["msg.system"]).text;
+  };
+  for (const at of [messages[1]!.id, messages[3]!.id]) {
+    const note = await noteOf(at);
+    expect(note).toContain("3 failed: upload.test.ts");
+    expect(note).toContain("no type errors");
+    expect(note).not.toContain("Three fail.");
+  }
+});
