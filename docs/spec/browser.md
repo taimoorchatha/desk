@@ -268,7 +268,7 @@ The agent must not type secrets into password, payment or other credential field
 
 | The field | What desk does |
 |---|---|
-| `<input type="password">`, or a field whose `autocomplete` token is `current-password`, `new-password`, `one-time-code` or any `cc-…` (card number, expiry, security code, name on card) | **Refused, always,** with "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step." There is no switch for this in v1. |
+| `<input type="password">`, or a field whose `autocomplete` token is `current-password`, `new-password`, `one-time-code` or any `cc-…` (card number, expiry, security code, name on card) | **Refused, always,** with "desk doesn't let the agent type into password, one-time-code or payment fields. Ask the owner to do this step (browser_type with askOwner)." There is no switch for this in v1. |
 | A text field whose label, `name`, `id` or placeholder says password, passcode, PIN, CVV, CVC, security code, card number, IBAN, account number, routing number, SSN, API key, access key, secret, token, 2FA, OTP or verification code | **Asks the owner**, with `ctx.ask`, once and with no "Always". The card names the field and the site and shows the text the agent wants to type. |
 | Reading a field of the refused kind | **In reads:** `browser_read` shows `(hidden by desk)` instead of the value. desk finds these fields by ref in `ariaSnapshotJSON`.<br>**In screenshots:** Playwright's `mask` paints over payment and one-time-code fields. Password fields already draw as dots. |
 
@@ -612,7 +612,18 @@ While the panel is open, it shows:
 
 **Later concerns.**
 - If a Content-Security-Policy is added later (A1-14), it must allow `img-src data:`.
-- v1 has no controls on the page itself: the owner can't click or type into the agent's browser (open question 4).
+- The owner can take the browser over (below); signing in that way keeps the chat's cookies only until its browser closes.
+
+### Taking over (GitHub issue #109)
+
+Some steps only the owner can do: a sign-in, a password, a one-time code. **Take over** in the Browser panel gives the owner the chat's browser until **Hand back**.
+
+- **While the owner has it:** the agent's next browser call waits, and its reply's status line says "The owner has the browser". Stop ends the wait. The panel's frame takes the owner's clicks (mapped to the 1280×800 page), keys (Enter, Tab, Backspace and the other named keys; any other character as text; a paste as text) and wheel; its bar has back, forward, reload, an address field and Hand back. Shortcuts with Cmd, Ctrl or Alt stay desk's. Inputs go one at a time, in order.
+- **Frames** come five a second and unmasked, so the owner sees fields as the page draws them (dots for a password). They are never stored or sent to the model; the agent's screenshots keep their masks.
+- **Hand back:** the agent's next call carries one note, "The owner used the browser: now on <url>", with the URL's query and fragment cut, and goes on from that page with the browser's cookies. A watch that lapses (the owner's tab closed) hands back by itself, and closing the browser ends the turn.
+- **The agent can ask:** `browser_type` with `askOwner` alone ("Please sign in here, then hand back") puts a once-only ask in the chat, with the usual "!" marks, drawn by the browser package with **Take over** and **Not now**. Take over takes the browser, then answers; the call returns after hand back. A call another chat's message caused can't ask. It is a field of `browser_type` rather than a new tool, because a new tool needs a built-in row in `src/permissions/rules.ts`, a guard rail.
+- **Safety:** what the owner types goes from a guarded route (`POST /api/threads/:id/browser/take`, `/input`, `/hand-back`) to the host's `owner` and `input` ops, and is never logged, stored, published or answered; a bad input is refused with a fixed sentence. Both desk and the host refuse input unless the owner has taken over, and an agent's call can never send those ops. The page is still only a JPEG in desk (invariant 6).
+- **Not covered:** a hardware key or passkey can't pass through frames.
 
 ## The desk invariants, checked
 
@@ -940,7 +951,7 @@ With the fake model, script the tool calls. Flows marked "Real model" need crede
 | 1 | **When should this be built?** This package's brief said P1, in v0.1. Your later note (2026-12-17) said the browser doesn't have to be in 0.1, and it isn't a row in v0.1-plan.md yet. | **Right after v0.1,** unless you say otherwise. BR7 (images) can land earlier: it is a core change worth reviewing on its own. |
 | 2 | **desk's own tools, or Anthropic's browser toolset** (`browser_toolset_20260801`, which Claude models are trained on)? | **desk's own first.** They work with every provider (providers.md). They cost far less to declare: the toolset adds about 6,600 input tokens to every request, and eleven tools are a fraction of that (BR6 measures it). They also need no request-builder support for `toolset_name` and `browser_state`. Revisit for Claude models once the providers land: an adapter could map the toolset's members onto the same host. |
 | 3 | **Ask before each new site, by default?** | **No.** desk asks before the network is used, not per host, for commands too. Rules give an allowlist (shown above). Revisit after use. |
-| 4 | **Signing in:** let the owner type a password into the agent's browser, or keep a profile signed in? | **Not in v1.** An empty profile with no sign-in is what makes clicking and typing safe without asking. A later "owner fills this field" card could add it, with limits on what the agent can do afterwards. |
+| 4 | **Signing in:** let the owner type a password into the agent's browser, or keep a profile signed in? | **Built since, as Take over (#109; "Taking over" above).** The original answer: **not in v1.** An empty profile with no sign-in is what makes clicking and typing safe without asking. A later "owner fills this field" card could add it, with limits on what the agent can do afterwards. |
 | 5 | **Keep screenshots in the event log?** | **Yes, capped,** as this spec says. If chats get heavy, store them as files that the log names by hash. That needs the request builder to read files, which is a core change. |
 | 6 | **Close the browser at the end of every reply?** | **No.** Stop, archive, a move, 10 idle minutes, the 3-browser limit and exit close it. Ending a reply leaves the page open for the next message. |
 | 7 | **Add a scheduled CI job** that downloads the pinned Chromium (checking the hash) and runs the real-browser tests on macOS 14, macOS 15 and Ubuntu? | **Yes: weekly, and on any Bun or Playwright bump,** but not on every push. It is the only check of Bun with Playwright, and of macOS 15's sandbox (CIX4-1) for the browser. |
