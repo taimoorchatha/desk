@@ -1,0 +1,9 @@
+/* Settings → Skills (settings.tsx). */
+.skills-list, .skills-skipped { list-style: none; margin: 4px 0 0; padding: 0; }
+.skills-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.skills-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.skills-description { width: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.skills-review { width: 100%; }
+.skills-review pre { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+.skills-skipped li { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.skills-folder { margin: 12px 0; }
