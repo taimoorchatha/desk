@@ -47,6 +47,18 @@ export type InstructionRef = {
   reason?: string;
 };
 
+// One Agent Skill a new chat found (docs/spec/m5a.md, "Pinning"). path: the
+// real path of its folder; hash: sha256 of its SKILL.md then. modelInvocable
+// false: the skill said disable-model-invocation, so the model can't load it.
+export type SkillRef = {
+  name: string;
+  description: string;
+  source: "home" | "workspace";
+  path: string;
+  hash: string;
+  modelInvocable: boolean;
+};
+
 // Data shapes of the M1 event types, keyed by type. Long chats' events are in
 // src/context-types.ts.
 export type EventData = ContextEventData & {
@@ -88,6 +100,11 @@ export type EventData = ContextEventData & {
     // The connector tools pinned with this chat (docs/spec/connectors.md,
     // decision 4). The request builder never reads it; `tools` is what's sent.
     connectors?: PinnedConnector[];
+    // The skills the chat's system prompt listed or counted, read by the skill
+    // tool; trusted: the owner trusted the chat's folder, so its skills were
+    // listed by name (docs/spec/m5a.md, "Whose text is it?").
+    skills?: SkillRef[];
+    trusted?: true;
   };
   // The owner turned a connector off or on in this chat (connectors.md, decision 6).
   "connector.toggled": { id: string; on: boolean };
