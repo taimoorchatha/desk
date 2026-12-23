@@ -317,7 +317,7 @@ New `src/http/yolo.ts`, spread into `createRoutes` with one line, like workspace
 
 | Route | Body | Returns |
 |---|---|---|
-| `GET /api/yolo` | | `{available, reason?, network, capTokens, offAfterClosedMinutes, riskCheck}`. `reason` says why it's unavailable: "YOLO needs the sandbox" (no sandbox, or `DESK_UNSANDBOXED=1`), or "turned off in permissions.json". |
+| `GET /api/yolo` | | `{available, reason?, network, capTokens, offAfterClosedMinutes, riskCheck}`. `reason` says why it's unavailable: "YOLO needs the sandbox" (no sandbox, `DESK_UNSANDBOXED=1`, or the sandbox's switch off in Settings), or "turned off in permissions.json". |
 | `GET /api/threads/:id/yolo` | | `{reason?}`: `devCheckoutProblem` for this thread's folder, so the picker can disable both options there. |
 | `POST /api/threads/:id/yolo` | `{mode: "default" \| "yolo" \| "yolo_network", pinned?: boolean, from?: same values}`. `from` is the mode the page showed, required unless `mode` is `default`. | `{mode, pinned, changed}` |
 
