@@ -64,6 +64,9 @@ function asPhrases(query: string): string {
 // An event's time is a clock string that starts with its milliseconds.
 const msOf = (clock: string) => parseInt(clock, 10);
 
+// A source's ISO time in ms, or NaN when it gave none or one that doesn't parse.
+const sourceMsOf = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
+
 function searchFilePath(db: Database): string {
   const isInMemory = db.filename === "" || db.filename === ":memory:";
   return isInMemory ? ":memory:" : `${db.filename}-search`;
@@ -92,6 +95,11 @@ export function createSearchIndex(db: Database): SearchIndex | null {
     return null;
   }
   const hasSecureDelete = turnOnSecureDelete(db);
+  // An index from before records had their own dates is filled from the log below.
+  const hasRecordDates = db.query("SELECT 1 FROM search.sqlite_master WHERE name = 'search_record_at'").get() !== null;
+  // A record's own date, by its source's clock, which threads.updated_at isn't:
+  // that is when desk wrote the import. Desk's own chats have no row here.
+  db.run("CREATE TABLE IF NOT EXISTS search.search_record_at (thread TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   db.run("CREATE TABLE IF NOT EXISTS search.search_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), cursor INTEGER NOT NULL)");
   db.run("CREATE TABLE IF NOT EXISTS search.search_hidden (thread TEXT PRIMARY KEY)");
   const readCursor = db.query<{ cursor: number }, []>("SELECT cursor FROM search.search_cursor WHERE id = 1");
@@ -113,10 +121,37 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   );
   type Facts = { type: string; at: string; sourceAt: string | null };
   const factsOf = db.query<Facts, [number]>("SELECT type, json_extract(raw, '$.at') AS at, json_extract(raw, '$.data.at') AS sourceAt FROM events WHERE cursor = ?");
-  type TitleRow = { thread: string; title: string; updatedAt: string };
-  const listTitles = db.query<TitleRow, []>(
-    "SELECT id AS thread, title, updated_at AS updatedAt FROM threads WHERE id NOT IN (SELECT thread FROM search.search_hidden) ORDER BY updated_at DESC",
+  const saveRecordAt = db.query("INSERT INTO search.search_record_at (thread, at) VALUES (?, ?) ON CONFLICT (thread) DO UPDATE SET at = max(at, excluded.at)");
+  const recordDateEvents = db.query<{ raw: string }, [number]>("SELECT raw FROM events WHERE type IN ('thread.created', 'import.complete') AND cursor <= ? ORDER BY cursor");
+  // An event's clock string starts with 13 digits of milliseconds.
+  const listTitles = db.query<TitleHit, []>(
+    `SELECT t.id AS thread, t.title, coalesce(r.at, CAST(substr(t.updated_at, 1, 13) AS INTEGER)) AS at
+     FROM threads t LEFT JOIN search.search_record_at r ON r.thread = t.id
+     WHERE t.id NOT IN (SELECT thread FROM search.search_hidden) ORDER BY at DESC`,
   );
+
+  // The same date the sidebar sorts a record by (web/store.ts): the source's
+  // updatedAt, else createdAt, else the import's own time, raised by each
+  // import.complete that is newer.
+  function noteRecordDate(event: StoredEvent): void {
+    if (event.type === "thread.created") {
+      const { imported } = event.data as EventData["thread.created"];
+      if (!imported) return;
+      const sourceAt = sourceMsOf(imported.updatedAt ?? imported.createdAt);
+      saveRecordAt.run(event.thread, Number.isNaN(sourceAt) ? msOf(event.at) : sourceAt);
+      return;
+    }
+    if (event.type !== "import.complete") return;
+    const sourceAt = sourceMsOf((event.data as EventData["import.complete"]).updatedAt);
+    if (!Number.isNaN(sourceAt)) saveRecordAt.run(event.thread, sourceAt);
+  }
+
+  const indexedUpTo = readCursor.get()?.cursor ?? 0;
+  if (!hasRecordDates && indexedUpTo > 0) {
+    db.transaction(() => {
+      for (const row of recordDateEvents.all(indexedUpTo)) noteRecordDate(JSON.parse(row.raw));
+    })();
+  }
 
   // Rows whose text is unchanged are left alone: with secure-delete, replacing
   // a row costs a rewrite of its words, and a redaction touches few of them.
@@ -164,6 +199,7 @@ export function createSearchIndex(db: Database): SearchIndex | null {
             continue;
           }
           if (event.type !== "event.redacted") {
+            noteRecordDate(event);
             indexEvent(event);
             continue;
           }
@@ -181,14 +217,14 @@ export function createSearchIndex(db: Database): SearchIndex | null {
   function withDate(hit: Omit<SearchHit, "at">): SearchHit | null {
     const facts = factsOf.get(hit.cursor);
     if (!facts || facts.type === "thread.renamed") return null;
-    const sourceAt = facts.sourceAt === null ? NaN : Date.parse(facts.sourceAt);
+    const sourceAt = sourceMsOf(facts.sourceAt);
     return { ...hit, at: Number.isNaN(sourceAt) ? msOf(facts.at) : sourceAt };
   }
 
   // Every title is read, as there is one row per chat, so a word can match
   // anywhere in it, as part of a word too, and in any script, which LIKE and
   // FTS5 tokens can't both give. A title that starts with the query ranks
-  // first; otherwise the newest chat does.
+  // first; otherwise the newest chat does, a record by its own date.
   function titles(query: string, limit: number, untitled: string[]): TitleHit[] {
     const words = wordsOf(query);
     if (words.length === 0) return [];
@@ -199,9 +235,8 @@ export function createSearchIndex(db: Database): SearchIndex | null {
       const lowered = row.title.toLowerCase();
       const isMatch = !untitled.includes(row.title) && words.every((word) => lowered.includes(word));
       if (!isMatch) continue;
-      const hit = { thread: row.thread, title: row.title, at: msOf(row.updatedAt) };
-      if (lowered.startsWith(whole)) starting.push(hit);
-      else containing.push(hit);
+      if (lowered.startsWith(whole)) starting.push(row);
+      else containing.push(row);
       if (starting.length >= limit) break;
     }
     return [...starting, ...containing].slice(0, limit);
