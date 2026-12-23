@@ -17,7 +17,7 @@ const WRITES_FILES = new Set(["write_file", "edit_file"]);
 
 // The file a step wrote or edited: the path its diff names, in the tab's
 // thread. A change too big to keep a diff of has none, so then it is the path
-// the step was given; the route checks that path like any other, and a
+// a finished step was given; the route checks that path like any other, and a
 // redacted input ({}) names none.
 function editedFile(ctx: MenuContext): { thread: string; path: string } | undefined {
   if (ctx.picked.target.kind !== "tool") return undefined;
@@ -26,9 +26,11 @@ function editedFile(ctx: MenuContext): { thread: string; path: string } | undefi
   const started = view.find((each) => each.id === event)?.data as EventData["tool.started"] | undefined;
   if (!started) return undefined;
   const isItsEnd = (each: StoredEvent) => each.type === "tool.ended" && (each.data as EventData["tool.ended"]).callId === started.callId;
-  const display = (view.find(isItsEnd)?.data as EventData["tool.ended"] | undefined)?.display;
-  if (display?.type === "diff") return { thread, path: display.path };
-  if (!WRITES_FILES.has(started.name)) return undefined;
+  const ended = view.find(isItsEnd)?.data as EventData["tool.ended"] | undefined;
+  if (ended?.display?.type === "diff") return { thread, path: ended.display.path };
+  // A step still running, or one that failed, may not have written the file.
+  const wroteFile = WRITES_FILES.has(started.name) && ended?.status === "completed";
+  if (!wroteFile) return undefined;
   const path = (started.input as { path?: unknown } | null)?.path;
   return typeof path === "string" && path !== "" ? { thread, path } : undefined;
 }
