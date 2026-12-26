@@ -209,6 +209,7 @@ test("L1: rm asks when desk can't see what it is given: a built argument, a brac
 
 test("a delete inside a body or a shell's -c is flagged through it", () => {
   expectFlagged("L1", [`bash -c "rm -rf ~"`, "echo `rm -rf /`", "x=$(rm -rf .)", "kill $(rm -rf ~)"]);
+  expectFlagged("L1", [`ksh -c "rm -rf ~"`, `fish -c "rm -rf ~"`]);
   expectFlagged("L1", [`bash --rcfile /dev/null -c "rm -rf ~"`, `bash --init-file x -ic "rm -rf ~"`]);
   expectFlagged("L1", [`sh -e -c "rm -rf ~"`, `bash -ue -c "rm -rf ~"`, `sh -cx "rm -rf ~"`, `sh -c -- "rm -rf ~"`, `sh -c -e "rm -rf ~"`]);
 });
@@ -311,6 +312,7 @@ test("L3 and L4: git commands that delete ignored files or history, which no che
 test("L5: a shell or interpreter that runs what a pipe, a redirect or stdin feeds it", () => {
   expectFlagged("L5", ["grep a; env | sh", "bash <(echo x)", "sh /dev/stdin < x", "bash < x.sh", "cat x | python3 -", "cat x | sudo bash -s"]);
   expectFlagged("L5", ["node /dev/fd/3", "source /dev/stdin", ". <(make env)", "< x.sh zsh"]);
+  expectFlagged("L5", ["cat x.sh | ksh", "cat x.sh | fish", "tcsh < x.sh"]);
   expectPasses(["sh x.sh", "python3 solve.py < input.txt", "cat x | python3 -m json.tool", "node --version | head -1", "source .venv/bin/activate"]);
 });
 
