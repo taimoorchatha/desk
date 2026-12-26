@@ -101,6 +101,13 @@ test("a deny catches its command behind time's `!`, since the time of bash and z
   expectEffect("deny", ["time ! curl x", "time -p ! curl x", "make; time ! ! curl x"], [deny("curl*")]);
 });
 
+test("a deny catches its command in a command string handed to a wrapper desk can't read, which runs it with sh -c", () => {
+  const commands = ["watch -n 1 'make; curl x'", "watch 'true && curl x'", "script -q -c 'make; curl x' /dev/null"];
+  commands.push("flock /tmp/l -c 'make; curl x'", "parallel ::: 'make; curl x'", "su -c 'make; curl x'", "watch 'make\ncurl x'");
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("allow", ["watch 'make; grep curl x'"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

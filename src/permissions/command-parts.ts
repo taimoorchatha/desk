@@ -12,7 +12,8 @@ import { readCommand } from "./risk.ts";
 // split plainly (plainCommands), since a shell runs the lines before one it
 // can't parse. Where desk can't tell what a wrapper runs (an option it doesn't
 // know, `script`, `watch`, find's -exec), every word after that point is tried
-// as the program, so a deny still refuses `xargs --max-a 1 curl x` (FC-1).
+// as the program, so a deny still refuses `xargs --max-a 1 curl x` (FC-1), and
+// each such word holding a space or an operator is split as a command string.
 // More parts can only add asks and denies: a call is allowed only when every
 // part is, so no allow rule grows broader.
 //
@@ -42,11 +43,20 @@ export function partsOf(command: string): Parts {
     const maybePrograms = unsureFrom === -1 ? [] : words.map((_, at) => at).slice(unsureFrom);
     const candidates = [...new Set([...programs, ...maybePrograms])];
     if (candidates.length > MAX_PROGRAMS) tooMuch = true;
+    // A command string such a wrapper hands to sh -c, as watch, `script -c`,
+    // `flock -c`, parallel and `su -c` do: `watch 'make; curl x'`.
+    const strings: string[] = [];
     for (const at of candidates.slice(0, MAX_PROGRAMS)) {
       const word = words[at]!;
       const rest = at + 1 < words.length ? ` ${line.slice(starts[at + 1])}` : "";
       parts.add(word.slice(word.lastIndexOf("/") + 1) + rest);
       parts.add(nameOf(word) + rest);
+      const isUnsure = unsureFrom !== -1 && at >= unsureFrom;
+      if (isUnsure && /[\s;&|()<>`{}]/.test(word)) strings.push(word);
+    }
+    // plainCommands leaves no space or operator in a word, so this reads one level.
+    for (const text of strings) {
+      for (const inner of plainCommands(text)) addPlainly(inner);
     }
   };
   for (const segment of reading.segments) addPlainly(segment.words);
