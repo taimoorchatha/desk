@@ -81,6 +81,15 @@ export function showingChats(store: Store, threads: string[]): void {
   shown.send?.({ type: "open", threads });
 }
 
+// The socket's scheme follows the page's, because a browser refuses ws:// from
+// an https:// page: desk behind a TLS proxy or tunnel is reached over wss.
+// The proxy forwards plain WebSocket to desk, whose Host/Origin/session guard
+// sees the same request as before.
+export function liveSocketUrl(page: { protocol: string; host: string } = location): string {
+  const scheme = page.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${page.host}/api/live`;
+}
+
 export function connectLive(url: string, store: Store, opts?: { backoffMs?: number[] }): { close(): void } {
   const backoffMs = opts?.backoffMs ?? DEFAULT_BACKOFF_MS;
   let failures = 0;

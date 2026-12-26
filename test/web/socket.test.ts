@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, createElement } from "react";
 import { ReconnectingBanner } from "../../src/web/packages/connect.tsx";
-import { connectLive, signedOutReason, signingOutHere, useSignedOut } from "../../src/web/socket.ts";
+import { connectLive, liveSocketUrl, signedOutReason, signingOutHere, useSignedOut } from "../../src/web/socket.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -314,4 +314,9 @@ test("no Reconnecting banner once desk says this browser is signed out", async (
   await act(async () => root.unmount());
   dom.uninstall();
   live.close();
+});
+
+test("the live socket follows the page's scheme: wss under https, ws under http", () => {
+  expect(liveSocketUrl({ protocol: "https:", host: "desk.example.com" })).toBe("wss://desk.example.com/api/live");
+  expect(liveSocketUrl({ protocol: "http:", host: "127.0.0.1:4141" })).toBe("ws://127.0.0.1:4141/api/live");
 });
