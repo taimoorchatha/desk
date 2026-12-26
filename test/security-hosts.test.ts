@@ -135,7 +135,10 @@ test("the update check asks GitHub with no identifier, version or query", async 
     return Response.json({ tag_name: "v9.9.9" });
   }) as typeof fetch;
   const noGh = () => ({ code: 1, stdout: "", stderr: "" });
-  const release = await newestRelease({}, noGh);
+  // Production passes process.env, so the usual token names are set here: a
+  // header drawn from the environment would then show up below.
+  const ownerEnv = { GITHUB_TOKEN: "t", GH_TOKEN: "t", GITHUB_PAT: "t" };
+  const release = await newestRelease(ownerEnv, noGh);
   expect(release.version).toBe("9.9.9");
   expect(sent.map((each) => each.url)).toEqual(["https://api.github.com/repos/taimoorchatha/desk/releases/latest"]);
   expect([...sent[0]!.headers.keys()]).toEqual(["accept"]);
