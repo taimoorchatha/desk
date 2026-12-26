@@ -38,10 +38,16 @@ test("a chat started on the agent it ran on says it goes on there", async () => 
   expect(text).toContain("This chat ran on Kiro, so it goes on there.");
 });
 
-test("a named agent is named, with why desk starts the agent on its default one", async () => {
-  const text = await composerText({ recordAgent: { agent: "kiro", name: "Kiro", named: "demo-reviewer", on: true } });
-  expect(text).toContain('This chat ran on Kiro as the agent "demo-reviewer", so it goes on Kiro.');
-  expect(text).toContain("desk can't pick Kiro's named agents yet");
+test("a named agent desk can pick is where the chat goes on", async () => {
+  const text = await composerText({ recordAgent: { agent: "kiro", name: "Kiro", named: "Demo Reviewer", on: true, picksNamed: true } });
+  expect(text).toContain('This chat ran on Kiro as the agent "Demo Reviewer", so it goes on there, on that agent.');
+  expect(text).not.toContain("default agent");
+});
+
+test("a named agent desk can't pick is named, with why the agent starts on its default one", async () => {
+  const text = await composerText({ recordAgent: { agent: "codex", name: "Codex", named: "demo-reviewer", on: true }, model: "codex", provider: "codex" });
+  expect(text).toContain('This chat ran on Codex as the agent "demo-reviewer", so it goes on Codex.');
+  expect(text).toContain("desk can't pick Codex's named agents, so it starts on its default agent.");
 });
 
 // Not listed covers off and on-but-not-found alike, so it says "available".

@@ -8,8 +8,11 @@ import { agentName } from "../agents/names.ts";
 export type RecordAgent = { agent: string; name: string; named?: string };
 
 // A named agent is the name the agent gave it, as "Code Reviewer": Kiro, like
-// the Amazon Q CLI it came from, puts no rule on names. desk only shows it
-// (React escapes it), so this refuses just what no name should hold.
+// the Amazon Q CLI it came from, puts no rule on names. desk shows it (React
+// escapes it) and hands it to Kiro as a JSON field on session/new
+// (src/agents/profiles/kiro.ts), so this refuses just what no name should
+// hold, and a leading "-", which would read as a flag anywhere it met a
+// command line.
 const MAX_NAMED = 100;
 
 function isNamedAgent(named: string): boolean {
@@ -17,7 +20,8 @@ function isNamedAgent(named: string): boolean {
   const isTooLong = named.length > MAX_NAMED;
   const isPathLike = named === "." || named === ".." || named.includes("/") || named.includes("\\");
   const hasControl = /\p{Cc}/u.test(named);
-  return !isBlank && !isTooLong && !isPathLike && !hasControl;
+  const isFlagLike = named.startsWith("-");
+  return !isBlank && !isTooLong && !isPathLike && !hasControl && !isFlagLike;
 }
 
 export function readRecordAgent(text: string | undefined): RecordAgent | undefined {

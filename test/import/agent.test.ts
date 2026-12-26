@@ -61,7 +61,7 @@ test("readRecordAgent takes an agent desk knows, with or without a named agent, 
   // Kiro puts no rule on its agents' names, so one with a space is a name.
   expect(readRecordAgent("kiro:Code Reviewer")).toEqual({ agent: "kiro", name: "Kiro", named: "Code Reviewer" });
   expect(readRecordAgent(`kiro:${"a".repeat(100)}`)?.named).toHaveLength(100);
-  const malformed = ["kiro:", "kiro:   ", "kiro:.", "kiro:..", "kiro:../../etc", "kiro:a/b", "kiro:a\\b", "kiro:a\nb", "kiro:a\u0000b", `kiro:${"a".repeat(101)}`];
+  const malformed = ["kiro:", "kiro:   ", "kiro:.", "kiro:..", "kiro:../../etc", "kiro:a/b", "kiro:a\\b", "kiro:a\nb", "kiro:a\u0000b", `kiro:${"a".repeat(101)}`, "kiro:-x", "kiro:--help"];
   for (const text of [undefined, "", "acme", "acme:helper", "Kiro", "toString", ...malformed]) {
     expect(readRecordAgent(text)).toBeUndefined();
   }

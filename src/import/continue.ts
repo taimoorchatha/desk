@@ -15,6 +15,7 @@
 // even in a folder that lets chats save without asking.
 import { dirname } from "node:path";
 import { z } from "zod";
+import { agentProfiles } from "../agents/index.ts";
 import { agentName } from "../agents/names.ts";
 import { type AgentStart, agentStart, rememberedFile } from "../agents/remembered.ts";
 import { isYoloOffered } from "../awareness/notes.ts";
@@ -150,8 +151,11 @@ function upTo(found: FoundRecord | Response, at: string | undefined): FoundRecor
 
 // recordAgent: the agent the record ran on, when its text names one desk
 // knows, and whether the list has it (on and found); `on` is left out when the
-// list didn't answer, since desk can't tell then.
-type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults; recordAgent?: RecordAgent & { on?: boolean } };
+// list didn't answer, since desk can't tell then. picksNamed: desk can start
+// that agent on the record's named agent (only Kiro's, for now).
+// namedAgent: the named agent the new chat starts on, when it goes on that agent.
+type RanOn = RecordAgent & { on?: boolean; picksNamed?: true };
+type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults; recordAgent?: RanOn; namedAgent?: string };
 
 // An agent names no window, and its own prompt and tools share the one its
 // model has; most of the models agents run on have at least this.
@@ -175,13 +179,17 @@ async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: st
   const ranOn = readRecordAgent(agentText);
   const agentListed = ranOn ? listed?.find((each) => providerOf(each) === ranOn.agent) : undefined;
   const isListKnown = listed !== undefined;
-  const recordAgent = ranOn && isListKnown ? { ...ranOn, on: agentListed !== undefined } : ranOn;
+  const recordAgent: RanOn | undefined = ranOn && isListKnown ? { ...ranOn, on: agentListed !== undefined } : ranOn;
+  const canPickNamed = agentProfiles.some((profile) => profile.id === ranOn?.agent && profile.namedAgentParams !== undefined);
+  if (recordAgent?.named !== undefined && canPickNamed) recordAgent.picksNamed = true;
   const isUnpicked = wanted.model === undefined && wanted.provider === undefined;
   const asked = isUnpicked && agentListed ? { model: agentListed.id, provider: providerOf(agentListed) } : wanted;
   const start = chooseStart(listed, asked, defaults);
   if ("problem" in start) return badRequest(start.problem);
   const info = listed?.find((each) => each.id === start.model && providerOf(each) === (start.provider ?? ANTHROPIC));
-  return { start, info, listed, defaults, recordAgent };
+  const goesOnRecordAgent = start.provider !== undefined && start.provider === recordAgent?.agent;
+  const namedAgent = goesOnRecordAgent && recordAgent.picksNamed ? recordAgent.named : undefined;
+  return { start, info, listed, defaults, recordAgent, namedAgent };
 }
 
 // desk's usual system prompt and tools for a new chat, composed as the New
@@ -206,6 +214,7 @@ function chatCreated(deps: HttpDeps, pick: ModelPick, workspace: string, title: 
     continues,
   };
   if (start.provider) data.provider = start.provider;
+  if (pick.namedAgent) data.namedAgent = pick.namedAgent;
   return data;
 }
 
@@ -374,7 +383,10 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   if (how === "summary") continues.summary = body.summary;
   if (body.inPlace) continues.inPlace = true;
   const created = effortPicked(chatCreated(deps, pick, checked.folder, found.facts.title, continues));
-  const agentPicked = isAgent ? agentStart(rememberedFile(settingsFile(deps)), pick.start.provider, undefined) : [];
+  // A named agent sets its own model, which the options remembered from the
+  // agent's last chat would override; the chat reads its options from the agent.
+  const startsOnRemembered = isAgent && pick.namedAgent === undefined;
+  const agentPicked = startsOnRemembered ? agentStart(rememberedFile(settingsFile(deps)), pick.start.provider, undefined) : [];
   if (typeof agentPicked === "string") return badRequest(agentPicked);
   return startChat(deps, record, created, carried.text, { text: body.text, clientId }, agentPicked);
 }

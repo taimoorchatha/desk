@@ -351,6 +351,18 @@ An agent chat gets desk's chat tools through an MCP server desk gives its sessio
 
 **Friction:** an agent that asks before each MCP call shows its own card for it first, unless the owner lets that agent run its tools without asking (decision 4). desk can't map that ask to one of its tools for sure, and allowing it by the title the agent sends would let any server's tool pass as desk's. `remember` and `forget` then show desk's card as well. An agent may also stop waiting on a long call, such as `read_chat` with `wait`, on its own MCP timeout; the chat it started goes on, and a later `read_chat` reads it.
 
+### 13. A chat on one of the agent's named agents (issue #142)
+
+Kiro has named agents (custom agents: a name, a prompt, tools, a model), as the Amazon Q CLI did. A chat can be pinned to one at `thread.created`, as `namedAgent`, fixed for its life: Continue on an imported record that ran on `kiro:<name>` sets it (import.md, "On the agent it ran on"), and a branch of the chat keeps it.
+
+**How Kiro is told** (`namedAgentParams` on the profile, `src/agents/profiles/kiro.ts`). Kiro's v3 engine, which desk runs, refuses `kiro-cli acp --agent <name>`: "The `--agent` and `--model` flags of `kiro-cli acp` are V2 only", and v3 "rejects these flags on the `acp` command. Select the agent mode, model, and effort after initialization" [K1, K4]. To Kiro a named agent is a mode (`/agent` "change[s] the advertised mode" [K4]), and a client picks one on `session/new` with `_meta.kiro.modeId`; that pick wins over the owner's `chat.defaultAgent` [K1, K4]. So desk sends `session/new` `{cwd, mcpServers, _meta: {kiro: {modeId: "<name>"}}}`: a JSON field, never an argument and never through a shell. A resumed or loaded session is already on its agent and is sent nothing. That the mode id is the agent's name is inferred from those two pages (they name `chat.defaultAgent` and `modeId` as the same choice); no real Kiro run checked it.
+
+**When Kiro doesn't take it.** If `session/new` answers `modes.currentModeId` other than the name, desk says in the chat: "Kiro has no agent named "<name>" it could load here, so this chat runs on its default agent." Kiro's untrusted workspace mode doesn't load a folder's own agents [K1], so only the owner's global agents (`~/.kiro/agents`) can be picked.
+
+**Its model.** A chat on a named agent starts with no remembered `agent.option_set` picks (decision 9), so it runs on the model and effort the named agent sets; the composer shows them once the agent reports them, and the owner can pick others as in any agent chat.
+
+**Validated where it enters.** The name comes from an imported record's text, read by `src/import/agent.ts`: 1 to 100 characters, not blank, `.` or `..`, no `/`, `\`, control character or leading `-`, since Kiro puts no rule on names and they may hold spaces. Codex and Claude Agent have no named agents desk can pick (`namedAgentParams` absent), so a chat on them never gets one.
+
 ## Golden paths (G374 to G388)
 
 G364 to G373 are chatgpt.md's and G390 to G409 ultracode.md's, so this spec takes the gap between them, G374 to G389. Run each on a fresh `DESK_HOME`, with `DESK_NO_OPEN=1`, on a port other than 4141. G374 to G384 use the fake agent (`DESK_DEV=1`, `DESK_AGENT_FAKE=test/agents/scripts/<name>.json`). G385 to G388 need the owner's real, signed-in agents.
@@ -485,6 +497,7 @@ Kiro:
 - [K1] Kiro CLI over ACP: https://kiro.dev/docs/cli/acp/
 - [K2] CLI commands (`login`, `whoami`, `--version`): https://kiro.dev/docs/reference/cli-commands/
 - [K3] Configuration (`KIRO_HOME`, sessions): https://kiro.dev/docs/configuration/
+- [K4] Kiro CLI V3 ACP migration (launch flags removed; `_meta.kiro.modeId` on `session/new`; `/agent` changes the mode), read 2026-12-26: https://kiro.dev/docs/cli/v3/acp-migration/
 - [#52] The owner's notes from the Kiro prototype: GitHub issue #52 in this repo
 
 Codex:

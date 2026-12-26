@@ -4,9 +4,9 @@
 // otherwise. Made-up agent names only.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
 import type { ImportedChat } from "../../src/import/form.ts";
 import { kiroReader } from "../../src/import/readers/kiro.ts";
@@ -67,10 +67,32 @@ async function continueRecord(thread: string, body: object = {}): Promise<string
 test("a record that ran on an agent desk has on starts there, in place, without picking it", async () => {
   record("rec", "kiro:demo-reviewer");
   desk.deps.models = async () => [MODEL, KIRO];
-  expect(await estimate("rec")).toMatchObject({ provider: "kiro", model: "kiro", budget: 80_000, recordAgent: { agent: "kiro", name: "Kiro", named: "demo-reviewer", on: true } });
+  expect(await estimate("rec")).toMatchObject({ provider: "kiro", model: "kiro", budget: 80_000, recordAgent: { agent: "kiro", name: "Kiro", named: "demo-reviewer", on: true, picksNamed: true } });
   const id = await continueRecord("rec", { inPlace: true });
-  expect(created(id)).toMatchObject({ provider: "kiro", model: "kiro", continues: { record: "rec", how: "whole", inPlace: true } });
+  expect(created(id)).toMatchObject({ provider: "kiro", model: "kiro", namedAgent: "demo-reviewer", continues: { record: "rec", how: "whole", inPlace: true } });
   expect(desk.started).toEqual([id]);
+});
+
+// The named agent sets its own model, so the options Kiro last ran on aren't pinned over it.
+test("a chat that continues on the record's named agent starts with no remembered option picks", async () => {
+  const remembered = { kiro: { last: "auto", byModel: { auto: [{ id: "model", name: "Model", category: "model", current: "auto", values: [{ value: "auto", name: "Auto" }] }] } } };
+  writeFileSync(join(dirname(desk.deps.settingsFile!), "agent-options.json"), JSON.stringify(remembered));
+  desk.deps.models = async () => [MODEL, KIRO];
+  record("named", "kiro:Demo Reviewer");
+  const named = await continueRecord("named", { clientId: "c-named" });
+  expect(created(named).namedAgent).toBe("Demo Reviewer");
+  expect(threadEvents(desk.db, named).map((event) => event.type)).not.toContain("agent.option_set");
+  record("plain", "kiro");
+  const plain = await continueRecord("plain", { clientId: "c-plain" });
+  expect(created(plain).namedAgent).toBeUndefined();
+  expect(threadEvents(desk.db, plain).map((event) => event.type)).toContain("agent.option_set");
+});
+
+test("the owner picking the record's agent by hand still gets its named agent", async () => {
+  record("rec", "kiro:demo-reviewer");
+  desk.deps.models = async () => [MODEL, KIRO];
+  const id = await continueRecord("rec", { provider: "kiro", model: "kiro" });
+  expect(created(id)).toMatchObject({ provider: "kiro", namedAgent: "demo-reviewer" });
 });
 
 test("the long-record choices start on the agent too: the recent part goes on it", async () => {
@@ -89,6 +111,7 @@ test("the owner's pick wins over the agent the record ran on, which the estimate
   const id = await continueRecord("rec", { provider: "anthropic", model: "fake" });
   expect(created(id).provider).toBeUndefined();
   expect(created(id).model).toBe("fake");
+  expect(created(id).namedAgent).toBeUndefined();
 });
 
 test("an agent desk doesn't have on is named as off, and the usual default starts", async () => {
@@ -99,6 +122,7 @@ test("an agent desk doesn't have on is named as off, and the usual default start
   const id = await continueRecord("rec");
   expect(created(id)).toMatchObject({ model: "fake" });
   expect(created(id).provider).toBeUndefined();
+  expect(created(id).namedAgent).toBeUndefined();
 });
 
 test("an unknown or malformed agent, or none, starts nothing and isn't named", async () => {

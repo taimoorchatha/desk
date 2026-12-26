@@ -27,7 +27,8 @@ import { getJson, numberText } from "./requests.ts";
 type FolderCheck = { folder: string } | { problem: string };
 // recordAgent: the agent the record ran on (#142); desk starts on it when the
 // model list has it. `on` is left out when the list didn't answer.
-type RanOn = RecordAgent & { on?: boolean };
+// picksNamed: desk starts it on the record's named agent too.
+type RanOn = RecordAgent & { on?: boolean; picksNamed?: true };
 export type Estimate = { model: string; provider: string; effort: Effort; efforts: Effort[]; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck; recordAgent?: RanOn };
 type Pick = { model: string; provider: string } | null;
 // The message "Continue from here" was pressed on, and the words the box starts with.
@@ -39,17 +40,18 @@ export const ContinueFrom = createContext<((point: ContinuePoint) => void) | nul
 
 const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
 
-// Where the chat goes on, beside the agent it ran on. desk reads only an
-// agent's model and effort choices so far, so a named agent is shown, not picked.
+// Where the chat goes on, beside the agent it ran on, and its named agent:
+// desk can start Kiro on one, and no other agent so far.
 function RanOnLine({ ranOn, provider }: { ranOn: RanOn | undefined; provider: string }) {
   if (!ranOn) return null;
   // Not listed: switched off, or on but its program isn't found.
   if (ranOn.on === false) return <p className="notice">This chat ran on {ranOn.name}, which isn't available in desk (Settings, Agents), so it goes on the model picked here.</p>;
   if (provider !== ranOn.agent) return null;
   if (!ranOn.named) return <p className="notice">This chat ran on {ranOn.name}, so it goes on there.</p>;
+  if (ranOn.picksNamed) return <p className="notice">This chat ran on {ranOn.name} as the agent "{ranOn.named}", so it goes on there, on that agent.</p>;
   return (
     <p className="notice">
-      This chat ran on {ranOn.name} as the agent "{ranOn.named}", so it goes on {ranOn.name}. desk can't pick {ranOn.name}'s named agents yet, so it starts on its default agent.
+      This chat ran on {ranOn.name} as the agent "{ranOn.named}", so it goes on {ranOn.name}. desk can't pick {ranOn.name}'s named agents, so it starts on its default agent.
     </p>
   );
 }
