@@ -1,0 +1,171 @@
+// Keys and credentials files are hidden from sandboxed commands as .env
+// files are (docs/security/audit.md B-16), unless the owner turns readEnvFiles
+// on for the workspace. The list itself is src/sandbox/secret-files.ts.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { checkPolicy } from "../../src/sandbox/check-policy.ts";
+import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
+import { isSecretFile, isSecretFolder, SECRET_RG_EXCLUDES } from "../../src/sandbox/secret-files.ts";
+import { skipWithoutSandbox } from "./required.ts";
+
+describe("which files are secret", () => {
+  test("every kind on the list, at any depth and in any letter case", () => {
+    const secret = [
+      ".env",
+      "app/.env.local",
+      "/home/me/proj/.ssh/id_rsa",
+      ".ssh/config",
+      ".ssh/keys/deploy",
+      "id_rsa",
+      "keys/id_ed25519_work",
+      "id_ecdsa_sk",
+      "server.pem",
+      "key.pem",
+      "letsencrypt/privkey.pem",
+      "docker/ca-key.pem",
+      "rootCA-key.pem",
+      "certs/TLS.KEY",
+      "bundle.p12",
+      "bundle.pfx",
+      ".netrc",
+      ".npmrc",
+      "py/.pypirc",
+      ".git-credentials",
+      ".aws/credentials",
+      ".aws/config",
+      ".config/gcloud/application_default_credentials.json",
+      ".azure/msal_token_cache.json",
+      ".kube/config",
+      ".docker/config.json",
+      ".gnupg/private-keys-v1.d/abc.key",
+      ".gnupg/pubring.kbx",
+      ".SSH/ID_RSA",
+      // A long s opens .ssh on macOS.
+      ".\u017Fsh/known_hosts",
+    ];
+    for (const path of secret) expect([path, isSecretFile(path)]).toEqual([path, true]);
+  });
+
+  test("public halves, templates, CA bundles and look-alike names stay readable", () => {
+    const readable = [
+      ".env.example",
+      ".ENV.Template",
+      "id_rsa.pub",
+      "keys/id_ed25519_work.pub",
+      "id_test.go",
+      "id_map.json",
+      "/private/etc/ssl/cert.pem",
+      ".venv/lib/python3.12/site-packages/certifi/cacert.pem",
+      "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+      "certs/corp-ca.pem",
+      "docker/ca.pem",
+      "docker/cert.pem",
+      "rootCA.pem",
+      "letsencrypt/fullchain.pem",
+      "keynote.key.txt",
+      "aws/credentials",
+      ".kube/cache/config.json",
+      "docs/ssh.md",
+      "README.md",
+    ];
+    for (const path of readable) expect([path, isSecretFile(path)]).toEqual([path, false]);
+  });
+
+  test("only the listed folders are secret as a whole", () => {
+    for (const path of [".ssh", "/w/.gnupg", ".azure", ".config/gcloud"]) expect([path, isSecretFolder(path)]).toEqual([path, true]);
+    for (const path of [".env", ".aws", ".config", "keys"]) expect([path, isSecretFolder(path)]).toEqual([path, false]);
+  });
+
+  test("search gets one exclude per entry, anchored names at any depth", () => {
+    expect(SECRET_RG_EXCLUDES).toContain("--iglob=!.ssh");
+    expect(SECRET_RG_EXCLUDES).toContain("--iglob=!*.pem");
+    expect(SECRET_RG_EXCLUDES).toContain("--iglob=!**/.aws/credentials");
+    expect(SECRET_RG_EXCLUDES).toContain("--iglob=!**/.config/gcloud");
+  });
+});
+
+const base = realpathSync(mkdtempSync(join(tmpdir(), "desk-secretfiles-")));
+const home = join(base, "home");
+const ws = join(base, "ws");
+const savedHome = process.env.HOME;
+let tmp = "";
+const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
+// SECURITY.md L-1: bwrap can't match names, so on Linux only the secret files
+// at the top of the workspace, or on the list by a path from it, are hidden.
+const onlyTop = sandboxAvailable() === "bwrap";
+const TOP = ["id_rsa", "server.pem", "tls.key", "cert.p12", ".npmrc", ".netrc", ".git-credentials", ".ssh/config", ".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json", ".gnupg/secring.gpg"];
+const DEEP = ["deploy/prod.pem", "deploy/.ssh/id_rsa"];
+
+beforeAll(() => {
+  mkdirSync(home);
+  for (const path of [...TOP, ...DEEP]) {
+    mkdirSync(join(ws, dirname(path)), { recursive: true });
+    writeFileSync(join(ws, path), `SECRET in ${path}\n`);
+  }
+  writeFileSync(join(ws, "id_rsa.pub"), "PUBLIC KEY\n");
+  mkdirSync(join(ws, "certifi"));
+  writeFileSync(join(ws, "certifi", "cacert.pem"), "CA BUNDLE\n");
+  process.env.HOME = home;
+  tmp = threadTempDir(`t-secretfiles-${process.pid}`);
+});
+
+afterAll(() => {
+  process.env.HOME = savedHome;
+  rmSync(base, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+function runIn(command: string, readEnvFiles = false): Promise<string> {
+  const policy = defaultPolicy(ws, tmp, false, readEnvFiles);
+  const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+  const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: ws, env });
+  let output = "";
+  child.stdout!.on("data", (chunk) => (output += chunk));
+  child.stderr!.on("data", (chunk) => (output += chunk));
+  return new Promise((resolve) => child.once("close", () => resolve(output)));
+}
+
+describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
+  test("a key or credentials file can't be read", async () => {
+    const paths = onlyTop ? TOP : [...TOP, ...DEEP];
+    for (const path of paths) expect([path, await runIn(`cat ${path}`)]).not.toEqual([path, expect.stringContaining("SECRET")]);
+  });
+
+  test("a public key and a CA bundle stay readable", async () => {
+    expect(await runIn("cat id_rsa.pub certifi/cacert.pem")).toBe("PUBLIC KEY\nCA BUNDLE\n");
+  });
+
+  test("renaming one, or the folder above one, doesn't carry it out", async () => {
+    const output = await runIn("mv .aws aws2; mv server.pem moved; mv .ssh ssh2; cat aws2/credentials moved ssh2/config .aws/credentials");
+    expect(output).not.toContain("SECRET");
+  });
+
+  test("the owner's switch makes this workspace's readable", async () => {
+    const paths = onlyTop ? TOP : [...TOP, ...DEEP];
+    const output = await runIn(paths.map((path) => `cat ${path}`).join("; "), true);
+    for (const path of paths) expect(output).toContain(`SECRET in ${path}`);
+  });
+});
+
+describe.skipIf(noSandbox)("a quality check and secret files", () => {
+  test("a check can't read the workspace's top-level secret files or folders", async () => {
+    const runTmp = threadTempDir(`t-secretcheck-${process.pid}`);
+    const cacheDir = threadTempDir(`t-secretcache-${process.pid}`);
+    try {
+      const policy = checkPolicy(ws, runTmp, cacheDir);
+      const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: runTmp };
+      const command = TOP.map((path) => `cat ${join(ws, path)}`).join("; ");
+      const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: runTmp, env });
+      let output = "";
+      child.stdout!.on("data", (chunk) => (output += chunk));
+      child.stderr!.on("data", (chunk) => (output += chunk));
+      await new Promise((resolve) => child.once("close", resolve));
+      expect(output).not.toContain("SECRET");
+    } finally {
+      rmSync(runTmp, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+});

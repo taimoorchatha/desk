@@ -4,13 +4,14 @@
 // read-only, there is no network, and it writes only two folders of its own.
 // See docs/spec/quality.md, "The sandbox for checks".
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { realish, swappedFolder } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
-import { hiddenPaths, isSecretEnvName, killTree, protectedPaths, readablePaths, sandboxedSpawn, workspaceProblem } from "./index.ts";
+import { secretsAtTop } from "./secret-files.ts";
+import { hiddenPaths, killTree, protectedPaths, readablePaths, sandboxedSpawn, workspaceProblem } from "./index.ts";
 
 // Run and check ids become folder names, so neither may hold a slash or a dot.
 const FOLDER_PART = /^[A-Za-z0-9_-]{1,64}$/;
@@ -50,13 +51,12 @@ function ownFolder(folder: string): string {
   return folder;
 }
 
-// bwrap hides .env files only at the top of policy.workspace, which for a
-// check is its run folder. So the real workspace's are hidden by path, at
-// both ends of a link, as hiddenPaths does.
-function secretEnvFiles(workspace: string): string[] {
-  const names = readdirSync(workspace).filter(isSecretEnvName);
-  const files = names.map((name) => join(workspace, name)).filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile());
-  return [...new Set(files.flatMap((path) => [path, realish(path)]))];
+// bwrap hides secret files (secret-files.ts) only at the top of
+// policy.workspace, which for a check is its run folder. So the real
+// workspace's are hidden by path, at both ends of a link, as hiddenPaths does.
+function secretFiles(workspace: string): string[] {
+  const { files, folders } = secretsAtTop(workspace);
+  return [...new Set([...files, ...folders].flatMap((path) => [path, realish(path)]))];
 }
 
 // `workspace` must be the chat's stored folder, which is a real path: one
@@ -71,7 +71,7 @@ export function checkPolicy(workspace: string, runTmp: string, cacheDir: string)
     workspace: ownFolder(runTmp),
     writable: [ownFolder(cacheDir)],
     readable: [...readablePaths(), workspace],
-    hidden: [...hiddenPaths(), ...secretEnvFiles(workspace)],
+    hidden: [...hiddenPaths(), ...secretFiles(workspace)],
     protected: protectedPaths(),
     network: false,
   };

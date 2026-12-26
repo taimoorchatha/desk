@@ -4,10 +4,10 @@
 // pre-existing. A clean run never pays for this, and the base's answer is
 // kept, so the next gate on the same base doesn't pay twice.
 // See docs/spec/quality.md, "Pre-existing findings".
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { checkFolders } from "../sandbox/check-policy.ts";
-import { isSecretEnvName } from "../sandbox/index.ts";
+import { secretsAtTop } from "../sandbox/secret-files.ts";
 import type { CheckOutcome, CheckResult, Finding } from "./check.ts";
 import { expandArgv } from "./definitions.ts";
 import { findingKey, type GateRun, type Job, keepResult, planChecks, refusedBy, resultKey, runCommand, runJobs, type RunDeps } from "./run.ts";
@@ -42,10 +42,11 @@ async function atBase(job: Job, gate: GateRun, deps: BaselineDeps, failed: strin
     const copy = join(runTmp, "base");
     mkdirSync(copy, { recursive: true });
     await deps.exportBase(gate.base, copy);
-    // A checkpoint records .env files, and on Linux nothing hides one that
-    // sits in the run folder. No check may read them, so the copy has none.
-    const secrets = readdirSync(copy, { withFileTypes: true }).filter((entry) => !entry.isDirectory() && isSecretEnvName(entry.name));
-    for (const entry of secrets) rmSync(join(copy, entry.name));
+    // A checkpoint records secret files (.env, keys), and on Linux nothing
+    // hides one that sits in the run folder. No check may read them, so the
+    // copy's top level has none, as the workspace's has none for a check.
+    const secrets = secretsAtTop(copy);
+    for (const path of [...secrets.files, ...secrets.folders]) rmSync(path, { recursive: true, force: true });
     for (const name of DEPENDENCY_FOLDERS) {
       const isBorrowed = existsSync(join(gate.workspace, name)) && !existsSync(join(copy, name));
       if (isBorrowed) symlinkSync(join(gate.workspace, name), join(copy, name));

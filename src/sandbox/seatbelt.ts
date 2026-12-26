@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { checkoutRoots } from "./index.ts";
+import { SECRET_PARENT_PATTERNS, SECRET_PATTERNS } from "./secret-files.ts";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -49,9 +50,6 @@ const GIT_PINNED = ["/\\.git/worktrees(/[^/]+)?$", "/\\.git/modules(/|$)", "/\\.
 // checkout (IMPORT_CONFIGS in index.ts says why).
 const IMPORT_CONFIG = ["/(tsconfig|jsconfig|package)\\.json(/|$)", "/node_modules(/|$)"];
 
-// Every .env file, and the templates that stay readable (ENV_TEMPLATES in index.ts).
-const ENV_FILE = "/\\.env[^/]*$";
-const ENV_TEMPLATE = "/\\.env\\.(example|sample|template)$";
 
 // No HEAD can be written elsewhere in the workspace, or a command could make
 // the workspace, or a folder in it, a repo with a config it wrote.
@@ -206,19 +204,29 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // tar and cp -p set the times of "." and fail when that is refused.
   rules.push(`(deny file-write-create file-write-unlink ${literals(inWorkspace)})`);
   rules.push('(deny file-write* (regex #"/\\.env[^/]*$"))');
-  // .env files usually hold secrets (isSecretEnvName in index.ts says which).
-  // Only their bytes are denied: stat stays allowed, so ls and git status
-  // still work in a repo that tracks one. Rules match the real path, so a
-  // symlink to a .env is refused; a symlink named .env is refused by denying
-  // its lookup, or it would open a target with any name. A folder is left
-  // alone: Python virtualenvs are often named .env.
+  // .env files, keys and credentials files usually hold secrets
+  // (secret-files.ts lists them). Only their bytes are denied: stat stays
+  // allowed, so ls and git status still work in a repo that tracks one. Rules
+  // match the real path, so a symlink to one is refused; a symlink named like
+  // one is refused by denying its lookup, or it would open a target with any
+  // name. A folder is left alone: Python virtualenvs are often named .env.
   // The owner's switch is for one workspace, so it lifts the rule for that
-  // workspace only: a .env anywhere else a command can read stays hidden, a
-  // link in the workspace to one included (audit B-13).
+  // workspace only: a secret file anywhere else a command can read stays
+  // hidden, a link in the workspace to one included (audit B-13, B-16).
   const switchedOn = policy.readEnvFiles ? ` (require-not (subpath ${param(policy.workspace)}))` : "";
-  const secretEnv = `(require-all ${regexes([ENV_FILE])} (require-not ${regexes([ENV_TEMPLATE])}) (require-not (vnode-type DIRECTORY))${switchedOn})`;
-  rules.push(`(deny file-read-data ${secretEnv})`);
-  rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secretEnv}))`);
+  // The entries without exceptions share one regex filter: each filter adds to
+  // every command's start-up.
+  const plain = SECRET_PATTERNS.filter((entry) => entry.unless.length === 0).map((entry) => entry.match);
+  const excepted = SECRET_PATTERNS.filter((entry) => entry.unless.length > 0);
+  const entries = excepted.map(({ match, unless }) => `(require-all ${regexes([match])} (require-not ${regexes(unless)}))`);
+  const secret = `(require-all (require-any ${regexes(plain)} ${entries.join(" ")}) (require-not (vnode-type DIRECTORY))${switchedOn})`;
+  rules.push(`(deny file-read-data ${secret})`);
+  rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secret}))`);
+  // The rules match a path, so a secret file renamed, or its folder renamed
+  // (.aws for .aws/credentials), would be readable under the new name. So
+  // neither can be renamed or removed; a hard link to one is refused already.
+  rules.push(`(deny file-write-unlink ${secret})`);
+  rules.push(`(deny file-write-unlink (require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${switchedOn}))`);
   rules.push(...gitRules(`(subpath ${param(policy.workspace)})`));
 
   if (policy.network) {

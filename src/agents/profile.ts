@@ -231,7 +231,9 @@ function certificatesIn(path: string): string | undefined {
 function caCopies(threadTmp: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, pem] of Object.entries(caCertificates(source).certificates)) {
-    const copy = join(threadTmp, `desk-ca-${name}.pem`);
+    // .crt, not .pem: the sandbox hides *.pem files as likely keys
+    // (src/sandbox/secret-files.ts), and this one holds certificates only.
+    const copy = join(threadTmp, `desk-ca-${name}.crt`);
     // The temp folder is writable to the chat's commands: whatever is there,
     // a link included, is removed, never written through.
     rmSync(copy, { force: true });

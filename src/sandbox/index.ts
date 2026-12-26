@@ -14,8 +14,10 @@ import { BWRAP, BWRAP_MISSING, bwrapArgs } from "./bwrap.ts";
 import { NICE, NICE_ARGS } from "./nice.ts";
 import { killLeftovers, killTree } from "./processes.ts";
 import { BROWSERS_CACHE, isBrowserPort, MAC_TOOL_CACHES, SANDBOX_EXEC, seatbeltArgs } from "./seatbelt.ts";
+import { ENV_TEMPLATES } from "./secret-files.ts";
 
 export { killTree };
+export { isSecretFile, isSecretFolder } from "./secret-files.ts";
 
 // desk's own checkout: the code that is running now.
 const checkout = resolve(import.meta.dir, "../..");
@@ -230,11 +232,9 @@ function isStrayHead(path: string): boolean {
   return isHead && !GIT_HEADS.some((rule) => rule.test(path));
 }
 
-// .env files usually hold secrets, so commands and file tools can't read them
-// unless the owner turns readEnvFiles on for the workspace. These three names
-// are committed templates without values, so they stay readable. Any letter
-// case, as in isProtected.
-const ENV_TEMPLATES = [".env.example", ".env.sample", ".env.template"];
+// A .env file the sandbox hides, for the notes about tools such as Bun that
+// load .env files themselves. Which files are hidden is secret-files.ts's
+// list, .env files among them. Any letter case, as in isProtected.
 export function isSecretEnvName(name: string): boolean {
   const lower = name.toLowerCase();
   return lower.startsWith(".env") && !ENV_TEMPLATES.includes(lower);

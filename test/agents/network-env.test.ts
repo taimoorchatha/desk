@@ -93,7 +93,7 @@ test("an agent gets the proxy settings as they are, and each CA variable names a
   const env = await withEnv(network, () => agentEnv(profile, found, tmp));
   for (const name of ["HTTPS_PROXY", "http_proxy", "all_proxy", "NO_PROXY", "SSL_CERT_DIR"]) expect(env[name]).toBe(network[name as keyof typeof network]);
   for (const name of ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "AWS_CA_BUNDLE"]) {
-    expect(env[name]).toBe(join(tmp, `desk-ca-${name}.pem`));
+    expect(env[name]).toBe(join(tmp, `desk-ca-${name}.crt`));
     expect(readFileSync(env[name]!, "utf8")).toBe(`${certificate}\n`);
   }
   expect(env.TMPDIR).toBe(tmp);

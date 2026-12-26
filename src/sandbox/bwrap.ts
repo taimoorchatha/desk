@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { isInside, realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
-import { isSecretEnvName } from "./index.ts";
+import { secretsAtTop } from "./secret-files.ts";
 import { SYSTEM_PATH } from "./nice.ts";
 
 export const BWRAP_MISSING =
@@ -31,13 +31,13 @@ function envFiles(workspace: string): string[] {
   return names.map((name) => join(workspace, name));
 }
 
-// A secret .env gets /dev/null bound over it unless the owner lets the
-// workspace's .env files be read. bwrap follows a symlink to its target, so a
-// .env that links elsewhere hides its target; a folder can't take /dev/null.
-function hiddenEnvFiles(policy: SandboxPolicy): string[] {
-  if (policy.readEnvFiles) return [];
-  const secret = envFiles(policy.workspace).filter((path) => isSecretEnvName(basename(path)));
-  return secret.filter((path) => existsSync(path) && statSync(path).isFile());
+// Each secret file at the top of the workspace (secretsAtTop) gets /dev/null
+// bound over it and each secret folder an empty tmpfs, unless the owner lets
+// the workspace's be read. bwrap follows a symlink to its target, so a file
+// that links elsewhere hides its target.
+function hiddenSecrets(policy: SandboxPolicy): { files: string[]; folders: string[] } {
+  if (policy.readEnvFiles) return { files: [], folders: [] };
+  return secretsAtTop(policy.workspace);
 }
 
 // A symlink is skipped: bwrap follows it, and its real path is in the list too.
@@ -146,7 +146,7 @@ export function bwrapArgs(argv: string[], givenPolicy: SandboxPolicy, givenHomes
     else args.push("--ro-bind", "/dev/null", path);
   }
   // A bind mount moves with its folder, so renaming a parent can't free the file.
-  const hiddenEnv = hiddenEnvFiles(policy);
+  const secrets = hiddenSecrets(policy);
   // A protected file inside a hidden folder is already out of reach under its
   // tmpfs; binding it back from the host would make it readable again. When
   // it is a symlink, its target elsewhere is covered with /dev/null like a
@@ -154,14 +154,15 @@ export function bwrapArgs(argv: string[], givenPolicy: SandboxPolicy, givenHomes
   const isInHidden = (path: string) => policy.hidden.some((hidden) => isInside(hidden, path));
   const isFile = (path: string) => isRealEntry(path) && statSync(path).isFile();
   const hiddenTargets = policy.protected.filter(isInHidden).map(realish).filter((path) => !isInHidden(path) && isFile(path));
-  const covered = [...hiddenEnv, ...hiddenTargets];
+  const covered = [...secrets.files, ...hiddenTargets];
   const bound = [...policy.protected, ...envFiles(policy.workspace)].filter((path) => isRealEntry(path) && !isInHidden(path));
-  for (const folder of foldersAbove(bound, roots)) args.push("--bind", folder, folder);
+  for (const folder of foldersAbove([...bound, ...secrets.files, ...secrets.folders], roots)) args.push("--bind", folder, folder);
   // After the .git binds, which would otherwise mount a file inside .git back
   // over its read-only bind or its cover.
   args.push(...gitBinds(policy.workspace));
   for (const path of bound.filter((path) => !covered.includes(path))) args.push("--ro-bind", path, path);
-  for (const path of hiddenEnv) args.push("--ro-bind", "/dev/null", path);
+  for (const path of secrets.files) args.push("--ro-bind", "/dev/null", path);
+  for (const path of secrets.folders) args.push("--tmpfs", path);
   for (const path of bound.filter((path) => hiddenTargets.includes(path))) args.push("--ro-bind", "/dev/null", path);
   // On most distros /var/run links to /run, and bwrap can't bind through a
   // link, so each socket is covered once at its real path.
