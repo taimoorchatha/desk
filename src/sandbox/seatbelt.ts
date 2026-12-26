@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { realish } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { checkoutRoots } from "./index.ts";
-import { SECRET_PARENT_PATTERNS, SECRET_PATTERNS } from "./secret-files.ts";
+import { SECRET_PARENT_PATTERNS, SECRET_PATTERNS, secretsAtTop } from "./secret-files.ts";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -222,13 +222,16 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // owner opened on purpose (policy.granted): ~/.aws for an AWS server.
   const lifted = [...policy.writable, ...(policy.granted ?? []), ...(policy.readEnvFiles ? [policy.workspace] : [])];
   const notLifted = lifted.length > 0 ? ` (require-not (require-any ${subpaths(lifted)}))` : "";
-  // One filter for some of the entries. Those without exceptions share one
-  // regex: each filter adds to every command's start-up.
+  // One filter for some of the entries. Entries with the same exceptions
+  // (none, or the five id_* keys' *.pub) share one regex: each filter adds to
+  // every command's start-up.
   const anyOf = (entries: typeof SECRET_PATTERNS) => {
-    const plain = entries.filter((entry) => entry.unless.length === 0).map((entry) => entry.match);
-    const excepted = entries.filter((entry) => entry.unless.length > 0);
-    const filters = excepted.map(({ match, unless }) => `(require-all ${regexes([match])} (require-not ${regexes(unless)}))`);
-    if (plain.length > 0) filters.unshift(regexes(plain));
+    const byExceptions = Map.groupBy(entries, (entry) => entry.unless.join(" "));
+    const filters = [...byExceptions.values()].map((group) => {
+      const matches = regexes(group.map((entry) => entry.match));
+      const unless = group[0]!.unless;
+      return unless.length === 0 ? matches : `(require-all ${matches} (require-not ${regexes(unless)}))`;
+    });
     return `(require-any ${filters.join(" ")})`;
   };
   const notFolder = "(require-not (vnode-type DIRECTORY))";
@@ -243,17 +246,19 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // (.aws for .aws/credentials), would be readable under the new name. So
   // neither can be renamed or removed; a hard link to one is refused already,
   // and a .env can't be written at all (above). *.pem, *.key, *.p12 and *.pfx
-  // are pinned only at the top of the workspace: packages ship test keys
+  // are pinned only at the top of the workspace, those there when the command
+  // starts, as bwrap hides them: packages ship test keys
   // (node_modules/agent-base/test/ssl-cert-snakeoil.key) and repos track
   // fixture keys, and pinning those broke rm -rf node_modules and git
   // checkout. One deeper down can be renamed and read (SECURITY.md L-1).
+  // They are listed by path, with the other secret files at the top, not
+  // matched by a regex that counts the workspace's folders: that regex added
+  // 5 ms to every command's start-up.
   // clonefile(2) on a pinned folder would copy its files under a new name, so
   // it is refused too; cloning a file needs its bytes, which are denied.
   const pinned = `(require-all ${anyOf(others.filter((entry) => !byExtension(entry)))} ${notFolder}${notLifted})`;
-  // The regex's count of folders pins it to the workspace's own entries.
-  const atTop = `(require-all (subpath ${param(policy.workspace)}) (regex #"^${"/[^/]+".repeat(policy.workspace.split("/").length)}$"))`;
-  const byExtensionAtTop = `(require-all ${atTop} ${anyOf(others.filter(byExtension))} ${notFolder}${switchedOn})`;
-  rules.push(`(deny file-write-unlink ${pinned} ${byExtensionAtTop})`);
+  const atTop = policy.readEnvFiles ? [] : secretsAtTop(policy.workspace).files;
+  rules.push(`(deny file-write-unlink ${pinned} ${literals(atTop)})`);
   const secretParent = `(require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${notLifted})`;
   rules.push(`(deny file-write-unlink ${secretParent})`);
   rules.push(`(deny file-clone ${secretParent})`);
