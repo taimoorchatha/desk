@@ -294,6 +294,12 @@ Six surfaces, each read by an auditor and checked by a skeptic that tried to ref
 |---|---|---|---|---|
 | SBX-1 | An installed (compiled) desk protects none of a desk checkout's guard-rail files, because the checkout resolves to `/`. | `src/sandbox/index.ts` | Find a desk checkout by its content. | refuted: by design, as m3.md and SECURITY.md say; guard rails protect the code desk itself runs, and an installed binary never runs the checkout |
 
+## What desk sends: review of SECURITY.md's network section (2026-12-25)
+
+| ID | Finding | Where | Fix | Status |
+|---|---|---|---|---|
+| PRIV-1 | When Bun itself crashes on macOS, its crash handler runs `curl` to `bun.report` with the version, OS, CPU, Bun features in use and native stack offsets. Reproduced with a binary built with desk's flags and a logging fake `curl` on PATH. `DO_NOT_TRACK=1` or `BUN_ENABLE_CRASH_REPORTING=0` in the starting environment stops it; setting either from inside the process doesn't. | Bun 1.4.5; `src/service/index.ts` `SERVICE_ENV`, `src/dev.ts` `PASSED_ON` | SECURITY.md now names it and its off switches. Owner's call: add `BUN_ENABLE_CRASH_REPORTING: "0"` to `SERVICE_ENV` (with a test on the plist and the systemd unit), and pass the two names on in `dev.ts`. Both are guard-rail files. | open, owner's call |
+
 ## Not yet audited
 
 - **The cross-surface review** (paths that span areas, such as a remote box's output reaching a peer chat that approves a YOLO step): stopped by the model provider's safeguards in Audit 1; done in Audit 2 (XS-1, XS-2).

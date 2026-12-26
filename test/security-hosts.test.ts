@@ -13,6 +13,9 @@ const HEADING = "\n## What desk sends, and where\n";
 // Addresses a dependency uses that no file in src/ spells out.
 const FROM_DEPENDENCIES = ["api.anthropic.com"]; // the Anthropic SDK's default base URL
 
+// Sent by Bun itself when the runtime crashes, never by desk's code.
+const FROM_RUNTIME = ["bun.report"];
+
 // Named in src/ but never requested.
 const NOT_REQUESTED = ["www.apple.com"]; // the launchd plist's DTD identifier, an XML name
 const NOT_SHIPPED = ["src/web/preview.html"]; // a static styling sample, not served or bundled
@@ -84,6 +87,14 @@ test("SECURITY.md has a 'What desk sends, and where' section that rules out tele
   expect(section).toContain("no telemetry");
 });
 
+// Bun's crash handler runs curl to bun.report unless the starting environment
+// says not to; only that environment counts, not process.env set later.
+test("the section owns up to Bun's crash report and names its off switches", () => {
+  const section = sendsSection();
+  expect(section).not.toMatch(/no telemetry[^.]*crash reports/);
+  for (const words of ["bun.report", "DO_NOT_TRACK=1", "BUN_ENABLE_CRASH_REPORTING=0"]) expect(section).toContain(words);
+});
+
 test("the scan finds the hosts desk is known to reach", async () => {
   const hosts = await hostsInSource();
   for (const host of ["api.github.com", "mcp.notion.com", "auth.openai.com", "storage.googleapis.com"]) expect(hosts.has(host)).toBe(true);
@@ -118,8 +129,8 @@ test("every outbound host in src/ is named in SECURITY.md's section", async () =
   const section = sendsSection();
   const hosts = await hostsInSource();
   const unlisted = [...hosts].filter(([host]) => !names(section, host)).map(([host, where]) => `${host} (${where})`);
-  const missingDeps = FROM_DEPENDENCIES.filter((host) => !names(section, host));
-  expect([...unlisted, ...missingDeps]).toEqual([]);
+  const missingOthers = [...FROM_DEPENDENCIES, ...FROM_RUNTIME].filter((host) => !names(section, host));
+  expect([...unlisted, ...missingOthers]).toEqual([]);
 });
 
 const realFetch = globalThis.fetch;

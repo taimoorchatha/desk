@@ -33,7 +33,7 @@ Out of scope: the allowances and open gaps below, which are known; anything that
 
 ## What desk sends, and where
 
-desk has no telemetry, analytics, crash reports or usage pings. Nothing it sends carries an install id, except the ChatGPT sign-in's host id below, which OpenAI requires. This list was checked against the code, not the docs, on 2026-12-25. `test/security-hosts.test.ts` fails if an http(s) or ws(s) address written out in `src/` isn't named here. It can't see a host built at run time or given as a bare hostname.
+desk has no telemetry, analytics or usage pings, and only the crash report of Bun, its runtime, below. Nothing it sends carries an install id, except the ChatGPT sign-in's host id below, which OpenAI requires. This list was checked against the code, not the docs, on 2026-12-25. `test/security-hosts.test.ts` fails if an http(s) or ws(s) address written out in `src/` isn't named here. It can't see a host built at run time or given as a bare hostname.
 
 - **The page in your browser talks only to desk.** Its policy allows `connect-src 'self'` and `img-src 'self' data:`, so it loads nothing from elsewhere. An image in a reply is shown as a link and not loaded. Links open only when you click them, with no Referer.
 - **Your model provider.** Each message you send, and each step of the reply, sends the chat's request with your key to that chat's provider. The request holds the system prompt, the history, tool results, screenshots and the tool list. The providers are Anthropic (`api.anthropic.com`, or the base URL your `ant` profile or `ANTHROPIC_BASE_URL` names), OpenAI (`api.openai.com`), OpenRouter (`openrouter.ai`), Groq (`api.groq.com`), Together (`api.together.ai`), or the address you gave for any other endpoint or local server.
@@ -47,6 +47,10 @@ desk has no telemetry, analytics, crash reports or usage pings. Nothing it sends
   - A checkout (`bun run dev`) never asks.
   - `desk update`, which only you run, also downloads the release and its `SHASUMS256.txt` from `github.com`, or through your `gh` while the repo is private. `install.sh` downloads from the same place.
   - No chat can start either.
+- **A crash inside Bun.** If desk's runtime itself crashes (a fault inside Bun, not a desk error), Bun runs `curl` to send `bun.report` its version, the OS and CPU type, which Bun features were in use, and native stack offsets. Bun says it holds no source code or personal data. desk's own code never sends it.
+  - It is on by default on macOS, in the installed binary and from a checkout. Linux wasn't checked.
+  - To turn it off, put `DO_NOT_TRACK=1` or `BUN_ENABLE_CRASH_REPORTING=0` in the environment desk starts with. Setting it from inside desk has no effect.
+  - Not yet possible for the service, whose environment is fixed and sets neither, or for `bun run dev`, which passes neither to the desk it starts. Both are guard-rail files, so that waits for the owner.
 - **Sign in with ChatGPT.** It runs only when you click to sign in. Discovery, the code exchange, token refresh and revoking a token go to `auth.openai.com`, and you approve the sign-in there in your own browser. The token goes only to `api.openai.com`.
   - **The host id.** The authorize address carries `ext_agent_host_id`, a random `urn:uuid` made once per install and kept through sign-out, because OpenAI's agent sign-in requires it. After the first sign-in, it also carries your account's email as `login_hint`.
   - **While signed in,** desk renews the token on a timer before it expires. Signing out revokes it.
