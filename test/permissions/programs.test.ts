@@ -64,10 +64,13 @@ test("desk is sure behind known options, and unsure from the word after one it d
   expect(unsureWord("nice -5 curl x")).toBe("curl");
 });
 
-test("desk is unsure after a wrapper it doesn't read and after find's -exec, but not after find without one", () => {
+test("desk is unsure after a wrapper it doesn't read, find's -exec and a built program name, but not after find without one", () => {
   expect(unsureWord("script -q /dev/null curl x")).toBe("-q");
   expect(unsureWord("sudo watch curl x")).toBe("curl");
   expect(unsureWord("find . -type f -exec curl {} ;")).toBe("curl");
   expect(unsureWord("find . -name curl")).toBeUndefined();
   expect(unsureWord("grep curl x")).toBeUndefined();
+  expect(unsureWord("$E curl x")).toBe("curl");
+  expect(unsureWord("sudo `true` curl x")).toBe("curl");
+  expect(unsureWord("X=$Y make x")).toBeUndefined();
 });

@@ -127,6 +127,12 @@ test("a deny catches its command named in ANSI-C or locale quoting, which the sh
   expectEffect("allow", ["echo $'curl x'", "printf $'\\x63url'"], [deny("curl*")]);
 });
 
+test("a deny catches its command behind an expansion that may turn out empty, which leaves the next word the program", () => {
+  const commands = ["$E curl x", "${E} curl x", "$(true) curl x", "`true` curl x", "env $E curl x", "nice $E curl x", "echo a | xargs $E curl x"];
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("allow", ["$EDITOR notes.txt", "X=$Y make"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

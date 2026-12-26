@@ -179,8 +179,9 @@ export function programsOf(words: string[]): number[] {
 
 // programsOf's reading, and where desk stops being sure of it: `unsureFrom`
 // is the index of the first word that may run as a program though desk can't
-// tell, behind a wrapper option it doesn't know, a program in UNREAD or find's
-// -exec, and -1 when it can tell. Every word from there on may be the program.
+// tell, behind a wrapper option it doesn't know, a program in UNREAD, find's
+// -exec or a program name built at run time, and -1 when it can tell. Every
+// word from there on may be the program.
 export function readPrograms(words: string[]): { programs: number[]; unsureFrom: number } {
   const programs: number[] = [];
   let unsureFrom = -1;
@@ -191,6 +192,9 @@ export function readPrograms(words: string[]): { programs: number[]; unsureFrom:
     const isFirstDoubt = unsureFrom === -1;
     if (UNREAD.includes(name) && isFirstDoubt) unsureFrom = at + 1;
     if (name === "find" && isFirstDoubt) unsureFrom = findRunsAt(words, at + 1);
+    // An expansion that turns out empty vanishes, so `$E curl x` runs curl.
+    const isBuilt = /[$`]/.test(words[at]!);
+    if (isBuilt && isFirstDoubt) unsureFrom = at + 1;
     const wrapper = WRAPPERS.get(name);
     if (wrapper === undefined) break;
     const wrapped = wrappedAt(words, at + 1, wrapper);
