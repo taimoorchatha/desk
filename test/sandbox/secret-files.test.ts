@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkPolicy } from "../../src/sandbox/check-policy.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
-import { isSecretFile, isSecretFolder, SECRET_RG_EXCLUDES } from "../../src/sandbox/secret-files.ts";
+import { isSecretFile, isSecretFolder, SECRET_RG_EXCLUDES, secretsAtTop } from "../../src/sandbox/secret-files.ts";
 import { skipWithoutSandbox } from "./required.ts";
 
 describe("which files are secret", () => {
@@ -126,6 +126,23 @@ function runIn(command: string, readEnvFiles = false): Promise<string> {
   child.stderr!.on("data", (chunk) => (output += chunk));
   return new Promise((resolve) => child.once("close", () => resolve(output)));
 }
+
+// bwrap asks before every command and checks before every run, while a build
+// or a watcher may be making and removing files at the top of the workspace.
+test("finding the secret files at the top never fails on a file that vanished", async () => {
+  const folder = join(base, "churn");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "server.pem"), "SECRET\n");
+  // A file where a listed path expects a folder (.kube/config).
+  writeFileSync(join(folder, ".kube"), "");
+  const churn = Bun.spawn(["/bin/sh", "-c", "while true; do for i in 1 2 3 4 5 6 7 8; do : > tmp$i.o; : > tmp$i.key; done; rm -f tmp*; done"], { cwd: folder });
+  try {
+    for (let i = 0; i < 400; i++) expect(secretsAtTop(folder).files).toContain(join(folder, "server.pem"));
+  } finally {
+    churn.kill();
+    await churn.exited;
+  }
+});
 
 describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
   test("a key or credentials file can't be read", async () => {

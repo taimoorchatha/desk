@@ -18,7 +18,7 @@
 // Letter case is ignored. Only a file's bytes are hidden: its name still shows
 // to stat, so ls and git status work, and a folder that matches a file's name
 // (a Python virtualenv named .env) stays readable.
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 type SecretName = { name: string; unless?: string[]; why: string };
@@ -158,12 +158,34 @@ export const SECRET_RG_EXCLUDES = SECRET_FILES.map((entry) => {
 // one, is left out: bwrap can't mount through a link (#100), and hiding a
 // link to / would hide everything. Those, like any secret file deeper down,
 // are SECURITY.md's L-1.
+// Called before every Linux command and every check, while a build may be
+// making and removing files here: names are tested first, so only the few
+// matches are looked at on disk, and one that vanished is simply left out.
 export function secretsAtTop(folder: string): { files: string[]; folders: string[] } {
-  const topLevel = readdirSync(folder).map((name) => join(folder, name));
-  const byPath = SECRET_FILES.filter((entry) => entry.name.includes("/")).map((entry) => join(folder, entry.name.replace(/\/$/, "")));
-  const isUnderRealFolder = (path: string) => existsSync(dirname(path)) && realpathSync(dirname(path)) === dirname(path);
-  const candidates = [...new Set([...topLevel, ...byPath])].filter((path) => existsSync(path) && isUnderRealFolder(path));
-  const files = candidates.filter((path) => statSync(path).isFile() && isSecretFile(path));
-  const folders = candidates.filter((path) => lstatSync(path).isDirectory() && isSecretFolder(path));
+  const files: string[] = [];
+  const folders: string[] = [];
+  if (!isRealFolder(folder)) return { files, folders };
+  const topLevel = readdirSync(folder).filter((name) => isSecretFile(name) || isSecretFolder(name));
+  const byPath = SECRET_FILES.filter((entry) => entry.name.includes("/")).map((entry) => entry.name.replace(/\/$/, ""));
+  const named = [...new Set([...topLevel, ...byPath])].map((name) => join(folder, name));
+  for (const path of named) {
+    const isUnderRealFolder = dirname(path) === folder || isRealFolder(dirname(path));
+    if (!isUnderRealFolder) continue;
+    if (isSecretFolder(path)) {
+      if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) folders.push(path);
+      continue;
+    }
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) files.push(path);
+  }
   return { files, folders };
+}
+
+// Whether `path` is a folder reached through no link; false once it is gone,
+// or when it is a file (a .kube file where .kube/config would be).
+function isRealFolder(path: string): boolean {
+  try {
+    return realpathSync(path) === path && lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
