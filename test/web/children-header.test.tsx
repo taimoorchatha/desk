@@ -85,13 +85,44 @@ test("a parent says how many chats it has, and the line lists them with their as
   const { createRoot } = await import("react-dom/client");
   root = createRoot(dom.container);
   await act(async () => root.render(<StoreContext.Provider value={store}><ChildHeader thread="a" /></StoreContext.Provider>));
-  const toggle = find(dom.container, (node) => node.tagName === "button");
+  const toggle = find(dom.container, (node) => node.tagName === "button" && node.attributes["aria-expanded"] !== undefined);
   expect(toggle.textContent).toBe("↳ 2 chats");
   expect(findAll(dom.container, (node) => node.tagName === "li")).toEqual([]);
 
   await act(async () => reactProps(toggle).onClick());
   const items = findAll(dom.container, (node) => node.tagName === "li").map((item) => item.textContent);
-  expect(items.sort()).toEqual(["Book flights", "Find hotels! needs you"]);
+  expect(items.sort()).toEqual(["Book flights", "Find hotels!Needs you: Allow undefined?"]);
+});
+
+test("Needs you (N) at the top of a chat's chats lists only those that need the owner, and goes once none does (issue #140)", async () => {
+  const store = storeWith([
+    created("a", "Plan the trip"),
+    created("b", "Book flights", childOf("a")),
+    created("c", "Find hotels", childOf("a")),
+    created("d", "Rent a car", childOf("a")),
+    event("c", "needs.you", { need: "answer", next: "pick a hotel" }),
+    event("d", "perm.asked", { askId: "k1", tool: "run_command" }),
+  ]);
+  dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  root = createRoot(dom.container);
+  await act(async () => root.render(<StoreContext.Provider value={store}><ChildHeader thread="a" /></StoreContext.Provider>));
+  const filter = () => find(dom.container, (node) => node.tagName === "button" && node.attributes["aria-pressed"] !== undefined);
+  const items = () => findAll(dom.container, (node) => node.tagName === "li").map((item) => item.textContent);
+  expect(filter().textContent).toBe("Needs you (2)");
+  expect(filter().attributes["aria-pressed"]).toBe("false");
+  expect(items()).toEqual([]);
+
+  await act(async () => reactProps(filter()).onClick());
+  expect(filter().attributes["aria-pressed"]).toBe("true");
+  expect(items().sort()).toEqual(["Find hotels!Needs you: pick a hotel", "Rent a car!Needs you: Allow run_command?"]);
+
+  await act(async () => {
+    store.apply({ type: "event", event: event("c", "msg.user", { text: "the first", clientId: "m1" }) });
+    store.apply({ type: "event", event: event("d", "perm.answered", { askId: "k1", decision: "allow_once" }) });
+  });
+  expect(filter()).toBeUndefined();
+  expect(items()).toEqual([]);
 });
 
 test("the task a chat gave is shown with who gave it, and the owner's own message is left to the chat", () => {

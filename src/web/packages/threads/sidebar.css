@@ -9,6 +9,10 @@
 .sidebar .row-menu span { padding: 4px 8px; font-size: 13px; color: var(--muted); }
 .sidebar input.rename { flex: 1; min-width: 0; padding: 2px 6px; border: 1px solid var(--accent); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
 .sidebar li .error { position: absolute; top: 100%; left: 8px; z-index: 10; padding: 2px 6px; background: var(--surface); }
+/* "Needs you (N)" at the top of the list, in the needs-you mark's gold; pressed,
+   it shows only the chats that need the owner. */
+.sidebar button.needs-filter { width: auto; margin-bottom: var(--gap); padding: 2px 10px; border: 1px solid #f2c14e; border-radius: 12px; background: none; color: var(--text); font-size: 13px; }
+.sidebar button.needs-filter[aria-pressed="true"] { background: #f2c14e; color: #2b2100; }
 /* Pinned threads, folded at the top of the list. */
 .sidebar .pinned { margin-bottom: var(--gap); }
 .sidebar .pinned summary { cursor: pointer; color: var(--muted); font-size: 13px; }

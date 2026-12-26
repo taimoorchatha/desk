@@ -1,5 +1,6 @@
-// The thread list: desk's name, New thread, the pinned chats, every other
-// thread with its marks, the archived ones folded away at the bottom, a Settings link and desk's version.
+// The thread list: desk's name, New thread, a "Needs you (N)" filter while a
+// chat needs the owner, the pinned chats, every other thread with its marks,
+// the archived ones folded away at the bottom, a Settings link and desk's version.
 // Under 700 px, where the panes become a list of rows (docs/spec/mobile.md),
 // everything below New thread is a drawer under a top bar, opened by its
 // Threads button and closed again by picking a link; the bar's Commands button
@@ -14,7 +15,7 @@ import { Slot, useRegistry, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
 import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
-import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads } from "../children/tree.ts";
+import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads, type Tree } from "../children/tree.ts";
 import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
@@ -32,6 +33,17 @@ const PINNED_FOLDED_KEY = "desk.pinnedFolded";
 // the thread list. A row whose props are unchanged keeps its last render; its
 // marks follow their own chat.
 const Row = memo(ThreadRow);
+
+// The chats in the list that need the owner, themselves or in one of their
+// branches, for the "Needs you (N)" filter. A workflow's agents have no row,
+// as the list draws none for them.
+function needingChats(store: Store, listed: ThreadSummary[], tree: Tree): ThreadSummary[] {
+  const { events } = store.get();
+  const isChatRow = (thread: ThreadSummary) => (thread.chat ?? thread.id) === thread.id && thread.childBy !== "workflow";
+  const isOpen = (thread: ThreadSummary) => !thread.archived && thread.kind !== "imported";
+  const needsYou = (chat: ThreadSummary) => [chat, ...(tree.branches.get(chat.id) ?? [])].some((each) => hasOpenAsk(events.get(each.id)));
+  return listed.filter((thread) => isChatRow(thread) && isOpen(thread) && needsYou(thread));
+}
 
 // A chat is one row; clicking it goes back to the branch you last viewed, if it still exists.
 function lastBranchOf(store: Store, chat: string): string {
@@ -68,6 +80,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   // Chats whose chats are unfolded, and the New chat under this one asked for.
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
   const [under, setUnder] = useState<Under | undefined>();
+  const [isNeedsOnly, setNeedsOnly] = useState(false);
   const isSearching = query.trim() !== "";
   // The latest of what a click uses, so the rows' callbacks never change.
   const clickWith = useRef({ onThreadClick, isNarrow });
@@ -91,6 +104,10 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const listed = useMemo(() => listedThreads(threads), [threads]);
   const pinned = useMemo(() => pinnedChats(listed), [listed]);
   const tree = useMemo(() => withoutPinned(buildTree(listed), pinned), [listed, pinned]);
+  // The filter turns itself off once nothing needs the owner, so the list comes back.
+  const needing = needingChats(store, listed, tree);
+  const showsNeedsOnly = isNeedsOnly && needing.length > 0 && !isSearching;
+  const showsWholeList = !isSearching && !showsNeedsOnly;
   const [isPinnedFolded, setPinnedFolded] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(PINNED_FOLDED_KEY) === "1");
   const rememberPinnedFold = (isOpen: boolean) => {
     setPinnedFolded(!isOpen);
@@ -212,15 +229,21 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
         </button>
       )}
       <div className="drawer">
+        {!isSearching && needing.length > 0 && (
+          <button className="needs-filter" aria-pressed={showsNeedsOnly} onClick={() => setNeedsOnly(!showsNeedsOnly)}>
+            Needs you ({needing.length})
+          </button>
+        )}
         {isSearching && <SearchResults query={query.trim()} store={store} onPick={pick} />}
-        {!isSearching && pinned.length > 0 && (
+        {showsNeedsOnly && <ul className="needs-only">{needing.map((thread) => row(thread))}</ul>}
+        {showsWholeList && pinned.length > 0 && (
           <details className="pinned" open={!isPinnedFolded} onToggle={(e) => rememberPinnedFold(e.currentTarget.open)}>
             <summary>Pinned ({pinned.length})</summary>
             <ul onDragOver={allowPinnedDrop} onDrop={dropOnPinned}>{pinned.flatMap((thread) => treeRows(thread, 0))}</ul>
           </details>
         )}
-        {!isSearching && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}
-        {!isSearching && tree.archived.length > 0 && (
+        {showsWholeList && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}
+        {showsWholeList && tree.archived.length > 0 && (
           <details className="archived">
             <summary>Archived ({tree.archived.length})</summary>
             <ul>{tree.archived.map((thread) => row(thread))}</ul>
