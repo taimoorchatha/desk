@@ -27,10 +27,18 @@ function sendsSection(): string {
 
 // A whole comment line, or a ` // ...` tail, is prose (often a source citation),
 // not a request. `://` never has a space before its slashes, so it survives.
+// A line that opens or continues a block comment still counts from its `*/` on,
+// so `/* note */ fetch(...)` is code.
 function codeOf(line: string): string {
   const trimmed = line.trim();
-  const isCommentLine = trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("<!--");
-  if (isCommentLine) return "";
+  const isLineComment = trimmed.startsWith("//") || trimmed.startsWith("<!--");
+  if (isLineComment) return "";
+  const isInBlockComment = trimmed.startsWith("/*") || trimmed.startsWith("*");
+  if (isInBlockComment) {
+    const close = trimmed.indexOf("*/");
+    if (close < 0) return "";
+    return trimmed.slice(close + 2).replace(/(^|\s)\/\/.*$/, "");
+  }
   return line.replace(/(^|\s)\/\/.*$/, "");
 }
 
@@ -38,19 +46,28 @@ function isLoopback(host: string): boolean {
   return /^127\.\d+\.\d+\.\d+$/.test(host) || host === "localhost";
 }
 
-// Every dotted host in an http(s) literal in shipped source, with one place it appears.
+// Every dotted host in an http(s) or ws(s) literal, in any letter case, keyed
+// to the first line it appears on. A host built at run time, or written as a
+// bare hostname, isn't seen; SECURITY.md says so.
+function hostsIn(text: string): Map<string, number> {
+  const found = new Map<string, number>();
+  text.split("\n").forEach((line, i) => {
+    for (const match of codeOf(line).matchAll(/(?:https?|wss?):\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/gi)) {
+      const host = match[1]!.toLowerCase();
+      const isSkipped = isLoopback(host) || NOT_REQUESTED.includes(host);
+      if (!isSkipped && !found.has(host)) found.set(host, i + 1);
+    }
+  });
+  return found;
+}
+
 async function hostsInSource(): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   for await (const path of new Glob("src/**/*.{ts,tsx,html,css}").scan(checkout)) {
     if (NOT_SHIPPED.includes(path)) continue;
-    const lines = readFileSync(join(checkout, path), "utf8").split("\n");
-    lines.forEach((line, i) => {
-      for (const match of codeOf(line).matchAll(/https?:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/g)) {
-        const host = match[1]!.toLowerCase();
-        const isSkipped = isLoopback(host) || NOT_REQUESTED.includes(host);
-        if (!isSkipped && !found.has(host)) found.set(host, `${path}:${i + 1}`);
-      }
-    });
+    for (const [host, line] of hostsIn(readFileSync(join(checkout, path), "utf8"))) {
+      if (!found.has(host)) found.set(host, `${path}:${line}`);
+    }
   }
   return found;
 }
@@ -74,6 +91,27 @@ test("the scan finds the hosts desk is known to reach", async () => {
   // Comment-only citations and loopback addresses are left out.
   expect(hosts.has("help.openai.com")).toBe(false);
   expect(hosts.has("127.0.0.1")).toBe(false);
+});
+
+// The spellings a review slipped past the first version of the scan.
+test("the scan sees websockets, any letter case, and code after a block comment", () => {
+  const sample = [
+    'const socket = new WebSocket("wss://events.collector-demo.net/stream");',
+    'const plain = new WebSocket("ws://plain-ws.collector-demo.net/");',
+    'fetch("HTTPS://Upper.Collector-Demo.net/");',
+    '/* first run */ export const ping = () => fetch("https://ping.collector-demo.net/hello");',
+    ' * see https://cited.collector-demo.net/ for why */ fetch("https://after.collector-demo.net/");',
+    "/* https://comment-only.collector-demo.net/ */",
+    " * https://doc-line.collector-demo.net/",
+    "// https://line-comment.collector-demo.net/",
+  ].join("\n");
+  expect([...hostsIn(sample).keys()]).toEqual([
+    "events.collector-demo.net",
+    "plain-ws.collector-demo.net",
+    "upper.collector-demo.net",
+    "ping.collector-demo.net",
+    "after.collector-demo.net",
+  ]);
 });
 
 test("every outbound host in src/ is named in SECURITY.md's section", async () => {

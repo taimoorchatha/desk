@@ -33,7 +33,7 @@ Out of scope: the allowances and open gaps below, which are known; anything that
 
 ## What desk sends, and where
 
-desk has no telemetry, analytics, crash reports or usage pings. Nothing it sends carries an install id, except the ChatGPT sign-in's host id below, which OpenAI requires. This list was checked against the code, not the docs, on 2026-12-25. `test/security-hosts.test.ts` fails if a new web address appears in `src/` without being named here.
+desk has no telemetry, analytics, crash reports or usage pings. Nothing it sends carries an install id, except the ChatGPT sign-in's host id below, which OpenAI requires. This list was checked against the code, not the docs, on 2026-12-25. `test/security-hosts.test.ts` fails if an http(s) or ws(s) address written out in `src/` isn't named here. It can't see a host built at run time or given as a bare hostname.
 
 - **The page in your browser talks only to desk.** Its policy allows `connect-src 'self'` and `img-src 'self' data:`, so it loads nothing from elsewhere. An image in a reply is shown as a link and not loaded. Links open only when you click them, with no Referer.
 - **Your model provider.** Each message you send, and each step of the reply, sends the chat's request with your key to that chat's provider. The request holds the system prompt, the history, tool results, screenshots and the tool list. The providers are Anthropic (`api.anthropic.com`, or the base URL your `ant` profile or `ANTHROPIC_BASE_URL` names), OpenAI (`api.openai.com`), OpenRouter (`openrouter.ai`), Groq (`api.groq.com`), Together (`api.together.ai`), or the address you gave for any other endpoint or local server.
