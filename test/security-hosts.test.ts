@@ -20,12 +20,16 @@ const FROM_RUNTIME = ["bun.report"];
 const NOT_REQUESTED = ["www.apple.com"]; // the launchd plist's DTD identifier, an XML name
 const NOT_SHIPPED = ["src/web/preview.html"]; // a static styling sample, not served or bundled
 
-function sendsSection(): string {
+function sectionOf(heading: string): string {
   const security = readFileSync(join(checkout, "SECURITY.md"), "utf8");
-  const start = security.indexOf(HEADING);
+  const start = security.indexOf(heading);
   if (start < 0) return "";
-  const end = security.indexOf("\n## ", start + HEADING.length);
+  const end = security.indexOf("\n## ", start + heading.length);
   return security.slice(start, end < 0 ? undefined : end);
+}
+
+function sendsSection(): string {
+  return sectionOf(HEADING);
 }
 
 // A whole comment line, or a ` // ...` tail, is prose (often a source citation),
@@ -93,6 +97,15 @@ test("the section owns up to Bun's crash report and names its off switches", () 
   const section = sendsSection();
   expect(section).not.toMatch(/no telemetry[^.]*crash reports/);
   for (const words of ["bun.report", "DO_NOT_TRACK=1", "BUN_ENABLE_CRASH_REPORTING=0"]) expect(section).toContain(words);
+});
+
+// On macOS a network-off command reached the network through nsurlsessiond
+// (`nscurl -bg`) and mDNSResponder; seatbelt.ts allows looking both up.
+test("the section doesn't promise a network-off command sends nothing on macOS", () => {
+  const commands = sendsSection().split("\n- ").find((bullet) => bullet.startsWith("**Commands and the agent's browser.**")) ?? "";
+  expect(commands).toContain("system services");
+  const stillAllows = sectionOf("\n## What the default sandbox still allows\n");
+  for (const words of ["nsurlsessiond", "com.apple.dnssd.service", "PRIV-2"]) expect(stillAllows).toContain(words);
 });
 
 test("the scan finds the hosts desk is known to reach", async () => {
