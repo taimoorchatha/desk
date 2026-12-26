@@ -8,8 +8,8 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, LaunchOptions, Page, Response } from "playwright-core";
 import { z } from "zod";
-import { isSecretEnvName } from "../sandbox/index.ts";
-import { ENV_REFUSAL, isInside, realish } from "../tools/paths.ts";
+import { isSecretFile, isSecretFolder } from "../sandbox/index.ts";
+import { isInside, realish, secretRefusal } from "../tools/paths.ts";
 import { credentialMasks, FIELD_ROLES, fieldKind, type FieldInfo, fieldName, MASKED, typingTarget } from "./fields.ts";
 import { onPage, ownerInput, type OwnerInput } from "./owner-input.ts";
 import { cleanTitle, cleanUrl, PAGE_TEXT_CAP, renderSnapshot, type SnapNode } from "./page-text.ts";
@@ -86,9 +86,11 @@ export function fileRefusal(workspace: string, readEnvFiles: boolean) {
       return (err as Error).message;
     }
     if (!isInside(workspace, real)) return `${path} is outside the workspace (${workspace})`;
-    // Both names, so a link to a .env and a .env linking elsewhere are refused alike.
-    const isSecretEnv = [path, real].some((name) => isSecretEnvName(basename(name)));
-    if (isSecretEnv && !readEnvFiles) return `${path} is a .env file: ${ENV_REFUSAL}`;
+    // Both names, so a link to a secret file and a secret file linking
+    // elsewhere are refused alike (src/sandbox/secret-files.ts).
+    const names = [path, real];
+    const isSecret = names.some((name) => isSecretFile(name) || isSecretFolder(name));
+    if (isSecret && !readEnvFiles) return secretRefusal(path, names);
     return undefined;
   };
 }

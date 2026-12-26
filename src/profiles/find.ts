@@ -15,10 +15,10 @@
 // only counted, never named, since its name and description are its text.
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { config, userHome } from "../config.ts";
 import { trustFilePath } from "../instructions/section.ts";
-import { hiddenPaths, isHidden, isSecretEnvName } from "../sandbox/index.ts";
+import { hiddenPaths, isHidden, isSecretFile } from "../sandbox/index.ts";
 import { isInside } from "../tools/paths.ts";
 import { readTrust } from "../trust/file.ts";
 import { type Fields, parseFrontmatter } from "./frontmatter.ts";
@@ -185,7 +185,7 @@ function readProfile(root: string, path: string, source: ProfileSource, hidden: 
   const real = realOrUndefined(path);
   if (!real) return { reason: "can't be read" };
   if (source === "workspace" && !isInside(root, real)) return { reason: "links outside the folder's .claude/agents" };
-  const isSecret = isHidden(real, hidden) || isSecretEnvName(basename(real));
+  const isSecret = isHidden(real, hidden) || isSecretFile(real);
   if (isSecret) return { reason: "hidden from chats" };
   let text: string | { reason: string };
   try {

@@ -36,7 +36,7 @@ export type ToolCtx = {
   peer?: PeerStart; // set when another chat's message started this execution
   ask?: (request: OwnerAsk) => Promise<boolean>; // asks the owner; true when allowed
   claims?: ToolClaims;
-  readEnvFiles?: boolean; // the owner's switch for this workspace's .env files; unset hides them
+  readEnvFiles?: boolean; // the owner's switch for this workspace's .env, key and credentials files (sandbox/secret-files.ts); unset hides them
   // Moves the chat to `folder`, a real path the owner just allowed on this
   // call's card. Returns why it was refused, or nothing once the chat moved.
   moveWorkspace?: (folder: string, callId?: string) => string | undefined;
@@ -98,7 +98,7 @@ export type SandboxPolicy = {
   hidden: string[]; // never readable or writable, even outside home or inside the workspace
   protected: string[]; // readable, never writable (desk's own guard-rail files)
   network: boolean; // outbound IP only; unix sockets and localhost stay closed either way
-  readEnvFiles?: boolean; // true only when the owner lets this workspace's .env files be read; unset hides them
+  readEnvFiles?: boolean; // true only when the owner lets this workspace's .env, key and credentials files be read; unset hides them
   // Set only for the browser's host and Chromium (browserPolicy, docs/spec/browser.md):
   // Chromium's two extra rules, and the owner's localhost ports it may reach.
   browser?: { localPorts: number[] };

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isHidden, isProtected, isSecretEnvName } from "../sandbox/index.ts";
+import { isHidden, isProtected, isSecretEnvName, isSecretFile, isSecretFolder } from "../sandbox/index.ts";
 
 export class OutsideWorkspaceError extends Error {}
 
@@ -41,10 +41,20 @@ export function realish(path: string, depth = 0): string {
   }
 }
 
-// Why a .env file is refused, and the owner's way to allow reading it.
-export const ENV_REFUSAL =
-  "desk hides .env files from its tools and commands because they usually hold secrets (.env.example, .env.sample and .env.template stay readable). " +
-  "The owner can let this workspace's .env files be read in Settings, or with readEnvFiles in permissions.json; writing them stays refused either way.";
+// Why a secret file (src/sandbox/secret-files.ts) is refused, and the
+// owner's way to allow reading it.
+export const SECRET_REFUSAL =
+  "desk hides .env files, private keys and credentials files (such as .ssh/, id_rsa, *.pem, .npmrc, .aws/credentials) from its tools and commands because they usually hold secrets " +
+  "(.env.example, .env.sample, .env.template and .pub keys stay readable). " +
+  "The owner can let this workspace's be read in Settings, or with readEnvFiles in permissions.json; writing a .env file stays refused either way.";
+
+// The refusal for a secret file reached by any of `paths` (a link and its
+// target), naming a .env file as one, since that is the case people know.
+export function secretRefusal(input: string, paths: string[]): string {
+  const isEnv = paths.some((path) => isSecretEnvName(basename(path)));
+  const what = isEnv ? "a .env file" : "a key or credentials file";
+  return `${input} is ${what}: ${SECRET_REFUSAL}`;
+}
 
 // A workspace is stored as its real path. If the folder is later removed or
 // swapped for a symlink, resolving it again would follow the link wherever it
@@ -98,11 +108,14 @@ export function insideWorkspace(workspace: string, input: string, access: "read"
     throw new OutsideWorkspaceError(`${input} is outside the workspace (${root})`);
   }
   if (isHidden(given)) throw new OutsideWorkspaceError(`${input} is hidden from desk's tools`);
-  // Both names, so a symlink to a .env and a .env linking elsewhere are
-  // refused alike. A write is refused below as protected, switch or not.
-  const isSecretEnv = [given, target].some((path) => isSecretEnvName(basename(path)));
-  const isHiddenEnvRead = access === "read" && isSecretEnv && !readEnvFiles;
-  if (isHiddenEnvRead) throw new OutsideWorkspaceError(`${input} is a .env file: ${ENV_REFUSAL}`);
+  // Both names, so a symlink to a secret file and a secret file linking
+  // elsewhere are refused alike. A .env write is refused below as protected,
+  // switch or not. A secret folder (.ssh) is refused whole, so list_files and
+  // search never start inside one.
+  const names = [given, target];
+  const isSecret = names.some((path) => isSecretFile(path) || isSecretFolder(path));
+  const isHiddenSecretRead = access === "read" && isSecret && !readEnvFiles;
+  if (isHiddenSecretRead) throw new OutsideWorkspaceError(secretRefusal(input, names));
   if (access === "write" && isProtected(given)) {
     throw new OutsideWorkspaceError(`${input} is protected: desk's tools can't change it; the owner edits it by hand`);
   }

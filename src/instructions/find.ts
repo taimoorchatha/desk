@@ -3,8 +3,8 @@
 // the prompt says around it, belong to other parts of the instructions package.
 import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { isHidden, isSecretEnvName } from "../sandbox/index.ts";
+import { dirname, join } from "node:path";
+import { isHidden, isSecretFile } from "../sandbox/index.ts";
 import { isInside } from "../tools/paths.ts";
 
 // The first name a folder has is its file; AGENTS.md wins because it is the open format.
@@ -81,10 +81,10 @@ function foldersFrom(stop: string, start: string): string[] {
 
 // A chat can plant a link it can't read through. Whoever can write a link in a folder can
 // read what's under it, so a link stays in its own folder, and never to a file the
-// sandbox hides from chats (desk's data, .env files).
+// sandbox hides from chats (desk's data, .env, key and credentials files).
 function readText(dir: string, real: string): { text: string; hash: string } | { reason: string } {
   if (!isInside(dir, real)) return { reason: `points outside ${dir}` };
-  const isSecret = isHidden(real) || isSecretEnvName(basename(real));
+  const isSecret = isHidden(real) || isSecretFile(real);
   if (isSecret) return { reason: "hidden from chats" };
   const bytes = readBounded(real);
   if ("reason" in bytes) return bytes;

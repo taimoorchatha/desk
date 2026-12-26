@@ -6,10 +6,10 @@
 // Nothing in a skill runs when it loads: a `` !`command` `` line is only text.
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { userHome } from "../config.ts";
-import { isHidden, isSecretEnvName } from "../sandbox/index.ts";
+import { isHidden, isSecretFile } from "../sandbox/index.ts";
 import { eventsOfTypes } from "../store/events.ts";
 import { isInside, readCheckedFile, realish } from "../tools/paths.ts";
 import type { EventData, SkillRef, ToolCtx, ToolDef } from "../types.ts";
@@ -167,7 +167,7 @@ function loadFile(skill: SkillRef, file: string) {
   if (!isInside(skill.path, target)) return refuse("it is outside the skill's folder.");
   const parts = relative(skill.path, target).split(sep);
   const isGit = parts.some((part) => part.toLowerCase() === ".git");
-  const isSecret = [given, target].some((path) => isSecretEnvName(basename(path)));
+  const isSecret = [given, target].some(isSecretFile);
   const isDesksOwn = isHidden(given) || isHidden(target);
   if (isGit || isSecret || isDesksOwn) return refuse("desk hides it from its tools.");
   const bytes = readSmall(target);

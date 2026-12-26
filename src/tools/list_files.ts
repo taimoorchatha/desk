@@ -6,7 +6,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join, matchesGlob, relative } from "node:path";
 import { z } from "zod";
 import type { ToolDef } from "../types.ts";
-import { hiddenPaths, isSecretEnvName } from "../sandbox/index.ts";
+import { hiddenPaths, isSecretFile, isSecretFolder } from "../sandbox/index.ts";
 import { OutsideWorkspaceError, insideWorkspace, isInside, shownPaths } from "./paths.ts";
 
 const MAX_RESULTS = 500;
@@ -31,8 +31,9 @@ function swappedForLink(folder: string, realNow: string): OutsideWorkspaceError 
 // a link mid-walk, so after each readdir the folder must still be its own real
 // path. A swap undone before that check still slips through.
 // The readdir is async so a Stop, which arrives as an HTTP request, can run
-// between folders and be seen by the signal check. Secret .env files are left
-// out unless the owner's readEnvFiles switch is on (see insideWorkspace).
+// between folders and be seen by the signal check. Secret files and folders
+// (src/sandbox/secret-files.ts) are left out unless the owner's readEnvFiles
+// switch is on (see insideWorkspace).
 export async function walkFiles(root: string, signal: AbortSignal, readEnvFiles = false): Promise<string[]> {
   const start = realpathSync(root);
   if (start !== root) throw swappedForLink(root, start);
@@ -54,8 +55,9 @@ export async function walkFiles(root: string, signal: AbortSignal, readEnvFiles 
     for (const entry of entries) {
       const path = join(folder, entry.name);
       const isHiddenPath = hidden.some((hiddenPath) => isInside(hiddenPath, path));
-      const isHiddenEnv = !readEnvFiles && entry.isFile() && isSecretEnvName(entry.name);
-      if (isHiddenPath || isHiddenEnv) continue;
+      const isSecret = (entry.isFile() && isSecretFile(path)) || (entry.isDirectory() && isSecretFolder(path));
+      const isHiddenSecret = !readEnvFiles && isSecret;
+      if (isHiddenPath || isHiddenSecret) continue;
       if (entry.isFile()) files.push(path);
       const isWalkedFolder = entry.isDirectory() && !SKIPPED_FOLDERS.has(entry.name);
       if (isWalkedFolder) folders.push(path);

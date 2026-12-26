@@ -5,10 +5,11 @@ import { statSync } from "node:fs";
 import { basename, matchesGlob, relative } from "node:path";
 import { z } from "zod";
 import { bwrapTooOldAtStart } from "../sandbox/bwrap-version.ts";
-import { defaultPolicy, isSecretEnvName, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { defaultPolicy, isSecretEnvName, isSecretFile, sandboxedSpawn, threadTempDir } from "../sandbox/index.ts";
+import { SECRET_RG_EXCLUDES } from "../sandbox/secret-files.ts";
 import type { ToolCtx, ToolDef } from "../types.ts";
 import { walkFiles } from "./list_files.ts";
-import { ENV_REFUSAL, OutsideWorkspaceError, insideWorkspace, linkedPolicy, readCheckedFile, shownPaths } from "./paths.ts";
+import { OutsideWorkspaceError, SECRET_REFUSAL, insideWorkspace, linkedPolicy, readCheckedFile, shownPaths } from "./paths.ts";
 import { allowedEnv } from "./run-command.ts";
 
 // Collected before the search stops. Enough that a typical search is complete,
@@ -45,16 +46,15 @@ type RgMessage = { type: string; data: { path?: { text?: string }; line_number?:
 // like any command.
 async function runRg(input: Input, root: string, ctx: ToolCtx, plainText: boolean) {
   const glob = input.glob;
-  // Last, so it beats the model's glob. Bwrap hides only the top folder's .env
-  // files, so this keeps deeper ones out on Linux. The templates go too: rg
-  // can't exclude by exception, and read_file still reads them.
-  const envExclude = ctx.readEnvFiles ? [] : ["--iglob=!.env*"];
+  // Last, so they beat the model's glob. Bwrap hides only the top folder's
+  // secret files, so these keep deeper ones out on Linux.
+  const secretExcludes = ctx.readEnvFiles ? [] : SECRET_RG_EXCLUDES;
   const args = ["rg", "--json", "--no-config", `--max-count=${MAX_MATCHES_PER_FILE}`, ...(plainText ? ["--fixed-strings"] : [])];
   // Only validated values become flags: a number from 0 to 3 and two booleans.
   const context = input.files_only ? 0 : (input.context ?? 0);
   if (context > 0) args.push(`--context=${context}`);
   if (input.ignore_case) args.push("--ignore-case");
-  args.push("-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), ...envExclude, "--", root);
+  args.push("-e", input.pattern, ...(glob ? ["--glob=" + glob] : []), ...secretExcludes, "--", root);
   const policy = defaultPolicy(ctx.workspace, threadTempDir(ctx.thread), false, ctx.readEnvFiles);
   // insideWorkspace checked the folder; a swap since then shows up here (see run_command).
   const moved = linkedPolicy(ctx.workspace, policy.workspace);
@@ -295,13 +295,14 @@ export const searchTool: ToolDef<Input> = {
 
   async run(input, ctx) {
     const root = insideWorkspace(ctx.workspace, input.path ?? ".", "read", ctx.readEnvFiles);
-    // A glob that names .env files gets the reason, not an empty result. Only
-    // one that names them: "*" or "!test/**" must still search everything
-    // else, and rg's --iglob=!.env* (or the scan) keeps the .env files out.
+    // A glob that names secret files (*.pem, .env*) gets the reason, not an
+    // empty result. Only one that names them: "*" or "!test/**" must still
+    // search everything else, and rg's excludes (or the scan) keep them out.
     const glob = input.glob ?? "";
     const lastSegment = glob.split("/").at(-1) ?? "";
-    const namesEnv = !glob.startsWith("!") && isSecretEnvName(lastSegment);
-    if (namesEnv && !ctx.readEnvFiles) return { output: `${input.glob} matches .env files: ${ENV_REFUSAL}`, isError: true };
+    const namesSecret = !glob.startsWith("!") && isSecretFile(lastSegment);
+    const what = isSecretEnvName(lastSegment) ? ".env files" : "key or credentials files";
+    if (namesSecret && !ctx.readEnvFiles) return { output: `${input.glob} matches ${what}: ${SECRET_REFUSAL}`, isError: true };
     // rg opens a path it is given even if it is a FIFO, and then blocks until
     // something writes to it, which may be never.
     const stats = statSync(root);

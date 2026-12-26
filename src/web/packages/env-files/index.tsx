@@ -52,12 +52,12 @@ function useIsOn(thread: string): boolean {
 
 export function EnvFilesMark({ thread }: ThreadMarkProps) {
   if (!useIsOn(thread)) return null;
-  return <span className="env-mark" title="You let this workspace's chats read its .env files. Turn it off in Settings.">reads .env</span>;
+  return <span className="env-mark" title="You let this workspace's chats read its .env, key and credentials files. Turn it off in Settings.">reads .env</span>;
 }
 
 export function EnvFilesBanner({ thread }: ChatHeaderProps) {
   if (!useIsOn(thread)) return null;
-  return <div className="banner">This chat can read its workspace's .env files: you turned that on in <a href="#settings/env-files">Settings</a>.</div>;
+  return <div className="banner">This chat can read its workspace's .env, key and credentials files: you turned that on in <a href="#settings/env-files">Settings</a>.</div>;
 }
 
 export function EnvFilesSetting() {
@@ -82,8 +82,9 @@ export function EnvFilesSetting() {
       <h2>.env files</h2>
       <p className="notice">
         desk hides .env files from tools and commands, because they usually hold secrets; .env.example, .env.sample and
-        .env.template stay readable. Turning a workspace on lets its chats read them, and marks each of its chats while it is on.
-        Writing them stays refused either way.
+        .env.template stay readable. It hides private keys and credentials files the same way (.ssh/, id_rsa, *.pem, *.key,
+        .npmrc, .netrc, .aws/credentials and the rest of the list in src/sandbox/secret-files.ts). Turning a workspace on lets
+        its chats read all of them, and marks each of its chats while it is on. Writing a .env file stays refused either way.
       </p>
       <p className="notice">
         What it can't cover: a .env committed to git stays readable through git history (git show HEAD:.env). On Linux,
