@@ -15,7 +15,8 @@ import { Slot, useRegistry, type ThreadsPanelProps } from "../../slots.tsx";
 import { useThreads, type Store } from "../../store.ts";
 import { useAnyFinished } from "../children/finished.tsx";
 import { FamilyLine } from "../children/line.tsx";
-import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads, type Tree } from "../children/tree.ts";
+import { ancestorsOf, buildTree, familyOf, hasOpenAsk, listedThreads } from "../children/tree.ts";
+import { chatNeed } from "../needs-you/need.ts";
 import { underChoices } from "../children/under.ts";
 import { useMenuRequests } from "./menu.ts";
 import { NewThread, type Under } from "./new-thread.tsx";
@@ -35,14 +36,13 @@ const PINNED_FOLDED_KEY = "desk.pinnedFolded";
 const Row = memo(ThreadRow);
 
 // The chats in the list that need the owner, themselves or in one of their
-// branches, for the "Needs you (N)" filter. A workflow's agents have no row,
-// as the list draws none for them.
-function needingChats(store: Store, listed: ThreadSummary[], tree: Tree): ThreadSummary[] {
-  const { events } = store.get();
+// branches, for the "Needs you (N)" filter: the same need the row's gold mark
+// draws (chatNeed). A workflow's agents have no row, as the list draws none for them.
+function needingChats(store: Store, listed: ThreadSummary[]): ThreadSummary[] {
+  const state = store.get();
   const isChatRow = (thread: ThreadSummary) => (thread.chat ?? thread.id) === thread.id && thread.childBy !== "workflow";
   const isOpen = (thread: ThreadSummary) => !thread.archived && thread.kind !== "imported";
-  const needsYou = (chat: ThreadSummary) => [chat, ...(tree.branches.get(chat.id) ?? [])].some((each) => hasOpenAsk(events.get(each.id)));
-  return listed.filter((thread) => isChatRow(thread) && isOpen(thread) && needsYou(thread));
+  return listed.filter((thread) => isChatRow(thread) && isOpen(thread) && chatNeed(state, thread.id) !== null);
 }
 
 // A chat is one row; clicking it goes back to the branch you last viewed, if it still exists.
@@ -105,7 +105,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const pinned = useMemo(() => pinnedChats(listed), [listed]);
   const tree = useMemo(() => withoutPinned(buildTree(listed), pinned), [listed, pinned]);
   // The filter turns itself off once nothing needs the owner, so the list comes back.
-  const needing = needingChats(store, listed, tree);
+  const needing = needingChats(store, listed);
   const showsNeedsOnly = isNeedsOnly && needing.length > 0 && !isSearching;
   const showsWholeList = !isSearching && !showsNeedsOnly;
   const [isPinnedFolded, setPinnedFolded] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(PINNED_FOLDED_KEY) === "1");

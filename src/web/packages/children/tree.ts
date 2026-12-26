@@ -1,7 +1,7 @@
 // How chats nest in the sidebar and the headers (docs/spec/child-chats.md,
 // decision 11). Pure: it reads thread summaries and events, nothing else.
 import type { StoredEvent, ThreadSummary } from "../../../types.ts";
-import { needOf } from "../needs-you/need.ts";
+import { chatNeedOf, needOf } from "../needs-you/need.ts";
 
 export type Tree = {
   top: ThreadSummary[]; // chats that sit at the top of the list
@@ -151,7 +151,7 @@ export function familyOf(tree: Tree, chat: string, events: Map<string, StoredEve
     for (let next = below.pop(); next; next = below.pop()) {
       const own = [next, ...(tree.branches.get(next.id) ?? [])];
       if (own.some((each) => each.running)) isRunning = true;
-      if (own.some((each) => hasOpenAsk(events.get(each.id)))) family.needsYou = true;
+      if (chatNeedOf(own.map((each) => events.get(each.id))) !== null) family.needsYou = true;
       below.push(...(tree.under.get(next.id) ?? []));
     }
     if (isRunning) family.running += 1;

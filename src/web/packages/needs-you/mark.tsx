@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import type { ThreadMarkProps } from "../../slots.tsx";
 import { useStore, type Store } from "../../store.ts";
-import { needOf, type Need } from "./need.ts";
+import { chatNeed, needOf, type Need } from "./need.ts";
 import "./needs-you.css";
 
 // needOf gives the same object for the same event list, so a snapshot is stable.
@@ -22,7 +22,12 @@ export function NeedsYouNext({ next }: { next: string }) {
   );
 }
 
+// A row in the thread list is a whole chat, so its mark reads the chat's
+// branches too, as the "Needs you (N)" count does. Every event of the chat
+// or of a branch is told under its chat's key.
 export function NeedMark({ thread }: ThreadMarkProps) {
-  const need = useNeed(useStore(), thread);
+  const store = useStore();
+  const snapshot = () => chatNeed(store.get(), thread);
+  const need = useSyncExternalStore((fn) => store.subscribe(`chat:${thread}`, fn), snapshot, snapshot);
   return need ? <NeedsYouNext next={need.next} /> : null;
 }

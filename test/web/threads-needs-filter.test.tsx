@@ -79,3 +79,23 @@ test("once the owner acts on the last one, the filter goes and the whole list is
   expect(filter()).toBeUndefined();
   expect(rows().sort()).toEqual(["a", "c", "d"]);
 });
+
+const rowOf = (id: string) => find(dom.container, (node) => node.tagName === "li" && node.attributes["data-thread"] === id);
+
+test("a branch's typed need is drawn on its chat's row, as the filter counts it", async () => {
+  await apply(event("a2", "needs.you", { need: "answer", next: "pick the chart style" }));
+  expect(filter().textContent).toBe("Needs you (1)");
+  expect(rowOf("d").textContent).toContain("Needs you: pick the chart style");
+  await act(async () => reactProps(filter()).onClick());
+  expect(rows()).toEqual(["d"]);
+  expect(rowOf("d").textContent).toContain("Needs you: pick the chart style");
+});
+
+test("the owner writing in a branch, after a Retry or an Edit, answers the need the chat's first thread left", async () => {
+  await apply(event("d", "msg.user", { text: "plan the move", clientId: "m1" }), event("d", "needs.you", { need: "answer", next: "reply yes to both" }));
+  expect(filter().textContent).toBe("Needs you (1)");
+  expect(rowOf("d").textContent).toContain("Needs you: reply yes to both");
+  await apply(event("a2", "msg.user", { text: "thanks, go with that", clientId: "m2" }));
+  expect(filter()).toBeUndefined();
+  expect(rowOf("d").textContent).not.toContain("Needs you");
+});
