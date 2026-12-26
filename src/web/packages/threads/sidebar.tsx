@@ -104,8 +104,13 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
   const listed = useMemo(() => listedThreads(threads), [threads]);
   const pinned = useMemo(() => pinnedChats(listed), [listed]);
   const tree = useMemo(() => withoutPinned(buildTree(listed), pinned), [listed, pinned]);
-  // The filter turns itself off once nothing needs the owner, so the list comes back.
+  // The filter turns itself off once nothing needs the owner, so the list
+  // comes back and a later need doesn't collapse it again without a click.
   const needing = needingChats(store, listed);
+  const isNothingNeeding = needing.length === 0;
+  useEffect(() => {
+    if (isNothingNeeding) setNeedsOnly(false);
+  }, [isNothingNeeding]);
   const showsNeedsOnly = isNeedsOnly && needing.length > 0 && !isSearching;
   const showsWholeList = !isSearching && !showsNeedsOnly;
   const [isPinnedFolded, setPinnedFolded] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem(PINNED_FOLDED_KEY) === "1");

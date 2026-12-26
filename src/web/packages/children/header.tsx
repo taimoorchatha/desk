@@ -3,7 +3,7 @@
 // budget, how much is spent; a chat with chats under it says "↳ 3 chats", which
 // lists them, with the choice of what happens when one finishes, and "Needs
 // you (N)" while any of them needs the owner, which lists only those.
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
 import { billedCall } from "../../../store/billed.ts";
@@ -79,9 +79,14 @@ export function ChildHeader({ thread }: ChatHeaderProps) {
   // A string, so another chat's events don't re-render every header.
   const snapshot = () => JSON.stringify(linesOf(store, thread));
   const { parent, budget, kids }: Lines = JSON.parse(useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot));
-  if (!parent && kids.length === 0) return null;
-  // The filter turns itself off once no chat under this one needs the owner.
+  // The filter turns itself off once no chat under this one needs the owner,
+  // so a later need doesn't narrow the list again without a click.
   const needing = kids.filter((kid) => kid.need !== null);
+  const isNothingNeeding = needing.length === 0;
+  useEffect(() => {
+    if (isNothingNeeding) setNeedsOnly(false);
+  }, [isNothingNeeding]);
+  if (!parent && kids.length === 0) return null;
   const showsNeedsOnly = isNeedsOnly && needing.length > 0;
   const shownKids = showsNeedsOnly ? needing : kids;
 

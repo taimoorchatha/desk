@@ -78,6 +78,11 @@ test("once the owner acts on the last one, the filter goes and the whole list is
   await apply(event("c", "msg.user", { text: "the blue one", clientId: "m1" }));
   expect(filter()).toBeUndefined();
   expect(rows().sort()).toEqual(["a", "c", "d"]);
+
+  // A later need, hours on, shows the filter again, not pressed: the whole list stays.
+  await apply(event("a", "needs.you", { need: "review", next: "look at the plan" }));
+  expect(filter().attributes["aria-pressed"]).toBe("false");
+  expect(rows().sort()).toEqual(["a", "c", "d"]);
 });
 
 const rowOf = (id: string) => find(dom.container, (node) => node.tagName === "li" && node.attributes["data-thread"] === id);

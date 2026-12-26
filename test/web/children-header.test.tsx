@@ -123,6 +123,11 @@ test("Needs you (N) at the top of a chat's chats lists only those that need the 
   });
   expect(filter()).toBeUndefined();
   expect(items()).toEqual([]);
+
+  // A later need shows the filter again, not pressed: the list stays as the owner left it.
+  await act(async () => store.apply({ type: "event", event: event("b", "needs.you", { need: "review", next: "check the dates" }) }));
+  expect(filter().attributes["aria-pressed"]).toBe("false");
+  expect(items()).toEqual([]);
 });
 
 test("the task a chat gave is shown with who gave it, and the owner's own message is left to the chat", () => {
