@@ -142,6 +142,15 @@ describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
     expect(output).not.toContain("SECRET");
   });
 
+  // clonefile(2) on a folder copies the files inside under a name no rule
+  // matches. Only macOS has it; cp -c and ditto --clone are refused already.
+  test.skipIf(onlyTop)("cloning the folder above one doesn't carry it out", async () => {
+    const clone = (from: string, to: string) => `/usr/bin/python3 -I -c 'import ctypes; ctypes.CDLL(None).clonefile(b"${from}", b"${to}", 0)'`;
+    const output = await runIn(`${clone(".aws", "awsclone")}; ${clone(".ssh", "sshclone")}; cat awsclone/credentials sshclone/config`);
+    expect(output).not.toContain("SECRET");
+    expect(await runIn(`${clone("id_rsa.pub", "pubclone")}; cat pubclone`)).toContain("PUBLIC KEY\n");
+  });
+
   test("the owner's switch makes this workspace's readable", async () => {
     const paths = onlyTop ? TOP : [...TOP, ...DEEP];
     const output = await runIn(paths.map((path) => `cat ${path}`).join("; "), true);

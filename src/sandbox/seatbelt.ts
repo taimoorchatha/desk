@@ -225,8 +225,12 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // The rules match a path, so a secret file renamed, or its folder renamed
   // (.aws for .aws/credentials), would be readable under the new name. So
   // neither can be renamed or removed; a hard link to one is refused already.
+  // clonefile(2) on such a folder would copy its files under a new name, so
+  // it is refused too; cloning a file needs its bytes, which are denied.
   rules.push(`(deny file-write-unlink ${secret})`);
-  rules.push(`(deny file-write-unlink (require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${switchedOn}))`);
+  const secretParent = `(require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${switchedOn})`;
+  rules.push(`(deny file-write-unlink ${secretParent})`);
+  rules.push(`(deny file-clone ${secretParent})`);
   rules.push(...gitRules(`(subpath ${param(policy.workspace)})`));
 
   if (policy.network) {
