@@ -233,21 +233,24 @@ function finishedSummary(deps: HttpDeps, record: string, chat: string | undefine
   return { chat, text, at: continues!.at };
 }
 
+// Both run inside startChat's write transaction, so each reads the
+// events_continues index (core-015): the record's own chats, not every chat's.
+export const EARLIER_SQL = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
+  WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
+export const IN_PLACE_SQL = `SELECT thread FROM events WHERE type = 'thread.created'
+  AND json_extract(raw, '$.data.continues.record') = ? AND json_extract(raw, '$.data.continues.inPlace') = 1 LIMIT 1`;
+
 // Writes the new chat, its transcript note and the owner's message in one
 // transaction, then starts its reply. A retry with the same clientId finds
 // the chat the first made, checked inside the transaction so two can't both write.
 function startChat(deps: HttpDeps, record: string, created: EventData["thread.created"], note: string, user: EventData["msg.user"], agentPicked: AgentStart[] = []): Response {
-  const earlierSql = `SELECT c.thread FROM events e JOIN client_ids c ON c.thread = e.thread AND c.client_id = ?
-    WHERE e.type = 'thread.created' AND json_extract(e.raw, '$.data.continues.record') = ? AND json_extract(e.raw, '$.data.continues.how') = ?`;
-  const inPlaceSql = `SELECT thread FROM events WHERE type = 'thread.created'
-    AND json_extract(raw, '$.data.continues.record') = ? AND json_extract(raw, '$.data.continues.inPlace') = 1 LIMIT 1`;
   const thread = crypto.randomUUID();
   const startsYolo = newChatYolo(deps, created);
   const store = deps.db.transaction((): { id: string; events: StoredEvent[]; existing?: true } => {
-    const earlier = deps.db.query<{ thread: string }, [string, string, string]>(earlierSql).get(user.clientId, record, created.continues!.how);
+    const earlier = deps.db.query<{ thread: string }, [string, string, string]>(EARLIER_SQL).get(user.clientId, record, created.continues!.how);
     if (earlier) return { id: earlier.thread, events: [] };
     // Checked after the retry, so a retried first send isn't sent twice.
-    const inPlace = created.continues!.inPlace ? deps.db.query<{ thread: string }, [string]>(inPlaceSql).get(record) : null;
+    const inPlace = created.continues!.inPlace ? deps.db.query<{ thread: string }, [string]>(IN_PLACE_SQL).get(record) : null;
     if (inPlace) return { id: inPlace.thread, events: [], existing: true };
     const events = [
       appendEvent(deps.db, deps.node, deps.clock, { thread, type: "thread.created", data: created }),

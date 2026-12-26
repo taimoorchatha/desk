@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EARLIER_SQL, IN_PLACE_SQL } from "../../src/import/continue.ts";
 import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
 import * as sandbox from "../../src/sandbox/index.ts";
 import { appendEvent, eventsOfTypes, threadEvents } from "../../src/store/events.ts";
@@ -96,4 +97,12 @@ test("an agent continues in place too", async () => {
   ];
   const { id } = (await (await inPlace({ provider: "codex", model: "codex" })).json()) as { id: string };
   expect(created(id)).toMatchObject({ provider: "codex", model: "codex", continues: { record: "rec", how: "whole", inPlace: true } });
+});
+
+// Invariant 5: the send's write transaction reads the record's own chats by
+// index, not every chat's thread.created (about 70 ms at 3,000 chats before).
+test("finding a record's chats reads the events_continues index", () => {
+  const plan = (sql: string, ...args: string[]) => desk.db.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((row) => row.detail).join("; ");
+  expect(plan(IN_PLACE_SQL, "rec")).toContain("USING INDEX events_continues");
+  expect(plan(EARLIER_SQL, "c-1", "rec", "whole")).toContain("USING INDEX events_continues");
 });

@@ -145,6 +145,15 @@ export const coreMigrations: Migration[] = [
     id: "core-014-thread-pinned",
     sql: "ALTER TABLE threads ADD COLUMN pin_order REAL;",
   },
+  {
+    // The chats that continue each imported record (docs/spec/import.md,
+    // decision 4), so continuing one in place finds its chat without
+    // reading every chat's thread.created inside the write transaction
+    // (invariant 5). SQLite uses it only for a query that names this
+    // expression and `type = 'thread.created'`, as src/import/continue.ts's do.
+    id: "core-015-continues-record",
+    sql: "CREATE INDEX events_continues ON events (json_extract(raw, '$.data.continues.record')) WHERE type = 'thread.created';",
+  },
 ];
 
 // Types the live socket never sends: a browser loads them from a route as
