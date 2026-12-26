@@ -134,3 +134,31 @@ test("a summary of a cut opens its box with the owner's words, and a sent one fo
     delete (globalThis as any).sessionStorage;
   }
 });
+
+// A record has one chat in place (#127), and a summary can't be carried into it.
+test("a summary of a record already continued in place says so instead of offering to continue", async () => {
+  const done = [event("s", "execution.started", { executionId: "x1" }), event("s", "execution.ended", { executionId: "x1", outcome: "done" })];
+  const inPlace = created("k", "Fix the flaky test", { continues: { record: "r", through: "m9", how: "whole", inPlace: true } });
+  const view = await mount(storeWith([record, summary, ...done, inPlace]), <ContinuesHeader thread="s" />);
+  expect(view.text()).toContain("This chat already goes on in place, so this summary can't be carried into it.");
+  expect(view.text()).not.toContain("Continue from this summary");
+  expect(find(view.dom.container, (node) => node.tagName === "a" && node.textContent === "Open it").attributes.href).toBe("#t-k");
+  await view.done();
+});
+
+test("a summary whose record another tab continued in place first sends nothing more", async () => {
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? "GET", url });
+    return Response.json({ id: "k", existing: true });
+  }) as typeof fetch;
+  const store = storeWith([record, summary, event("s", "execution.started", { executionId: "x1" }), event("s", "execution.ended", { executionId: "x1", outcome: "done" })]);
+  const view = await mount(store, <ContinuesHeader thread="s" />);
+  await act(async () => reactProps(find(view.dom.container, (node) => node.tagName === "button" && node.textContent === "Continue from this summary")).onClick({}));
+  await act(async () => reactProps(find(view.dom.container, (node) => node.tagName === "textarea")).onChange({ target: { value: "Pick it up" } }));
+  await act(async () => reactProps(find(view.dom.container, (node) => node.tagName === "button" && node.textContent === "Continue")).onClick({}));
+  expect(calls.filter((call) => call.method === "POST").map((call) => call.url)).toEqual(["/api/imports/records/r/continue"]);
+  expect(location.hash).toBe("");
+  await act(async () => store.apply({ type: "event", event: created("k", "Fix the flaky test", { continues: { record: "r", through: "m9", how: "whole", inPlace: true } }) }));
+  expect(view.text()).toContain("This chat already goes on in place");
+  await view.done();
+});

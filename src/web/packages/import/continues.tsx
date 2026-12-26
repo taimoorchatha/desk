@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { postJson } from "../../api.ts";
 import type { ChatHeaderProps } from "../../slots.tsx";
-import { useRunning, useStore, useThread, useThreadLabel, useThreads, type Store } from "../../store.ts";
+import { useInPlaceChat, useRunning, useStore, useThread, useThreadLabel, useThreads, type Store } from "../../store.ts";
 import { countText, dateText, recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
@@ -107,7 +107,18 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
   const [error, setError] = useState<string | null>(null);
   // One per draft, so a retried send finds the chat the first one made.
   const [clientId, setClientId] = useState(() => crypto.randomUUID());
+  const inPlaceChat = useInPlaceChat(store, record);
   if (running || !isSummaryDone(events)) return null;
+  // A summary of the whole record continues it in place, and a record has
+  // one chat in place: once it has, that chat can't take a summary.
+  const isOfWholeRecord = createdOf(events)?.continues?.at === undefined;
+  if (isOfWholeRecord && inPlaceChat) {
+    return (
+      <p className="notice">
+        This chat already goes on in place, so this summary can't be carried into it. <a href={`#t-${inPlaceChat}`}>Open it</a>
+      </p>
+    );
+  }
   if (!isOpen) return <button type="button" className="link" onClick={() => setOpen(true)}>Continue from this summary</button>;
 
   async function send() {
@@ -118,10 +129,15 @@ function FromSummary({ store, thread, record }: { store: Store; thread: string; 
     setError(null);
     try {
       // A summary of a cut (Continue from here) makes a chat of its own; one of the whole record continues it in place.
-      const inPlace = created?.continues?.at === undefined ? true : undefined;
+      const inPlace = isOfWholeRecord ? true : undefined;
       const body = { how: "summary", summary: thread, text: message, clientId, model: created?.model, provider: created?.provider, inPlace };
       const { id, existing } = await postJson(`/api/imports/records/${encodeURIComponent(record)}/continue`, body);
-      if (existing) await postJson(`/api/threads/${encodeURIComponent(id)}/messages`, { text: message, clientId });
+      // Another tab continued the record in place first. Nothing was sent;
+      // the draft stays until the list learns that chat and the line above says so.
+      if (existing) {
+        setBusy(false);
+        return;
+      }
       // The new chat opens in the main pane, so this view may stay on screen
       // in another: the next Continue is a new draft.
       setText("");

@@ -417,6 +417,12 @@ export function inPlaceChatOf(state: ClientState, record: string): string | unde
   return undefined;
 }
 
+// The same as a string snapshot, so other threads' events don't re-render the caller.
+export function useInPlaceChat(store: Store, record: string): string | undefined {
+  const snapshot = () => inPlaceChatOf(store.get(), record);
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
+}
+
 export function threadLabel(state: ClientState, id: string): string | undefined {
   const title = state.threads.get(id)?.title;
   if (title !== DEFAULT_TITLE) return title;

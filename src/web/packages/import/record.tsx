@@ -10,11 +10,11 @@ import { rewritesFor } from "../../../store/redact.ts";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { jumpDone, showJump, useJump } from "../../jump.ts";
 import { Slot, type ChatPanelProps } from "../../slots.tsx";
-import { useThread } from "../../store.ts";
+import { useInPlaceChat, useThread } from "../../store.ts";
 import { ContinueComposer, ContinueFrom, type ContinuePoint } from "./continue.tsx";
 import "./import.css";
 import { ContinuedIn } from "./continues.tsx";
-import { ToInPlaceChat, useInPlaceChat } from "./in-place.tsx";
+import { ToInPlaceChat } from "./in-place.tsx";
 import { countText, dateText, getJson, recordFacts } from "./requests.ts";
 import { sourceName } from "./settings.tsx";
 
