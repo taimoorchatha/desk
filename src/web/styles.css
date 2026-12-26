@@ -12,6 +12,9 @@
   --danger: #b3261e;
   --ok: #2e7d32;
   --warn-bg: #fff4d6;
+  /* the "needs you" mark: the same gold, with dark text, in both themes */
+  --gold: #f2c14e;
+  --on-gold: #2b2100;
   --focus: var(--accent);
   --radius: 10px;
   --gap: 16px;

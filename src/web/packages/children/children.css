@@ -9,8 +9,8 @@
 .child-header a { color: var(--text); }
 .child-header .child-needs { color: var(--accent); font-weight: 700; }
 .child-header button.link { border: 0; background: none; padding: 0; color: var(--text); font: inherit; cursor: pointer; }
-.child-header button.child-needs-filter { padding: 0 8px; border: 1px solid #f2c14e; border-radius: 10px; }
-.child-header button.child-needs-filter[aria-pressed="true"] { background: #f2c14e; color: #2b2100; }
+.child-header button.child-needs-filter { padding: 0 8px; border: 1px solid var(--gold); border-radius: 10px; }
+.child-header button.child-needs-filter[aria-pressed="true"] { background: var(--gold); color: var(--on-gold); }
 .child-list { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
 .child-list li { display: flex; gap: 8px; }
 .msg.child-task .child-from { color: var(--muted); font-size: 12px; }

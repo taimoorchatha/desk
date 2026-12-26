@@ -1,6 +1,6 @@
-/* The gold "needs you" mark and its next step (issue #140). Dark text on
+/* The gold "needs you" mark and its next step (issue 140). Dark text on
    gold reads the same in the light and dark themes. It shrinks before the
    chat's name does, and the whole step is in its title. */
-.needs-you { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 60%; padding: 0 6px; border-radius: 9px; background: #f2c14e; color: #2b2100; font-size: 12px; line-height: 18px; }
+.needs-you { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 60%; padding: 0 6px; border-radius: 9px; background: var(--gold); color: var(--on-gold); font-size: 12px; line-height: 18px; }
 .needs-you-glyph { flex: none; font-weight: 700; }
 .needs-you-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
