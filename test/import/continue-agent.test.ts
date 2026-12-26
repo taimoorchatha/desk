@@ -3,10 +3,13 @@
 // and found), say so in `recordAgent`, and fall back to the usual default
 // otherwise. Made-up agent names only.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
+import type { ImportedChat } from "../../src/import/form.ts";
+import { kiroReader } from "../../src/import/readers/kiro.ts";
 import * as sandbox from "../../src/sandbox/index.ts";
 import { appendEvent, threadEvents } from "../../src/store/events.ts";
 import type { EventData, ModelInfo } from "../../src/types.ts";
@@ -117,4 +120,21 @@ test("when the model list doesn't answer, the agent is named without calling it 
   };
   const answer = await estimate("rec");
   expect(answer.recordAgent).toEqual({ agent: "kiro", name: "Kiro" });
+});
+
+// Kiro, like the Amazon Q CLI it came from, puts no rule on an agent's name.
+test("a Kiro chat on an agent whose name has a space starts on Kiro, read by the real Kiro reader", async () => {
+  const dbPath = join(process.env.HOME as string, "kiro-spaced.sqlite3");
+  const kiroDb = new Database(dbPath);
+  kiroDb.run("CREATE TABLE conversations (key TEXT PRIMARY KEY, value TEXT)");
+  const history = [[{ content: { Prompt: { prompt: "Why do retries double-charge?" } } }, { Response: { message_id: "r1", content: "Look at the handler." } }]];
+  const conversation = { conversation_id: "k1", history, context_manager: { current_profile: "Code Reviewer" } };
+  kiroDb.run("INSERT INTO conversations VALUES (?, ?)", ["/work/a", JSON.stringify(conversation)]);
+  kiroDb.close();
+  const chats: ImportedChat[] = [];
+  for await (const found of kiroReader.read(dbPath, {})) if (!("problem" in found)) chats.push(found);
+  expect(chats[0]!.agent).toBe("kiro:Code Reviewer");
+  record("spaced", chats[0]!.agent);
+  desk.deps.models = async () => [MODEL, KIRO];
+  expect(await estimate("spaced")).toMatchObject({ provider: "kiro", recordAgent: { agent: "kiro", named: "Code Reviewer", on: true } });
 });

@@ -7,8 +7,18 @@ import { agentName } from "../agents/names.ts";
 
 export type RecordAgent = { agent: string; name: string; named?: string };
 
-// A named agent is a file name in the agent's own folder (Kiro's ~/.kiro/agents).
-const NAMED_AGENT = /^[A-Za-z0-9][\w.-]{0,99}$/;
+// A named agent is the name the agent gave it, as "Code Reviewer": Kiro, like
+// the Amazon Q CLI it came from, puts no rule on names. desk only shows it
+// (React escapes it), so this refuses just what no name should hold.
+const MAX_NAMED = 100;
+
+function isNamedAgent(named: string): boolean {
+  const isBlank = named.trim() === "";
+  const isTooLong = named.length > MAX_NAMED;
+  const isPathLike = named === "." || named === ".." || named.includes("/") || named.includes("\\");
+  const hasControl = /\p{Cc}/u.test(named);
+  return !isBlank && !isTooLong && !isPathLike && !hasControl;
+}
 
 export function readRecordAgent(text: string | undefined): RecordAgent | undefined {
   if (text === undefined) return undefined;
@@ -18,6 +28,6 @@ export function readRecordAgent(text: string | undefined): RecordAgent | undefin
   if (name === undefined) return undefined;
   if (colon === -1) return { agent, name };
   const named = text.slice(colon + 1);
-  if (!NAMED_AGENT.test(named)) return undefined;
+  if (!isNamedAgent(named)) return undefined;
   return { agent, name, named };
 }
