@@ -83,7 +83,7 @@ export function EnvFilesSetting() {
       <p className="notice">
         desk hides .env files from tools and commands, because they usually hold secrets; .env.example, .env.sample and
         .env.template stay readable. It hides private keys and credentials files the same way (.ssh/, id_rsa, *.pem, *.key,
-        .npmrc, .netrc, .aws/credentials and the rest of the list in src/sandbox/secret-files.ts). Turning a workspace on lets
+        .netrc, .aws/credentials and the rest of the list in src/sandbox/secret-files.ts). Turning a workspace on lets
         its chats read all of them, and marks each of its chats while it is on. Writing a .env file stays refused either way.
       </p>
       <p className="notice">

@@ -24,8 +24,8 @@ const home = join(base, "home");
 const savedHome = process.env.HOME;
 const signal = new AbortController().signal;
 const thread = `t-secrettools-${process.pid}`;
-const SECRETS = ["id_rsa", "deep/server.pem", "deep/tls.KEY", ".npmrc", ".aws/credentials", ".ssh/config", "deep/.ssh/known_hosts", ".docker/config.json"];
-const READABLE = ["id_rsa.pub", "certifi/cacert.pem", "plain.txt"];
+const SECRETS = ["id_rsa", "deep/server.pem", "deep/tls.KEY", ".aws/credentials", ".ssh/config", "deep/.ssh/known_hosts", ".docker/config.json"];
+const READABLE = ["id_rsa.pub", "certifi/cacert.pem", ".npmrc", "plain.txt"];
 
 beforeAll(() => {
   mkdirSync(home);
@@ -78,7 +78,7 @@ test("list_files leaves them out, and won't list inside .ssh, unless the switch 
 });
 
 test("search refuses a glob aimed at key files, and its scan skips them", async () => {
-  for (const glob of ["*.pem", "**/id_rsa", ".npmrc"]) {
+  for (const glob of ["*.pem", "**/id_rsa", ".netrc"]) {
     const result = await call(searchTool, { pattern: "needle", glob });
     expect([glob, result.status]).toEqual([glob, "error"]);
     expect(result.output).toContain("matches key or credentials files");

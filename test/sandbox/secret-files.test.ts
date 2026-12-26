@@ -33,7 +33,6 @@ describe("which files are secret", () => {
       "bundle.p12",
       "bundle.pfx",
       ".netrc",
-      ".npmrc",
       "py/.pypirc",
       ".git-credentials",
       ".aws/credentials",
@@ -71,6 +70,9 @@ describe("which files are secret", () => {
       "/usr/lib/ruby/3.3.0/rubygems/ssl_certs/rubygems.org/GlobalSignRootCA_R3.pem",
       "gems/bundler-2.1.4/lib/bundler/ssl_certs/index.rubygems.org/AddTrustExternalCARoot.pem",
       "keynote.key.txt",
+      // npm quietly ignores a project .npmrc it can't read; ~/.npmrc, where
+      // tokens live, is in the home folder, which commands can't read.
+      ".npmrc",
       "aws/credentials",
       ".kube/cache/config.json",
       "docs/ssh.md",
@@ -101,7 +103,7 @@ const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 // SECURITY.md L-1: bwrap can't match names, so on Linux only the secret files
 // at the top of the workspace, or on the list by a path from it, are hidden.
 const onlyTop = sandboxAvailable() === "bwrap";
-const TOP = ["id_rsa", "server.pem", "tls.key", "cert.p12", ".npmrc", ".netrc", ".git-credentials", ".ssh/config", ".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json", ".gnupg/secring.gpg"];
+const TOP = ["id_rsa", "server.pem", "tls.key", "cert.p12", ".netrc", ".git-credentials", ".ssh/config", ".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json", ".gnupg/secring.gpg"];
 const DEEP = ["deploy/prod.pem", "deploy/.ssh/id_rsa"];
 // certifi's, and those toolchains read at run time: grpcio's default roots and RubyGems' pinned CAs.
 const CA_BUNDLES = ["certifi/cacert.pem", "grpc/_cython/_credentials/roots.pem", "rubygems/ssl_certs/rubygems.org/GlobalSignRootCA_R3.pem"];
@@ -113,6 +115,7 @@ beforeAll(() => {
     writeFileSync(join(ws, path), `SECRET in ${path}\n`);
   }
   writeFileSync(join(ws, "id_rsa.pub"), "PUBLIC KEY\n");
+  writeFileSync(join(ws, ".npmrc"), "registry=https://registry.example.invalid/\n");
   for (const path of CA_BUNDLES) {
     mkdirSync(join(ws, dirname(path)), { recursive: true });
     writeFileSync(join(ws, path), "CA BUNDLE\n");
@@ -160,8 +163,9 @@ describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
     for (const path of paths) expect([path, await runIn(`cat ${path}`)]).not.toEqual([path, expect.stringContaining("SECRET")]);
   });
 
-  test("a public key and CA bundles stay readable", async () => {
+  test("a public key, CA bundles and the project's .npmrc stay readable", async () => {
     expect(await runIn(`cat id_rsa.pub ${CA_BUNDLES.join(" ")}`)).toBe(`PUBLIC KEY\n${"CA BUNDLE\n".repeat(CA_BUNDLES.length)}`);
+    expect(await runIn("cat .npmrc")).toBe("registry=https://registry.example.invalid/\n");
   });
 
   test("renaming one, or the folder above one, doesn't carry it out", async () => {

@@ -5,8 +5,8 @@
 //
 // The owner's readEnvFiles switch for a workspace (Settings → ".env files")
 // lifts the whole list for that workspace: a project whose tests read a
-// fixture key, or whose .npmrc holds no token, needs a way back, and one
-// switch is easier to reason about than two. Only the owner's guarded route
+// fixture key needs a way back, and one switch is easier to reason about
+// than two. Only the owner's guarded route
 // or a hand edit of permissions.json sets it; nothing a model, chat or tool
 // does can. Outside the workspace the list always holds.
 //
@@ -55,7 +55,9 @@ export const SECRET_FILES: SecretName[] = [
   { name: "*.p12", why: "a certificate with its private key" },
   { name: "*.pfx", why: "a certificate with its private key" },
   { name: ".netrc", why: "logins for curl, git and ftp" },
-  { name: ".npmrc", why: "npm registry tokens" },
+  // Not .npmrc: npm quietly ignores a project .npmrc it can't read, so installs
+  // would use the wrong registry with no warning, and the tokens usually sit
+  // in ~/.npmrc, in the home folder commands can't read.
   { name: ".pypirc", why: "PyPI upload tokens" },
   { name: ".git-credentials", why: "git's stored passwords and tokens" },
   { name: ".aws/credentials", why: "AWS access keys" },

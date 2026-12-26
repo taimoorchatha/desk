@@ -44,7 +44,7 @@ export function realish(path: string, depth = 0): string {
 // Why a secret file (src/sandbox/secret-files.ts) is refused, and the
 // owner's way to allow reading it.
 export const SECRET_REFUSAL =
-  "desk hides .env files, private keys and credentials files (such as .ssh/, id_rsa, *.pem, .npmrc, .aws/credentials) from its tools and commands because they usually hold secrets " +
+  "desk hides .env files, private keys and credentials files (such as .ssh/, id_rsa, *.pem, .netrc, .aws/credentials) from its tools and commands because they usually hold secrets " +
   "(.env.example, .env.sample, .env.template and .pub keys stay readable). " +
   "The owner can let this workspace's be read in Settings, or with readEnvFiles in permissions.json; writing a .env file stays refused either way.";
 
