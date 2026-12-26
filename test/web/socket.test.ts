@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, createElement } from "react";
 import { ReconnectingBanner } from "../../src/web/packages/connect.tsx";
-import { connectLive, liveSocketUrl, signedOutReason, signingOutHere, useSignedOut } from "../../src/web/socket.ts";
+import { connectLive, isServerFrame, liveSocketUrl, signedOutReason, signingOutHere, useSignedOut } from "../../src/web/socket.ts";
 import { createStore } from "../../src/web/store.ts";
 import { installDom } from "./dom.ts";
 
@@ -319,4 +319,83 @@ test("no Reconnecting banner once desk says this browser is signed out", async (
 test("the live socket follows the page's scheme: wss under https, ws under http", () => {
   expect(liveSocketUrl({ protocol: "https:", host: "desk.example.com" })).toBe("wss://desk.example.com/api/live");
   expect(liveSocketUrl({ protocol: "http:", host: "127.0.0.1:4141" })).toBe("ws://127.0.0.1:4141/api/live");
+});
+
+// The frames a real desk sends, one of each kind the store applies.
+const stored = { id: "e1", origin: "n", originSeq: 1, thread: "t1", type: "msg.user", v: 1, at: "0-1", epoch: 0, data: { text: "hi" }, cursor: 1 };
+const goodFrames = [
+  { type: "event", event: stored },
+  { type: "event", event: { ...stored, type: "thread.created", data: { title: "Hi" } } },
+  { type: "synced", cursor: 3 },
+  { type: "live.text", thread: "t1", executionId: "x", delta: "a" },
+  { type: "live.snapshot", thread: "t1", executionId: "x", text: "ab" },
+  { type: "live.status", thread: "t1", executionId: "x", text: "Reading" },
+  { type: "pool.state", strain: "calm", reason: "", deskPercent: 1, totalPercent: 2, memoryPercent: 3, commands: 0, cores: { t1: 0.5 } },
+  { type: "compaction.live", thread: "t1", state: "running", before: 100 },
+  { type: "live.browser", thread: "t1", view: null },
+  { type: "live.browser", thread: "t1", view: { jpeg: "", tabs: [], current: "", network: true } },
+  { type: "dev.restarting" },
+  { type: "dev.failed" },
+];
+
+test("every frame desk sends is accepted", () => {
+  for (const frame of goodFrames) expect(isServerFrame(frame)).toBe(true);
+});
+
+test("a frame of the wrong shape is refused", () => {
+  const bad: unknown[] = [
+    null,
+    "synced",
+    [],
+    {},
+    { type: "from-the-future" },
+    { type: "synced", cursor: "7" },
+    { type: "synced", cursor: null },
+    { type: "event" },
+    { type: "event", event: null },
+    { type: "event", event: { ...stored, cursor: "1" } },
+    { type: "event", event: { ...stored, thread: 5 } },
+    { type: "event", event: { ...stored, type: "thread.created", data: null } },
+    { type: "live.text", thread: "t1", executionId: "x" },
+    { type: "live.snapshot", thread: "t1", executionId: "x", text: 1 },
+    { type: "pool.state", strain: "panic", reason: "", deskPercent: 1, totalPercent: 2, memoryPercent: 3, commands: 0, cores: {} },
+    { type: "compaction.live", thread: "t1", state: "paused", before: 1 },
+    { type: "live.browser", thread: "t1" },
+    { type: "live.browser", thread: "t1", view: { jpeg: "" } },
+  ];
+  for (const frame of bad) expect(isServerFrame(frame)).toBe(false);
+});
+
+test("a bad frame is dropped and logged, and the next one still applies", () => {
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (message: string) => warnings.push(message);
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store);
+  const socket = FakeSocket.all[0]!;
+  socket.onopen?.();
+
+  socket.onmessage?.({ data: "{not json" });
+  socket.onmessage?.({ data: JSON.stringify({ type: "event", event: { ...stored, type: "thread.created", data: null } }) });
+  socket.onmessage?.({ data: JSON.stringify({ type: "synced", cursor: "x" }) });
+  expect(warnings.length).toBe(3);
+  expect(store.get().cursor).toBe(0);
+  expect(FakeSocket.all.length).toBe(1);
+
+  socket.onmessage?.({ data: JSON.stringify({ type: "synced", cursor: 9 }) });
+  expect(store.get().cursor).toBe(9);
+  console.warn = realWarn;
+  live.close();
+});
+
+test("a dropped frame's contents are not logged", () => {
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (message: string) => warnings.push(message);
+  const store = createStore();
+  const live = connectLive("ws://x/api/live", store);
+  FakeSocket.all[0]!.onmessage?.({ data: JSON.stringify({ type: "live.text", thread: "t1", delta: "secret reply text" }) });
+  console.warn = realWarn;
+  expect(warnings.join("")).not.toContain("secret");
+  live.close();
 });

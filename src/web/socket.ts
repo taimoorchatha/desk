@@ -90,6 +90,74 @@ export function liveSocketUrl(page: { protocol: string; host: string } = locatio
   return `${scheme}://${page.host}/api/live`;
 }
 
+const isText = (value: unknown) => typeof value === "string";
+const isCount = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+// The server is trusted to be desk, but a proxy, a version mismatch or a bug
+// can still send something the store would trip on. Each check reads a fixed
+// handful of fields, so a frame costs the same however long the history is.
+function isBrowserView(view: unknown): boolean {
+  if (!isRecord(view)) return false;
+  return isText(view.jpeg) && Array.isArray(view.tabs) && isText(view.current) && typeof view.network === "boolean";
+}
+
+function isStoredEvent(event: unknown): boolean {
+  if (!isRecord(event)) return false;
+  const hasIdentity = isText(event.id) && isText(event.thread) && isText(event.type) && isText(event.at);
+  if (!hasIdentity || !isCount(event.cursor)) return false;
+  // The store reads into the data of the events that change a thread's row.
+  const changesThread = (event.type as string).startsWith("thread.") || event.type === "event.redacted";
+  return !changesThread || isRecord(event.data);
+}
+
+export function isServerFrame(frame: unknown): frame is ServerFrame {
+  if (!isRecord(frame)) return false;
+  switch (frame.type) {
+    case "event":
+      return isStoredEvent(frame.event);
+    case "synced":
+      return isCount(frame.cursor);
+    case "live.text":
+      return isText(frame.thread) && isText(frame.executionId) && isText(frame.delta);
+    case "live.snapshot":
+    case "live.status":
+      return isText(frame.thread) && isText(frame.executionId) && isText(frame.text);
+    case "pool.state": {
+      const isStrain = frame.strain === "calm" || frame.strain === "busy" || frame.strain === "strained";
+      const hasNumbers = isCount(frame.deskPercent) && isCount(frame.totalPercent) && isCount(frame.memoryPercent) && isCount(frame.commands);
+      return isStrain && hasNumbers && isText(frame.reason) && isRecord(frame.cores);
+    }
+    case "compaction.live": {
+      const isState = frame.state === "running" || frame.state === "ended";
+      return isText(frame.thread) && isState && isCount(frame.before);
+    }
+    case "live.browser":
+      return isText(frame.thread) && (frame.view === null || isBrowserView(frame.view));
+    case "dev.restarting":
+    case "dev.failed":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// A bad frame is dropped and named, never its contents, and the connection
+// carries on with the next one.
+function parseServerFrame(data: unknown): ServerFrame | null {
+  let frame: unknown;
+  try {
+    frame = JSON.parse(String(data));
+  } catch {
+    console.warn("desk: dropped a live frame that is not JSON");
+    return null;
+  }
+  if (isServerFrame(frame)) return frame;
+  const type = isRecord(frame) && isText(frame.type) ? frame.type : "unknown";
+  console.warn(`desk: dropped a live frame of type ${JSON.stringify(type)} with the wrong shape`);
+  return null;
+}
+
 export function connectLive(url: string, store: Store, opts?: { backoffMs?: number[] }): { close(): void } {
   const backoffMs = opts?.backoffMs ?? DEFAULT_BACKOFF_MS;
   let failures = 0;
@@ -116,7 +184,8 @@ export function connectLive(url: string, store: Store, opts?: { backoffMs?: numb
     };
 
     ws.onmessage = (message) => {
-      store.apply(JSON.parse(String(message.data)) as ServerFrame);
+      const frame = parseServerFrame(message.data);
+      if (frame) store.apply(frame);
     };
 
     ws.onclose = (event) => {
