@@ -1,0 +1,6 @@
+[test]
+# Every test process gets its own empty DESK_HOME, so no test reads the owner's
+# real ~/.desk (its sandbox switch, saved keys, settings). The preload sits in
+# test/sandbox/, a guard rail, because a preload runs before every test and can
+# swap what the guard rails import (audit 2, SBX-2).
+preload = ["./test/sandbox/preload.ts"]
