@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { config } from "../../src/config.ts";
 import { createFakeLlm } from "../../src/llm/fake.ts";
 import { createReplies } from "../../src/loop/reply.ts";
-import { sandboxAvailable } from "../../src/sandbox/index.ts";
+import { defaultPolicy, sandboxAvailable, sandboxedSpawn, sandboxStatus, threadTempDir } from "../../src/sandbox/index.ts";
 import { appendEvent, threadEvents, threadMode } from "../../src/store/events.ts";
 import { skipWithoutSandbox } from "../sandbox/required.ts";
 import { type Core, startDesk } from "./server.ts";
@@ -21,12 +21,35 @@ async function start(replies?: (core: Core) => ReturnType<typeof createReplies>)
   desk = startDesk({ replies });
   thread = await newThread(desk.deps.defaults.workspace);
 }
+// sandboxStatus counts every unsandboxed program still running in this test
+// process, and YOLO stays refused until the last one ends (by:
+// "still-running"). Tests here that switch config.unsandboxed on start
+// checkpoint git through the routes, unsandboxed, and it can outlive its
+// test on a loaded machine, so the next test would be refused at random.
+// Each test ends by waiting for none to be left, and starts the same way in
+// case an earlier file left one.
+const WAIT_MS = 15000;
+const isLeftOver = () => {
+  const status = sandboxStatus();
+  return "unsandboxed" in status && status.by === "still-running";
+};
+async function waitForUnsandboxedPrograms() {
+  const deadline = Date.now() + WAIT_MS;
+  while (isLeftOver() && Date.now() < deadline) await Bun.sleep(20);
+}
+
 beforeEach(async () => {
+  await waitForUnsandboxedPrograms();
   // A fake home: the routes read the owner's permissions.json from there.
   Object.assign(config, { home: realpathSync(mkdtempSync(join(tmpdir(), "desk-yolo-route-"))), dev: false, unsandboxed: false });
   await start();
-});
-afterEach(() => void (desk.stop(), Object.assign(config, saved)));
+}, WAIT_MS + 5000);
+// The switch goes back first: while it is on, sandboxStatus says "shell", not "still-running".
+afterEach(async () => {
+  desk.stop();
+  Object.assign(config, saved);
+  await waitForUnsandboxedPrograms();
+}, WAIT_MS + 5000);
 
 const newThread = async (workspace: string) => ((await (await desk.api("/api/threads", { workspace })).json()) as { id: string }).id;
 const owner = (yolo: unknown) => writeFileSync(join(config.home, "permissions.json"), JSON.stringify({ rules: [], yolo }));
@@ -95,6 +118,19 @@ test.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("a chat on an 
 });
 
 describe.skipIf(skipWithoutSandbox(sandboxAvailable() !== undefined))("with a sandbox", () => {
+  test("a program started unsandboxed and still running refuses YOLO until the wait sees it end", async () => {
+    owner({});
+    config.unsandboxed = true;
+    const workspace = desk.deps.defaults.workspace;
+    sandboxedSpawn(["/bin/sh", "-c", "sleep 0.2"], defaultPolicy(workspace, threadTempDir(thread), false), { cwd: workspace, env: {} });
+    config.unsandboxed = false;
+    expect(sandboxStatus()).toEqual({ unsandboxed: true, by: "still-running" });
+    expect(await (await desk.api("/api/yolo")).json()).toMatchObject({ available: false, reason: "YOLO needs the sandbox" });
+    await waitForUnsandboxedPrograms();
+    expect(isLeftOver()).toBe(false);
+    expect(await (await desk.api("/api/yolo")).json()).toMatchObject({ available: true });
+  });
+
   test("with yolo.newChats, a chat the owner starts begins in YOLO + network, pinned; without it, as usual", async () => {
     owner({ newChats: true, capTokens: 40000 });
     const started = await newThread(desk.deps.defaults.workspace);
