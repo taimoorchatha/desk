@@ -8,7 +8,9 @@
 // fixture key needs a way back, and one switch is easier to reason about
 // than two. Only the owner's guarded route
 // or a hand edit of permissions.json sets it; nothing a model, chat or tool
-// does can. Outside the workspace the list always holds.
+// does can. Outside the workspace the list holds, but for the thread's own
+// temp folder and the folders the owner opened on purpose, where seatbelt.ts
+// lifts it on macOS.
 //
 // How a name reads:
 //   ".netrc"            a file with this name, in any folder
