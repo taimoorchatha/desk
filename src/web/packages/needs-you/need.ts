@@ -1,7 +1,8 @@
 // What a chat needs from the owner right now, read from its log (issue #140):
 // an unanswered approval card, or else what its model or agent said in its
-// newest needs_you call, until the owner writes in the chat or the call
-// takes it back. Every "needs you" mark in desk reads this one answer.
+// newest needs_you call, until the owner writes in the chat, the chat starts
+// working again or the call takes it back. Every "needs you" mark in desk
+// reads this one answer.
 import type { EventData, OwnerNeed, StoredEvent } from "../../../types.ts";
 
 // event: the id of the event that opened it, so a new ask is told from an old one.
@@ -35,6 +36,10 @@ export function needOf(events: StoredEvent[] | undefined): Need | null {
     }
     if (isTypedSettled) continue;
     if (isOwnersMessage(event)) isTypedSettled = true;
+    // The owner may have answered while the call's reply still ran: that
+    // message queues, so it is older than the call, and the next execution
+    // brings it to the model. A model that still needs the owner says so again.
+    if (event.type === "execution.started") isTypedSettled = true;
     if (event.type !== "needs.you") continue;
     isTypedSettled = true;
     const said = event.data as EventData["needs.you"];

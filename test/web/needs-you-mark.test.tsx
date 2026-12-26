@@ -37,6 +37,17 @@ test("a typed need shows until the owner writes, a message desk wrote doesn't cl
   expect(needOf([created("a", "A"), owner("a", "go"), open])).toMatchObject({ kind: "answer" });
 });
 
+test("an answer the owner queued while the call's reply ran clears the need once the chat works again", () => {
+  const started = (thread: string, id: string) => event(thread, "execution.started", { executionId: id });
+  const ended = (thread: string, id: string) => event(thread, "execution.ended", { executionId: id, outcome: "completed" });
+  const open = needs("a", "answer", "reply yes to both");
+  const asWritten = [created("a", "A"), owner("a", "plan the move"), started("a", "x1"), owner("a", "yes to both"), open, ended("a", "x1")];
+  // Until the next execution starts, the model hasn't seen the answer.
+  expect(needOf(asWritten)).toMatchObject({ next: "reply yes to both" });
+  const assistant = event("a", "msg.assistant", { executionId: "x2", content: [{ type: "text", text: "Great, doing both now." }] });
+  expect(needOf([...asWritten, started("a", "x2"), assistant, ended("a", "x2")])).toBeNull();
+});
+
 test("an open card wins over a typed need, and the typed need is back once the card is answered", () => {
   const open = needs("a", "review", "look over the diff");
   const card = askOf("a", "k1", "run_command");
