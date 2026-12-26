@@ -14,17 +14,19 @@ export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1).to
 export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);
 
 // Words the shell reads before a command: `then $R x` runs $R. The shell's own
-// list is closed, unlike the list of wrappers below.
+// list is closed, unlike the list of wrappers below; the words of zsh and csh
+// that run the next word (`noglob`, `repeat 3`) are listed there.
 const RESERVED = ["if", "then", "else", "elif", "do", "while", "until", "!"];
 
 // A program that runs the command after it. `values` are its options that
 // take the next word as their value (`sudo -u bob`), `flags` the options that
 // take none, `operands` counts the words before the command (timeout's
 // duration), and `queries` are option letters that make it run nothing
-// (`command -v rm` only says where rm is). An option in neither list is one
+// (`command -v rm` only says where rm is). `plusNumber` makes a `+5` word an
+// option too, as csh's builtin nice takes it. An option in neither list is one
 // desk can't read, so the owner's rules try every word after it as the
 // program (docs/security/audit.md, FC-1).
-type Wrapper = { values: string[]; flags: string[]; operands?: number; queries?: string };
+type Wrapper = { values: string[]; flags: string[]; operands?: number; queries?: string; plusNumber?: boolean };
 
 // The common wrappers, with their GNU, BSD and macOS options. A wrapper
 // missing here and from UNREAD hides the program after it, a known miss the
@@ -48,7 +50,7 @@ const WRAPPERS = new Map<string, Wrapper>([
       flags: ["-0", "-e", "-i", "-l", "-o", "-p", "-r", "-t", "-x"],
     },
   ],
-  ["nice", { values: ["-n"], flags: [] }],
+  ["nice", { values: ["-n"], flags: [], plusNumber: true }],
   ["ionice", { values: ["-c", "-n", "-p", "-P", "-u"], flags: ["-t"] }],
   ["timeout", { values: ["-s", "-k"], flags: ["-f", "-p", "-v"], operands: 1 }],
   ["gtimeout", { values: ["-s", "-k"], flags: ["-f", "-p", "-v"], operands: 1 }],
@@ -60,6 +62,11 @@ const WRAPPERS = new Map<string, Wrapper>([
   ["builtin", { values: [], flags: [] }],
   ["nohup", { values: [], flags: [] }],
   ["setsid", { values: [], flags: ["-c", "-f", "-w"] }],
+  // zsh's precommand modifiers and coproc, and the repeat of zsh and csh.
+  ["noglob", { values: [], flags: [] }],
+  ["nocorrect", { values: [], flags: [] }],
+  ["coproc", { values: [], flags: [] }],
+  ["repeat", { values: [], flags: [], operands: 1 }],
 ]);
 
 // Long options, which GNU tools take as `--name value` or `--name=value`. One
@@ -135,6 +142,8 @@ function wrappedAt(words: string[], from: number, wrapper: Wrapper): { at: numbe
     const word = words[at]!;
     // A lone `-` too: env reads it as -i.
     const isOption = !optionsEnded && word.startsWith("-");
+    const isPlusNumber = !optionsEnded && wrapper.plusNumber === true && /^\+\d+$/.test(word);
+    if (isPlusNumber) continue;
     if (isOption && word === "--") {
       optionsEnded = true;
       continue;

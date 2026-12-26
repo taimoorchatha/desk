@@ -26,6 +26,7 @@ test("a wrapper runs the word after its options, their values, its settings and 
   expect(programs("sudo -- -x")).toEqual(["sudo", "-x"]);
   expect(programs("time -p ! rm x")).toEqual(["time", "rm"]);
   expect(programs("time !")).toEqual(["time"]);
+  expect(programs("repeat 3 noglob nice +5 rm x")).toEqual(["repeat", "noglob", "nice", "rm"]);
 });
 
 test("a wrapper with nothing after it, or asked only where a program is, runs nothing more", () => {

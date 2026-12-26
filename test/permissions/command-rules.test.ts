@@ -108,6 +108,13 @@ test("a deny catches its command in a command string handed to a wrapper desk ca
   expectEffect("allow", ["watch 'make; grep curl x'"], [deny("curl*")]);
 });
 
+test("a deny catches its command behind the words of zsh and csh that run the next word, and csh's `nice +5`", () => {
+  const commands = ["zsh -c 'noglob curl x'", "zsh -c 'nocorrect curl x'", "zsh -c 'repeat 1 curl x'", "zsh -c 'coproc curl x'"];
+  commands.push("tcsh -c 'repeat 1 curl x'", "csh -c 'repeat 1 curl x'", "tcsh -c 'nice +5 curl x'");
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("allow", ["repeat 3 grep curl x", "noglob grep curl x"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);
