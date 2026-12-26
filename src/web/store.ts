@@ -417,6 +417,12 @@ export function inPlaceChatOf(state: ClientState, record: string): string | unde
   return undefined;
 }
 
+// The chat whose tab shows a thread: a branch's chat, the chat that continues
+// a record in place (#127), or the thread itself. The panes keep one tab per chat by it.
+export function chatOfThread(state: ClientState, thread: string): string {
+  return state.threads.get(thread)?.chat ?? inPlaceChatOf(state, thread) ?? thread;
+}
+
 // The same as a string snapshot, so other threads' events don't re-render the caller.
 export function useInPlaceChat(store: Store, record: string): string | undefined {
   const snapshot = () => inPlaceChatOf(store.get(), record);

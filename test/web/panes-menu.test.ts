@@ -105,6 +105,16 @@ test("with nothing open the chat starts in Settings' default folder, in the firs
   expect(shape(current.root)).toBe("*n1");
 });
 
+// A record continued in place is its chat's (#127): the chat's tab moves.
+test("Open in a new pane on a record continued in place moves its chat's tab", async () => {
+  const imported = { source: "codex", id: "r1", batch: "b1", format: 1 };
+  store.apply({ type: "event", event: created("r1", "Record", { kind: "imported", provider: "imported", imported }) });
+  store.apply({ type: "event", event: created("k", "Record", { continues: { record: "r1", through: "m1", how: "whole", inPlace: true } }) });
+  current = openThread(openThread(EMPTY_LAYOUT, "b"), "k");
+  await choose(rowOf(rowsFor(chat("r1")), "Open in a new pane"));
+  expect(shape(current.root)).toBe("row(*b | *k)");
+});
+
 test("too narrow for side-by-side panes, the four sides refuse and As a tab still works", async () => {
   narrow = true;
   for (const id of ["panes.new-right", "panes.new-left", "panes.new-above", "panes.new-below"]) {

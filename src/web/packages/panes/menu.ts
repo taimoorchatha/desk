@@ -6,7 +6,7 @@
 // main button makes one.
 import { postJson } from "../../api.ts";
 import type { Command } from "../../slots.tsx";
-import type { Store } from "../../store.ts";
+import { chatOfThread, type Store } from "../../store.ts";
 import type { MenuContext, MenuItem, MenuTarget } from "../context/item.ts";
 import { attachedShell, listShows } from "./keys.ts";
 import { activeItem, activeKey, EMPTY_LAYOUT, itemKey, leaves, minimizePane, moveThread, openAt, openBeside, type Edge, type Item, type Layout } from "./layout.ts";
@@ -179,13 +179,14 @@ function splitTo(ctx: MenuContext, edge: Edge): void {
 const closeTab = (ctx: MenuContext) => attachedShell()!.close(tabOf(ctx).key);
 
 // The sidebar row is the whole chat, so a chat already open, on any of its
-// branches, moves the tab it has, as Cmd-click on the row does; only a chat
-// with no tab opens its first thread.
+// branches, moves the tab it has, as Cmd-click on the row does; so does a
+// record continued in place, whose chat is the one in place (#127). Only a
+// chat with no tab opens its first thread.
 function openChatBeside(ctx: MenuContext): void {
   const layout = layoutNow();
-  const chatOf = (thread: string) => ctx.store.get().threads.get(thread)?.chat ?? thread;
+  const chat = chatOfThread(ctx.store.get(), ctx.thread);
   const tabs = leaves(layout.root).flatMap((leaf) => leaf.tabs);
-  const chatTab = tabs.find((tab) => tab.kind === "chat" && chatOf(tab.thread) === ctx.thread);
+  const chatTab = tabs.find((tab) => tab.kind === "chat" && chatOfThread(ctx.store.get(), tab.thread) === chat);
   change(openBeside(layout, chatTab ? itemKey(chatTab) : ctx.thread));
 }
 
