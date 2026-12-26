@@ -606,7 +606,7 @@ Source: `docs/spec/connectors.md`. **Set-up:** a fresh `DESK_HOME`, `DESK_NO_OPE
 
 ## After v0.1: importing chats from other tools (packages IMA to IMN)
 
-Source: `docs/spec/import.md`, "Golden paths". The ids are the spec's, G420 to G437. **Set-up:** a fresh `DESK_HOME` for each run, `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, and `HOME` pointed at a fake home that holds only synthetic chats. The spec's `test/import/home/` doesn't exist: the fixtures under `test/import/fixtures/` are laid out by source, so the block below builds the fake home from them, adds what a fixture file can't hold (made-up secrets, a compressed Codex session and its state database, a Kiro database, a ChatGPT zip with a hostile entry). Run it from the repo root:
+Source: `docs/spec/import.md`, "Golden paths". The ids are the spec's, G420 to G437, and G622 (continue in place, #127), the first free number after G621. **Set-up:** a fresh `DESK_HOME` for each run, `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, and `HOME` pointed at a fake home that holds only synthetic chats. The spec's `test/import/home/` doesn't exist: the fixtures under `test/import/fixtures/` are laid out by source, so the block below builds the fake home from them, adds what a fixture file can't hold (made-up secrets, a compressed Codex session and its state database, a Kiro database, a ChatGPT zip with a hostile entry). Run it from the repo root:
 
 ```
 export FAKE_HOME=$(mktemp -d)/home
@@ -708,6 +708,7 @@ The list should read: Claude Code 3 chats, Codex 2, pi 1, oh-my-pi 1, Kiro CLI 1
 | G435 | The CLI | With desk running, `desk import claude-code`. Stop desk; run it again; `desk import undo <batch>`. | First: "desk is running: import from Settings, Import, or stop desk first", and nothing written. Then "Imported 3 chats. To undo: desk import undo <batch>", and the undo, as on the screen. |
 | G436 | Cancel and resume | Cancel the G434 import halfway. Import again. | Finished chats listed; the half-written one not. The second run's check on the screen counts it "1 unfinished", and "already here" plus "new" plus "unfinished" add up to 1,500 (`desk import`'s line says "to finish" instead). |
 | G437 | Redact a record | In a record, Redact a message. | It shows `[redacted]`, search no longer finds it, and a continuation made afterwards doesn't carry it. |
+| G622 | Continue in place, nested | Open a short record nested under another. Type "What did we decide?" and Send. Then open the record again from search, and type a second message. | The reply comes in the same tab, below the record's messages and "Continued here in desk". The list has one row for it, still under its parent, still marked Imported, showing the reply running. Opening the record again opens the chat; the second message goes to it. A chat the reply starts with start_chat nests under the row. |
 
 ## Mobile: the open tabs as a list of rows (packages MBA to MBG)
 

@@ -85,7 +85,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     setEffort(null);
   }
 
-    // A reply continues the record in place (#127): its chat takes the record's
+  // A reply continues the record in place (#127): its chat takes the record's
   // row and this tab. A summary, Find memories and Continue from here each
   // open a chat of their own; the record stays as it was.
   async function send(how: "whole" | "recent" | "summarize" | "memories") {

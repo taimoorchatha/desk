@@ -325,7 +325,7 @@ A source may nest its chats: a workstream inside another, a helper chat run for 
 
 **Not a child chat.** A record is history: it has no `parent` on its `thread.created` (child-chats.md), since that would make it a chat its parent can wake and steer. The thread list nests a record under its parent's the way it nests child chats, folded, with the same line saying how many chats sit under it (`listedThreads` in `src/web/packages/children/tree.ts`). The parent is the most recently active shown record of that key, so a changed chat's children follow it; a parent that is hidden, unfinished or never imported leaves the child at the top, and an archived one does as it does for a child chat. A loop of parents, which a hand-made file can hold, is cut where it closes, so each record shows once. `GET /api/imports/records` gives each record its `parent` the same way, resolved through the newest record of that key.
 
-## Golden paths (G420 to G437)
+## Golden paths (G420 to G437, and G622)
 
 G364 to G373 are chatgpt.md's, G374 to G387 acp.md's and G390 to G409 ultracode.md's, so this one starts at G420. Run each on a fresh `DESK_HOME` with `DESK_NO_OPEN=1`, `DESK_LLM=fake`, on a port other than 4141, never `~/.desk` or `~/.desk-dev`, with `HOME` pointed at `test/import/home/`, which holds the synthetic fixtures.
 
@@ -348,8 +348,8 @@ G364 to G373 are chatgpt.md's, G374 to G387 acp.md's and G390 to G409 ultracode.
 | G434 | 1,500 chats while a reply streams | `bun test/import/make-big.ts` writes a synthetic 1,500-chat, 494,000-message desk-import file. Start a long fake reply in one chat, then import the file from Settings. | The reply streams throughout; the longest event-loop stall stays under 100 ms (isolation.md's meter). The import finishes; the time is recorded in the UAT run. A new tab loads in about the time it did before; a search finds a word from chat 1,400. |
 | G435 | The CLI | With desk running, `desk import claude-code`. Stop desk; run it again; `desk import undo <batch>`. | First: "desk is running: import from Settings, Import, or stop desk first", and nothing written. Then the import and the undo, as on the screen. |
 | G436 | Cancel and resume | Cancel the G434 import halfway. Import again. | Finished chats listed; the half-written one not. The second run says "1 unfinished, finishing it" and the counts add up to the whole file. |
-| G437a | Continue in place, nested | Open a short record nested under another. Type "What did we decide?" and Send. Then open the record again from search, and type a second message. | The reply comes in the same tab, below the record's messages and "Continued here in desk". The list has one row for it, still under its parent, still marked Imported, showing the reply running. Opening the record again opens the chat; the second message goes to it. A chat the reply starts with start_chat nests under the row. |
 | G437 | Redact a record | In a record, Redact a message. | It shows `[redacted]`, search no longer finds it, and a continuation made afterwards doesn't carry it. |
+| G622 | Continue in place, nested | Open a short record nested under another. Type "What did we decide?" and Send. Then open the record again from search, and type a second message. | The reply comes in the same tab, below the record's messages and "Continued here in desk". The list has one row for it, still under its parent, still marked Imported, showing the reply running. Opening the record again opens the chat; the second message goes to it. A chat the reply starts with start_chat nests under the row. |
 
 ## Packages (IMA to IMN)
 
