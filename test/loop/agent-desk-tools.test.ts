@@ -238,7 +238,8 @@ describe.skipIf(noSandbox)("desk's chat tools in a chat on an agent", () => {
     ] }] }, { ownerRules: [{ tool: "needs_you", effect: "allow" }] });
     fake.send("Check the dashboard.");
     await fake.idle();
-    expect(fake.dataOf(fake.thread, "needs.you")).toEqual([{ need: "sign-in", next: "sign in to the dashboard" }, { need: "none" }]);
+    const calls = [`${fake.execution()}/desk-1`, `${fake.execution()}/desk-2`];
+    expect(fake.dataOf(fake.thread, "needs.you")).toEqual([{ need: "sign-in", next: "sign in to the dashboard", call: calls[0] }, { need: "none", call: calls[1] }]);
     expect(fake.texts()[0]).toBe('desk shows the owner "Needs you: sign in to the dashboard" on this chat until they reply. Stop here and wait for them.');
     expect(fake.dataOf(fake.thread, "tool.started")[0]).toMatchObject({ name: "needs_you", callId: `${fake.execution()}/desk-1` });
   });

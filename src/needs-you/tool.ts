@@ -49,6 +49,7 @@ export const needsYouTool: ToolDef<NeedsYouInput> = {
     const { log } = ctx;
     if (!log) return { output: "desk can't mark this chat from here.", isError: true };
     const data: EventData["needs.you"] = input.need === "none" ? { need: "none" } : { need: input.need, next: input.next };
+    if (ctx.call) data.call = ctx.call;
     log.publish(appendEvent(log.db, log.node, log.clock, { thread: ctx.thread, type: "needs.you", data }));
     if (input.need === "none") return { output: "desk no longer shows that this chat needs the owner." };
     return { output: `desk shows the owner "Needs you: ${input.next}" on this chat until they reply. Stop here and wait for them.` };

@@ -212,8 +212,9 @@ export type EventData = ContextEventData & {
   // What the chat needs from the owner, typed by its model or agent through
   // the needs_you tool (issue #140); "none" takes it back, and the owner's next
   // message clears it. next is one line of the model's words, drawn as text.
-  // The request builder never reads it.
-  "needs.you": { need: OwnerNeed; next: string } | { need: "none" };
+  // The request builder never reads it. call: the needs_you call that wrote
+  // it, so redacting that call blanks next too.
+  "needs.you": ({ need: OwnerNeed; next: string } | { need: "none" }) & { call?: string };
   // The chat's permission mode from here on (docs/spec/yolo.md). Written only by
   // the owner's route, or by desk turning YOLO off: the chat was closed past the
   // grace period, the spending cap was reached, the disk ran low, or the chat

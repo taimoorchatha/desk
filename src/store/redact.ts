@@ -27,6 +27,8 @@ export const redactFields: Record<string, string[]> = {
   // A saved memory's text, for Settings → Memory's Delete for good (docs/spec/memory.md, decision 9).
   "memory.saved": ["text"],
   "memory.edited": ["text"],
+  // The step a needs_you call asked of the owner, in the model's words.
+  "needs.you": ["next"],
 };
 export const redactableTypes = ["msg.user", "msg.assistant", "tool.started", "tool.ended", "thread.renamed", ...Object.keys(redactFields)];
 
@@ -192,6 +194,12 @@ export function rewritesFor(target: StoredEvent, events: StoredEvent[]): Map<str
     const isItsResult = event.type === "tool.ended" && redactedCalls.has(ended.callId);
     if (!isItsResult) continue;
     rewrites.set(event.id, quotedCalls.has(ended.callId) ? redactedResult(ended) : withoutDisplay(ended));
+  }
+
+  // A needs_you call's step is a copy of its input, drawn on the chat's mark.
+  for (const event of events) {
+    const isItsNeed = event.type === "needs.you" && redactedCalls.has((event.data as EventData["needs.you"]).call ?? "");
+    if (isItsNeed) rewrites.set(event.id, blanked(event.data, redactFields["needs.you"]!));
   }
 
   // The approval card shows the ask, and an "always" answer copied its
