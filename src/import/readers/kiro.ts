@@ -77,6 +77,11 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   if (conversation.transcript !== undefined) count(chat.skipped, "transcript copy");
   const info = isObject(conversation.model_info) ? conversation.model_info : {};
   chat.model = asString(info.model_id) ?? asString(info.model_name) ?? asString(conversation.model);
+  // The named agent the chat ran as: the context manager takes its
+  // current_profile from the agent's name (Amazon Q CLI, context.rs, from_agent).
+  const contextManager = isObject(conversation.context_manager) ? conversation.context_manager : {};
+  const named = asString(contextManager.current_profile);
+  chat.agent = named ? `kiro:${named}` : "kiro";
   const firstUser = chat.items.find((item) => item.kind === "message" && item.role === "user");
   chat.title = titleFrom(firstUser?.kind === "message" ? firstUser.text : undefined);
   finishChat(chat);

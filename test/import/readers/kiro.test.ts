@@ -36,6 +36,7 @@ const billing = {
   transcript: ["> Why do retries double-charge?"],
   latest_summary: "Earlier the owner asked about retries.",
   model_info: { model_name: "model-k", model_id: "model-k-id" },
+  context_manager: { max_context_files_size: 150000, current_profile: "demo-reviewer", paths: [], hooks: {} },
 };
 
 beforeAll(() => {
@@ -67,6 +68,14 @@ test("a folder's row is one chat with tool uses paired to their results", async 
   expect(chat.items[3]).toMatchObject({ input: '{"path":"retry.ts"}' });
   expect(chat.items[4]).toMatchObject({ output: 'function retry() {}\n{"lines":1}' });
   expect(chat.skipped).toEqual({ "unknown history entry": 1, "transcript copy": 1 });
+});
+
+test("a chat names the named agent it ran as, or Kiro alone when the row has none (#142)", async () => {
+  const { chats } = await readAll(kiroReader, dbPath);
+  expect(chats.map((chat) => [chat.cwd, chat.agent]).sort()).toEqual([
+    ["/work/billing", "kiro:demo-reviewer"],
+    ["/work/other", "kiro"],
+  ]);
 });
 
 test("a row that is not JSON or has no readable entry is a problem, an empty one is no chat, and auth_kv is never queried", async () => {

@@ -61,7 +61,7 @@ async function* readRollout(file: string, titles: Map<string, string>, signal?: 
   const refused = await tooBig(file);
   if (refused) return yield refused;
 
-  const chat: ImportedChat = { source: "codex", id: basename(file).replace(/\.jsonl(\.zst)?$/, ""), items: [], skipped: {} };
+  const chat: ImportedChat = { source: "codex", id: basename(file).replace(/\.jsonl(\.zst)?$/, ""), agent: "codex", items: [], skipped: {} };
   const state = { thinking: "" };
   let lastAt: string | undefined;
   let sawMeta = false;

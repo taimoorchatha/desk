@@ -36,7 +36,7 @@ test("find counts the rollout files, plain and compressed, in both folders", asy
 test("a session keeps the chat once, with calls paired to results and thinking attached", async () => {
   const { chats, problems } = await readAll(codexReader, home);
   const chat = chats.find((found) => found.id === MAIN)!;
-  expect(chat).toMatchObject({ source: "codex", title: "Flaky upload test", model: "model-c", cwd: "/work/api", createdAt: "2026-03-02T09:14:00.000Z", updatedAt: "2026-03-02T09:14:19.000Z" });
+  expect(chat).toMatchObject({ source: "codex", agent: "codex", title: "Flaky upload test", model: "model-c", cwd: "/work/api", createdAt: "2026-03-02T09:14:00.000Z", updatedAt: "2026-03-02T09:14:19.000Z" });
 
   const shape = chat.items.map((item) => (item.kind === "message" ? `${item.role}:${item.text.slice(0, 4)}` : item.kind === "call" ? `call:${item.name}` : `result:${item.call}:${item.status}`));
   expect(shape).toEqual([

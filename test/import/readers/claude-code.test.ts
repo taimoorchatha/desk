@@ -16,7 +16,7 @@ test("find counts the session files and leaves out the set-aside copies", () => 
 test("a session is the chain up parentUuid, with a split reply merged into one", async () => {
   const { chats, problems } = await readAll(claudeCodeReader, projects);
   const chat = chats.find((found) => found.id === "11111111-aaaa-4aaa-8aaa-000000000001")!;
-  expect(chat).toMatchObject({ source: "claude-code", title: "Fix the retry handler", model: "model-a", cwd: "/work/demo", createdAt: "2026-03-02T09:14:01.000Z", updatedAt: "2026-03-02T09:14:13.000Z" });
+  expect(chat).toMatchObject({ source: "claude-code", agent: "claude-code", title: "Fix the retry handler", model: "model-a", cwd: "/work/demo", createdAt: "2026-03-02T09:14:01.000Z", updatedAt: "2026-03-02T09:14:13.000Z" });
   expect(chat.items.map((item) => item.kind + ":" + ("role" in item ? item.role : "name" in item ? item.name : item.call))).toEqual([
     "message:user", "message:assistant", "call:Read", "result:toolu_1", "message:assistant", "call:Bash", "result:toolu_2", "message:user", "message:assistant",
   ]);

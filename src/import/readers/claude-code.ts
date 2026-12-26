@@ -61,7 +61,8 @@ async function* readSession(file: string, signal?: AbortSignal): AsyncGenerator<
   const refused = await tooBig(file);
   if (refused) return yield refused;
 
-  const chat: ImportedChat = { source: "claude-code", id: basename(file, ".jsonl"), items: [], skipped: {} };
+  // Claude Code is what desk's Claude Agent runs (src/agents/profiles/claude.ts).
+  const chat: ImportedChat = { source: "claude-code", id: basename(file, ".jsonl"), agent: "claude-code", items: [], skipped: {} };
   const records: Rec[] = [];
   const links = new Map<string, Rec>();
   let summary: string | undefined;
