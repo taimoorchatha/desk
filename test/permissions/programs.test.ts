@@ -40,6 +40,7 @@ test("a wrapper with nothing after it, or asked only where a program is, runs no
 
 test("bash's `X+=1` is a setting, and behind env so are a lone `-`, any word holding `=`, and -S's value is the command", () => {
   expect(programs("X+=1 make")).toEqual(["make"]);
+  expect(programs("a[1]=x arr[$i]+=y make")).toEqual(["make"]);
   expect(programs("env - make")).toEqual(["env", "make"]);
   expect(programs("env a-b=1 1=1 ./x=1 make")).toEqual(["env", "make"]);
   expect(programs("env -- X=1 make")).toEqual(["env", "make"]);

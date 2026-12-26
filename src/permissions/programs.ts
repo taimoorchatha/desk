@@ -10,8 +10,9 @@
 // `ﬁnd` runs find. Upper case first turns ſ into S, ß into SS and ﬁ into FI.
 export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1).toUpperCase().toLowerCase();
 
-// `X=1 make` sets X for make, which is the program, and so does bash's `X+=1 make`.
-export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);
+// `X=1 make` sets X for make, which is the program, and so do bash's `X+=1
+// make` and the array element of bash, zsh and ksh in `a[1]=x make`.
+export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/.test(word);
 
 // Words the shell reads before a command: `then $R x` runs $R. The shell's own
 // list is closed, unlike the list of wrappers below; the words of zsh and csh
