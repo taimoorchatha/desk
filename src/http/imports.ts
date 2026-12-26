@@ -42,6 +42,10 @@ const pageQuery = z.object({
   // hit can load the messages above it.
   before: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(PAGE).default(PAGE),
+  // The last message a chat that continues the record in place carried
+  // (continues.through): the page says its cursor, so that chat can tell the
+  // messages a later import added, which it never saw.
+  through: z.string().min(1).max(200).optional(),
 });
 
 // event: the id of the import.message that holds the file. Its type is read
@@ -237,21 +241,24 @@ export function createImportRoutes(deps: HttpDeps) {
     if (!isRecord(thread)) return new Response("No such imported chat", { status: 404 });
     const query = pageQuery.safeParse(Object.fromEntries(new URL(req.url).searchParams));
     if (!query.success) return badRequest(z.prettifyError(query.error));
-    const { after, before, limit } = query.data;
+    const { after, before, limit, through } = query.data;
     type Row = { cursor: number; raw: string };
     const asMessage = (row: Row): StoredEvent => ({ ...(JSON.parse(row.raw) as StoredEvent), cursor: row.cursor });
+    // Read by the unique id, so it costs the same however large the record is.
+    const throughSql = "SELECT cursor FROM events WHERE id = ? AND thread = ? AND type = 'import.message'";
+    const throughAt = through === undefined ? undefined : (deps.db.query<{ cursor: number }, [string, string]>(throughSql).get(through, thread)?.cursor ?? null);
     if (before !== undefined) {
       const sql = "SELECT cursor, raw FROM events WHERE type = 'import.message' AND thread = ? AND cursor < ? ORDER BY cursor DESC LIMIT ?";
       const rows = deps.db.query<Row, [string, number, number]>(sql).all(thread, before, limit);
       const messages = rows.reverse().map(asMessage);
       const hasEarlier = messages.length === limit;
-      return Response.json({ messages, previous: hasEarlier ? messages[0]!.cursor : null });
+      return Response.json({ messages, previous: hasEarlier ? messages[0]!.cursor : null, through: throughAt });
     }
     const sql = "SELECT cursor, raw FROM events WHERE type = 'import.message' AND thread = ? AND cursor > ? ORDER BY cursor LIMIT ?";
     const rows = deps.db.query<Row, [string, number, number]>(sql).all(thread, after, limit);
     const messages = rows.map(asMessage);
     const isFull = messages.length === limit;
-    return Response.json({ messages, next: isFull ? messages.at(-1)!.cursor : null });
+    return Response.json({ messages, next: isFull ? messages.at(-1)!.cursor : null, through: throughAt });
   }
 
   // Undo (hidden: true) or restore a batch: one import.hidden on each record

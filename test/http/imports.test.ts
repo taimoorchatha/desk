@@ -187,7 +187,7 @@ test("~/ names a path under HOME", async () => {
 // ---------- Records, pages, undo and files ----------
 
 type RecordView = { thread: string; title: string; source: string; id: string; batch: string; messages: number; hidden: boolean; createdAt?: string };
-type Page = { messages: { id: string; cursor: number; type: string; data: { i: number; text: string; files?: { name: string; sha256?: string }[] } }[]; next: number | null };
+type Page = { messages: { id: string; cursor: number; type: string; data: { i: number; text: string; files?: { name: string; sha256?: string }[] } }[]; next: number | null; through?: number | null };
 
 async function importNow(name: string, count: number, attachments: object[] = []): Promise<string> {
   const view = await finished(await startJob("start", { source: "desk-import", path: importFile(name, count, attachments) }));
@@ -263,6 +263,9 @@ test("a record's messages come a page at a time, and only a record's", async () 
   expect(second.messages.map((message) => message.data.i)).toEqual([1]);
   expect((await page(`?limit=1&after=${second.next}`)).messages).toEqual([]);
   expect((await page("")).next).toBeNull();
+  // A chat that continues it in place learns where its carried part ends.
+  expect((await page(`?limit=1&through=${second.messages[0]!.id}`)).through).toBe(second.messages[0]!.cursor);
+  expect((await page(`?before=${second.next! + 1}&through=nope`)).through).toBeNull();
 
   expect((await desk.api(`/api/imports/records/${thread}/messages?limit=201`)).status).toBe(400);
   const plain = ((await (await desk.api("/api/threads", {})).json()) as { id: string }).id;

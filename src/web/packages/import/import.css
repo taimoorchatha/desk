@@ -33,3 +33,4 @@
 /* A call's or a result's own actions row sits under its text, inside the card. */
 .imported-part.with-actions { margin-bottom: 22px; }
 .in-place-divider { max-width: 760px; margin: 12px auto; color: var(--muted); font-size: 13px; text-align: center; border-top: 1px solid var(--border); padding-top: 6px; }
+.in-place-later { max-width: 760px; margin: 0 auto 8px; text-align: center; }

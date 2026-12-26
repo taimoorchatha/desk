@@ -131,7 +131,7 @@ test("the chat draws its record's newest messages above its own, then a divider,
   };
   globalThis.fetch = (async (url: string) => {
     urls.push(url);
-    const query = url.split("?")[1] ?? "";
+    const query = url.split("&").at(-1)!;
     return Response.json(pages[query] ?? []);
   }) as unknown as typeof fetch;
   const store = storeWith([record("r1", "Fix the flaky test"), complete("r1", 3), inPlace("k", "r1"), event("k", "msg.system", { text: "transcript" }), event("k", "msg.user", { text: "What did we decide?", clientId: "c" })]);
@@ -175,7 +175,7 @@ test("a search hit in the record lands when the chat is longer than one window: 
   jumpTo(HIT);
   const view = await render(store, <><Chat store={store} thread="k" /><JumpProbe /></>);
   await settle();
-  expect(urls.some((url) => url.includes("/api/imports/records/r1/messages?before=106"))).toBe(true);
+  expect(urls.some((url) => url.includes("/api/imports/records/r1/messages?through=m1&before=106"))).toBe(true);
   expect(view.text()).toContain("Why is it flaky?");
   expect(view.text()).toContain("turn 0");
   expect(view.text()).not.toContain("turn 249");
@@ -235,5 +235,22 @@ test("a double click on Show earlier imported messages adds the page once", asyn
   await settle();
   expect(view.text().split("First question")).toHaveLength(2);
   expect(urls.filter((url) => url.endsWith("before=105"))).toHaveLength(1);
+  await view.done();
+});
+
+test("messages a later import added come below the divider, marked as unseen by this chat", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    return Response.json({ messages: [message(1, "user", "Why is it flaky?"), message(2, "assistant", "Added by a later import")], previous: null, through: 101 });
+  }) as unknown as typeof fetch;
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1", 2), inPlace("k", "r1"), event("k", "msg.user", { text: "What did we decide?", clientId: "c" })]);
+  const view = await render(store, <Chat store={store} thread="k" />);
+  const text = view.text();
+  expect(urls.some((url) => url.startsWith("/api/imports/records/r1/messages?through=m1&"))).toBe(true);
+  expect(text.indexOf("Why is it flaky?")).toBeLessThan(text.indexOf("Continued here in desk"));
+  expect(text.indexOf("Continued here in desk")).toBeLessThan(text.indexOf("it hasn't seen these"));
+  expect(text.indexOf("it hasn't seen these")).toBeLessThan(text.indexOf("Added by a later import"));
+  expect(text.indexOf("Added by a later import")).toBeLessThan(text.indexOf("What did we decide?"));
   await view.done();
 });
