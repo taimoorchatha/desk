@@ -276,12 +276,14 @@ export function createBranchRoutes(deps: HttpDeps) {
   // `read` is the parent's view up to the fork point.
   function createdFor(read: StoredEvent[], branch: BranchPoint): EventData["thread.created"] {
     const root = eventsOfTypes(db, ["thread.created"], branch.chat)[0]!;
-    const { model, effort, system, tools, provider, connectors } = root.data as EventData["thread.created"];
+    const { model, effort, system, tools, provider, connectors, namedAgent } = root.data as EventData["thread.created"];
     const workspace = currentWorkspace([root, ...read]);
     const created: EventData["thread.created"] = { title: newThreadDefaults(deps).title, model, effort, system, branch };
     // Every kind of fork comes through here, so a branch, a side question and a
     // rewind fork all stay on their chat's provider.
     if (provider !== undefined) created.provider = provider;
+    // A branch on an agent opens a new session, on the chat's named agent (#142).
+    if (namedAgent !== undefined) created.namedAgent = namedAgent;
     if (workspace !== undefined) created.workspace = workspace;
     if (tools !== undefined) created.tools = tools;
     if (connectors !== undefined) created.connectors = connectors;

@@ -208,6 +208,40 @@ describe.skipIf(noSandbox)("reopening an agent chat's session", () => {
   });
 });
 
+// Made-up names. Kiro's form, as src/agents/profiles/kiro.ts sends it.
+describe.skipIf(noSandbox)("a chat on one of the agent's named agents (#142)", () => {
+  const kiroForm = { namedAgentParams: (named: string) => ({ _meta: { kiro: { modeId: named } } }) };
+  const newSession = (fake: ReturnType<typeof fakeChat>) => fake.received().find((message) => message.method === "session/new")!;
+
+  test("a new session starts on it, through the profile's session/new fields", async () => {
+    const fake = fakeChat({ modes: { currentModeId: "Demo Reviewer", availableModes: [] } }, kiroForm);
+    expect(await open({ ...fake.chat, namedAgent: "Demo Reviewer" })).toEqual({ sessionId: "fake-session-1", isNew: true });
+    expect(newSession(fake).params).toEqual({ cwd: ws, mcpServers: [], _meta: { kiro: { modeId: "Demo Reviewer" } } });
+  });
+
+  test("an agent that can't pick one, or a chat without one, sends no extra fields", async () => {
+    const cantPick = fakeChat({});
+    await open({ ...cantPick.chat, namedAgent: "Demo Reviewer" });
+    expect(newSession(cantPick).params).toEqual({ cwd: ws, mcpServers: [] });
+    const none = fakeChat({}, kiroForm);
+    await open(none.chat);
+    expect(newSession(none).params).toEqual({ cwd: ws, mcpServers: [] });
+  });
+
+  test("a reopened session keeps its agent and is sent no pick", async () => {
+    const fake = fakeChat({ capabilities: { resume: true }, savedSessions: { "old-1": [] } }, kiroForm);
+    await open({ ...fake.chat, namedAgent: "Demo Reviewer", saved: { sessionId: "old-1" }, hadTurns: true });
+    expect(fake.received().at(-1)).toEqual({ method: "session/resume", params: { sessionId: "old-1", cwd: ws, mcpServers: [] } });
+  });
+
+  test("an agent that goes on on another mode is said to run on its default agent", async () => {
+    const fake = fakeChat({ modes: { currentModeId: "default", availableModes: [] } }, kiroForm);
+    expect((await open({ ...fake.chat, namedAgent: "Demo Reviewer" })).note).toBe(
+      'Fake agent has no agent named "Demo Reviewer" it could load here, so this chat runs on its default agent.',
+    );
+  });
+});
+
 const modelOption = {
   id: "model",
   name: "Model",

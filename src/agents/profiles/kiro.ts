@@ -51,6 +51,9 @@ export const kiro: AgentProfile = {
   // Untrusted: Kiro asks before writes and commands. Reads don't ask.
   argv: (found) => [found.program, "acp", "--agent-engine=v3", "--workspace-trust=untrusted"],
   env: () => ({}),
+  // Kiro's v3 engine refuses `acp --agent`; a client picks the agent, a mode
+  // to Kiro, on session/new, and that pick wins over chat.defaultAgent [K1, K4].
+  namedAgentParams: (named) => ({ _meta: { kiro: { modeId: named } } }),
   readable: [".kiro"],
   // The rest of ~/.kiro (agents, hooks, steering, skills, settings) stays
   // read-only, so a chat can't change what later Kiro sessions run. With all

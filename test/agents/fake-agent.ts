@@ -20,6 +20,7 @@ type Script = {
   sessionId?: string; // what session/new answers; left out, fake-session-N
   hangOn?: string; // a method the agent never answers
   configOptions?: object[]; // what session/new, load and resume report
+  modes?: object; // what session/new reports as the session's modes
   refuseConfig?: string; // a config option id set_config_option refuses
   optionsAfter?: Record<string, object[]>; // "configId=value" to the configOptions set_config_option answers
   prompts?: { steps: Step[]; stopReason?: string }[]; // the Nth prompt runs the Nth; the last repeats
@@ -81,7 +82,7 @@ const requests: Record<string, (params: any) => unknown> = {
   "session/new": (params) => {
     mcpServers = params?.mcpServers ?? [];
     if (script.newSessionError) throw new AcpError(script.newSessionError.code, script.newSessionError.message);
-    return { sessionId: script.sessionId ?? `fake-session-${++sessions}`, configOptions: script.configOptions };
+    return { sessionId: script.sessionId ?? `fake-session-${++sessions}`, configOptions: script.configOptions, modes: script.modes };
   },
   "session/load": (params) => {
     mcpServers = params.mcpServers ?? [];

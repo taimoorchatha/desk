@@ -149,6 +149,17 @@ describe.skipIf(noSandbox)("an agent turn on the fake agent", () => {
     ]);
   });
 
+  test("a chat on a named agent opens its session there, and a miss is noted in the chat (#142)", async () => {
+    const fake = chat({ modes: { currentModeId: "default", availableModes: [] } }, { namedAgent: "Demo Reviewer" });
+    fake.profile.namedAgentParams = (named) => ({ _meta: { kiro: { modeId: named } } });
+    fake.send("hi");
+    await fake.run();
+    const created = fake.received().find((message) => message.method === "session/new")!;
+    expect(created.params._meta).toEqual({ kiro: { modeId: "Demo Reviewer" } });
+    const notes = fake.dataOf("msg.system").map((data) => data.text);
+    expect(notes).toContain('Fake agent has no agent named "Demo Reviewer" it could load here, so this chat runs on its default agent.');
+  });
+
   // The fork route stores the transcript up to the fork point as a note (src/http/branches.ts).
   describe("a branch of an agent chat", () => {
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };

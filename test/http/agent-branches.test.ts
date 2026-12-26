@@ -85,6 +85,16 @@ test("retrying a Kiro chat's second message carries the first turn and starts th
   expect(notesOf(first.json.thread)).toEqual([]);
 });
 
+test("a branch of a chat on a named agent opens its session on that agent too (#142)", async () => {
+  add("named", "thread.created", { ...createdOf(root), title: "Kiro chat", model: "kiro", provider: "kiro", system: "", tools: [], namedAgent: "Demo Reviewer" });
+  const asked = add("named", "msg.user", { text: "one", clientId: "n0" });
+  const retry = await fork("named", { at: asked.id, how: "after" });
+  expect(createdOf(retry.json.thread)).toMatchObject({ provider: "kiro", namedAgent: "Demo Reviewer" });
+  const turns = kiroChat();
+  const plain = await fork("on-kiro", { at: turns[0]!.asked.id, how: "after" });
+  expect(createdOf(plain.json.thread).namedAgent).toBeUndefined();
+});
+
 // A Kiro turn as src/agents/turn.ts writes it: the turn's checkpoint, a text
 // run, the agent's edit of a.txt (a tool call in no reply's content), the
 // text run after it. Then the owner's next message.

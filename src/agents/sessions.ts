@@ -33,6 +33,7 @@ export type ChatOnAgent = {
   saved?: { sessionId: string }; // from the chat's newest agent.session
   hadTurns: boolean;
   picks?: Record<string, string>; // the owner's agent.option_set picks, by option id
+  namedAgent?: string; // the chat's named agent, which a new session starts on (thread.created)
   // desk's chat tools, offered through desk's own MCP server; none when the
   // owner's switch is off or the chat pinned none (src/agents/desk-tools.ts).
   deskTools?: McpTool[];
@@ -140,19 +141,35 @@ export function createAgentSessions(limits: { maxLive?: number; idleMinutes?: nu
     await checkSignedIn(entry);
     const mcpServers = await deskServers(entry, chat);
     const isReopened = await reopen(entry, chat, init.agentCapabilities ?? {}, mcpServers);
+    let notFound: string | undefined;
     if (!isReopened) {
-      const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers });
+      // A reopened session is already on its named agent.
+      const { namedAgent, profile } = chat;
+      const named = namedAgent !== undefined && profile.namedAgentParams ? profile.namedAgentParams(namedAgent) : undefined;
+      const created = await call(entry, "session/new", { cwd: chat.workspace, mcpServers, ...named });
       const isUsableId = typeof created?.sessionId === "string" && created.sessionId.length <= MAX_SESSION_ID;
       if (!isUsableId) throw new AgentFailed(`${name} gave no usable session id.`);
       entry.sessionId = created.sessionId;
       entry.reported = created.configOptions;
+      if (named) notFound = namedAgentMissing(chat, created?.modes);
     }
     await setAskingMode(entry);
     // An agent that sent no config options at all leaves desk with what it last knew.
     if (entry.reported !== undefined) adopt(entry, entry.reported);
     if (isReopened) return { isNew: false };
-    const note = chat.hadTurns ? `${name} started a new session, so it doesn't remember this chat's earlier turns.` : undefined;
+    const forgot = chat.hadTurns ? `${name} started a new session, so it doesn't remember this chat's earlier turns.` : undefined;
+    const note = [forgot, notFound].filter(Boolean).join(" ") || undefined;
     return { isNew: true, note };
+  }
+
+  // The agent's named agents are its modes (Kiro's `/agent` changes the mode).
+  // An agent that reports another mode current didn't take the pick: Kiro
+  // stays on its default agent when it has none by that name.
+  function namedAgentMissing(chat: ChatOnAgent, modes: unknown): string | undefined {
+    const current = (modes as { currentModeId?: unknown } | undefined)?.currentModeId;
+    const isOther = typeof current === "string" && current !== chat.namedAgent;
+    if (!isOther) return undefined;
+    return `${chat.profile.name} has no agent named "${chat.namedAgent}" it could load here, so this chat runs on its default agent.`;
   }
 
   // desk never calls `authenticate`: the owner signs in in their own terminal.

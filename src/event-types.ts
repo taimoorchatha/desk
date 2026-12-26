@@ -102,6 +102,10 @@ export type EventData = ContextEventData & {
     // The endpoint the chat is pinned to (docs/spec/providers.md, decision 3).
     // Absent means "anthropic", so every older chat stays as it was.
     provider?: string;
+    // A chat on an agent: the agent's own named agent (a Kiro custom agent)
+    // each new session of the chat starts on, fixed for the chat's life
+    // (docs/spec/acp.md, decision 13, #142). Absent: the agent's default.
+    namedAgent?: string;
     // What the chat's system prompt pinned from the project instructions and
     // saved memories (docs/spec/memory.md, decisions 4 and 6). Absent on older
     // chats. instructions: [] or memory.off: the owner started it without them.

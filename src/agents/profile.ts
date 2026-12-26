@@ -33,6 +33,9 @@ export type AgentProfile = {
   // memory the owner's own shell or agent loads outside any sandbox
   readOnly?: string[];
   askingMode?: { configId?: string; modeId: string }; // the agent's mode that asks
+  // What session/new adds to start on one of the agent's named agents, as
+  // fields, never argv; absent when desk can't pick the agent's named agents.
+  namedAgentParams?(named: string): Record<string, unknown>;
   commandOf(rawInput: unknown): string | undefined; // the command line of an execute call
   beforeLoad?(sessionId: string): void;
   version(found: Found): string[]; // argv that prints the version

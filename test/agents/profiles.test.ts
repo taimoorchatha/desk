@@ -151,6 +151,12 @@ test("Kiro starts its acp command untrusted, and swaps the toolbox's shim for th
   expect(kiro.status(found)).toEqual(["/opt/agent", "whoami", "--format", "json"]);
 });
 
+// v3 refuses `acp --agent`, so the named agent goes in session/new, never in argv (#142).
+test("Kiro picks a named agent as session/new's mode; only Kiro can pick one", () => {
+  expect(kiro.namedAgentParams?.("Demo Reviewer")).toEqual({ _meta: { kiro: { modeId: "Demo Reviewer" } } });
+  expect([codex.namedAgentParams, claudeAgent.namedAgentParams]).toEqual([undefined, undefined]);
+});
+
 test("Codex asks before edits through its environment, and signs in with codex itself", () => {
   expect(codex.argv(found)).toEqual(["/opt/agent"]);
   expect(codex.env(found)).toEqual({ NO_BROWSER: "1", INITIAL_AGENT_MODE: "read-only" });

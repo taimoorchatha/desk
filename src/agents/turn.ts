@@ -95,6 +95,7 @@ export function createAgentTurns(deps: AgentTurnDeps) {
     const hadTurns = order.some((item) => item.type === "msg.assistant" && item.thread === thread);
     const chat: ChatOnAgent = { thread, workspace, profile, found, hadTurns, picks: agentPicks(view) };
     if (saved) chat.saved = { sessionId: (saved.data as EventData["agent.session"]).sessionId };
+    if (data.namedAgent !== undefined) chat.namedAgent = data.namedAgent;
     const deskDefs = deskTools === true && deps.chatTools ? deskToolsOf(data) : [];
     chat.deskTools = deskDefs.map(mcpToolOf);
     await checkpoint(thread, executionId, workspace);
