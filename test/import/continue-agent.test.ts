@@ -162,3 +162,32 @@ test("a Kiro chat on an agent whose name has a space starts on Kiro, read by the
   desk.deps.models = async () => [MODEL, KIRO];
   expect(await estimate("spaced")).toMatchObject({ provider: "kiro", recordAgent: { agent: "kiro", named: "Code Reviewer", on: true } });
 });
+
+// Kiro saves current_profile "default" for a chat on its built-in default
+// agent: it continues on Kiro as it starts, with the remembered picks, both
+// read fresh and from a record imported as "kiro:default" before.
+test("a Kiro chat on its default agent continues on Kiro with the remembered picks, not on an agent named default", async () => {
+  const dbPath = join(process.env.HOME as string, "kiro-default.sqlite3");
+  const kiroDb = new Database(dbPath);
+  kiroDb.run("CREATE TABLE conversations (key TEXT PRIMARY KEY, value TEXT)");
+  const history = [[{ content: { Prompt: { prompt: "Why do retries double-charge?" } } }, { Response: { message_id: "r1", content: "Look at the handler." } }]];
+  const conversation = { conversation_id: "k1", history, context_manager: { current_profile: "default" } };
+  kiroDb.run("INSERT INTO conversations VALUES (?, ?)", ["/work/a", JSON.stringify(conversation)]);
+  kiroDb.close();
+  const chats: ImportedChat[] = [];
+  for await (const found of kiroReader.read(dbPath, {})) if (!("problem" in found)) chats.push(found);
+  expect(chats[0]!.agent).toBe("kiro");
+
+  const remembered = { kiro: { last: "auto", byModel: { auto: [{ id: "model", name: "Model", category: "model", current: "auto", values: [{ value: "auto", name: "Auto" }] }] } } };
+  writeFileSync(join(dirname(desk.deps.settingsFile!), "agent-options.json"), JSON.stringify(remembered));
+  desk.deps.models = async () => [MODEL, KIRO];
+  record("fresh", chats[0]!.agent);
+  record("older", "kiro:default");
+  for (const thread of ["fresh", "older"]) {
+    expect((await estimate(thread)).recordAgent).toEqual({ agent: "kiro", name: "Kiro", on: true });
+    const id = await continueRecord(thread, { clientId: `c-${thread}` });
+    expect(created(id)).toMatchObject({ provider: "kiro", model: "kiro" });
+    expect(created(id).namedAgent).toBeUndefined();
+    expect(threadEvents(desk.db, id).map((event) => event.type)).toContain("agent.option_set");
+  }
+});

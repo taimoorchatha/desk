@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { foreignRows } from "../../store/foreign.ts";
+import { KIRO_DEFAULT_PROFILE } from "../agent.ts";
 import type { ChatReader, Found, ImportedChat, ImportedItem, ReadOptions, ReadProblem } from "../form.ts";
 import { asString, count, isObject, finishChat, titleFrom, toJson } from "./shared.ts";
 
@@ -81,7 +82,8 @@ function readRow(key: string, value: unknown): ImportedChat | string {
   // current_profile from the agent's name (Amazon Q CLI, context.rs, from_agent).
   const contextManager = isObject(conversation.context_manager) ? conversation.context_manager : {};
   const named = asString(contextManager.current_profile);
-  chat.agent = named ? `kiro:${named}` : "kiro";
+  const isNamed = named !== undefined && named !== "" && named !== KIRO_DEFAULT_PROFILE;
+  chat.agent = isNamed ? `kiro:${named}` : "kiro";
   const firstUser = chat.items.find((item) => item.kind === "message" && item.role === "user");
   chat.title = titleFrom(firstUser?.kind === "message" ? firstUser.text : undefined);
   finishChat(chat);

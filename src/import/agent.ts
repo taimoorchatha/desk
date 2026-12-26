@@ -15,6 +15,10 @@ export type RecordAgent = { agent: string; name: string; named?: string };
 // command line.
 const MAX_NAMED = 100;
 
+// Kiro saves current_profile "default" for a chat on its built-in default
+// agent, which is no named agent: such a chat goes on Kiro as it starts.
+export const KIRO_DEFAULT_PROFILE = "default";
+
 function isNamedAgent(named: string): boolean {
   const isBlank = named.trim() === "";
   const isTooLong = named.length > MAX_NAMED;
@@ -33,5 +37,8 @@ export function readRecordAgent(text: string | undefined): RecordAgent | undefin
   if (colon === -1) return { agent, name };
   const named = text.slice(colon + 1);
   if (!isNamedAgent(named)) return undefined;
+  // Records imported before the Kiro reader wrote "kiro" alone for it keep "kiro:default".
+  const isKiroDefault = agent === "kiro" && named === KIRO_DEFAULT_PROFILE;
+  if (isKiroDefault) return { agent, name };
   return { agent, name, named };
 }
