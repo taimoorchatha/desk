@@ -91,7 +91,9 @@ export async function startDeskMcp(chat: { thread: string }, tools: McpTool[], c
   const ready = Promise.withResolvers<string>();
   const ended = new Promise<string>((resolve) => {
     relay.once("error", (err) => resolve(err.message));
-    relay.once("exit", () => resolve(stderr.trim().split("\n").at(-1) || "its relay exited"));
+    // "close", not "exit": a process can exit before its last stderr line is
+    // read, which left "mkfifo:" without its reason on macOS.
+    relay.once("close", () => resolve(stderr.trim().split("\n").at(-1) || "its relay exited"));
   });
   createAcpClient({
     input: oneChunkPerTurn(relay.stdout!),
