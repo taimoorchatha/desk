@@ -59,20 +59,27 @@ export function markSeen(thread: string, cursor: number): void {
 type Marks = { events: ClientState["events"]; threads: ClientState["threads"]; seen: Record<string, number>; byRow: Map<string, string> };
 let marks: Marks | null = null;
 
+// The rows as the list draws them, where a chat that continues a record in
+// place sits under the record's parent (#127). The log changes on every
+// event; the list far less often, so this is made once per list.
+let listed: { threads: ClientState["threads"]; byId: Map<string, ThreadSummary> } | null = null;
+function listedOf(threads: ClientState["threads"]): Map<string, ThreadSummary> {
+  if (listed?.threads === threads) return listed.byId;
+  listed = { threads, byId: new Map(listedThreads([...threads.values()]).map((each) => [each.id, each])) };
+  return listed.byId;
+}
+
 function marksOf(state: ClientState): Map<string, string> {
   const seenNow = seenCursors();
   const isCurrent = marks?.events === state.events && marks.threads === state.threads && marks.seen === seenNow;
   if (isCurrent) return marks!.byRow;
   const byRow = new Map<string, string>();
-  // The rows as the list draws them, where a chat that continues a record in
-  // place sits under the record's parent (#127). Made only once a notice is unseen.
-  let listed: Map<string, ThreadSummary> | null = null;
   for (const [thread, events] of state.events) {
     if (newestNotify(events) <= (seenNow[thread] ?? 0)) continue;
-    listed ??= new Map(listedThreads([...state.threads.values()]).map((each) => [each.id, each]));
-    const summary = listed.get(thread) ?? state.threads.get(thread);
+    const byId = listedOf(state.threads);
+    const summary = byId.get(thread) ?? state.threads.get(thread);
     if (!summary) continue;
-    const row = topRowOf(summary, listed).id;
+    const row = topRowOf(summary, byId).id;
     // The row's own chat first: opening the row clears it.
     if (!byRow.has(row) || thread === row) byRow.set(row, thread);
   }
