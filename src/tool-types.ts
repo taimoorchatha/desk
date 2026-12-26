@@ -95,6 +95,10 @@ export type SandboxPolicy = {
   workspace: string; // read-write
   writable: string[]; // extra read-write folders (the per-thread temp dir)
   readable: string[]; // read-only folders inside home (toolchains: ~/.bun, ~/.cargo, ...)
+  // The part of `readable` the owner opened on purpose (DESK_READABLE, a local
+  // connector's readable list), at both ends. Secret files other than .env stay
+  // readable under it on macOS, since the owner meant them (~/.aws for an AWS server).
+  granted?: string[];
   hidden: string[]; // never readable or writable, even outside home or inside the workspace
   protected: string[]; // readable, never writable (desk's own guard-rail files)
   network: boolean; // outbound IP only; unix sockets and localhost stay closed either way

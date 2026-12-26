@@ -218,8 +218,9 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // where test suites, desk's included, write fixture keys and a fake ~/.ssh,
   // then read and remove them. .env files keep their older rule there. The
   // cost: a command can move a workspace folder that holds a secret file into
-  // its temp folder and read it there (SECURITY.md L-1).
-  const lifted = [...policy.writable, ...(policy.readEnvFiles ? [policy.workspace] : [])];
+  // its temp folder and read it there (SECURITY.md L-1). And under what the
+  // owner opened on purpose (policy.granted): ~/.aws for an AWS server.
+  const lifted = [...policy.writable, ...(policy.granted ?? []), ...(policy.readEnvFiles ? [policy.workspace] : [])];
   const notLifted = lifted.length > 0 ? ` (require-not (require-any ${subpaths(lifted)}))` : "";
   // One filter for some of the entries. Those without exceptions share one
   // regex: each filter adds to every command's start-up.

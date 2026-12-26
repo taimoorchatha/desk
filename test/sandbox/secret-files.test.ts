@@ -5,9 +5,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { config } from "../../src/config.ts";
+import { localPolicy } from "../../src/connectors/local.ts";
 import { checkPolicy } from "../../src/sandbox/check-policy.ts";
 import { defaultPolicy, sandboxAvailable, sandboxedSpawn, threadTempDir } from "../../src/sandbox/index.ts";
 import { isSecretFile, isSecretFolder, SECRET_RG_EXCLUDES, secretsAtTop } from "../../src/sandbox/secret-files.ts";
+import type { SandboxPolicy } from "../../src/types.ts";
 import { skipWithoutSandbox } from "./required.ts";
 
 describe("which files are secret", () => {
@@ -183,6 +186,51 @@ describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
     const paths = onlyTop ? TOP : [...TOP, ...DEEP];
     const output = await runIn(paths.map((path) => `cat ${path}`).join("; "), true);
     for (const path of paths) expect(output).toContain(`SECRET in ${path}`);
+  });
+});
+
+// Principle 6: the owner can loosen any guard rail. A folder they open on
+// purpose keeps its credentials readable; .env files stay hidden as before.
+describe.skipIf(noSandbox || onlyTop)("folders the owner opened", () => {
+  const output = (policy: SandboxPolicy, command: string) => {
+    const env = { PATH: process.env.PATH!, HOME: home, TMPDIR: tmp };
+    const child = sandboxedSpawn(["/bin/sh", "-c", command], policy, { cwd: ws, env });
+    let text = "";
+    child.stdout!.on("data", (chunk) => (text += chunk));
+    child.stderr!.on("data", (chunk) => (text += chunk));
+    return new Promise<string>((resolve) => child.once("close", () => resolve(text)));
+  };
+  const write = (path: string) => {
+    mkdirSync(dirname(join(home, path)), { recursive: true });
+    writeFileSync(join(home, path), `SECRET in ~/${path}\n`);
+  };
+
+  test("a local connector's readable list keeps its credentials readable", async () => {
+    write(".aws/credentials");
+    write(".ssh/id_rsa");
+    const id = `t${process.pid}-granted`;
+    try {
+      const policy = localPolicy(id, "/bin/cat", { readable: ["~/.aws", "~/.ssh"] });
+      const text = await output(policy, `cat ${join(home, ".aws/credentials")} ${join(home, ".ssh/id_rsa")}`);
+      expect(text).toContain("SECRET in ~/.aws/credentials");
+      expect(text).toContain("SECRET in ~/.ssh/id_rsa");
+    } finally {
+      rmSync(threadTempDir(`connector-${id}`), { recursive: true, force: true });
+    }
+  });
+
+  test("DESK_READABLE does the same for commands, but not for a .env file", async () => {
+    write("kube-proj/.kube/config");
+    write("kube-proj/.env");
+    const saved = config.readable;
+    config.readable = [join(home, "kube-proj")];
+    try {
+      const text = await output(defaultPolicy(ws, tmp, false), `cat ${join(home, "kube-proj/.kube/config")} ${join(home, "kube-proj/.env")}`);
+      expect(text).toContain("SECRET in ~/kube-proj/.kube/config");
+      expect(text).not.toContain("SECRET in ~/kube-proj/.env");
+    } finally {
+      config.readable = saved;
+    }
   });
 });
 

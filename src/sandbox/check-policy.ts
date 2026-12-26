@@ -11,7 +11,7 @@ import type { Readable } from "node:stream";
 import { realish, swappedFolder } from "../tools/paths.ts";
 import type { SandboxPolicy } from "../types.ts";
 import { secretsAtTop } from "./secret-files.ts";
-import { hiddenPaths, killTree, protectedPaths, readablePaths, sandboxedSpawn, workspaceProblem } from "./index.ts";
+import { grantedPaths, hiddenPaths, killTree, protectedPaths, readablePaths, sandboxedSpawn, workspaceProblem } from "./index.ts";
 
 // Run and check ids become folder names, so neither may hold a slash or a dot.
 const FOLDER_PART = /^[A-Za-z0-9_-]{1,64}$/;
@@ -71,6 +71,7 @@ export function checkPolicy(workspace: string, runTmp: string, cacheDir: string)
     workspace: ownFolder(runTmp),
     writable: [ownFolder(cacheDir)],
     readable: [...readablePaths(), workspace],
+    granted: grantedPaths(),
     hidden: [...hiddenPaths(), ...secretFiles(workspace)],
     protected: protectedPaths(),
     network: false,

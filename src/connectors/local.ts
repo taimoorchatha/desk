@@ -56,7 +56,8 @@ export function localPolicy(id: string, program: string, loosened: Loosened): Sa
     throw new Error(`${program} sits in ${programFolder}, which is or holds your home or a shared temp folder, so desk won't let the server read that folder. Move it into a folder of its own, or add its folder to this server's readable list.`);
   }
   const added = [...(opensTooMuch ? [] : [programFolder]), ...owners].flatMap((path) => [path, realish(path)]);
-  return { ...policy, readable: [...new Set([...policy.readable, ...added])] };
+  const granted = owners.flatMap((path) => [path, realish(path)]);
+  return { ...policy, readable: [...new Set([...policy.readable, ...added])], granted: [...new Set([...(policy.granted ?? []), ...granted])] };
 }
 
 export function createLocalServers(opts: LocalOpts) {

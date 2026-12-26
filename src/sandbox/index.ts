@@ -306,7 +306,14 @@ export function readablePaths(): string[] {
   const commandCaches = MAC_TOOL_CACHES.filter((name) => name !== BROWSERS_CACHE);
   const macCaches = process.platform === "darwin" ? commandCaches.map((name) => `Library/Caches/${name}`) : [];
   const inHomes = homeNames().flatMap((home) => [...READABLE_IN_HOME, ...macCaches].map((path) => join(home, path)));
-  return bothEnds([...inHomes, ...config.readable]);
+  return bothEnds([...inHomes, ...grantedPaths()]);
+}
+
+// What the owner opened with DESK_READABLE, at both ends. Kept apart from the
+// toolchain folders so the sandbox leaves secret files under it readable
+// (SandboxPolicy.granted).
+export function grantedPaths(): string[] {
+  return bothEnds(config.readable);
 }
 
 // Folders every program shares, which the sandbox hides from commands
@@ -347,6 +354,7 @@ export function defaultPolicy(workspace: string, threadTmp: string, network: boo
     // link's target, which it would grant (audit B-1).
     writable: [threadTmp],
     readable,
+    granted: grantedPaths(),
     hidden: hiddenPaths(),
     protected: [...protectedPaths(), ...trustedSkillFoldersIn([realWorkspace, threadTmp])],
     network,
