@@ -31,6 +31,42 @@ Out of scope: the allowances and open gaps below, which are known; anything that
 6. YOLO mode, which stops desk asking before work in a chat's folder, can be turned on only by the owner, from the page. The sandbox is still the boundary, and the risk check on commands is a speed bump: code a command runs that the check can't see, such as `npm test`, a script the model wrote or `python -c`, gets past it (a command it can't parse asks); so network is a separate, red choice, and rewind can't undo `.env` files, `node_modules`, `dist`, `build`, `.venv` and the other folders desk skips, nested repos, the folder's own `.git` or anything sent over the network.
 7. Signing in is the owner's act, on the computer desk runs on: a person types a code into a window desk opens there, or runs `desk link`. A program running as another user, or one desk started itself, can't sign anything in.
 
+## What desk sends, and where
+
+desk has no telemetry, analytics, crash reports or usage pings. Nothing it sends carries an install id, except the ChatGPT sign-in's host id below, which OpenAI requires. This list was checked against the code, not the docs, on 2026-12-25. `test/security-hosts.test.ts` fails if a new web address appears in `src/` without being named here.
+
+- **The page in your browser talks only to desk.** Its policy allows `connect-src 'self'` and `img-src 'self' data:`, so it loads nothing from elsewhere. An image in a reply is shown as a link and not loaded. Links open only when you click them, with no Referer.
+- **Your model provider.** Each message you send, and each step of the reply, sends the chat's request with your key to that chat's provider. The request holds the system prompt, the history, tool results, screenshots and the tool list. The providers are Anthropic (`api.anthropic.com`, or the base URL your `ant` profile or `ANTHROPIC_BASE_URL` names), OpenAI (`api.openai.com`), OpenRouter (`openrouter.ai`), Groq (`api.groq.com`), Together (`api.together.ai`), or the address you gave for any other endpoint or local server.
+  - **What goes with it.** desk sends `store: false` where the provider takes it, and no user id or `metadata.user_id`. The system prompt names the chat's starting folder, which shows your user name when the folder is under home; `"awareness": false` in `settings.json` leaves that block out. The Anthropic SDK adds its own headers: `User-Agent: Anthropic/JS <version>`, and `X-Stainless-*` headers giving the OS, CPU type and runtime version.
+  - **Background work.** Compaction summaries, observational memory and the triage of a finished child chat go to the chat's own provider, unless you pick another model for them in settings.
+  - **Model lists.** desk asks each set-up provider for its model list at start-up and to fill the model picker.
+  - **Off switch.** With no provider set up, desk uses its canned fake model and sends nothing.
+  - **What a chat can do.** It can't change where its requests go: endpoints live in `settings.json`, which only you write. A model's tool calls continue its reply to the same provider.
+- **The update check.** At most once a day, while a page is open, the installed binary sends `GET https://api.github.com/repos/taimoorchatha/desk/releases/latest`. The request carries only `Accept` and Bun's default `User-Agent: Bun/<version>`: no desk version and no id. It downloads nothing.
+  - It is on by default. Settings, "Check for updates once a day", turns it off (`updates.check: false`), and a `settings.json` that doesn't parse counts as off.
+  - A checkout (`bun run dev`) never asks.
+  - `desk update`, which only you run, also downloads the release and its `SHASUMS256.txt` from `github.com`, or through your `gh` while the repo is private. `install.sh` downloads from the same place.
+  - No chat can start either.
+- **Sign in with ChatGPT.** It runs only when you click to sign in. Discovery, the code exchange, token refresh and revoking a token go to `auth.openai.com`, and you approve the sign-in there in your own browser. The token goes only to `api.openai.com`.
+  - **The host id.** The authorize address carries `ext_agent_host_id`, a random `urn:uuid` made once per install and kept through sign-out, because OpenAI's agent sign-in requires it. After the first sign-in, it also carries your account's email as `login_hint`.
+  - **While signed in,** desk renews the token on a timer before it expires. Signing out revokes it.
+  - **In the background,** a ChatGPT chat runs only on your own message until you turn on "Let ChatGPT chats run in the background".
+- **Connectors (MCP).** Only servers you add in Settings, Connectors get requests. Notion's preset is `mcp.notion.com`.
+  - **When.** desk lists the tools of every server that is on when it starts and again for new chats. A tool call sends its arguments, and asks you first by default.
+  - **Signing in.** desk reads the server's OAuth metadata and registers itself as `client_name: "desk"`. The MCP handshake names desk and a version.
+  - **Where.** Addresses must be https to public addresses, unless you allow local addresses for one server.
+  - **Off switch.** Switch the server off or remove it. A chat can call the tools a server offers, but can't add a server.
+- **Agent programs (Kiro, Codex, Claude Agent).** They are off until you turn one on in Settings, Agents. desk passes your messages to the program on this machine, and the program sends them to its vendor under its own sign-in, which desk never sees. Its traffic is the program's own, and only the network settings desk passes shape it.
+- **Commands and the agent's browser.** A command the model runs has no network until it asks and you allow it, or you chose "Always allow network in this chat". The browser shares that switch. With it on, a command or page can reach any public address with whatever it can read (see "What the default sandbox still allows").
+  - **Installing the browser** (Settings, Browser, only you) downloads Chromium from `storage.googleapis.com` (Chrome for Testing), checked against a pinned SHA-256.
+  - **desk's own git snapshots** run with no network.
+- **Remote machines.** `desk remote add` and `desk remote update`, which only you run, use your own `ssh` to the host you name. They send setup commands and the desk binary, read back the facts the commands print, and open a tunnel to that machine's desk. No chat can start them.
+- **The terminal pane** is off by default. When on, it is your own shell, with your network.
+- **Importing chats** reads files on this machine only, and zips are unpacked with the network off.
+- **Links desk shows you** open only when you click them. They point to Anthropic's page on API credits (`platform.claude.com`), ChatGPT's usage page (`chatgpt.com`), and, in a Linux `desk doctor` message, bubblewrap's releases on `github.com`.
+- **Proxies.** desk's own requests follow `HTTPS_PROXY` and `HTTP_PROXY` from its environment. The exceptions are a model server on this machine and a connector at a local address, whose requests never go through a proxy.
+- **desk's own output** (the terminal it runs in, or the service's log) holds start-up lines, the one-time sign-in link and errors. It never holds a key, a token or message text.
+
 ## What skips the session check
 
 Every HTTP and WebSocket request passes the Host, Origin and session guard, except these:
