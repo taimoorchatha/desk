@@ -120,6 +120,13 @@ test("a deny catches its command in a shell's -c code behind bash's options that
   expectEffect("deny", commands, [deny("curl*")]);
 });
 
+test("a deny catches its command named in ANSI-C or locale quoting, which the shell decodes before it runs", () => {
+  const commands = ["$'curl' x", "$'\\x63url' x", "$'\\143url' x", "$'\\u0063url' x", '$"curl" x', "cur$'l' x", "$'/usr/bin/curl' x"];
+  commands.push("eval $'curl x'", "sh -c $'curl x'", "sudo $'curl' x");
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("allow", ["echo $'curl x'", "printf $'\\x63url'"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

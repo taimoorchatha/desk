@@ -51,6 +51,11 @@ export function partsOf(command: string): Parts {
       const rest = at + 1 < words.length ? ` ${line.slice(starts[at + 1])}` : "";
       parts.add(word.slice(word.lastIndexOf("/") + 1) + rest);
       parts.add(nameOf(word) + rest);
+      if (word.includes("$")) {
+        const decoded = unquoted(word);
+        parts.add(decoded.slice(decoded.lastIndexOf("/") + 1) + rest);
+        parts.add(nameOf(decoded) + rest);
+      }
       const isUnsure = unsureFrom !== -1 && at >= unsureFrom;
       if (isUnsure && /[\s;&|()<>`{}]/.test(word)) strings.push(word);
     }
@@ -69,6 +74,21 @@ export function partsOf(command: string): Parts {
     }
   }
   return { parts: [...parts], tooMuch };
+}
+
+// The name the shell runs for `$'\x63url'`, `$"curl"` or `cur$'l'`, all curl.
+// tokensOf keeps the `$` of ANSI-C and locale quoting, and the escapes inside
+// it, so the `$` is dropped and \xHH, \NNN, \uHHHH and \UHHHHHHHH are
+// decoded. Any other escape just loses its backslash, and a `$` that starts a
+// variable is dropped too: a wrong name here only adds a part.
+function unquoted(word: string): string {
+  const escapes = /\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|(.))/gs;
+  return word.replaceAll("$", "").replace(escapes, (_, hex, octal, short, long, other) => {
+    if (octal !== undefined) return String.fromCodePoint(parseInt(octal, 8));
+    if (other !== undefined) return other;
+    const code = parseInt(hex ?? short ?? long, 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+  });
 }
 
 // Text desk can't read, split as plainly as can be: at every newline,
