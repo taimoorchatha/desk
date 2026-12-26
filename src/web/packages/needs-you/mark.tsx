@@ -1,5 +1,6 @@
 // The gold "needs you" mark with the one next step, drawn on a chat's row in
-// the thread list, on its pane tab and on a minimized pane's bar (issue #140).
+// the thread list (thread.mark), and on its pane tab, a minimized pane's bar
+// and a chat header's list of chats (thread.need) (issue #140).
 // The step is the model's words, so it is drawn as text, never as HTML.
 import { useSyncExternalStore } from "react";
 import type { ThreadMarkProps } from "../../slots.tsx";
@@ -20,6 +21,12 @@ export function NeedsYouNext({ next }: { next: string }) {
       <span className="needs-you-next">Needs you: {next}</span>
     </span>
   );
+}
+
+// One thread's own need, for a tab, a bar or a header's list.
+export function ThreadNeedMark({ thread }: ThreadMarkProps) {
+  const need = useNeed(useStore(), thread);
+  return need ? <NeedsYouNext next={need.next} /> : null;
 }
 
 // A row in the thread list is a whole chat, so its mark reads the chat's

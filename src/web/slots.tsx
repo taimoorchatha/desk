@@ -72,6 +72,9 @@ export type EventActionProps = { event: StoredEvent; events: StoredEvent[] };
 // `events` is the thread's log, in log order.
 export type ComposerActionProps = { thread: string; running: boolean; events: StoredEvent[] };
 // Beside a thread in the sidebar, such as a mark that messages wait there.
+// thread.need, with the same props, draws what one thread needs from the owner
+// on its pane tab, a minimized bar and a chat header's list of chats, so
+// turning off the package that fills it takes that mark away everywhere.
 export type ThreadMarkProps = { thread: string };
 // Rows at the foot of the thread list, above Settings, such as Imported.
 // onPick closes the list's drawer on a narrow screen.
@@ -109,6 +112,7 @@ const slotDefs = new Map<string, SlotDef>([
   ["status", { kind: "many" }],
   ["composer.action", { kind: "many" }],
   ["thread.mark", { kind: "many" }],
+  ["thread.need", { kind: "single" }],
   ["threads.footer", { kind: "many" }],
   ["chat.header", { kind: "many" }],
   ["chat.before", { kind: "many" }],

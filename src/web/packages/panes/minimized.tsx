@@ -1,11 +1,12 @@
 // A minimized pane's bar: its chat's title and state glyph, as the sidebar
 // shows them. A click, Enter or Space restores the pane. The bar never hides
 // something that needs the owner: an ask or a failure in any of its tabs shows
-// "!", and what a tab needs shows as the gold mark with its next step.
+// "!", and what a tab needs shows as the gold mark with its next step, drawn
+// by the package that fills thread.need; with none, the "!" says it.
 import { useSyncExternalStore } from "react";
 import { useTabLabel } from "../../branch-labels.ts";
+import { contributionsOf, Slot, useRegistry } from "../../slots.tsx";
 import type { ClientState, Store } from "../../store.ts";
-import { NeedsYouNext } from "../needs-you/mark.tsx";
 import { needOf } from "../needs-you/need.ts";
 import { terminalName, type Leaf } from "./layout.ts";
 import "./minimized.css";
@@ -20,13 +21,14 @@ function needsOwner(state: ClientState, thread: string): boolean {
   return needOf(events) !== null || failed;
 }
 
-// The next step of the first tab that needs the owner, for the bar to say.
+// The first tab that needs the owner, whose next step the bar says.
+function barNeedThread(state: ClientState, threads: string[]): string | null {
+  return threads.find((thread) => needOf(state.events.get(thread)) !== null) ?? null;
+}
+
 export function barNext(state: ClientState, threads: string[]): string | null {
-  for (const thread of threads) {
-    const need = needOf(state.events.get(thread));
-    if (need) return need.next;
-  }
-  return null;
+  const thread = barNeedThread(state, threads);
+  return thread === null ? null : needOf(state.events.get(thread))!.next;
 }
 
 // Needing the owner wins over replying, which wins over finished.
@@ -41,7 +43,7 @@ const GLYPHS: Record<BarState, string> = { needs: "!", running: "◐", done: "�
 const WORDS: Record<BarState, string> = { needs: "needs you", running: "replying", done: "done", idle: "" };
 
 // String snapshots, so other threads' events don't re-render the bar.
-function useBar(store: Store, threads: string[]): { state: BarState; next: string | null } {
+function useBar(store: Store, threads: string[]): { state: BarState; next: string | null; needThread: string | null } {
   const subscribe = (fn: () => void) => {
     const keys = ["threads", ...threads.map((thread) => `thread:${thread}`)];
     const unsubscribes = keys.map((key) => store.subscribe(key, fn));
@@ -49,7 +51,12 @@ function useBar(store: Store, threads: string[]): { state: BarState; next: strin
   };
   const stateNow = () => barState(store.get(), threads);
   const nextNow = () => barNext(store.get(), threads);
-  return { state: useSyncExternalStore(subscribe, stateNow, stateNow), next: useSyncExternalStore(subscribe, nextNow, nextNow) };
+  const needThreadNow = () => barNeedThread(store.get(), threads);
+  return {
+    state: useSyncExternalStore(subscribe, stateNow, stateNow),
+    next: useSyncExternalStore(subscribe, nextNow, nextNow),
+    needThread: useSyncExternalStore(subscribe, needThreadNow, needThreadNow),
+  };
 }
 
 type Props = { store: Store; leaf: Leaf; direction: "vertical" | "horizontal"; onRestore: () => void };
@@ -61,15 +68,17 @@ export function MinimizedBar({ store, leaf, direction, onRestore }: Props) {
   const terminal = shown.kind === "terminal" ? terminalName(shown.folder) : "";
   const label = shown.kind === "chat" ? chatLabel : { shown: `>_ ${terminal}`, full: `terminal ${terminal}` };
   const chats = leaf.tabs.flatMap((tab) => (tab.kind === "chat" ? [tab.thread] : []));
-  const { state, next } = useBar(store, chats);
+  const { state, next, needThread } = useBar(store, chats);
+  useRegistry();
+  const isNeedDrawn = needThread !== null && contributionsOf("thread.need").length > 0;
   const title = label?.full ?? "chat";
-  const said = next ? `needs you: ${next}` : WORDS[state];
+  const said = isNeedDrawn ? `needs you: ${next}` : WORDS[state];
   const words = said ? `, ${said}` : "";
   return (
     <button className={`pane-bar ${direction} ${state}`} aria-label={`Restore ${title}${words}`} title={`Restore ${title}`} onClick={onRestore}>
-      {GLYPHS[state] && !next && <span className="pane-bar-glyph" aria-hidden="true">{GLYPHS[state]}</span>}
+      {GLYPHS[state] && !isNeedDrawn && <span className="pane-bar-glyph" aria-hidden="true">{GLYPHS[state]}</span>}
       <span className="pane-bar-title">{label?.shown ?? "Loading…"}</span>
-      {next && <NeedsYouNext next={next} />}
+      {isNeedDrawn && <Slot name="thread.need" props={{ thread: needThread }} />}
     </button>
   );
 }

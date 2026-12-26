@@ -5,10 +5,9 @@
 // you (N)" while any of them needs the owner, which lists only those.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
-import type { ChatHeaderProps } from "../../slots.tsx";
+import { Slot, type ChatHeaderProps } from "../../slots.tsx";
 import { billedCall } from "../../../store/billed.ts";
 import { threadLabel, useStore, type Store } from "../../store.ts";
-import { NeedsYouNext } from "../needs-you/mark.tsx";
 import { needOf } from "../needs-you/need.ts";
 import { chatsWord } from "./tree.ts";
 import { WhenDone } from "./when-done.tsx";
@@ -115,7 +114,7 @@ export function ChildHeader({ thread }: ChatHeaderProps) {
             <li key={kid.id}>
               <a href={`#t-${kid.id}`}>{kid.label}</a>
               {kid.running && <span>replying</span>}
-              {kid.need !== null && <NeedsYouNext next={kid.need} />}
+              {kid.need !== null && <Slot name="thread.need" props={{ thread: kid.id }} />}
             </li>
           ))}
         </ul>

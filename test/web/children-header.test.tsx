@@ -1,13 +1,24 @@
 // A child's header line, the parent's list of its chats, and the task message.
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StoredEvent } from "../../src/types.ts";
 import { ChildHeader } from "../../src/web/packages/children/header.tsx";
 import { ParentTask } from "../../src/web/packages/children/task.tsx";
+import { needsYou } from "../../src/web/packages/needs-you/index.ts";
+import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { createStore, StoreContext } from "../../src/web/store.ts";
 import { asked, childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
+
+// The list's gold marks are the needs-you package's thread.need. Only a
+// missing registration is added, and taken away again at the end, so later
+// files find the registry as it was.
+const isOurs = !registeredIds().includes(needsYou.id);
+if (isOurs) register(needsYou);
+afterAll(() => {
+  if (isOurs) unregister(needsYou.id);
+});
 
 function storeWith(events: StoredEvent[]) {
   const store = createStore();

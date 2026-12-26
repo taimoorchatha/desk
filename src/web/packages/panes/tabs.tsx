@@ -4,23 +4,22 @@ import { useRef, type Dispatch, type KeyboardEvent, type SetStateAction, type Sy
 import { useTabLabel } from "../../branch-labels.ts";
 import { Slot } from "../../slots.tsx";
 import { useRunning, type Store } from "../../store.ts";
-import { NeedsYouNext, useNeed } from "../needs-you/mark.tsx";
 import { moveThread, terminalName, type Layout } from "./layout.ts";
 
 export type TabLabelProps = { store: Store; thread: string; selected: boolean; onSelect: () => void; onClose: () => void };
 
-// Its own component, so a tab re-renders for its own thread's label, running
-// state and need, and the pane under it for no thread's events.
+// Its own component, so a tab re-renders for its own thread's label and
+// running state, and the pane under it for no thread's events. What the
+// thread needs is drawn by the package that fills thread.need.
 export function TabLabel({ store, thread, selected, onSelect, onClose }: TabLabelProps) {
   const label = useTabLabel(store, thread);
   const running = useRunning(store, thread);
-  const need = useNeed(store, thread);
   return (
     <>
       <button role="tab" aria-selected={selected} title={label?.full} onClick={onSelect}>
         {label?.shown ?? "Loading…"}
       </button>
-      {need && <NeedsYouNext next={need.next} />}
+      <Slot name="thread.need" props={{ thread }} />
       {running && <span className="running" title="Replying" />}
       <button
         className="tab-close"
