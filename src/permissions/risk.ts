@@ -29,7 +29,7 @@ type Here = { delimiter: string; stripsTabs: boolean };
 // Longest first, so `>>` isn't read as two `>`.
 const OPERATORS = ["&&", "||", "|&", "<<-", ">>", ">|", ">&", "&>", "<<", "<&", "<>", ";", "|", "&", "(", ")", "<", ">", "\n"];
 const REDIRECTS = ["<", "<<", "<<-", "<&", "<>", ">", ">>", ">|", ">&", "&>"];
-const SHELLS = ["sh", "bash", "zsh", "dash"];
+const SHELLS = ["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "yash", "posh", "fish", "csh", "tcsh"];
 const RUNTIMES = ["python", "python3", "node", "bun", "deno", "perl", "ruby"];
 const INTERPRETERS = [...SHELLS, ...RUNTIMES];
 // The quote state inside a $'…' word.

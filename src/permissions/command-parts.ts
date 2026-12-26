@@ -1,6 +1,6 @@
 // Reading a command line the way a shell would, as plainly as desk can, for
 // the rules that look at what a command runs (rules.ts).
-import { nameOf, programsOf } from "./programs.ts";
+import { nameOf, readPrograms } from "./programs.ts";
 import { readCommand } from "./risk.ts";
 
 // What a run_command rule is tried on (docs/security/audit.md, B-7): the
@@ -9,12 +9,16 @@ import { readCommand } from "./risk.ts";
 // `make && curl …`, `/usr/bin/curl …`, `CURL …` (curl on macOS's filesystem),
 // `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
 // split plainly (plainCommands), since a shell runs the lines before one it
-// can't parse. More parts can only add asks and denies.
+// can't parse. Where desk can't tell what a wrapper runs (an option it doesn't
+// know, `script`, `watch`, find's -exec), every word after that point is tried
+// as the program, so a deny still refuses `xargs --max-a 1 curl x` (FC-1).
+// More parts can only add asks and denies: a call is allowed only when every
+// part is, so no allow rule grows broader.
 //
 // Each program in a command gets a copy of the words after it, so a line of
 // 20,000 `sudo`s would build 20,000 near-full copies (B-11). Past
-// MAX_PROGRAMS programs in one command only the first are expanded and
-// `tooMuch` is set, so decideWithThread asks.
+// MAX_PROGRAMS programs (or words that may be one) in one command only the
+// first are expanded and `tooMuch` is set, so decideWithThread asks.
 const MAX_PROGRAMS = 32;
 export type Parts = { parts: string[]; tooMuch: boolean };
 
@@ -33,9 +37,11 @@ export function partsOf(command: string): Parts {
       starts.push(offset);
       offset += word.length + 1;
     }
-    const programs = programsOf(words);
-    if (programs.length > MAX_PROGRAMS) tooMuch = true;
-    for (const at of programs.slice(0, MAX_PROGRAMS)) {
+    const { programs, unsureFrom } = readPrograms(words);
+    const maybePrograms = unsureFrom === -1 ? [] : words.map((_, at) => at).slice(unsureFrom);
+    const candidates = [...new Set([...programs, ...maybePrograms])];
+    if (candidates.length > MAX_PROGRAMS) tooMuch = true;
+    for (const at of candidates.slice(0, MAX_PROGRAMS)) {
       const word = words[at]!;
       const rest = at + 1 < words.length ? ` ${line.slice(starts[at + 1])}` : "";
       parts.add(word.slice(word.lastIndexOf("/") + 1) + rest);

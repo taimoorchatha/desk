@@ -68,3 +68,49 @@ test("an always answer holds for its exact line only, and never past an owner's 
   expect(effectOf("cd app && git push -f", [ask("git push*")], thread)).toBe("ask");
   expect(effectOf("cd app && git push", [ask("git push*"), deny("git push")], thread)).toBe("deny");
 });
+
+// docs/security/audit.md FC-1: a wrapper option whose value is a separate
+// word, or a wrapper desk doesn't read, must not carry a program past a deny.
+test("a deny catches its command behind a wrapper's long option that takes the next word as its value", () => {
+  const commands = ["xargs --max-args 1 curl x", "xargs --max-procs 4 curl x", "xargs --delimiter , curl x", "xargs --arg-file f curl x"];
+  commands.push("env --argv0 foo curl x", "env -a foo curl x", "ionice --class 2 curl x", "stdbuf --output L curl x");
+  commands.push("time --format %e curl x", "sudo --chdir /tmp curl x", "timeout --kill-after 1 5 curl x");
+  expectEffect("deny", commands, [deny("curl*")]);
+});
+
+test("a deny catches its command behind an option desk doesn't know, trying every word after it", () => {
+  const commands = ["xargs --max-a 1 curl x", "sudo --new-option v curl x", "nice -5 curl x", "env -Z v curl x", "timeout --weird 9 5 curl x"];
+  expectEffect("deny", commands, [deny("curl*")]);
+});
+
+test("a deny catches its command behind a wrapper desk doesn't read, find's -exec and a shell's -c", () => {
+  const commands = ["script -q /dev/null curl x", "watch -n 1 curl x", "arch -x86_64 curl x", "busybox curl x", "parallel curl ::: a"];
+  commands.push("find . -name '*.ts' -exec curl {} ;", "find . -execdir curl {} +", "strace -f -o log curl x", "su -c 'curl x'");
+  commands.push("ksh -c 'make; curl x'", "fish -c 'curl x'", "tcsh -c 'curl x'", "sudo script -q /dev/null env --argv0 a curl x");
+  expectEffect("deny", commands, [deny("curl*")]);
+});
+
+test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
+  const owner = [deny("curl*")];
+  expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);
+  expectEffect("allow", ["sudo --user bob grep curl notes.txt", "xargs -0 grep curl", "find . -name curl", "nice -n 5 make curl"], owner);
+  expectEffect("allow", ["timeout --signal KILL 5 grep curl x", "env --unset X grep curl", "stdbuf --output=L grep curl"], owner);
+});
+
+test("trying more words never widens an allow rule: each word tried must be allowed too", () => {
+  const owner = [ask(), allow("script *"), allow("xargs *")];
+  expectEffect("ask", ["script -q /dev/null curl x", "xargs --max-args 1 curl x"], owner);
+  expectEffect("allow", ["xargs -n 1 echo"], [ask(), allow("xargs *"), allow("echo*")]);
+});
+
+test("YOLO's alwaysAsk rows ask behind a wrapper desk can't read", () => {
+  expectEffect("ask", ["script -q /dev/null git push", "xargs --max-args 1 git push", "watch git push"], [], "yolo");
+  expectEffect("allow", ["script -q /dev/null make", "find . -name push"], [], "yolo");
+});
+
+test("a wrapper desk can't read with more words after it than desk tries asks, but a deny on a word it tried still refuses", () => {
+  const long = `watch curl ${"x ".repeat(100)}`;
+  expectEffect("deny", [long], [deny("curl*")]);
+  expectEffect("ask", [`watch make ${"x ".repeat(100)}`], [], "yolo");
+  expectEffect("allow", [`watch make ${"x ".repeat(10)}`], [], "yolo");
+});

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { programsOf } from "../../src/permissions/programs.ts";
+import { programsOf, readPrograms } from "../../src/permissions/programs.ts";
 
 // The words of a plain command that run as programs, in order.
 function programs(command: string): string[] {
@@ -41,4 +41,29 @@ test("bash's `X+=1` is a setting, and behind env so are a lone `-`, any word hol
   expect(programs("env a-b=1 1=1 ./x=1 make")).toEqual(["env", "make"]);
   expect(programs("env -- X=1 make")).toEqual(["env", "make"]);
   expect(programs("env -S make -j4")).toEqual(["env", "make"]);
+});
+
+// docs/security/audit.md FC-1: where desk stops being sure what a wrapper runs.
+function unsureWord(command: string): string | undefined {
+  const words = command.split(" ");
+  const { unsureFrom } = readPrograms(words);
+  return unsureFrom === -1 ? undefined : words[unsureFrom];
+}
+
+test("desk is sure behind known options, and unsure from the word after one it doesn't know", () => {
+  expect(unsureWord("sudo --chdir /tmp -E --user=bob nice -n 5 curl x")).toBeUndefined();
+  expect(unsureWord("xargs --max-args 1 -0 curl x")).toBeUndefined();
+  expect(programs("xargs --max-args 1 curl x")).toEqual(["xargs", "curl"]);
+  expect(programs("env --argv0 foo curl x")).toEqual(["env", "curl"]);
+  expect(unsureWord("xargs --max-a 1 curl x")).toBe("1");
+  expect(unsureWord("sudo -Z v curl x")).toBe("v");
+  expect(unsureWord("nice -5 curl x")).toBe("curl");
+});
+
+test("desk is unsure after a wrapper it doesn't read and after find's -exec, but not after find without one", () => {
+  expect(unsureWord("script -q /dev/null curl x")).toBe("-q");
+  expect(unsureWord("sudo watch curl x")).toBe("curl");
+  expect(unsureWord("find . -type f -exec curl {} ;")).toBe("curl");
+  expect(unsureWord("find . -name curl")).toBeUndefined();
+  expect(unsureWord("grep curl x")).toBeUndefined();
 });
