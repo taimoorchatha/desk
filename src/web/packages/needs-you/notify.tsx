@@ -5,7 +5,9 @@
 // hidden, never when a page loads; after a refusal it never asks again, and
 // Settings says how to allow it in the browser. Each chat has one
 // notification, replaced by its next and closed once the chat no longer
-// needs the owner. The switch and the "asked" mark belong to this browser,
+// needs the owner. A chat alerts once per absence: until the owner is back,
+// its later needs only replace a notification still open, so a model or an
+// agent can't page the owner over and over. The switch and the "asked" mark belong to this browser,
 // as its permission does, so they live in localStorage, not in desk's settings.
 import { useEffect, useState } from "react";
 import type { StoredEvent } from "../../../types.ts";
@@ -46,6 +48,8 @@ export function NeedsYouNotifier({ store }: StatusItemProps) {
     // Per chat: the event that opened what it needs now, and that need's notification.
     const opened = new Map<string, string>();
     const shown = new Map<string, Notification>();
+    // The chats that have alerted since the owner was last here.
+    const alerted = new Set<string>();
     let isReady = false;
 
     // isNeed: a chat needs the owner, the one time desk may ask the browser,
@@ -59,6 +63,9 @@ export function NeedsYouNotifier({ store }: StatusItemProps) {
       }
       const canShow = permission === "granted" && !isSwitchedOff() && isAway();
       if (!canShow) return;
+      // A replaced notification that is still open makes no new alert; one closed would.
+      const isRepeatAlert = isNeed && alerted.has(thread) && !shown.has(thread);
+      if (isRepeatAlert) return;
       // The same tag replaces this chat's last notification, in every tab.
       const notification = new Notification(title, { body, tag: `desk-${thread}` });
       notification.onclick = () => {
@@ -66,12 +73,19 @@ export function NeedsYouNotifier({ store }: StatusItemProps) {
         location.hash = `#t-${thread}`;
         notification.close();
       };
-      if (isNeed) shown.set(thread, notification);
+      if (!isNeed) return;
+      alerted.add(thread);
+      shown.set(thread, notification);
+      // Dismissed by the owner, it is gone too, so the next need would be a fresh alert.
+      notification.onclose = () => {
+        if (shown.get(thread) === notification) shown.delete(thread);
+      };
     }
 
     function check() {
       const state = store.get();
       if (!state.synced) return;
+      if (alerted.size > 0 && !isAway()) alerted.clear();
       for (const [thread, list] of state.events) {
         const before = lists.get(thread);
         if (before === list) continue;

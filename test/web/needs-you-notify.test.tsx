@@ -151,6 +151,24 @@ test("one notification per chat per need: other events add none, a new need repl
   expect(asked).toBe(0);
 });
 
+test("a chat alerts once per absence: toggling its need makes no new alerts until the owner is back", async () => {
+  permission = "granted";
+  const store = storeWith([created("a", "Plan"), created("b", "Pack")]);
+  await notifier(store);
+  for (let i = 0; i < 10; i++) {
+    await apply(store, needs("a", `ping ${i}`));
+    await apply(store, event("a", "needs.you", { need: "none" }));
+  }
+  expect(shown.map((each) => each.body)).toEqual(["ping 0"]);
+
+  // Back at desk, then away again: the chat may alert once more.
+  away(false);
+  await apply(store, event("b", "msg.user", { text: "hello", clientId: "m1" }));
+  away(true);
+  await apply(store, needs("a", "ping again"));
+  expect(shown.map((each) => each.body)).toEqual(["ping 0", "ping again"]);
+});
+
 test("the Settings switch is on once the browser allows them, and turned off nothing shows", async () => {
   permission = "granted";
   const store = storeWith([created("a", "Plan")]);
