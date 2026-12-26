@@ -149,8 +149,9 @@ function upTo(found: FoundRecord | Response, at: string | undefined): FoundRecor
 }
 
 // recordAgent: the agent the record ran on, when its text names one desk
-// knows, and whether desk has it on.
-type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults; recordAgent?: RecordAgent & { on: boolean } };
+// knows, and whether the list has it (on and found); `on` is left out when the
+// list didn't answer, since desk can't tell then.
+type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults; recordAgent?: RecordAgent & { on?: boolean } };
 
 // An agent names no window, and its own prompt and tools share the one its
 // model has; most of the models agents run on have at least this.
@@ -173,7 +174,8 @@ async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: st
   const defaults = withLastModel(newThreadDefaults(deps), listedPick(readLastModel(lastFile), listed));
   const ranOn = readRecordAgent(agentText);
   const agentListed = ranOn ? listed?.find((each) => providerOf(each) === ranOn.agent) : undefined;
-  const recordAgent = ranOn ? { ...ranOn, on: agentListed !== undefined } : undefined;
+  const isListKnown = listed !== undefined;
+  const recordAgent = ranOn && isListKnown ? { ...ranOn, on: agentListed !== undefined } : ranOn;
   const isUnpicked = wanted.model === undefined && wanted.provider === undefined;
   const asked = isUnpicked && agentListed ? { model: agentListed.id, provider: providerOf(agentListed) } : wanted;
   const start = chooseStart(listed, asked, defaults);

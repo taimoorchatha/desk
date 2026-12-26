@@ -44,19 +44,21 @@ test("a named agent is named, with why desk starts the agent on its default one"
   expect(text).toContain("desk can't pick Kiro's named agents yet");
 });
 
-test("an agent desk doesn't have on is named as not available, in the long-record choices too", async () => {
+// Not listed covers off and on-but-not-found alike, so it says "available".
+test("an agent desk doesn't list is named as not available, in the long-record choices too", async () => {
   const off = { recordAgent: { agent: "kiro", name: "Kiro", on: false }, model: "fake", provider: "anthropic" };
-  const notOn = "This chat ran on Kiro, which isn't switched on in desk (Settings, Agents), so it goes on the model picked here.";
+  const notOn = "This chat ran on Kiro, which isn't available in desk (Settings, Agents), so it goes on the model picked here.";
   expect(await composerText(off)).toContain(notOn);
   const long = await composerText({ ...off, fits: false, tokens: 100_000 });
   expect(long).toContain(notOn);
   expect(long).toContain("Continue with the recent part");
 });
 
-test("another model picked, or no agent named, says nothing about an agent", async () => {
+test("another model picked, no agent named, or a model list that didn't answer, says nothing about an agent", async () => {
   const picked = await composerText({ recordAgent: { agent: "kiro", name: "Kiro", on: true }, model: "fake", provider: "anthropic" });
   const none = await composerText({});
-  for (const text of [picked, none]) {
+  const unknown = await composerText({ recordAgent: { agent: "kiro", name: "Kiro" }, model: "fake", provider: "anthropic" });
+  for (const text of [picked, none, unknown]) {
     expect(text).toContain("Enter continues this chat here");
     expect(text).not.toContain("ran on");
   }

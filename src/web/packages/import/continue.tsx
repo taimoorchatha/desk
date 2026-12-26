@@ -25,8 +25,9 @@ import { leaveSummaryDraft } from "./continues.tsx";
 import { getJson, numberText } from "./requests.ts";
 
 type FolderCheck = { folder: string } | { problem: string };
-// recordAgent: the agent the record ran on (#142); desk starts on it when it is on.
-type RanOn = RecordAgent & { on: boolean };
+// recordAgent: the agent the record ran on (#142); desk starts on it when the
+// model list has it. `on` is left out when the list didn't answer.
+type RanOn = RecordAgent & { on?: boolean };
 export type Estimate = { model: string; provider: string; effort: Effort; efforts: Effort[]; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck; recordAgent?: RanOn };
 type Pick = { model: string; provider: string } | null;
 // The message "Continue from here" was pressed on, and the words the box starts with.
@@ -42,7 +43,8 @@ const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
 // agent's model and effort choices so far, so a named agent is shown, not picked.
 function RanOnLine({ ranOn, provider }: { ranOn: RanOn | undefined; provider: string }) {
   if (!ranOn) return null;
-  if (!ranOn.on) return <p className="notice">This chat ran on {ranOn.name}, which isn't switched on in desk (Settings, Agents), so it goes on the model picked here.</p>;
+  // Not listed: switched off, or on but its program isn't found.
+  if (ranOn.on === false) return <p className="notice">This chat ran on {ranOn.name}, which isn't available in desk (Settings, Agents), so it goes on the model picked here.</p>;
   if (provider !== ranOn.agent) return null;
   if (!ranOn.named) return <p className="notice">This chat ran on {ranOn.name}, so it goes on there.</p>;
   return (

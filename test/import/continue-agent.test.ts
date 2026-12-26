@@ -109,3 +109,12 @@ test("an unknown or malformed agent, or none, starts nothing and isn't named", a
     expect(created(id).provider).toBeUndefined();
   }
 });
+
+test("when the model list doesn't answer, the agent is named without calling it on or off", async () => {
+  record("rec", "kiro");
+  desk.deps.models = async () => {
+    throw new Error("listing failed");
+  };
+  const answer = await estimate("rec");
+  expect(answer.recordAgent).toEqual({ agent: "kiro", name: "Kiro" });
+});
