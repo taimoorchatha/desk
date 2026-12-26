@@ -38,32 +38,32 @@ const askedGitHub = () => release.asked.filter((path) => path.endsWith("/release
 
 test("the status bar learns of a newer release, and desk asks once however often the page does", async () => {
   start(true);
-  expect(await getUpdate()).toEqual({ available: "99.0.0", check: true });
-  expect(await getUpdate()).toEqual({ available: "99.0.0", check: true });
+  expect(await getUpdate()).toEqual({ available: "99.0.0", check: true, homebrew: false });
+  expect(await getUpdate()).toEqual({ available: "99.0.0", check: true, homebrew: false });
   expect(askedGitHub()).toBe(1);
   expect(existsSync(updateCheckFile(desk.deps as HttpDeps))).toBe(true);
 });
 
 test("with updates.check off in settings.json nothing is asked or offered", async () => {
   start(true);
-  writeFileSync(join(home, "settings.json"), JSON.stringify({ updates: { check: false } }));
-  expect(await getUpdate()).toEqual({ available: null, check: false });
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ updates: { check: false, homebrew: false } }));
+  expect(await getUpdate()).toEqual({ available: null, check: false, homebrew: false });
   expect(askedGitHub()).toBe(0);
 });
 
 // A typo in a hand edit, or a value an older desk's schema rejects after a rollback.
 test("a settings.json that doesn't parse or fails the schema counts as the check off", async () => {
   start(true);
-  writeFileSync(join(home, "settings.json"), JSON.stringify({ updates: { check: false }, defaults: { effort: "hgih" } }));
-  expect(await getUpdate()).toEqual({ available: null, check: false });
+  writeFileSync(join(home, "settings.json"), JSON.stringify({ updates: { check: false, homebrew: false }, defaults: { effort: "hgih" } }));
+  expect(await getUpdate()).toEqual({ available: null, check: false, homebrew: false });
   writeFileSync(join(home, "settings.json"), "{ not json");
-  expect(await getUpdate()).toEqual({ available: null, check: false });
+  expect(await getUpdate()).toEqual({ available: null, check: false, homebrew: false });
   expect(askedGitHub()).toBe(0);
 });
 
 test("a desk run from a checkout never asks GitHub", async () => {
   start(false);
-  expect(await getUpdate()).toEqual({ available: null, check: true });
+  expect(await getUpdate()).toEqual({ available: null, check: true, homebrew: false });
   expect(existsSync(updateCheckFile(desk.deps as HttpDeps))).toBe(false);
 });
 
@@ -73,7 +73,7 @@ test("while the repo is private (404) the daily check knows of no update and nev
   release.tag = null;
   const runGh = spyOn(gh, "runGh").mockImplementation(() => ({ code: 0, stdout: "v99.0.0\n", stderr: "" }));
   try {
-    expect(await getUpdate()).toEqual({ available: null, check: true });
+    expect(await getUpdate()).toEqual({ available: null, check: true, homebrew: false });
     expect(runGh).not.toHaveBeenCalled();
   } finally {
     runGh.mockRestore();

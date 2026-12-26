@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import packageJson from "../../package.json";
 import { type Host, restartService, thisHost } from "../service/index.ts";
 import { runGh } from "../service/gh.ts";
+import { BREW_ADVICE, isHomebrewInstall } from "./homebrew.ts";
 import { downloadChecked, type Gh, newestRelease } from "./release.ts";
 
 export type UpdateOptions = {
@@ -65,6 +66,10 @@ function rollback(host: Host, previous: string): number {
 export async function runUpdate(options: UpdateOptions, host = thisHost()): Promise<number> {
   if (!host.compiled) {
     host.print("desk: this desk runs from a source checkout; update it with `git pull`");
+    return 1;
+  }
+  if (isHomebrewInstall(host.execPath)) {
+    host.print(`desk: ${BREW_ADVICE}`);
     return 1;
   }
   const previous = join(dirname(host.execPath), "desk.previous");

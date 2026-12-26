@@ -10,12 +10,14 @@ export const ASK_EVERY_MS = 60 * 60 * 1000;
 
 export function UpdateAvailable() {
   const [version, setVersion] = useState<string | null>(null);
+  const [homebrew, setHomebrew] = useState(false);
 
   useEffect(() => {
     async function ask() {
       const res = await deskFetch("/api/update").catch(() => null);
       if (!res?.ok) return;
-      const body = (await res.json()) as { available?: unknown };
+      const body = (await res.json()) as { available?: unknown; homebrew?: unknown };
+      setHomebrew(body.homebrew === true);
       setVersion(typeof body.available === "string" ? body.available : null);
     }
     void ask();
@@ -24,6 +26,16 @@ export function UpdateAvailable() {
   }, []);
 
   if (version === null) return null;
+  if (homebrew) {
+    return (
+      <details className="update-available">
+        <summary>Update available: v{version}</summary>
+        <p>
+          desk was installed with Homebrew. Run <code>brew upgrade desk</code> in a terminal.
+        </p>
+      </details>
+    );
+  }
   return (
     <details className="update-available">
       <summary>Update available: v{version}</summary>

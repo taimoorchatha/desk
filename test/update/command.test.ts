@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { unitPath } from "../../src/service/systemd.ts";
 import { runUpdate } from "../../src/update/command.ts";
@@ -136,4 +136,23 @@ test("from a source checkout it refuses and says to git pull", async () => {
   expect(await update("update")).toBe(1);
   expect(await update("rollback")).toBe(1);
   expect(printed).toEqual(Array(2).fill("desk: this desk runs from a source checkout; update it with `git pull`"));
+});
+
+test("a Homebrew install is left alone in every mode and told to use brew upgrade", async () => {
+  const release = fakeRelease("v0.2.0", binaries);
+  const { host, bin, printed, update } = machine(release.env);
+  try {
+    const cellar = join(host.env.HOME!, "Cellar", "desk", "0.1.0", "bin");
+    mkdirSync(cellar, { recursive: true });
+    writeFileSync(join(cellar, "desk"), "old binary");
+    symlinkSync(join(cellar, "desk"), join(bin, "desk-brew"));
+    host.execPath = join(bin, "desk-brew");
+    for (const mode of ["update", "check", "rollback"] as const) expect(await update(mode)).toBe(1);
+    expect(printed).toEqual(Array(3).fill("desk: installed with Homebrew, run `brew upgrade desk`"));
+    expect(readFileSync(join(cellar, "desk"), "utf8")).toBe("old binary");
+    expect(readdirSync(bin).sort()).toEqual(["desk", "desk-brew"]);
+    expect(release.asked).toEqual([]);
+  } finally {
+    release.stop();
+  }
 });

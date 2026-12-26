@@ -48,6 +48,13 @@ test("a known newer release shows a muted line whose popover gives the command",
   await ui.done();
 });
 
+test("under Homebrew the popover says brew upgrade desk, not desk update", async () => {
+  const ui = await render(<UpdateAvailable />, { update: { available: "0.2.0", check: true, homebrew: true } });
+  expect(ui.find("p").textContent).toContain("brew upgrade desk");
+  expect(ui.find("p").textContent).not.toContain("desk update");
+  await ui.done();
+});
+
 test("with no newer release, or the check off, nothing shows", async () => {
   for (const update of [{ available: null, check: true }, { available: null, check: false }]) {
     const ui = await render(<UpdateAvailable />, { update });

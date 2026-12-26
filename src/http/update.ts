@@ -5,6 +5,7 @@ import packageJson from "../../package.json";
 import { isCompiled } from "../cli/doctor.ts";
 import { readSettings } from "../settings/file.ts";
 import { createUpdateCheck } from "../update/check.ts";
+import { isHomebrewInstall } from "../update/homebrew.ts";
 import { GITHUB_API, type Gh, newestRelease, releaseServer } from "../update/release.ts";
 import { type HttpDeps, withSecurityHeaders } from "./routes.ts";
 import { settingsFile } from "./settings.ts";
@@ -40,8 +41,10 @@ export function createUpdateRoutes(deps: HttpDeps) {
     now: Date.now,
   });
 
+  const homebrew = isHomebrewInstall(process.execPath);
+
   async function getUpdate(): Promise<Response> {
-    return Response.json({ available: await available(), check: checkIsOn() });
+    return Response.json({ available: await available(), check: checkIsOn(), homebrew });
   }
 
   return {

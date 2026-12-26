@@ -9,6 +9,7 @@ Read first: `docs/principles.md`, `install.sh`, `scripts/build.ts`, `src/service
 ## `desk update`
 
 1. **Refuses from a source checkout.** A desk run by `bun run dev` or `bun src/main.ts` says to `git pull` instead, and changes nothing.
+   Likewise a binary whose real path is inside a Homebrew Cellar (`/Cellar/desk/`): every mode changes nothing and says `installed with Homebrew, run \`brew upgrade desk\``; the update notice in the page says the same.
 2. **Finds the newest release** of `taimoorchatha/desk`:
    - first through GitHub's releases API over https, with no credentials (`/repos/taimoorchatha/desk/releases/latest`), which works once the repo is public;
    - if that answers 404, as it does for a private repo, through `gh release view`, as the README's private install does. With no `gh`, it says so. gh is looked up only in fixed system folders (`/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin`), never on desk's PATH, which can start with a workspace folder where a model command could plant one, and the lookup lives in `src/service/gh.ts`, a guard rail. It runs by absolute path through the service's runner (`runCommand`), the one place outside the sandbox the audit test lets start the owner's programs, so it gets `HOME` but none of desk's environment: it uses the sign-in `gh auth login` saved, not `GH_TOKEN`.
