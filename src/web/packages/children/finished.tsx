@@ -4,10 +4,10 @@
 // the owner opens that parent. Which notices the owner has seen is this
 // page's own state, kept in localStorage and never sent to desk or a model.
 import { useEffect, useSyncExternalStore } from "react";
-import type { StoredEvent } from "../../../types.ts";
+import type { StoredEvent, ThreadSummary } from "../../../types.ts";
 import type { ChatHeaderProps, MessageRendererProps, ThreadMarkProps } from "../../slots.tsx";
 import { threadLabel, useStore, useThread, type ClientState, type Store } from "../../store.ts";
-import { topRowOf } from "./tree.ts";
+import { listedThreads, topRowOf } from "./tree.ts";
 
 // The children package's event on the parent, written by the triage worker
 // (src/children/triage.ts). Typed here: the core's types don't name package events.
@@ -64,11 +64,15 @@ function marksOf(state: ClientState): Map<string, string> {
   const isCurrent = marks?.events === state.events && marks.threads === state.threads && marks.seen === seenNow;
   if (isCurrent) return marks!.byRow;
   const byRow = new Map<string, string>();
+  // The rows as the list draws them, where a chat that continues a record in
+  // place sits under the record's parent (#127). Made only once a notice is unseen.
+  let listed: Map<string, ThreadSummary> | null = null;
   for (const [thread, events] of state.events) {
     if (newestNotify(events) <= (seenNow[thread] ?? 0)) continue;
-    const summary = state.threads.get(thread);
+    listed ??= new Map(listedThreads([...state.threads.values()]).map((each) => [each.id, each]));
+    const summary = listed.get(thread) ?? state.threads.get(thread);
     if (!summary) continue;
-    const row = topRowOf(summary, state.threads).id;
+    const row = topRowOf(summary, listed).id;
     // The row's own chat first: opening the row clears it.
     if (!byRow.has(row) || thread === row) byRow.set(row, thread);
   }

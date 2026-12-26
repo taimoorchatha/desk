@@ -254,3 +254,19 @@ test("messages a later import added come below the divider, marked as unseen by 
   expect(text.indexOf("Added by a later import")).toBeLessThan(text.indexOf("What did we decide?"));
   await view.done();
 });
+
+test("a chat the in-place chat started shows ↳ finished on the top row while its record's family is folded", async () => {
+  globalThis.fetch = (async () => Response.json({})) as unknown as typeof fetch;
+  const store = storeWith([
+    record("r0", "Parent record"), complete("r0"),
+    record("r1", "Fix the flaky test"), complete("r1"), parent("r1", "r0"),
+    inPlace("k", "r1"),
+    created("kid", "Started by the chat", childOf("k", "model")),
+    event("k", "child.triaged", { child: "kid", task: "t", choice: "notify", by: "worker" }),
+  ]);
+  const view = await render(store, <Sidebar store={store} active={null} defaultWorkspace="/w" version="" />);
+  expect(view.text()).not.toContain("Fix the flaky test");
+  const mark = find(view.dom.container, (node) => node.attributes?.class === "child-finished");
+  expect(mark.attributes.href).toBe("#t-k");
+  await view.done();
+});
