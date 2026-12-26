@@ -6,7 +6,7 @@
 // loads the page around it instead.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
-import { jumpDone, showJump, useJump } from "../../jump.ts";
+import { jumpDone, rowOf, showJump, useJump } from "../../jump.ts";
 import { Slot, type ChatBeforeProps } from "../../slots.tsx";
 import { openThreadFrom, useThread, type Store } from "../../store.ts";
 import { withRedactions } from "./record.tsx";
@@ -75,6 +75,8 @@ function History({ store, record, through, atStart, showStart }: HistoryProps) {
     try {
       const page: Page = await getJson(`${base}&${query}`);
       if (asked !== generation.current) return null;
+      // A page without its messages is no page: drawing it would throw.
+      if (!Array.isArray(page?.messages)) return null;
       setThroughAt(page.through ?? null);
       return page;
     } catch (err) {
@@ -157,9 +159,11 @@ function History({ store, record, through, atStart, showStart }: HistoryProps) {
   useLayoutEffect(() => {
     const list = listOf();
     if (!list) return;
-    if (isJumpLoaded) {
-      // Taken first, so a row that makes marking throw can't leave the jump
-      // waiting to throw again each time this chat opens.
+    const isJumpDrawn = isJumpLoaded && atStart && rowOf(list, jump.eventId) !== undefined;
+    if (isJumpDrawn) {
+      // Taken once its row is drawn, but before marking, so a row that makes
+      // marking throw can't leave the jump waiting to throw again each time
+      // this chat opens.
       jumpDone(jump);
       showJump(list as HTMLElement, jump);
       return;

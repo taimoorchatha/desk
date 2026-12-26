@@ -223,6 +223,11 @@ test("opening a record continued in place while its chat has a tab ends with tha
   store.apply({ type: "event", event: event("r1", "import.complete", { messages: 1, hash: "h" }) });
   store.apply({ type: "event", event: event("k", "thread.created", created("Fix the flaky test", { continues: { record: "r1", through: "m1", how: "whole", inPlace: true } })) });
   store.apply({ type: "synced", cursor });
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/imports/records/r1/messages")) return Response.json({ messages: [], previous: null, through: null });
+    return answer(url, init);
+  }) as typeof fetch;
   try {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(dom.container);

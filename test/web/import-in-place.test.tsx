@@ -270,3 +270,28 @@ test("a chat the in-place chat started shows ↳ finished on the top row while i
   expect(mark.attributes.href).toBe("#t-k");
   await view.done();
 });
+
+test("a page with no messages draws nothing and breaks nothing", async () => {
+  globalThis.fetch = (async () => Response.json({})) as unknown as typeof fetch;
+  const store = storeWith([record("r1", "Fix the flaky test"), complete("r1", 1), inPlace("k", "r1"), event("k", "msg.user", { text: "What did we decide?", clientId: "c" })]);
+  const view = await render(store, <Chat store={store} thread="k" />);
+  expect(view.text()).toContain("What did we decide?");
+  expect(view.text()).not.toContain("failed");
+  expect(view.text()).not.toContain("Continued here in desk");
+  await view.done();
+});
+
+test("a hit on a record message loaded while the chat showed only its newest rows is marked once the start is drawn", async () => {
+  globalThis.fetch = (async () => Response.json({ messages: [message(5, "user", "Why is it flaky?")], previous: null, through: 105 })) as unknown as typeof fetch;
+  const head = [record("r1", "Fix the flaky test"), complete("r1", 1), inPlace("k", "r1"), event("k", "msg.system", { text: "t" })];
+  const turns = Array.from({ length: 250 }, (_, i) => event("k", "msg.user", { text: `turn ${i}`, clientId: `c${i}` }));
+  const store = storeWith([...head, ...turns]);
+  const view = await render(store, <><Chat store={store} thread="k" /><JumpProbe /></>);
+  expect(view.text()).not.toContain("Why is it flaky?");
+  await act(async () => jumpTo(HIT));
+  await settle();
+  const row = find(view.dom.container, (node) => node.attributes?.["data-event"] === "m5");
+  expect(row.attributes["data-search-hit"]).toBe("");
+  expect(waiting).toBeUndefined();
+  await view.done();
+});

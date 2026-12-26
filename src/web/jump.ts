@@ -50,7 +50,7 @@ export function jumpDone(jump: Jump): void {
 // their event in data-event (the chat's and the record's msg-mark). Returns
 // false if no row in the box has the message.
 export function showJump(box: HTMLElement, jump: Jump): boolean {
-  const row = [...box.querySelectorAll("[data-event]")].find((element) => element.getAttribute("data-event") === jump.eventId);
+  const row = rowOf(box, jump.eventId);
   if (!row) return false;
   // A msg-mark has display: contents, so it has no box of its own to measure.
   const shown = row.firstElementChild ?? row;
@@ -61,6 +61,11 @@ export function showJump(box: HTMLElement, jump: Jump): boolean {
   markedRow = row;
   markWords(row, jump.words);
   return true;
+}
+
+// The row in `box` that draws the message, if one is drawn.
+export function rowOf(box: Element, eventId: string): Element | undefined {
+  return [...box.querySelectorAll("[data-event]")].find((element) => element.getAttribute("data-event") === eventId);
 }
 
 // The CSS Custom Highlight API marks text without changing the page, so the
