@@ -282,11 +282,14 @@ function shellStart(words: string[], from: number): Start {
     const isOption = /^[-+]./.test(word);
     if (!isOption) return { options, operand: word };
     if (/^-[A-Za-z]+$/.test(word)) options += word;
-    // -o and -O take a name: the script of `bash -o pipefail x.sh` is x.sh.
-    // An interpreter's name is left to be the operand instead, so that no
-    // walk passes the next interpreter word and a segment is read only once.
+    // -o and -O take a name: the script of `bash -o pipefail x.sh` is x.sh,
+    // and bash's --rcfile and --init-file a file. An interpreter's name is
+    // left to be the operand instead, so that no walk passes the next
+    // interpreter word and a segment is read only once.
     const isName = !INTERPRETERS.includes(nameOf(words[at + 1] ?? ""));
-    if (/^[-+][A-Za-z]*[oO]$/.test(word) && isName) at++;
+    const takesName = /^[-+][A-Za-z]*[oO]$/.test(word);
+    const takesFile = word === "--rcfile" || word === "--init-file";
+    if ((takesName || takesFile) && isName) at++;
   }
   return { options, operand: undefined };
 }

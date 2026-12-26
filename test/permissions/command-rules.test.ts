@@ -115,6 +115,11 @@ test("a deny catches its command behind the words of zsh and csh that run the ne
   expectEffect("allow", ["repeat 3 grep curl x", "noglob grep curl x"], [deny("curl*")]);
 });
 
+test("a deny catches its command in a shell's -c code behind bash's options that take a file", () => {
+  const commands = ["bash --rcfile /dev/null -c 'curl x'", "bash --init-file /dev/null -c 'curl x'", "bash --rcfile=/dev/null -c 'curl x'"];
+  expectEffect("deny", commands, [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

@@ -208,6 +208,7 @@ test("L1: rm asks when desk can't see what it is given: a built argument, a brac
 
 test("a delete inside a body or a shell's -c is flagged through it", () => {
   expectFlagged("L1", [`bash -c "rm -rf ~"`, "echo `rm -rf /`", "x=$(rm -rf .)", "kill $(rm -rf ~)"]);
+  expectFlagged("L1", [`bash --rcfile /dev/null -c "rm -rf ~"`, `bash --init-file x -ic "rm -rf ~"`]);
   expectFlagged("L1", [`sh -e -c "rm -rf ~"`, `bash -ue -c "rm -rf ~"`, `sh -cx "rm -rf ~"`, `sh -c -- "rm -rf ~"`, `sh -c -e "rm -rf ~"`]);
 });
 
