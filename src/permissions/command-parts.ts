@@ -23,14 +23,23 @@ export function partsOf(command: string): Parts {
   const parts = new Set([command]);
   let tooMuch = false;
   const addPlainly = (words: string[]) => {
-    parts.add(words.join(" "));
+    const line = words.join(" ");
+    parts.add(line);
+    // Where each word starts in `line`: the words after a program are then a
+    // slice of it rather than a fresh join of a copied array.
+    const starts: number[] = [];
+    let offset = 0;
+    for (const word of words) {
+      starts.push(offset);
+      offset += word.length + 1;
+    }
     const programs = programsOf(words);
     if (programs.length > MAX_PROGRAMS) tooMuch = true;
     for (const at of programs.slice(0, MAX_PROGRAMS)) {
       const word = words[at]!;
-      const rest = words.slice(at + 1);
-      parts.add([word.slice(word.lastIndexOf("/") + 1), ...rest].join(" "));
-      parts.add([nameOf(word), ...rest].join(" "));
+      const rest = at + 1 < words.length ? ` ${line.slice(starts[at + 1])}` : "";
+      parts.add(word.slice(word.lastIndexOf("/") + 1) + rest);
+      parts.add(nameOf(word) + rest);
     }
   };
   for (const segment of reading.segments) addPlainly(segment.words);
