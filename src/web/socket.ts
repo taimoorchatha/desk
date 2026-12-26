@@ -102,13 +102,25 @@ function isBrowserView(view: unknown): boolean {
   return isText(view.jpeg) && Array.isArray(view.tabs) && isText(view.current) && typeof view.network === "boolean";
 }
 
+// The events whose data store.apply reads into (thread rows, imports, redactions).
+const READS_DATA = new Set([
+  "thread.created",
+  "thread.renamed",
+  "thread.pinned",
+  "thread.archived",
+  "thread.workspace_changed",
+  "import.hidden",
+  "import.parent",
+  "import.complete",
+  "event.redacted",
+]);
+
 function isStoredEvent(event: unknown): boolean {
   if (!isRecord(event)) return false;
   const hasIdentity = isText(event.id) && isText(event.thread) && isText(event.type) && isText(event.at);
   if (!hasIdentity || !isCount(event.cursor)) return false;
-  // The store reads into the data of the events that change a thread's row.
-  const changesThread = (event.type as string).startsWith("thread.") || event.type === "event.redacted";
-  return !changesThread || isRecord(event.data);
+  // A frame the store would throw on after moving its cursor is refused here instead.
+  return !READS_DATA.has(event.type as string) || isRecord(event.data);
 }
 
 export function isServerFrame(frame: unknown): frame is ServerFrame {
