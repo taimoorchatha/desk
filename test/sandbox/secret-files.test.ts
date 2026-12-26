@@ -67,6 +67,9 @@ describe("which files are secret", () => {
       "docker/cert.pem",
       "rootCA.pem",
       "letsencrypt/fullchain.pem",
+      ".venv/lib/python3.12/site-packages/grpc/_cython/_credentials/roots.pem",
+      "/usr/lib/ruby/3.3.0/rubygems/ssl_certs/rubygems.org/GlobalSignRootCA_R3.pem",
+      "gems/bundler-2.1.4/lib/bundler/ssl_certs/index.rubygems.org/AddTrustExternalCARoot.pem",
       "keynote.key.txt",
       "aws/credentials",
       ".kube/cache/config.json",
@@ -100,6 +103,8 @@ const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 const onlyTop = sandboxAvailable() === "bwrap";
 const TOP = ["id_rsa", "server.pem", "tls.key", "cert.p12", ".npmrc", ".netrc", ".git-credentials", ".ssh/config", ".ssh/id_ed25519", ".aws/credentials", ".kube/config", ".docker/config.json", ".gnupg/secring.gpg"];
 const DEEP = ["deploy/prod.pem", "deploy/.ssh/id_rsa"];
+// certifi's, and those toolchains read at run time: grpcio's default roots and RubyGems' pinned CAs.
+const CA_BUNDLES = ["certifi/cacert.pem", "grpc/_cython/_credentials/roots.pem", "rubygems/ssl_certs/rubygems.org/GlobalSignRootCA_R3.pem"];
 
 beforeAll(() => {
   mkdirSync(home);
@@ -108,8 +113,10 @@ beforeAll(() => {
     writeFileSync(join(ws, path), `SECRET in ${path}\n`);
   }
   writeFileSync(join(ws, "id_rsa.pub"), "PUBLIC KEY\n");
-  mkdirSync(join(ws, "certifi"));
-  writeFileSync(join(ws, "certifi", "cacert.pem"), "CA BUNDLE\n");
+  for (const path of CA_BUNDLES) {
+    mkdirSync(join(ws, dirname(path)), { recursive: true });
+    writeFileSync(join(ws, path), "CA BUNDLE\n");
+  }
   process.env.HOME = home;
   tmp = threadTempDir(`t-secretfiles-${process.pid}`);
 });
@@ -153,8 +160,8 @@ describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
     for (const path of paths) expect([path, await runIn(`cat ${path}`)]).not.toEqual([path, expect.stringContaining("SECRET")]);
   });
 
-  test("a public key and a CA bundle stay readable", async () => {
-    expect(await runIn("cat id_rsa.pub certifi/cacert.pem")).toBe("PUBLIC KEY\nCA BUNDLE\n");
+  test("a public key and CA bundles stay readable", async () => {
+    expect(await runIn(`cat id_rsa.pub ${CA_BUNDLES.join(" ")}`)).toBe(`PUBLIC KEY\n${"CA BUNDLE\n".repeat(CA_BUNDLES.length)}`);
   });
 
   test("renaming one, or the folder above one, doesn't carry it out", async () => {

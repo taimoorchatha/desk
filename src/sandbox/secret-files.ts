@@ -15,6 +15,8 @@
 //   "*.pem"             * stands for any characters within one name
 //   ".aws/credentials"  a file whose path ends with these names
 //   ".ssh/"             a folder: every file inside it, at any depth
+// An exception (`unless`) reads the same way: "ssl_certs/" spares every
+// file below a folder of that name.
 // Letter case is ignored. Only a file's bytes are hidden: its name still shows
 // to stat, so ls and git status work, and a folder that matches a file's name
 // (a Python virtualenv named .env) stays readable.
@@ -40,11 +42,13 @@ export const SECRET_FILES: SecretName[] = [
   // its CA bundle: macOS's /etc/ssl/cert.pem, Homebrew's, certifi's
   // cacert.pem in every Python virtualenv (pip's own included), Fedora's
   // tls-ca-bundle.pem, a company's corp-ca.pem, Docker's ca.pem and cert.pem,
-  // Let's Encrypt's chain.pem and fullchain.pem. Their keys (key.pem,
-  // privkey.pem, ca-key.pem) stay hidden.
+  // Let's Encrypt's chain.pem and fullchain.pem; grpcio's roots.pem, which
+  // Google Cloud's Python clients load for TLS; RubyGems' and Bundler's
+  // pinned CAs in ssl_certs/, loaded on every HTTPS connection. Their keys
+  // (key.pem, privkey.pem, ca-key.pem) stay hidden.
   {
     name: "*.pem",
-    unless: ["cert.pem", "cacert.pem", "*ca.pem", "*ca-bundle*.pem", "*ca-certificates*.pem", "chain.pem", "fullchain.pem"],
+    unless: ["cert.pem", "cacert.pem", "*ca.pem", "*ca-bundle*.pem", "*ca-certificates*.pem", "chain.pem", "fullchain.pem", "roots.pem", "ssl_certs/"],
     why: "TLS and SSH private keys",
   },
   { name: "*.key", why: "a private key" },
@@ -99,7 +103,11 @@ function nameRegex(glob: string): RegExp {
 }
 
 const matchers = SECRET_FILES.map((entry) => {
-  const unless = (entry.unless ?? []).map(nameRegex);
+  const exceptions = entry.unless ?? [];
+  const unless = {
+    names: exceptions.filter((name) => !name.endsWith("/")).map(nameRegex),
+    folders: exceptions.filter((name) => name.endsWith("/")).map((name) => `/${name}`),
+  };
   if (entry.name.endsWith("/")) return { folder: `/${entry.name}`, unless };
   if (entry.name.includes("/")) return { pathEnd: `/${entry.name}`, unless };
   return { name: nameRegex(entry.name), unless };
@@ -131,7 +139,9 @@ export function isSecretFile(path: string): boolean {
     if (matcher.name) matches = matcher.name.test(name);
     else if (matcher.pathEnd) matches = text.endsWith(matcher.pathEnd);
     else matches = text.includes(matcher.folder!);
-    return matches && !matcher.unless.some((rule) => rule.test(name));
+    if (!matches) return false;
+    const isException = matcher.unless.names.some((rule) => rule.test(name)) || matcher.unless.folders.some((folder) => text.includes(folder));
+    return !isException;
   });
 }
 
