@@ -75,7 +75,7 @@ function patternOf(name: string): string {
 
 // For seatbelt.ts: a path is secret when it matches an entry's pattern and
 // none of its exceptions.
-export const SECRET_PATTERNS = SECRET_FILES.map((entry) => ({ match: patternOf(entry.name), unless: (entry.unless ?? []).map(patternOf) }));
+export const SECRET_PATTERNS = SECRET_FILES.map((entry) => ({ name: entry.name, match: patternOf(entry.name), unless: (entry.unless ?? []).map(patternOf) }));
 
 // For seatbelt.ts: the folders on the way to a path on the list, such as .aws
 // for .aws/credentials. macOS's rules match a path, so renaming one of these

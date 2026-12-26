@@ -159,6 +159,17 @@ describe.skipIf(noSandbox)("sandboxed commands and secret files", () => {
     expect(output).not.toContain("SECRET");
   });
 
+  // Packages ship test keys, and test suites (desk's own) write a fake
+  // ~/.ssh in their temp folder: removing either must work as it always did.
+  test.skipIf(onlyTop)("a key deeper down can be removed, and the thread's temp folder is the command's own", async () => {
+    const fixture = "node_modules/agent-base/test/ssl-cert-snakeoil.key";
+    mkdirSync(join(ws, dirname(fixture)), { recursive: true });
+    writeFileSync(join(ws, fixture), "SECRET in a package\n");
+    expect(await runIn("rm -rf node_modules && echo removed")).toBe("removed\n");
+    const inTemp = 'mkdir -p "$TMPDIR/fake/.ssh" && echo FIXTURE > "$TMPDIR/fake/.ssh/config" && echo KEY > "$TMPDIR/fake/test.key"';
+    expect(await runIn(`${inTemp} && cat "$TMPDIR/fake/.ssh/config" "$TMPDIR/fake/test.key" && rm -rf "$TMPDIR/fake" && echo removed`)).toBe("FIXTURE\nKEY\nremoved\n");
+  });
+
   // clonefile(2) on a folder copies the files inside under a name no rule
   // matches. Only macOS has it; cp -c and ditto --clone are refused already.
   test.skipIf(onlyTop)("cloning the folder above one doesn't carry it out", async () => {

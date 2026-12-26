@@ -210,25 +210,50 @@ export function seatbeltArgs(argv: string[], policy: SandboxPolicy, homes: strin
   // match the real path, so a symlink to one is refused; a symlink named like
   // one is refused by denying its lookup, or it would open a target with any
   // name. A folder is left alone: Python virtualenvs are often named .env.
-  // The owner's switch is for one workspace, so it lifts the rule for that
+  // The owner's switch is for one workspace, so it lifts the rules for that
   // workspace only: a secret file anywhere else a command can read stays
   // hidden, a link in the workspace to one included (audit B-13, B-16).
   const switchedOn = policy.readEnvFiles ? ` (require-not (subpath ${param(policy.workspace)}))` : "";
-  // The entries without exceptions share one regex filter: each filter adds to
-  // every command's start-up.
-  const plain = SECRET_PATTERNS.filter((entry) => entry.unless.length === 0).map((entry) => entry.match);
-  const excepted = SECRET_PATTERNS.filter((entry) => entry.unless.length > 0);
-  const entries = excepted.map(({ match, unless }) => `(require-all ${regexes([match])} (require-not ${regexes(unless)}))`);
-  const secret = `(require-all (require-any ${regexes(plain)} ${entries.join(" ")}) (require-not (vnode-type DIRECTORY))${switchedOn})`;
-  rules.push(`(deny file-read-data ${secret})`);
-  rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) ${secret}))`);
+  // The rest of the list is also lifted in the thread's own temp folder,
+  // where test suites, desk's included, write fixture keys and a fake ~/.ssh,
+  // then read and remove them. .env files keep their older rule there. The
+  // cost: a command can move a workspace folder that holds a secret file into
+  // its temp folder and read it there (SECURITY.md L-1).
+  const lifted = [...policy.writable, ...(policy.readEnvFiles ? [policy.workspace] : [])];
+  const notLifted = lifted.length > 0 ? ` (require-not (require-any ${subpaths(lifted)}))` : "";
+  // One filter for some of the entries. Those without exceptions share one
+  // regex: each filter adds to every command's start-up.
+  const anyOf = (entries: typeof SECRET_PATTERNS) => {
+    const plain = entries.filter((entry) => entry.unless.length === 0).map((entry) => entry.match);
+    const excepted = entries.filter((entry) => entry.unless.length > 0);
+    const filters = excepted.map(({ match, unless }) => `(require-all ${regexes([match])} (require-not ${regexes(unless)}))`);
+    if (plain.length > 0) filters.unshift(regexes(plain));
+    return `(require-any ${filters.join(" ")})`;
+  };
+  const notFolder = "(require-not (vnode-type DIRECTORY))";
+  const isEnv = (entry: { name: string }) => entry.name === ".env*";
+  const byExtension = (entry: { name: string }) => entry.name.startsWith("*.");
+  const others = SECRET_PATTERNS.filter((entry) => !isEnv(entry));
+  const envFile = `(require-all ${anyOf(SECRET_PATTERNS.filter(isEnv))} ${notFolder}${switchedOn})`;
+  const otherFile = `(require-all ${anyOf(others)} ${notFolder}${notLifted})`;
+  rules.push(`(deny file-read-data ${envFile} ${otherFile})`);
+  rules.push(`(deny file-read* (require-all (vnode-type SYMLINK) (require-any ${envFile} ${otherFile})))`);
   // The rules match a path, so a secret file renamed, or its folder renamed
   // (.aws for .aws/credentials), would be readable under the new name. So
-  // neither can be renamed or removed; a hard link to one is refused already.
-  // clonefile(2) on such a folder would copy its files under a new name, so
+  // neither can be renamed or removed; a hard link to one is refused already,
+  // and a .env can't be written at all (above). *.pem, *.key, *.p12 and *.pfx
+  // are pinned only at the top of the workspace: packages ship test keys
+  // (node_modules/agent-base/test/ssl-cert-snakeoil.key) and repos track
+  // fixture keys, and pinning those broke rm -rf node_modules and git
+  // checkout. One deeper down can be renamed and read (SECURITY.md L-1).
+  // clonefile(2) on a pinned folder would copy its files under a new name, so
   // it is refused too; cloning a file needs its bytes, which are denied.
-  rules.push(`(deny file-write-unlink ${secret})`);
-  const secretParent = `(require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${switchedOn})`;
+  const pinned = `(require-all ${anyOf(others.filter((entry) => !byExtension(entry)))} ${notFolder}${notLifted})`;
+  // The regex's count of folders pins it to the workspace's own entries.
+  const atTop = `(require-all (subpath ${param(policy.workspace)}) (regex #"^${"/[^/]+".repeat(policy.workspace.split("/").length)}$"))`;
+  const byExtensionAtTop = `(require-all ${atTop} ${anyOf(others.filter(byExtension))} ${notFolder}${switchedOn})`;
+  rules.push(`(deny file-write-unlink ${pinned} ${byExtensionAtTop})`);
+  const secretParent = `(require-all (vnode-type DIRECTORY) ${regexes(SECRET_PARENT_PATTERNS)}${notLifted})`;
   rules.push(`(deny file-write-unlink ${secretParent})`);
   rules.push(`(deny file-clone ${secretParent})`);
   rules.push(...gitRules(`(subpath ${param(policy.workspace)})`));
