@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
+import { isSecretFile } from "../sandbox/index.ts";
 import type { Seen, ToolDef, ToolDisplay } from "../types.ts";
 import { OutsideWorkspaceError, fileHash, insideWorkspace, readChecked, shown, writeChecked } from "./paths.ts";
 
@@ -61,6 +62,10 @@ function staleReason(abs: string, shownPath: string, seen: Map<string, Seen>, cu
   if (kept?.hash === hash) return undefined;
   const readFirst = `${shownPath}: read it first, it changed since you saw it`;
   if (kept?.text === undefined) return readFirst;
+  // A model can write a new key file, then swap the real one in under the
+  // same path with a command; showing the change would hand it the key. A
+  // secret file it created and hasn't seen change can still be rewritten.
+  if (isSecretFile(abs)) return readFirst;
   const text = current.toString("utf8");
   const change = describeChange(kept.text, text);
   if (change === undefined) return readFirst;
