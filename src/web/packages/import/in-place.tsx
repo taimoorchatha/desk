@@ -4,11 +4,11 @@
 // earlier ones a button away, and below "Continued here in desk" what a
 // later import added. A jump to one of the record's messages (a search hit)
 // loads the page around it instead.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { EventData, StoredEvent } from "../../../types.ts";
 import { jumpDone, showJump, useJump } from "../../jump.ts";
 import { Slot, type ChatBeforeProps } from "../../slots.tsx";
-import { openThreadFrom, useThread, useThreads, type Store } from "../../store.ts";
+import { inPlaceChatOf, openThreadFrom, useThread, type Store } from "../../store.ts";
 import { withRedactions } from "./record.tsx";
 import { getJson } from "./requests.ts";
 
@@ -20,13 +20,16 @@ const AROUND = 100;
 type Page = { messages: StoredEvent[]; next?: number | null; previous?: number | null; through?: number | null };
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
 
-// The chat that continues this record in place, if one does.
+// The chat that continues this record in place, if one does. A string
+// snapshot, so other threads' events don't re-render the caller.
 export function useInPlaceChat(store: Store, record: string): string | undefined {
-  const threads = useThreads(store);
-  return useMemo(() => threads.find((thread) => thread.inPlaceOf === record)?.id, [threads, record]);
+  const snapshot = () => inPlaceChatOf(store.get(), record);
+  return useSyncExternalStore((fn) => store.subscribe("threads", fn), snapshot, snapshot);
 }
 
-// Shown for a moment, while the shell swaps the record's tab for its chat.
+// Shown for a moment, while the shell swaps the record's tab for its chat:
+// the shell shows the record in its chat's tab, or a tab of its own when the
+// chat has none, and a record already open when its chat is made is swapped too.
 export function ToInPlaceChat({ record, chat }: { record: string; chat: string }) {
   useEffect(() => {
     openThreadFrom({ from: record, thread: chat, beside: false });

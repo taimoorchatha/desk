@@ -410,6 +410,13 @@ export function useThreadLabel(store: Store, id: string): string | undefined {
   return useSyncExternalStore((fn) => store.subscribe(`thread:${id}`, fn), snapshot, snapshot);
 }
 
+// The chat that continues a record in place (#127), if one does. A scan of
+// the list, read only by a record's panel and by opening a tab.
+export function inPlaceChatOf(state: ClientState, record: string): string | undefined {
+  for (const thread of state.threads.values()) if (thread.inPlaceOf === record) return thread.id;
+  return undefined;
+}
+
 export function threadLabel(state: ClientState, id: string): string | undefined {
   const title = state.threads.get(id)?.title;
   if (title !== DEFAULT_TITLE) return title;

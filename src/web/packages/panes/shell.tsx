@@ -17,7 +17,7 @@ import type { ShellProps } from "../../app.tsx";
 import { definePackage, Slot } from "../../slots.tsx";
 import { THREAD_DRAG_TYPE } from "../../drag.ts";
 import { showingChats } from "../../socket.ts";
-import { OPEN_THREAD, useSynced, type OpenThread } from "../../store.ts";
+import { inPlaceChatOf, OPEN_THREAD, useSynced, type OpenThread } from "../../store.ts";
 import { closerFor } from "./close.ts";
 import { attachShell, paneCommands, paneKeys } from "./keys.ts";
 import {
@@ -101,8 +101,8 @@ function initialLayout(chatOf: (thread: string) => string): { layout: Layout; ad
 }
 
 function PaneShell({ store, status, banner }: ShellProps) {
-  // A branch knows its chat; a first thread is its own. openThread uses it so a chat has one tab.
-  const chatOf = (thread: string) => store.get().threads.get(thread)?.chat ?? thread;
+  // A branch knows its chat, a record continued in place is its chat's (#127), a first thread is its own. openThread uses it so a chat has one tab.
+  const chatOf = (thread: string) => store.get().threads.get(thread)?.chat ?? inPlaceChatOf(store.get(), thread) ?? thread;
   const [loaded] = useState(() => initialLayout(chatOf));
   const [layout, setLayout] = useState(loaded.layout);
   const addedOnLoad = useRef(loaded.added);

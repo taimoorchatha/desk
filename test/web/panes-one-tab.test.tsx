@@ -208,3 +208,31 @@ test("a page loaded on a URL naming a branch of a chat open on another keeps one
     dom.uninstall();
   }
 });
+
+// An imported record continued in place (#127) is its chat's: a search hit
+// or a link to the record, while the chat has a tab, leaves no record tab.
+test("opening a record continued in place while its chat has a tab ends with that one tab", async () => {
+  saved.set("desk.panes", JSON.stringify(openThread(EMPTY_LAYOUT, "k")));
+  location.hash = "#t-k";
+  const dom = installDom();
+  (document as any).querySelector = () => null;
+  const store = createStore();
+  const imported = { source: "codex", id: "r1", batch: "b1", createdAt: "2026-08-01T00:00:00Z", updatedAt: "2026-08-01T00:00:00Z", format: 1 };
+  cursor = 0;
+  store.apply({ type: "event", event: event("r1", "thread.created", created("Fix the flaky test", { kind: "imported", provider: "imported", imported })) });
+  store.apply({ type: "event", event: event("r1", "import.complete", { messages: 1, hash: "h" }) });
+  store.apply({ type: "event", event: event("k", "thread.created", created("Fix the flaky test", { continues: { record: "r1", through: "m1", how: "whole", inPlace: true } })) });
+  store.apply({ type: "synced", cursor });
+  try {
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(dom.container);
+    await act(async () => root.render(<App store={store} />));
+    location.hash = "#t-r1";
+    await act(async () => void window.dispatchEvent(new Event("hashchange")));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    expect(tabsOf(savedLayout())).toEqual(["k"]);
+    await act(async () => root.unmount());
+  } finally {
+    dom.uninstall();
+  }
+});
