@@ -24,8 +24,8 @@ const SYSTEM_PATH = "/usr/bin:/bin";
 const READY = "desk/ready";
 const INSTRUCTIONS =
   "desk's tools for this chat: start chats under it and read their replies, message the owner's other " +
-  "chats, and keep notes in the owner's memories. Each call runs as this chat, under the owner's rules; " +
-  "some ask the owner first.";
+  "chats, keep notes in the owner's memories, and tell the owner when you need them. Each call runs " +
+  "as this chat, under the owner's rules; some ask the owner first.";
 
 // desk's side, sandboxed with no network and only the chat's temp folder. It
 // opens each FIFO for reading and writing, so neither open waits for the

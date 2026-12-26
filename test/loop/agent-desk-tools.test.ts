@@ -33,7 +33,7 @@ const saved = { home: process.env.HOME, deskHome: config.home };
 const noSandbox = skipWithoutSandbox(sandboxAvailable() !== undefined);
 const temps: string[] = [];
 const TOOLS = toApiTools(builtinTools);
-const CHAT_TOOLS = ["list_chats", "send_to_chat", "recall", "remember", "forget", "start_chat", "read_chat"];
+const CHAT_TOOLS = ["list_chats", "send_to_chat", "recall", "remember", "forget", "start_chat", "read_chat", "needs_you"];
 const chunk = (text: string) => ({ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
 const call = (name: string, args: object = {}, more: object = {}) => ({ mcp: { method: "tools/call", params: { name, arguments: args } }, ...more });
 // The chats an agent starts run on the fake model; a slow task takes a while.
@@ -228,6 +228,19 @@ describe.skipIf(noSandbox)("desk's chat tools in a chat on an agent", () => {
     expect(recalled).toContain("Tests run with bun test.");
     expect(forgot).toStartWith(`Forgot ${memory!.id}.`);
     expect(fake.dataOf(fake.thread, "perm.asked")).toHaveLength(2);
+  });
+
+  test("needs_you marks the agent's chat with what it needs from the owner, and takes it back (issue #140)", async () => {
+    const fake = agentDesk({ prompts: [{ steps: [
+      call("needs_you", { need: "sign-in", next: "sign in to the dashboard" }),
+      call("needs_you", { need: "none" }),
+      chunk("Done."),
+    ] }] }, { ownerRules: [{ tool: "needs_you", effect: "allow" }] });
+    fake.send("Check the dashboard.");
+    await fake.idle();
+    expect(fake.dataOf(fake.thread, "needs.you")).toEqual([{ need: "sign-in", next: "sign in to the dashboard" }, { need: "none" }]);
+    expect(fake.texts()[0]).toBe('desk shows the owner "Needs you: sign in to the dashboard" on this chat until they reply. Stop here and wait for them.');
+    expect(fake.dataOf(fake.thread, "tool.started")[0]).toMatchObject({ name: "needs_you", callId: `${fake.execution()}/desk-1` });
   });
 
   test("the chat reads, and gives tasks to, only the chats it started", async () => {

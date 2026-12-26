@@ -7,6 +7,7 @@ import { browserTools } from "../browser/tools.ts";
 import { childTools } from "../children/tools.ts";
 import { connectorTools } from "../connectors/index.ts";
 import { memoryTools } from "../memory/tools.ts";
+import { needsYouTool } from "../needs-you/tool.ts";
 import { peerTools } from "../peers/tools.ts";
 import { skillTool } from "../skills/tool.ts";
 import type { EventData, ToolCtx, ToolDef, ToolDisplay, ToolImage } from "../types.ts";
@@ -37,6 +38,7 @@ export const builtinTools: ToolDef[] = [
   ...memoryTools,
   ...childTools,
   ...browserTools,
+  needsYouTool,
 ];
 
 // Tools that don't live in desk's code, such as a connector's

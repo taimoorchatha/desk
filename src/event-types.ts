@@ -35,6 +35,9 @@ export type AppendInput = {
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
+// What a chat can need from the owner (the needs.you event).
+export type OwnerNeed = "approval" | "answer" | "sign-in" | "review";
+
 // One instruction file a new chat found (docs/spec/memory.md, decision 4).
 // path: real path; hash: sha256 of what was read; bytes: as loaded, after a
 // cut; reason: why it was skipped.
@@ -206,6 +209,11 @@ export type EventData = ContextEventData & {
     pairs?: PeerPair[];
   };
   "perm.answered": { askId: string; decision: PermissionDecision };
+  // What the chat needs from the owner, typed by its model or agent through
+  // the needs_you tool (issue #140); "none" takes it back, and the owner's next
+  // message clears it. next is one line of the model's words, drawn as text.
+  // The request builder never reads it.
+  "needs.you": { need: OwnerNeed; next: string } | { need: "none" };
   // The chat's permission mode from here on (docs/spec/yolo.md). Written only by
   // the owner's route, or by desk turning YOLO off: the chat was closed past the
   // grace period, the spending cap was reached, the disk ran low, or the chat

@@ -11,10 +11,11 @@ import { builtinTools } from "../tools/registry.ts";
 import type { AppendInput, EventData, PeerStart, StoredEvent, ThreadsSeam, ToolCtx, ToolDef } from "../types.ts";
 import { type McpCallResult, type McpTool, textResult } from "./desk-mcp.ts";
 
-// The tools about chats and the owner's notes; the agent has its own for
-// files and commands. ask_chat and read_message are left out: an agent chat
-// can't take another chat's messages, so an answer could never reach it.
-const CHAT_TOOLS = new Set(["start_chat", "read_chat", "list_chats", "send_to_chat", "recall", "remember", "forget"]);
+// The tools about chats, the owner's notes and what the chat needs from the
+// owner; the agent has its own for files and commands. ask_chat and
+// read_message are left out: an agent chat can't take another chat's
+// messages, so an answer could never reach it.
+const CHAT_TOOLS = new Set(["start_chat", "read_chat", "list_chats", "send_to_chat", "recall", "remember", "forget", "needs_you"]);
 
 type Calls = ReturnType<typeof createCalls>;
 
