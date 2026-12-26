@@ -25,6 +25,7 @@ export type ImportedChat = {
   model?: string;
   cwd?: string;
   parent?: string; // the id of the chat it sits under, in the same source
+  agent?: string; // the agent it ran on, as text (src/import/agent.ts reads it)
   items: ImportedItem[];
   skipped: Record<string, number>;
 };
@@ -79,6 +80,7 @@ const lineSchemas = {
     model: z.string().max(200).optional(),
     cwd: z.string().max(4096).optional(),
     parent: key.optional(),
+    agent: z.string().optional(),
   }),
   message: z.object({
     type: z.literal("message"),
@@ -152,7 +154,7 @@ export function checkLine(json: unknown): LineCheck {
 }
 
 const TIME_FIELDS = ["created_at", "updated_at", "at", "exported_at", "saved_at"];
-const CUT_AT: Record<string, number> = { title: 500, model: 200, cwd: 4096, exporter: 200 };
+const CUT_AT: Record<string, number> = { title: 500, model: 200, cwd: 4096, exporter: 200, agent: 200 };
 
 // The format sets no limit on titles and the like, and a time that is not ISO
 // 8601 says little about the message that carries it. So a display field that
@@ -164,6 +166,13 @@ export function tidyFields(json: unknown): string[] {
   const fields = json as Record<string, unknown>;
   const notes: string[] = [];
 
+  // A chat's agent only decides what Continue offers first (#142), so one
+  // that isn't text costs the chat nothing.
+  const isAgentNotText = fields.type === "chat" && fields.agent !== undefined && typeof fields.agent !== "string";
+  if (isAgentNotText) {
+    delete fields.agent;
+    notes.push("agent is not text, so it is left out");
+  }
   for (const [field, limit] of Object.entries(CUT_AT)) {
     const value = fields[field];
     if (typeof value !== "string" || value.length <= limit) continue;
@@ -188,6 +197,7 @@ export function tidyChat(chat: ImportedChat): void {
   chat.title = cutTo(chat.title, CUT_AT.title!);
   chat.model = cutTo(chat.model, CUT_AT.model!);
   chat.cwd = cutTo(chat.cwd, CUT_AT.cwd!);
+  chat.agent = cutTo(chat.agent, CUT_AT.agent!);
   chat.createdAt = validTime(chat.createdAt);
   chat.updatedAt = validTime(chat.updatedAt);
   for (const item of chat.items) {

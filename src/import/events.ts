@@ -21,6 +21,7 @@ export type ChatToImport = {
   model?: string;
   cwd?: string;
   parent?: string;
+  agent?: string;
   items: ChatItem[];
   skipped: Record<string, number>;
 };
@@ -32,7 +33,7 @@ export const TEXT_CAP = 1024 * 1024;
 export const CALL_CAP = 256 * 1024;
 
 export function createdEvent(chat: ChatToImport, thread: string, batch: string): AppendInput {
-  const { source, id, createdAt, updatedAt, cwd } = chat;
+  const { source, id, createdAt, updatedAt, cwd, agent } = chat;
   const data: EventData["thread.created"] = {
     title: chat.title ?? "Imported chat",
     model: chat.model ?? "unknown",
@@ -43,7 +44,7 @@ export function createdEvent(chat: ChatToImport, thread: string, batch: string):
     kind: "imported",
     // No endpoint has this id, so a record that reached a model would stop there.
     provider: "imported",
-    imported: { source, id, batch, createdAt, updatedAt, cwd, format: 1 },
+    imported: { source, id, batch, createdAt, updatedAt, cwd, agent, format: 1 },
   };
   return { thread, type: "thread.created", data };
 }

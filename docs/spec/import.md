@@ -67,6 +67,7 @@ type ImportedChat = {
   updatedAt?: string;
   model?: string;
   cwd?: string;               // kept as text only
+  agent?: string;             // the agent it ran on, as text: "kiro:<agent-name>" (decision 10)
   items: ImportedItem[];
   skipped: Record<string, number>;  // what the reader left out, by reason: "branch", "sidechain", "unknown record"...
 };
@@ -104,7 +105,7 @@ Each imported chat becomes one desk thread, written only by appending:
 
 1. **`thread.created`** with `kind: "imported"`, the source's title, `model` the source's model (or `"unknown"`), `provider: "imported"`, `system: ""`, `tools: []`, no `workspace`, and a new field:
    ```ts
-   imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; format: 1 };
+   imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; agent?: string; format: 1 };
    ```
    `provider: "imported"` is no endpoint, so if anything ever tried to send this thread to a model it would stop at "This chat's provider isn't set up". `cwd` is text: desk doesn't check it or move into it.
 2. **One `import.message` per item,** in order:
@@ -295,7 +296,7 @@ For anyone who wants to bring chats from a tool desk has no reader for, an agent
 
 ```jsonl
 {"desk_import":1,"source":"work-harness","exporter":"work-harness-export 0.1","exported_at":"2026-12-18T21:00:00Z"}
-{"type":"chat","id":"ws-0412","title":"Billing retries","created_at":"2026-03-02T09:14:00Z","updated_at":"2026-03-04T17:40:00Z","model":"claude-opus-4-7","cwd":"/home/me/billing","parent":"ws-0398"}
+{"type":"chat","id":"ws-0412","title":"Billing retries","created_at":"2026-03-02T09:14:00Z","updated_at":"2026-03-04T17:40:00Z","model":"claude-opus-4-7","cwd":"/home/me/billing","parent":"ws-0398","agent":"kiro:billing-helper"}
 {"type":"message","chat":"ws-0412","id":"m1","role":"user","at":"2026-03-02T09:14:00Z","text":"Why do retries double-charge?"}
 {"type":"message","chat":"ws-0412","id":"m2","role":"assistant","at":"2026-03-02T09:14:20Z","model":"claude-opus-4-7","text":"Let me look at the retry handler.","thinking":"optional"}
 {"type":"call","chat":"ws-0412","id":"c1","name":"read_file","input":{"path":"src/retry.ts"}}
@@ -303,7 +304,7 @@ For anyone who wants to bring chats from a tool desk has no reader for, an agent
 {"type":"attachment","chat":"ws-0412","message":"m1","name":"error.png","mime":"image/png","path":"files/error.png"}
 ```
 
-Rules: the header is line 1. A chat's lines follow its `chat` line, in order, before the next `chat` line. `id` is unique within `source` and stable across exports, since it is the key for re-imports. `role` is `user`, `assistant` or `system`. `input` may be any JSON, kept as its JSON text. `status` is `completed` or `error`. `parent`, optional, is the `id` of the chat this one sits under in the same source (decision 12). An attachment gives `path` (relative to the file's folder) or `base64`. Times are ISO 8601. A file may hold one chat or thousands.
+Rules: the header is line 1. A chat's lines follow its `chat` line, in order, before the next `chat` line. `id` is unique within `source` and stable across exports, since it is the key for re-imports. `role` is `user`, `assistant` or `system`. `input` may be any JSON, kept as its JSON text. `status` is `completed` or `error`. `parent`, optional, is the `id` of the chat this one sits under in the same source (decision 12). `agent`, optional, is the ACP agent the chat ran on, by desk's id for it (`kiro`, `codex`, `claude-code`), and after a colon one of its named agents, as Kiro has them (`kiro:billing-helper`; a name is a letter or digit, then up to 99 letters, digits, `_`, `.` or `-`). The record keeps it as text, cut to 200 characters (one that isn't text is left out, with a problem), and Continue offers that agent first (decision 4); an unknown or malformed value is kept and starts nothing. `desk export` writes it for a record that has one and for a chat on an agent. An attachment gives `path` (relative to the file's folder) or `base64`. Times are ISO 8601. A file may hold one chat or thousands.
 
 **Limits** (so a small file can't exhaust memory; the reader holds one chat at a time): one chat holds at most 100,000 items (messages, calls and results) and 64 MiB of characters (text, thinking, call inputs, results and attachment data together). Past either, the rest of that chat is counted under `skipped` ("over the chat limit") and one problem names the line where it stopped. A call input nested over 1,000 levels deep is left out with a problem. A `title`, `model`, `cwd` or `exporter` over 500, 200, 4,096 or 200 characters is cut, and a time that isn't ISO 8601 (`2026-03-02` or `2026-03-02T09:14:00Z`, with an optional offset) is left out; the line is kept, with a problem. A `chat` line that fails its check leaves out that chat and its lines, and the chat before it is not affected.
 

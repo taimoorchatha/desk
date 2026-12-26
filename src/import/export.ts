@@ -6,6 +6,7 @@
 import { closeSync, existsSync, openSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import packageJson from "../../package.json";
+import { agentName } from "../agents/names.ts";
 import type { ExportArgs } from "../cli/args.ts";
 import { replyCalls, replyText, replyThinking } from "../llm/content.ts";
 import { exportableMemories } from "../memory/transfer.ts";
@@ -73,7 +74,7 @@ type ChatLines = { lines: Line[]; empty: boolean; listed: boolean };
 // first. id: the one to write, which differs only for an older copy.
 function recordLines(row: ThreadRow, events: StoredEvent[], id: string): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
-  const { source, createdAt, updatedAt, cwd } = created.imported!;
+  const { source, createdAt, updatedAt, cwd, agent } = created.imported!;
   const body: Line[] = [];
   let hidden = false;
   let complete = false;
@@ -84,14 +85,16 @@ function recordLines(row: ThreadRow, events: StoredEvent[], id: string): ChatLin
     if (event.type === "import.complete") complete = true;
     if (event.type === "import.message") body.push(recordLine(id, event.data as EventData["import.message"]));
   }
-  const chat = { type: "chat", source, id, title: row.title, created_at: createdAt, updated_at: updatedAt, model: created.model, cwd, parent };
+  const chat = { type: "chat", source, id, title: row.title, created_at: createdAt, updated_at: updatedAt, model: created.model, cwd, parent, agent };
   return { lines: [chat, ...body], empty: body.length === 0, listed: complete && !hidden };
 }
 
 function deskChatLines(row: ThreadRow, events: StoredEvent[]): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
   const workspace = row.workspace ?? undefined;
-  const chat = { type: "chat", id: row.id, title: row.title, created_at: isoOf(events[0]!.at), updated_at: isoOf(row.updatedAt), model: created.model, cwd: workspace, parent: created.parent?.thread };
+  // A chat on an agent is pinned to it as its provider, so another desk can continue it there.
+  const agent = agentName(created.provider) ? created.provider : undefined;
+  const chat = { type: "chat", id: row.id, title: row.title, created_at: isoOf(events[0]!.at), updated_at: isoOf(row.updatedAt), model: created.model, cwd: workspace, parent: created.parent?.thread, agent };
   const body = events.flatMap((event) => deskLines(row.id, event));
   return { lines: [chat, ...body], empty: body.length === 0, listed: true };
 }

@@ -89,7 +89,9 @@ export type EventData = ContextEventData & {
     kind?: "chat" | "btw" | "imported";
     // An imported chat (docs/spec/import.md, decision 3): a record of another
     // tool's chat, never sent to a model. cwd is text; desk never opens it.
-    imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; format: 1 };
+    // agent: the agent it ran on, as the source wrote it ("kiro:<agent-name>"),
+    // text that src/import/agent.ts reads before Continue acts on it (#142).
+    imported?: { source: string; id: string; batch: string; createdAt?: string; updatedAt?: string; cwd?: string; agent?: string; format: 1 };
     // A new chat that carries an imported record as text (import.md, decision
     // 4). through: the last import.message it carries; summary: a summary chat;
     // from: the first it carries, when older ones were left out. at: the
