@@ -133,6 +133,12 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
     const laterAt = end - 1 + WINDOW;
     setUntil(laterAt < shown.length - 1 ? shown[laterAt]!.id : null);
   };
+  // For a jump into what the chat.before slot draws, above the first row.
+  const showStart = () => {
+    atBottom.current = false;
+    firstShown.current = shown[0]?.id ?? null;
+    setUntil(shown.length > WINDOW ? shown[WINDOW - 1]!.id : null);
+  };
 
   // A jump (a search hit) first moves the window to the rows around its
   // message, if they aren't shown, then scrolls to it once they are drawn.
@@ -180,7 +186,7 @@ function ChatView({ store, thread, autoFocus = true }: ChatPanelProps) {
         <span key={announcedId}>{announced}</span>
       </div>
       <div className="messages" ref={list} onScroll={onScroll}>
-        {start === 0 && <Slot name="chat.before" props={{ store, thread }} />}
+        <Slot name="chat.before" props={{ store, thread, atStart: start === 0, showStart }} />
         {isEmpty && <EmptyThread workspace={workspace} />}
         {start > 0 && <button className="earlier" onClick={() => setSize(shown.length - start + WINDOW)}>Show earlier messages</button>}
         {shown.slice(start, end).map((event) => (

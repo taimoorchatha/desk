@@ -80,11 +80,14 @@ class FakeElement extends FakeNode {
     delete this.attributes[name];
   }
   scrollIntoView() {}
-  // Only the [name="value"] selector, which is all the shell asks for.
+  // Only the [name="value"] selector, which the shell asks for, and .class,
+  // which a chat's in-place history asks for.
   closest(selector: string): FakeElement | null {
     const [, name, value] = selector.match(/^\[([\w-]+)="([^"]*)"\]$/) ?? [];
+    const className = selector.match(/^\.([\w-]+)$/)?.[1];
+    const matches = (element: FakeElement) => (className ? String(element.attributes.class).split(" ").includes(className) : element.attributes[name!] === value);
     for (let node: FakeNode | null = this; node; node = node.parentNode) {
-      if (node instanceof FakeElement && node.attributes[name!] === value) return node;
+      if (node instanceof FakeElement && matches(node)) return node;
     }
     return null;
   }

@@ -37,13 +37,18 @@ function inPlaceRecord(events: StoredEvent[]): string | undefined {
   return created?.continues?.inPlace ? created.continues.record : undefined;
 }
 
-export function InPlaceHistory({ store, thread }: ChatBeforeProps) {
+export function InPlaceHistory({ store, thread, atStart, showStart }: ChatBeforeProps) {
   const record = inPlaceRecord(useThread(store, thread));
   if (!record) return null;
-  return <History store={store} record={record} />;
+  return <History store={store} record={record} atStart={atStart} showStart={showStart} />;
 }
 
-function History({ store, record }: { store: Store; record: string }) {
+type HistoryProps = { store: Store; record: string; atStart: boolean; showStart: () => void };
+
+// Mounted while the chat shows only its newest rows too, so a jump to one of
+// the record's messages is taken there: it opens the chat's window from the
+// start, and lands once the page around the message is drawn.
+function History({ store, record, atStart, showStart }: HistoryProps) {
   const recordEvents = useThread(store, record);
   const [messages, setMessages] = useState<StoredEvent[]>([]);
   // The cursor to load the page before; null when the first message is here.
@@ -51,6 +56,9 @@ function History({ store, record }: { store: Store; record: string }) {
   // After a jump, the cursor the page below starts after; null when the newest is here.
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const isLoading = useRef(false);
+  // A jump replaces what is shown, so a page asked for before it is dropped.
+  const generation = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   // How far the chat's list was from its bottom before a page landed above,
   // so what the reader was looking at stays where it was.
@@ -60,10 +68,12 @@ function History({ store, record }: { store: Store; record: string }) {
   const listOf = () => box.current?.closest(".messages") ?? null;
 
   async function fetchPage(query: string): Promise<Page | null> {
+    const asked = generation.current;
     try {
-      return await getJson(`${base}?${query}`);
+      const page: Page = await getJson(`${base}?${query}`);
+      return asked === generation.current ? page : null;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (asked === generation.current) setError(err instanceof Error ? err.message : String(err));
       return null;
     }
   }
@@ -73,23 +83,54 @@ function History({ store, record }: { store: Store; record: string }) {
     fromBottom.current = list ? list.scrollHeight - list.scrollTop : null;
   }
 
-  async function loadBefore(before: number, replace: boolean) {
+  // Each load below starts in the jump generation it was asked in; once a
+  // jump starts, it owns the loading, and what the load brings is dropped.
+  async function loadNewest() {
+    const mine = generation.current;
+    isLoading.current = true;
+    const page = await fetchPage(`before=${NEWEST}`);
+    if (mine !== generation.current) return;
+    isLoading.current = false;
+    if (!page) return;
+    setMessages(page.messages);
+    setPrevious(page.previous ?? null);
+  }
+
+  // Asks for the page above the first message shown. A second click that
+  // lands before the first page is drawn finds the first message changed.
+  async function loadBefore(before: number) {
+    if (isLoading.current) return;
+    const mine = generation.current;
+    isLoading.current = true;
     const page = await fetchPage(`before=${before}`);
+    if (mine !== generation.current) return;
+    isLoading.current = false;
     if (!page) return;
     holdPlace();
-    setMessages((now) => (replace ? page.messages : [...page.messages, ...now]));
+    setMessages((now) => (now[0]?.cursor === before ? [...page.messages, ...now] : now));
     setPrevious(page.previous ?? null);
   }
 
   async function loadAfter(after: number) {
+    if (isLoading.current) return;
+    const mine = generation.current;
+    isLoading.current = true;
     const page = await fetchPage(`after=${after}`);
+    if (mine !== generation.current) return;
+    isLoading.current = false;
     if (!page) return;
-    setMessages((now) => [...now, ...page.messages]);
+    setMessages((now) => (now.at(-1)?.cursor === after ? [...now, ...page.messages] : now));
     setNext(page.next ?? null);
   }
 
+  // The messages up to and including the hit, and those after it.
   async function loadAround(hit: number) {
+    const mine = ++generation.current;
+    isLoading.current = true;
     const [above, below] = await Promise.all([fetchPage(`before=${hit + 1}&limit=${AROUND}`), fetchPage(`after=${hit}&limit=${AROUND}`)]);
+    // A newer jump owns the loading now.
+    if (mine !== generation.current) return;
+    isLoading.current = false;
     if (!above || !below) return;
     setMessages([...above.messages, ...below.messages]);
     setPrevious(above.previous ?? null);
@@ -98,28 +139,37 @@ function History({ store, record }: { store: Store; record: string }) {
 
   const isJumpLoaded = jump !== undefined && messages.some((event) => event.id === jump.eventId);
   useEffect(() => {
-    if (!jump) void loadBefore(NEWEST, true);
+    if (!jump) void loadNewest();
   }, [record]);
   useEffect(() => {
     if (jump && !isJumpLoaded) void loadAround(jump.cursor);
   }, [jump]);
+  useEffect(() => {
+    if (jump && !atStart) showStart();
+  }, [jump, atStart]);
+  // Every render, as the record view's: a hit on a message already drawn
+  // changes nothing else here.
   useLayoutEffect(() => {
     const list = listOf();
-    if (list && isJumpLoaded) {
+    if (!list) return;
+    if (isJumpLoaded) {
+      // Taken first, so a row that makes marking throw can't leave the jump
+      // waiting to throw again each time this chat opens.
       jumpDone(jump);
       showJump(list as HTMLElement, jump);
       return;
     }
-    if (!list || fromBottom.current === null) return;
+    if (fromBottom.current === null) return;
     list.scrollTop = list.scrollHeight - fromBottom.current;
     fromBottom.current = null;
-  }, [messages]);
+  });
 
   const redactions = useMemo(() => recordEvents.filter((event) => event.type === "event.redacted"), [recordEvents]);
   const shown = useMemo(() => [...withRedactions(messages, redactions), ...redactions], [messages, redactions]);
+  if (!atStart) return null;
   return (
     <div className="in-place-history" ref={box}>
-      {previous !== null && <button className="earlier" onClick={() => void loadBefore(previous, false)}>Show earlier imported messages</button>}
+      {previous !== null && <button className="earlier" onClick={() => void loadBefore(previous)}>Show earlier imported messages</button>}
       {shown.map((event) => event.type === "import.message" && (
         <div key={event.id} className="msg-mark" data-event={event.id}>
           <Slot name="message.renderer" keyedBy="import.message" props={{ event, events: shown, store }} />

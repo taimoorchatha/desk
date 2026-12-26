@@ -78,10 +78,12 @@ export type ThreadMarkProps = { thread: string };
 export type ThreadsFooterProps = { store: Store; onPick: () => void };
 // Above a chat's messages: what belongs to that chat, such as its switches.
 export type ChatHeaderProps = { thread: string };
-// At the top of a chat's messages, above its first, while the start of the
-// chat is shown: history the chat carries from elsewhere, such as an
-// imported record it continues in place.
-export type ChatBeforeProps = { store: Store; thread: string };
+// At the top of a chat's messages, above its first: history the chat carries
+// from elsewhere, such as an imported record it continues in place. It stays
+// mounted while a long chat shows only its newest rows, drawing only when
+// atStart; showStart moves the window to the chat's first rows, as a jump
+// into that history needs.
+export type ChatBeforeProps = { store: Store; thread: string; atStart: boolean; showStart: () => void };
 // A panel names its kind: "threads" is the thread list, "chat" one thread's chat.
 export type ThreadsPanelProps = {
   store: Store;
