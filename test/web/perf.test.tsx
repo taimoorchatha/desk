@@ -57,9 +57,9 @@ test("100 streamed tokens in a 1,000-pair thread re-render no message row", asyn
     </StoreContext.Provider>
   );
   const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.container);
   try {
-    const { createRoot } = await import("react-dom/client");
-    const root = createRoot(dom.container);
     await act(async () => root.render(chat));
     // Only the newest 200 events render, 50 of them user messages.
     expect(rowRenders).toBe(50);
@@ -72,12 +72,18 @@ test("100 streamed tokens in a 1,000-pair thread re-render no message row", asyn
     }
     expect(dom.container.textContent).toContain("word 99");
     expect(rowRenders).toBe(50);
-    // Loose enough for a loaded machine; a full re-render took 88 to 231 ms.
+    // rowRenders above catches any row re-render every time. The median only
+    // has to catch a per-token cost on top, and stays loose for a loaded
+    // machine. No bound on the slowest token: one garbage collection or a
+    // busy CPU makes it 80 to 230 ms at load 25 and up, and a full re-render
+    // of the 50 rows takes 42 to 158 ms, so no bound separates the two.
     expect(median(times)).toBeLessThan(8);
-    expect(Math.max(...times)).toBeLessThan(30);
-    await act(async () => root.unmount());
   } finally {
-    dom.uninstall();
+    // Unmounted and unregistered before the fake window goes: a mounted
+    // component re-renders on unregister and needs `window`, and the error
+    // would hide whichever expect failed.
+    await act(async () => root.unmount());
     unregister(counter.id);
+    dom.uninstall();
   }
 });
