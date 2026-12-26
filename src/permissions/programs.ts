@@ -6,7 +6,9 @@
 
 // `/bin/rm` runs rm. So do `RM` and `/BIN/Rm` on macOS's default filesystem,
 // which ignores letter case, so every list of names is matched in lower case.
-export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+// It folds Unicode case, not just ASCII: `ſudo` runs sudo, `ßh` runs ssh and
+// `ﬁnd` runs find. Upper case first turns ſ into S, ß into SS and ﬁ into FI.
+export const nameOf = (word: string) => word.slice(word.lastIndexOf("/") + 1).toUpperCase().toLowerCase();
 
 // `X=1 make` sets X for make, which is the program, and so does bash's `X+=1 make`.
 export const isSetting = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);

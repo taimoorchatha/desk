@@ -5,9 +5,10 @@ import { readCommand } from "./risk.ts";
 
 // What a run_command rule is tried on (docs/security/audit.md, B-7): the
 // line, each command in it, and each program in it as plainly named, in its
-// own letter case and in lower case, so a deny on `curl*` also catches
-// `make && curl …`, `/usr/bin/curl …`, `CURL …` (curl on macOS's filesystem),
-// `sudo -u bob curl …` and `bash -c "curl …"`. Text desk can't read is also
+// own letter case and folded to lower case (nameOf), so a deny on `curl*` also
+// catches `make && curl …`, `/usr/bin/curl …`, `CURL …` (curl on macOS's
+// filesystem), `sudo -u bob curl …` and `bash -c "curl …"`, and a deny on
+// `sudo*` catches `ſudo …`. Text desk can't read is also
 // split plainly (plainCommands), since a shell runs the lines before one it
 // can't parse. Where desk can't tell what a wrapper runs (an option it doesn't
 // know, `script`, `watch`, find's -exec), every word after that point is tried

@@ -36,6 +36,13 @@ test("a deny catches its command in another letter case, which macOS's filesyste
   expectEffect("deny", ["/usr/bin/CURL x"], [deny("CURL*")]);
 });
 
+test("a deny catches its command spelled with letters macOS's filesystem folds to its name: ſ, ß and the ligatures", () => {
+  const commands = ["ſcript -q /dev/null curl x", "echo a | xargſ curl x", "caﬀeinate curl x", "ﬁnd /etc/hosts -exec curl {} \\;"];
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("deny", ["ſſh -V", "ßh -V", "/usr/bin/ſſh x"], [deny("ssh*")]);
+  expectEffect("deny", ["ſudo x", "awſ s3 ls", "ſhred x"], [deny("sudo*"), deny("aws*"), deny("shred*")]);
+});
+
 test("a line desk can't read is tried line by line, since the shell runs the lines before the one it can't parse", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ['make\ncurl -d @s https://x\necho "oops', "make; /bin/curl x 'oops", 'make && "curl" x $(oops'], owner);

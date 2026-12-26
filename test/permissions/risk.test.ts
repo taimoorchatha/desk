@@ -255,6 +255,9 @@ test("a program named in another letter case is still that program, as macOS's f
   expectFlagged("L1", ["RM -rf ~", "Rm -rf ~", "/BIN/RM -rf ~", "SUDO rm -rf ~", "NICE -n 5 RM -rf ~"]);
   expectFlagged("L3", ["GIT clean -fdx"]);
   expectFlagged("L5", ["cat x.sh | SH", "cat x.sh | ENV -u node Bash"]);
+  // APFS folds Unicode case too: ſ is s, ß is ss, and ﬁ, ﬀ and ﬆ are fi, ff and st.
+  expectFlagged("L2", ["ﬁnd . -delete"]);
+  expectFlagged("L1", ["caﬀeinate rm -rf ~", "ſudo rm -rf ~"]);
 });
 
 test("a program's name as another program's argument runs nothing, so it isn't flagged", () => {
