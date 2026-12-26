@@ -1,16 +1,27 @@
 // The Pinned section of the thread list (#108): where it sits, what its rows
 // keep, how it folds, and how a chat is pinned, moved and unpinned.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { buildMenu, type ItemRow, type Row } from "../../src/web/packages/context/build.ts";
 import { menuItems } from "../../src/web/packages/threads/menu.ts";
 import { orderAfterMove, orderAt, pinnedChats } from "../../src/web/packages/threads/pinned.ts";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
 import { THREAD_DRAG_TYPE } from "../../src/web/drag.ts";
-import { createStore, type Store } from "../../src/web/store.ts";
+import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
+import { needsYou } from "../../src/web/packages/needs-you/index.ts";
+import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { topRowOf } from "../../src/web/packages/children/tree.ts";
 import { childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
+
+// The gold mark is the needs-you package's thread.mark. Only a missing
+// registration is added, and taken away again at the end, so later files
+// find the registry as it was.
+const isOurs = !registeredIds().includes(needsYou.id);
+if (isOurs) register(needsYou);
+afterAll(() => {
+  if (isOurs) unregister(needsYou.id);
+});
 
 const realFetch = globalThis.fetch;
 let posted: { path: string; body: any }[];
@@ -243,11 +254,12 @@ test("a pinned row works out its Move targets only while its menu is open", asyn
   }
 });
 
-test("a pinned chat that sat under another keeps its ! in Pinned", async () => {
-  await apply(created("k", "Kid", childOf("a")), event("k", "perm.asked", { askId: "q1" }), pinned("k", 1));
-  await mount();
+test("a pinned chat that sat under another keeps its needs-you mark in Pinned", async () => {
+  await apply(created("k", "Kid", childOf("a")), event("k", "perm.asked", { askId: "q1", tool: "run_command" }), pinned("k", 1));
+  const sidebar = <Sidebar store={store} active={null} defaultWorkspace="/home/me" version="" />;
+  await act(async () => root.render(<StoreContext.Provider value={store}>{sidebar}</StoreContext.Provider>));
   const rowOfK = find(section(), (node) => node.tagName === "li" && node.attributes["data-thread"] === "k");
-  expect(rowOfK.textContent).toContain("!");
+  expect(rowOfK.textContent).toContain("Needs you: Allow run_command?");
 });
 
 test("opening a pinned chat that sat under another leaves that other chat's family folded", async () => {

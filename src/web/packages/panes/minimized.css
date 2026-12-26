@@ -12,6 +12,8 @@
 /* Something waiting for the owner stands out even in a bar. */
 .pane-bar.needs { color: var(--text); }
 .pane-bar.needs .pane-bar-glyph { color: var(--danger); }
+/* Upright, the gold mark is held to a share of the bar's height instead. */
+.pane-bar.vertical .needs-you { max-width: none; max-height: 60%; }
 /* The pane's own minimize button, at the end of its tab strip. It's faded
    rather than hidden, so Tab still reaches it; it shows on hover or focus. */
 .pane-minimize { flex: none; margin-left: auto; align-self: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 14px; line-height: 20px; cursor: pointer; opacity: 0; }

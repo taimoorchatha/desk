@@ -1,11 +1,23 @@
 // Chats under chats in the thread list: folded under their parent, with a count,
-// a "!" that rolls up, and no row for a workflow's agents.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+// a "!" that rolls up, and no row for a workflow's agents. A chat's own ask
+// shows as its gold needs-you mark (issue #140).
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { Sidebar } from "../../src/web/packages/threads/sidebar.tsx";
-import { createStore, type Store } from "../../src/web/store.ts";
+import { createStore, StoreContext, type Store } from "../../src/web/store.ts";
+import { needsYou } from "../../src/web/packages/needs-you/index.ts";
+import { register, registeredIds, unregister } from "../../src/web/slots.tsx";
 import { answered, asked, childOf, created, event, find, findAll, reactProps } from "./children-kit.tsx";
 import { installDom } from "./dom.ts";
+
+// The gold mark is the needs-you package's thread.mark. Only a missing
+// registration is added, and taken away again at the end, so later files
+// find the registry as it was.
+const isOurs = !registeredIds().includes(needsYou.id);
+if (isOurs) register(needsYou);
+afterAll(() => {
+  if (isOurs) unregister(needsYou.id);
+});
 
 const realFetch = globalThis.fetch;
 let dom: ReturnType<typeof installDom>;
@@ -16,7 +28,8 @@ async function mount(active: string | null = null) {
   dom = installDom();
   const { createRoot } = await import("react-dom/client");
   root = createRoot(dom.container);
-  await act(async () => root.render(<Sidebar store={store} active={active} defaultWorkspace="/home/me" version="" />));
+  const sidebar = <Sidebar store={store} active={active} defaultWorkspace="/home/me" version="" />;
+  await act(async () => root.render(<StoreContext.Provider value={store}>{sidebar}</StoreContext.Provider>));
 }
 const apply = (...events: ReturnType<typeof event>[]) => act(async () => events.forEach((each) => store.apply({ type: "event", event: each })));
 
@@ -39,6 +52,7 @@ afterEach(async () => {
 const link = (thread: string) => find(dom.container, (node) => node.tagName === "a" && node.attributes.href === `#t-${thread}`);
 const lines = () => findAll(dom.container, (node) => node.attributes?.class === "child-line");
 const marks = () => findAll(dom.container, (node) => node.attributes?.class === "child-needs");
+const goldMarks = () => findAll(dom.container, (node) => node.attributes?.class === "needs-you");
 
 test("chats under a chat fold into one line with a count, and a workflow's agents never show", async () => {
   await mount();
@@ -80,19 +94,22 @@ test("an ask in a folded chat puts a ! on the top visible row, and answering it 
   expect(link("a").parentNode.textContent).toContain("!");
 
   await act(async () => reactProps(find(lines()[0], (node) => node.tagName === "button")).onClick());
-  // Unfolded, the ! moves to the chat that asks.
-  expect(marks()).toHaveLength(1);
-  expect(link("c").parentNode.textContent).toContain("!");
+  // Unfolded, the ! goes, and the chat that asks carries its gold mark.
+  expect(marks()).toEqual([]);
+  expect(goldMarks()).toHaveLength(1);
+  expect(link("c").parentNode.textContent).toContain("Needs you");
   expect(link("a").parentNode.textContent).not.toContain("!");
 
   await apply(answered("c", "k1"));
   expect(marks()).toEqual([]);
+  expect(goldMarks()).toEqual([]);
 });
 
-test("an ask in a chat with no chats of its own draws no !", async () => {
+test("an ask in a chat with no chats of its own draws no !, only its gold mark", async () => {
   await apply(created("solo", "Alone"), asked("solo", "k2"));
   await mount();
   expect(marks()).toEqual([]);
+  expect(link("solo").parentNode.textContent).toContain("Needs you");
 });
 
 test("a chat that is open shows even when its parent was folded", async () => {

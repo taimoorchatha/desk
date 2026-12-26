@@ -167,17 +167,14 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
     <Row key={thread.id} store={store} thread={thread} active={thread.id === activeChat} level={level} needsYou={needsYou} onNewUnder={askNewUnder} onThreadClick={pickChat} openIdOf={openIdOf} />
   );
   // A chat, then the line that unfolds the chats under it, then those chats.
-  function treeRows(thread: ThreadSummary, level: number, isPinnedRow = false): ReactNode[] {
-    const events = store.get().events;
-    // A "!" is for a chat that is in a family: a lone chat's ask has its own cards.
-    // A pinned chat that sat under another is still in a family, though it left it.
-    const isInFamily = level > 0 || tree.under.has(thread.id) || (isPinnedRow && thread.parent !== undefined);
-    const asksItself = isInFamily && hasOpenAsk(events.get(thread.id));
-    if (!tree.under.has(thread.id)) return [row(thread, level, asksItself)];
-    const family = familyOf(tree, thread.id, events);
+  function treeRows(thread: ThreadSummary, level: number): ReactNode[] {
+    // A chat's own need is its gold mark (the needs-you package's); the "!"
+    // says that a chat folded under this one needs the owner.
+    if (!tree.under.has(thread.id)) return [row(thread, level)];
+    const family = familyOf(tree, thread.id, store.get().events);
     const isOpen = unfolded.has(thread.id);
     const rows = [
-      row(thread, level, asksItself || (!isOpen && family.needsYou)),
+      row(thread, level, !isOpen && family.needsYou),
       <FamilyLine key={`${thread.id}:chats`} family={family} level={level + 1} isOpen={isOpen} onToggle={() => toggleFamily(thread.id)} />,
     ];
     if (!isOpen) return rows;
@@ -219,7 +216,7 @@ export function Sidebar({ store, active, defaultWorkspace, version, onThreadClic
         {!isSearching && pinned.length > 0 && (
           <details className="pinned" open={!isPinnedFolded} onToggle={(e) => rememberPinnedFold(e.currentTarget.open)}>
             <summary>Pinned ({pinned.length})</summary>
-            <ul onDragOver={allowPinnedDrop} onDrop={dropOnPinned}>{pinned.flatMap((thread) => treeRows(thread, 0, true))}</ul>
+            <ul onDragOver={allowPinnedDrop} onDrop={dropOnPinned}>{pinned.flatMap((thread) => treeRows(thread, 0))}</ul>
           </details>
         )}
         {!isSearching && <ul>{tree.top.flatMap((thread) => treeRows(thread, 0))}</ul>}

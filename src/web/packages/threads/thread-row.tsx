@@ -13,8 +13,8 @@ import { indentOf, NeedsYouMark } from "../children/line.tsx";
 import { useMenuRequests } from "./menu.ts";
 import { orderAfterMove } from "./pinned.ts";
 
-// level: how many chats it sits under. needsYou: it, or a chat folded under it,
-// asks the owner. onNewUnder: the menu's New chat under this one.
+// level: how many chats it sits under. needsYou: a chat folded under it
+// needs the owner. onNewUnder: the menu's New chat under this one.
 type RowProps = {
   store: Store;
   thread: ThreadSummary;

@@ -1,6 +1,7 @@
 // How chats nest in the sidebar and the headers (docs/spec/child-chats.md,
 // decision 11). Pure: it reads thread summaries and events, nothing else.
-import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
+import type { StoredEvent, ThreadSummary } from "../../../types.ts";
+import { needOf } from "../needs-you/need.ts";
 
 export type Tree = {
   top: ThreadSummary[]; // chats that sit at the top of the list
@@ -129,25 +130,10 @@ export function topRowOf(thread: ThreadSummary, byId: Map<string, ThreadSummary>
   return row;
 }
 
-// An ask of the owner that no perm.answered closed. Remembered per event list,
-// which is a new array whenever the thread gains an event.
-const asks = new WeakMap<StoredEvent[], boolean>();
+// The chat needs the owner: an unanswered card, or what its model said it
+// needs (needs-you/need.ts, which remembers the answer per event list).
 export function hasOpenAsk(events: StoredEvent[] | undefined): boolean {
-  if (!events) return false;
-  const known = asks.get(events);
-  if (known !== undefined) return known;
-  const answered = new Set<string>();
-  let isOpen = false;
-  for (const event of events.toReversed()) {
-    if (event.type === "perm.answered") answered.add((event.data as EventData["perm.answered"]).askId);
-    const isAsk = event.type === "perm.asked";
-    if (isAsk && !answered.has((event.data as EventData["perm.asked"]).askId)) {
-      isOpen = true;
-      break;
-    }
-  }
-  asks.set(events, isOpen);
-  return isOpen;
+  return needOf(events) !== null;
 }
 
 export type Family = { count: number; running: number; needsYou: boolean };

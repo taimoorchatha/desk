@@ -10,11 +10,12 @@ import { Slot } from "../../slots.tsx";
 import { useRunning, useSynced, type ClientState, type Store } from "../../store.ts";
 import type { EventData, StoredEvent, ThreadSummary } from "../../../types.ts";
 import { buildTree, type Tree } from "../children/tree.ts";
+import { needOf } from "../needs-you/need.ts";
 import { terminalName } from "./layout.ts";
 import type { Row } from "./list.ts";
 import { EndPrompt } from "./tabs.tsx";
 
-// ask: the unanswered ask's words; ended: the last execution.ended's id; reply: the last reply's first line.
+// ask: the next step of what the chat needs from the owner (needs-you/need.ts); ended: the last execution.ended's id; reply: the last reply's first line.
 export type RowSummary = { ask: string | null; failed: boolean; ended: string | null; reply: string };
 type RowState = "needs" | "replying" | "new" | "quiet";
 
@@ -29,15 +30,12 @@ const summaries = new WeakMap<StoredEvent[], { length: number; summary: RowSumma
 export function rowSummary(events: StoredEvent[]): RowSummary {
   const cached = summaries.get(events);
   if (cached?.length === events.length) return cached.summary;
-  const answered = new Set(events.filter((event) => event.type === "perm.answered").map((event) => (event.data as EventData["perm.answered"]).askId));
-  const isOpenAsk = (event: StoredEvent) => event.type === "perm.asked" && !answered.has((event.data as EventData["perm.asked"]).askId);
-  const ask = events.findLast(isOpenAsk)?.data as EventData["perm.asked"] | undefined;
   const lastEnd = events.findLast((event) => event.type === "execution.ended");
   const textOf = (event: StoredEvent) => (event.type === "msg.assistant" ? replyText((event.data as EventData["msg.assistant"]).content).trim() : "");
   const lastReply = events.findLast((event) => textOf(event) !== "");
   const firstLine = lastReply ? textOf(lastReply).split("\n")[0]! : "";
   const summary: RowSummary = {
-    ask: ask ? `Allow ${ask.tool}?` : null,
+    ask: needOf(events)?.next ?? null,
     failed: (lastEnd?.data as EventData["execution.ended"] | undefined)?.outcome === "failed",
     ended: lastEnd?.id ?? null,
     reply: firstLine.slice(0, SNIPPET_LENGTH),
