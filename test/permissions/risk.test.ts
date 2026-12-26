@@ -46,6 +46,7 @@ test("a redirect stays on its segment: its file is no word, and the words around
   expect(words("git clean 2>&1 -fdx; make &> log -j4; sort <&3 -u; echo 2 > x 3")).toEqual([["git", "clean", "-fdx"], ["make", "-j4"], ["sort", "-u"], ["echo", "2", "3"]]);
   expect(readCommand("> log").segments).toEqual([{ words: [], redirects: [{ operator: ">", target: "log" }], piped: false }]);
   expect(readCommand("cat <<EOF").segments[0]?.redirects).toEqual([{ operator: "<<", target: "EOF" }]);
+  expect(readCommand("cat <<< 'a b'").segments[0]?.redirects).toEqual([{ operator: "<<<", target: "a b" }]);
 });
 
 test("a segment knows when a pipe feeds it, directly or through the group it is in", () => {
@@ -233,6 +234,11 @@ test("a delete isn't hidden by a here-document: not after one, not inside one, n
   expect(rulesFor("cat <<EOF\ndon't\nEOF\nrm -rf ~\ncat <<EOF\nwon't\nEOF")).toEqual(["unreadable", "L1"]);
   expectFlagged("L1", ["cat <<EOF\necho '$(rm -rf ~)'\nEOF", "cat <<EOF\necho it's $(rm -rf ~) what's\nEOF", "((1<<2))\nrm -rf ~"]);
   expect(rulesFor("sh <<EOF\nrm -rf ~\nEOF")).toEqual(["L5", "L1"]);
+  // A here-string opens no here-document; a shell runs it, and so does trap's action.
+  expect(words("cat <<< EOF\nls")).toEqual([["cat"], ["ls"]]);
+  expect(rulesFor("bash <<< 'rm -rf ~'")).toEqual(["L5", "L1"]);
+  expectFlagged("L1", ["trap 'rm -rf ~' EXIT", "trap -- 'rm -rf ~' INT"]);
+  expectPasses(['read a b <<< "$line"', 'grep -q x <<< "$out"', "trap - EXIT"]);
   expectPasses(["cat > notes.txt <<EOF\nplain text\nEOF\nls", "cat <<'EOF' | wc -l\na\nEOF"]);
   // The body is read twice, and its flag is shown once.
   expect(riskOf('cat <<EOF\necho "$(rm -rf ~)"\nEOF')).toHaveLength(1);

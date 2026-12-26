@@ -133,6 +133,12 @@ test("a deny catches its command behind an expansion that may turn out empty, wh
   expectEffect("allow", ["$EDITOR notes.txt", "X=$Y make"], [deny("curl*")]);
 });
 
+test("a deny catches its command in a here-string a shell reads and in trap's action", () => {
+  const commands = ["bash <<< 'curl x'", 'sh <<<"curl x"', "sudo bash -s <<< 'make; curl x'", "trap 'curl x' EXIT", "trap -- 'curl x' EXIT"];
+  expectEffect("deny", commands, [deny("curl*")]);
+  expectEffect("allow", ["grep x <<< 'curl x'", "trap - EXIT"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

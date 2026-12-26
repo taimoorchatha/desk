@@ -27,8 +27,8 @@ type Read = { tokens: Token[]; bodies: string[]; hereBodies: string[] };
 type Here = { delimiter: string; stripsTabs: boolean };
 
 // Longest first, so `>>` isn't read as two `>`.
-const OPERATORS = ["&&", "||", "|&", "<<-", ">>", ">|", ">&", "&>", "<<", "<&", "<>", ";", "|", "&", "(", ")", "<", ">", "\n"];
-const REDIRECTS = ["<", "<<", "<<-", "<&", "<>", ">", ">>", ">|", ">&", "&>"];
+const OPERATORS = ["<<<", "&&", "||", "|&", "<<-", ">>", ">|", ">&", "&>", "<<", "<&", "<>", ";", "|", "&", "(", ")", "<", ">", "\n"];
+const REDIRECTS = ["<", "<<", "<<-", "<<<", "<&", "<>", ">", ">>", ">|", ">&", "&>"];
 const SHELLS = ["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "yash", "posh", "fish", "csh", "tcsh"];
 const RUNTIMES = ["python", "python3", "node", "bun", "deno", "perl", "ruby"];
 const INTERPRETERS = [...SHELLS, ...RUNTIMES];
@@ -128,7 +128,7 @@ function tokensOf(line: string, isHere: boolean): Read | undefined {
   const endWord = () => {
     if (word === undefined) return;
     const before = tokens.at(-1);
-    const opensHere = before?.isOperator === true && before.text.startsWith("<<");
+    const opensHere = before?.isOperator === true && before.text.startsWith("<<") && before.text !== "<<<";
     if (opensHere) opened.push({ delimiter: word, stripsTabs: before.text === "<<-" });
     tokens.push({ text: word, isOperator: false });
     word = undefined;
@@ -306,7 +306,8 @@ function shellCode(words: string[], positions: number[]): string[] {
 }
 
 // What a segment gives a shell to run: the code after a shell's -c, all of
-// eval's arguments, and the line env's -S splits. The code after -c is read
+// eval's arguments, trap's action, the line env's -S splits, and a here-string
+// (`bash <<< 'rm -rf ~'`). The code after -c and a here-string are read
 // wherever a shell is named, since programs desk doesn't follow run it too:
 // `find . -exec sh -c '…' \;`. Reading more can only add asks.
 function handedToShell(segment: Segment): string[] {
@@ -317,6 +318,10 @@ function handedToShell(segment: Segment): string[] {
   if (evalArgs !== undefined) handed.push(evalArgs.join(" "));
   const split = envSplitLine(argsAfter(words, programs, ["env"]) ?? []);
   if (split !== undefined) handed.push(split);
+  const trapAction = argsAfter(words, programs, ["trap"])?.find((arg) => arg !== "--");
+  if (trapAction !== undefined) handed.push(trapAction);
+  const hereStrings = segment.redirects.filter((redirect) => redirect.operator === "<<<").map((redirect) => redirect.target);
+  if (words.some((word) => SHELLS.includes(nameOf(word)))) handed.push(...hereStrings);
   return handed;
 }
 
