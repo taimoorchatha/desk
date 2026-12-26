@@ -107,7 +107,7 @@ test("the record keeps the agent in its thread.created, and desk export writes i
   expect(chatLine).toMatchObject({ type: "chat", source: "work-harness", id: "w1", agent: "kiro:billing-helper" });
 });
 
-test("desk export names the agent a desk chat ran on, and none for a chat on a model", () => {
+test("desk export names the agent a desk chat ran on, with its named agent, and none for a chat on a model", () => {
   const home = join(scratch, "d2");
   mkdirSync(home);
   const db = openDb(join(home, "desk.db"));
@@ -118,10 +118,12 @@ test("desk export names the agent a desk chat ran on, and none for a chat on a m
   appendEvent(db, "node-a", clock, { thread: "t1", type: "msg.user", data: { text: "Hello", clientId: "c1" } });
   appendEvent(db, "node-a", clock, { thread: "t2", type: "thread.created", data: { ...created, title: "On a model", model: "model-a", provider: undefined } });
   appendEvent(db, "node-a", clock, { thread: "t2", type: "msg.user", data: { text: "Hello", clientId: "c2" } });
+  appendEvent(db, "node-a", clock, { thread: "t3", type: "thread.created", data: { ...created, title: "On a named agent", namedAgent: "Demo Reviewer" } });
+  appendEvent(db, "node-a", clock, { thread: "t3", type: "msg.user", data: { text: "Hello", clientId: "c3" } });
   db.close();
 
   const out = join(scratch, "desk-out.jsonl");
   expect(runExport({ chats: [], all: true, out }, home, io)).toBe(0);
   const chatLines = readFileSync(out, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.type === "chat");
-  expect(chatLines.map((line) => [line.id, line.agent])).toEqual([["t1", "kiro"], ["t2", undefined]]);
+  expect(chatLines.map((line) => [line.id, line.agent])).toEqual([["t1", "kiro"], ["t2", undefined], ["t3", "kiro:Demo Reviewer"]]);
 });

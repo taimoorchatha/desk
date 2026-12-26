@@ -93,7 +93,10 @@ function deskChatLines(row: ThreadRow, events: StoredEvent[]): ChatLines {
   const created = events[0]!.data as EventData["thread.created"];
   const workspace = row.workspace ?? undefined;
   // A chat on an agent is pinned to it as its provider, so another desk can continue it there.
-  const agent = agentName(created.provider) ? created.provider : undefined;
+  const isOnAgent = agentName(created.provider) !== undefined;
+  const hasNamedAgent = isOnAgent && created.namedAgent !== undefined;
+  const plainAgent = isOnAgent ? created.provider : undefined;
+  const agent = hasNamedAgent ? `${created.provider}:${created.namedAgent}` : plainAgent;
   const chat = { type: "chat", id: row.id, title: row.title, created_at: isoOf(events[0]!.at), updated_at: isoOf(row.updatedAt), model: created.model, cwd: workspace, parent: created.parent?.thread, agent };
   const body = events.flatMap((event) => deskLines(row.id, event));
   return { lines: [chat, ...body], empty: body.length === 0, listed: true };
