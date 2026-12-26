@@ -185,7 +185,11 @@ export function readPrograms(words: string[]): { programs: number[]; unsureFrom:
     if (wrapper === undefined) break;
     const wrapped = wrappedAt(words, at + 1, wrapper);
     if (unsureFrom === -1) unsureFrom = wrapped.unsureFrom;
-    at = wrapped.at;
+    // `time ! curl x` runs curl: the time of bash and zsh takes a pipeline,
+    // which may start with `!`.
+    let next = wrapped.at;
+    while (name === "time" && words[next] === "!") next++;
+    at = next < words.length ? next : -1;
   }
   return { programs, unsureFrom };
 }

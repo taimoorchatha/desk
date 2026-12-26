@@ -97,6 +97,10 @@ test("a deny catches its command behind a wrapper desk doesn't read, find's -exe
   expectEffect("deny", commands, [deny("curl*")]);
 });
 
+test("a deny catches its command behind time's `!`, since the time of bash and zsh takes a pipeline", () => {
+  expectEffect("deny", ["time ! curl x", "time -p ! curl x", "make; time ! ! curl x"], [deny("curl*")]);
+});
+
 test("the common wrappers' known options still lead to the program, so a word after one isn't read as a program", () => {
   const owner = [deny("curl*")];
   expectEffect("deny", ["timeout --foreground 5 curl x", "nohup curl x", "time -p curl x", "command -p curl x", "exec -c curl x"], owner);

@@ -242,6 +242,7 @@ test("a rule's program is a word that runs: the shell's own words and wrappers h
   expectFlagged("L1", ["sudo -u bob nice -n 5 rm -rf ~", "timeout -s KILL 5s sudo rm -rf ~", "env -i PATH=/bin X=1 rm -rf ~", "time -p rm -rf ~"]);
   expectFlagged("L1", ["sudo -Eu bob -- rm -rf ~", "ls | xargs -0 -n 1 rm -rf", "exec -a x /bin/rm -rf ~", "stdbuf -o L rm -rf ~"]);
   expectFlagged("L9", ["nohup tmux new -d", "sudo -u root setsid sleep 9", "command screen"]);
+  expectFlagged("L1", ["time ! rm -rf ~", "time -p ! rm -rf ~"]);
 });
 
 test("bash's `X+=1`, env's lone `-`, its loose settings and its -S line hide no program", () => {
