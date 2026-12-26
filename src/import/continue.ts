@@ -34,6 +34,7 @@ import { appendEvent, eventsOfTypes } from "../store/events.ts";
 import { toApiTools } from "../tools/registry.ts";
 import type { Effort, EventData, ModelInfo, StoredEvent } from "../types.ts";
 import { checkFolder, type FolderCheck } from "../workspace/folder.ts";
+import { type RecordAgent, readRecordAgent } from "./agent.ts";
 import { continueBudget, estimateTokens, type RecordFacts, type TranscriptOptions, transcript, transcriptTokens } from "./transcript.ts";
 
 type Continues = NonNullable<EventData["thread.created"]["continues"]>;
@@ -88,7 +89,8 @@ const estimateQuery = z.object({
   at: z.string().min(1).max(200).optional(),
 });
 
-type FoundRecord = { facts: RecordFacts; messages: StoredEvent[] };
+// agent: the text the record keeps of the agent it ran on (#142).
+type FoundRecord = { facts: RecordFacts; messages: StoredEvent[]; agent?: string };
 
 // The record's folder is text from the imported file, so it is checked as a
 // folder the model proposes (forModel): a transcript must not be able to
@@ -113,8 +115,8 @@ function readRecord(deps: HttpDeps, thread: string): FoundRecord | Response {
   if (row.hidden === 1) return new Response("This chat's import was undone. Restore it to continue it.", { status: 409 });
   const messages = eventsOfTypes(deps.db, ["import.message"], thread);
   if (messages.length === 0) return new Response("This imported chat has no messages to continue.", { status: 409 });
-  const { source, cwd } = JSON.parse(row.imported) as NonNullable<EventData["thread.created"]["imported"]>;
-  return { facts: { title: row.title, source, cwd }, messages };
+  const { source, cwd, agent } = JSON.parse(row.imported) as NonNullable<EventData["thread.created"]["imported"]>;
+  return { facts: { title: row.title, source, cwd }, messages, agent };
 }
 
 // "Continue from here" (#117): on one of the owner's messages, the record up
@@ -143,10 +145,12 @@ function upTo(found: FoundRecord | Response, at: string | undefined): FoundRecor
   }
   const messages = found.messages.slice(0, end);
   if (messages.length === 0) return new Response("Nothing comes before this chat's first message. Start a new chat instead.", { status: 409 });
-  return { facts: found.facts, messages };
+  return { ...found, messages };
 }
 
-type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults };
+// recordAgent: the agent the record ran on, when its text names one desk
+// knows, and whether desk has it on.
+type ModelPick = { start: Start; info: ModelInfo | undefined; listed: ModelInfo[] | undefined; defaults: Defaults; recordAgent?: RecordAgent & { on: boolean } };
 
 // An agent names no window, and its own prompt and tools share the one its
 // model has; most of the models agents run on have at least this.
@@ -159,16 +163,23 @@ function windowOf(pick: ModelPick): number | undefined {
 }
 
 // The model and provider as a new chat chooses them: the owner's pick, else
-// the defaults. The list is always read, since only it knows the window.
+// the agent the record ran on when desk has it on (#142), else the defaults.
+// The list is always read, since only it knows the window and which agents
+// are on: it lists an agent only when it is on and found.
 // An ACP agent takes the transcript in its first prompt (src/agents/turn.ts).
-async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: string }): Promise<ModelPick | Response> {
+async function pickModel(deps: HttpDeps, wanted: { model?: string; provider?: string }, agentText?: string): Promise<ModelPick | Response> {
   const listed = await listModelsQuickly(deps.models);
   const lastFile = lastModelFile(settingsFile(deps));
   const defaults = withLastModel(newThreadDefaults(deps), listedPick(readLastModel(lastFile), listed));
-  const start = chooseStart(listed, wanted, defaults);
+  const ranOn = readRecordAgent(agentText);
+  const agentListed = ranOn ? listed?.find((each) => providerOf(each) === ranOn.agent) : undefined;
+  const recordAgent = ranOn ? { ...ranOn, on: agentListed !== undefined } : undefined;
+  const isUnpicked = wanted.model === undefined && wanted.provider === undefined;
+  const asked = isUnpicked && agentListed ? { model: agentListed.id, provider: providerOf(agentListed) } : wanted;
+  const start = chooseStart(listed, asked, defaults);
   if ("problem" in start) return badRequest(start.problem);
   const info = listed?.find((each) => each.id === start.model && providerOf(each) === (start.provider ?? ANTHROPIC));
-  return { start, info, listed, defaults };
+  return { start, info, listed, defaults, recordAgent };
 }
 
 // desk's usual system prompt and tools for a new chat, composed as the New
@@ -282,7 +293,7 @@ export async function postContinue(deps: HttpDeps, record: string, req: Request)
   // The page only ever offers the record's folder; the default is the owner's own setting.
   const checked = body.workspace === undefined ? checkFolder(newThreadDefaults(deps).workspace) : recordFolder(body.workspace);
   if ("problem" in checked) return badRequest(checked.problem);
-  const pick = await pickModel(deps, body);
+  const pick = await pickModel(deps, body, found.agent);
   if (pick instanceof Response) return pick;
   const levels = pick.info?.efforts;
   const refusesEffort = body.effort !== undefined && levels !== undefined && !levels.includes(body.effort);
@@ -374,7 +385,7 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   if (!query.success) return badRequest(z.prettifyError(query.error));
   const found = upTo(readRecord(deps, record), query.data.at);
   if (found instanceof Response) return found;
-  const pick = await pickModel(deps, query.data);
+  const pick = await pickModel(deps, query.data, found.agent);
   if (pick instanceof Response) return pick;
   const window = windowOf(pick);
   const budget = continueBudget(window);
@@ -389,5 +400,6 @@ export async function getContinueEstimate(deps: HttpDeps, record: string, req: R
   const efforts: Effort[] = pick.info?.efforts ?? [];
   const effort = effortFor(pick.defaults, pick.start.model, pick.info?.efforts);
   const model = { model: pick.start.model, provider: pick.start.provider ?? ANTHROPIC, effort, efforts };
-  return Response.json({ ...model, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits, ...folder });
+  // recordAgent: the agent the record ran on, so the page can say it goes on there, or why not.
+  return Response.json({ ...model, tokens, budget, fits: tokens <= budget, summarizeTokens, summarizeFits, ...folder, recordAgent: pick.recordAgent });
 }

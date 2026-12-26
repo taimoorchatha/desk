@@ -1,0 +1,111 @@
+// Continuing a record on the agent it ran on (#142): with no model picked, the
+// estimate and the continue route start on that agent when desk lists it (on
+// and found), say so in `recordAgent`, and fall back to the usual default
+// otherwise. Made-up agent names only.
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type ChatItem, createdEvent, messageEvents } from "../../src/import/events.ts";
+import * as sandbox from "../../src/sandbox/index.ts";
+import { appendEvent, threadEvents } from "../../src/store/events.ts";
+import type { EventData, ModelInfo } from "../../src/types.ts";
+import { startDesk } from "../http/server.ts";
+
+const savedHome = process.env.HOME;
+beforeAll(() => {
+  process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), "desk-continue-agent-")));
+});
+afterAll(() => {
+  process.env.HOME = savedHome;
+});
+
+let desk: ReturnType<typeof startDesk>;
+let noShared: ReturnType<typeof spyOn>;
+beforeEach(() => {
+  desk = startDesk();
+  noShared = spyOn(sandbox, "sharedFolders").mockReturnValue([]);
+});
+afterEach(() => {
+  noShared.mockRestore();
+  desk.stop();
+});
+
+const SHORT: ChatItem[] = [
+  { kind: "message", role: "user", text: "Why does the upload test fail?" },
+  { kind: "message", role: "assistant", text: "The retry is missing." },
+];
+// Over an agent's budget (40% of 200,000 tokens), each message well under it.
+const LONG: ChatItem[] = Array.from({ length: 40 }, (_, i) => ({ kind: "message", role: i % 2 ? "assistant" : "user", text: `${i} ${"x".repeat(10_000)}` }));
+
+const MODEL: ModelInfo = { id: "fake", name: "fake", contextWindow: 200_000, efforts: ["low", "medium", "high"] };
+// An agent as the picker lists it when it is on and found (src/llm/connection.ts, agentModels).
+const KIRO: ModelInfo = { id: "kiro", name: "Kiro", provider: "kiro", efforts: [], contextWindow: 0, tools: "native" };
+
+function record(thread: string, agent: string | undefined, items = SHORT): void {
+  const chat = { source: "kiro", id: `kiro-${thread}`, title: "Fix the upload test", agent, items, skipped: {} };
+  for (const input of [createdEvent(chat, thread, "batch-1"), ...messageEvents(chat, thread)]) appendEvent(desk.db, desk.deps.node, desk.deps.clock, input);
+}
+
+const created = (thread: string) => threadEvents(desk.db, thread)[0]!.data as EventData["thread.created"];
+
+async function estimate(thread: string, query = ""): Promise<Record<string, unknown>> {
+  const res = await desk.api(`/api/imports/records/${thread}/continue${query}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
+}
+
+async function continueRecord(thread: string, body: object = {}): Promise<string> {
+  const res = await desk.api(`/api/imports/records/${thread}/continue`, { how: "whole", text: "What did we decide?", clientId: "c-1", ...body });
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { id: string }).id;
+}
+
+test("a record that ran on an agent desk has on starts there, in place, without picking it", async () => {
+  record("rec", "kiro:demo-reviewer");
+  desk.deps.models = async () => [MODEL, KIRO];
+  expect(await estimate("rec")).toMatchObject({ provider: "kiro", model: "kiro", budget: 80_000, recordAgent: { agent: "kiro", name: "Kiro", named: "demo-reviewer", on: true } });
+  const id = await continueRecord("rec", { inPlace: true });
+  expect(created(id)).toMatchObject({ provider: "kiro", model: "kiro", continues: { record: "rec", how: "whole", inPlace: true } });
+  expect(desk.started).toEqual([id]);
+});
+
+test("the long-record choices start on the agent too: the recent part goes on it", async () => {
+  record("long", "kiro", LONG);
+  desk.deps.models = async () => [MODEL, KIRO];
+  expect(await estimate("long")).toMatchObject({ provider: "kiro", fits: false, recordAgent: { agent: "kiro", on: true } });
+  const id = await continueRecord("long", { how: "recent", inPlace: true });
+  expect(created(id)).toMatchObject({ provider: "kiro", continues: { how: "recent", inPlace: true } });
+});
+
+test("the owner's pick wins over the agent the record ran on, which the estimate still names", async () => {
+  record("rec", "kiro");
+  desk.deps.models = async () => [MODEL, KIRO];
+  const picked = await estimate("rec", "?provider=anthropic&model=fake");
+  expect(picked).toMatchObject({ provider: "anthropic", model: "fake", recordAgent: { agent: "kiro", on: true } });
+  const id = await continueRecord("rec", { provider: "anthropic", model: "fake" });
+  expect(created(id).provider).toBeUndefined();
+  expect(created(id).model).toBe("fake");
+});
+
+test("an agent desk doesn't have on is named as off, and the usual default starts", async () => {
+  record("rec", "kiro:demo-reviewer");
+  desk.deps.models = async () => [MODEL];
+  const answer = await estimate("rec");
+  expect(answer).toMatchObject({ provider: "anthropic", model: "fake", recordAgent: { agent: "kiro", named: "demo-reviewer", on: false } });
+  const id = await continueRecord("rec");
+  expect(created(id)).toMatchObject({ model: "fake" });
+  expect(created(id).provider).toBeUndefined();
+});
+
+test("an unknown or malformed agent, or none, starts nothing and isn't named", async () => {
+  desk.deps.models = async () => [MODEL, KIRO];
+  for (const [thread, agent] of [["unknown", "acme:helper"], ["malformed", "kiro:../x"], ["none", undefined]] as const) {
+    record(thread, agent);
+    const answer = await estimate(thread);
+    expect(answer).toMatchObject({ provider: "anthropic", model: "fake" });
+    expect(answer.recordAgent).toBeUndefined();
+    const id = await continueRecord(thread, { clientId: `c-${thread}` });
+    expect(created(id).provider).toBeUndefined();
+  }
+});

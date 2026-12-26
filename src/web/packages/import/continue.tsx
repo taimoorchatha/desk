@@ -14,6 +14,7 @@
 // with the owner's words there for them to change.
 import { createContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { agentName } from "../../../agents/names.ts";
+import type { RecordAgent } from "../../../import/agent.ts";
 import { providerOf } from "../../../llm/providers.ts";
 import type { Effort } from "../../../types.ts";
 import { postJson } from "../../api.ts";
@@ -24,7 +25,9 @@ import { leaveSummaryDraft } from "./continues.tsx";
 import { getJson, numberText } from "./requests.ts";
 
 type FolderCheck = { folder: string } | { problem: string };
-export type Estimate = { model: string; provider: string; effort: Effort; efforts: Effort[]; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck };
+// recordAgent: the agent the record ran on (#142); desk starts on it when it is on.
+type RanOn = RecordAgent & { on: boolean };
+export type Estimate = { model: string; provider: string; effort: Effort; efforts: Effort[]; tokens: number; budget: number; fits: boolean; summarizeTokens: number; summarizeFits: boolean; recordFolder?: FolderCheck; recordAgent?: RanOn };
 type Pick = { model: string; provider: string } | null;
 // The message "Continue from here" was pressed on, and the words the box starts with.
 export type ContinuePoint = { id: string; text: string };
@@ -34,6 +37,20 @@ export type ContinuePoint = { id: string; text: string };
 export const ContinueFrom = createContext<((point: ContinuePoint) => void) | null>(null);
 
 const tokensText = (tokens: number) => `about ${numberText(tokens)} tokens`;
+
+// Where the chat goes on, beside the agent it ran on. desk reads only an
+// agent's model and effort choices so far, so a named agent is shown, not picked.
+function RanOnLine({ ranOn, provider }: { ranOn: RanOn | undefined; provider: string }) {
+  if (!ranOn) return null;
+  if (!ranOn.on) return <p className="notice">This chat ran on {ranOn.name}, which isn't switched on in desk (Settings, Agents), so it goes on the model picked here.</p>;
+  if (provider !== ranOn.agent) return null;
+  if (!ranOn.named) return <p className="notice">This chat ran on {ranOn.name}, so it goes on there.</p>;
+  return (
+    <p className="notice">
+      This chat ran on {ranOn.name} as the agent "{ranOn.named}", so it goes on {ranOn.name}. desk can't pick {ranOn.name}'s named agents yet, so it starts on its default agent.
+    </p>
+  );
+}
 
 function estimateQuery(pick: Pick, from: ContinuePoint | null): string {
   const query = new URLSearchParams();
@@ -165,6 +182,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
       <div className="composer record-choices">
         {error && <p className="error">{error}</p>}
         {fromLine}
+        <RanOnLine ranOn={estimate.recordAgent} provider={estimate.provider} />
         <p className="notice">This chat is {tokensText(estimate.tokens)}, more than the {numberText(estimate.budget)} this model takes whole. It stays read-only until you choose:</p>
         <div className="composer-bar">
           <button type="button" disabled={busy} onClick={() => setRecent(true)}>Continue with the recent part</button>
@@ -180,6 +198,7 @@ export function ContinueComposer({ thread, autoFocus, from = null, onLeaveFrom }
     <div className="composer">
       {error && <p className="error">{error}</p>}
       {fromLine}
+      <RanOnLine ranOn={estimate.recordAgent} provider={estimate.provider} />
       {how === "recent" && (
         <p className="notice">
           This chat goes on with the newest messages that fit; the earlier ones stay readable here. <button type="button" className="link" onClick={() => setRecent(false)}>Back</button>

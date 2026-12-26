@@ -158,6 +158,8 @@ continues?: { record: string; through: string; how: "whole" | "recent" | "summar
 
 Agents continue in place the same way: the chat is an agent chat that takes the transcript in its first prompt.
 
+**On the agent it ran on** (#142). A record whose `imported.agent` names an agent desk knows (decision 10) starts its continuation there: the estimate and the continue route, given no model or provider, pick that agent when desk has it on (the picker lists it), and the estimate answers `recordAgent: {agent, name, named?, on}`. The record's composer and its long-record choices then say "This chat ran on Kiro, so it goes on there", and the owner can still pick anything else. When the agent is off or not found, they say "This chat ran on Kiro, which isn't switched on in desk (Settings, Agents), so it goes on the model picked here" and offer the usual choices. An unknown or malformed `agent` starts nothing and says nothing. A named agent is shown and not yet picked: desk keeps only an agent's `model` and `thought_level` config options (acp.md, "The agent's own choices"), so the chat starts on the agent's default named agent, and the composer says so. "Continue from this summary" stays on the summary chat's model, as before.
+
 **Not a child chat.** `continues` is the only link between a record and its continuation. The continuation is a top-level chat with no `parent`, in the owner's main list, so it never sits folded away under its record (child-chats.md, question 7: recommendation no, kept).
 
 **How the first request is built, exactly.** The owner types in the record's composer and presses Send. The import route, in one transaction:
